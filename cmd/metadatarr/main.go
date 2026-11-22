@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/vince5678/metadatarr/internal/server"
+	"github.com/vince5678/metadatarr/internal/settings"
+	"github.com/vince5678/metadatarr/internal/store"
 	"github.com/vince5678/metadatarr/internal/version"
 	"github.com/vince5678/metadatarr/web"
 )
@@ -30,20 +33,38 @@ func main() {
 		return
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-	slog.SetDefault(logger)
-
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           server.New(web.FS()),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	var level slog.LevelVar
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: &level})))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	configDir := envOr("METADATARR_CONFIG_DIR", "config")
+	if err := os.MkdirAll(configDir, 0o750); err != nil {
+		slog.Error("cannot create config directory", "dir", configDir, "err", err)
+		os.Exit(1)
+	}
+	dbPath := filepath.Join(configDir, store.FileName)
+	db, err := store.Open(ctx, dbPath)
+	if err != nil {
+		slog.Error("cannot open database", "err", err)
+		os.Exit(1)
+	}
+	defer func() { _ = db.Close() }()
+
+	st := settings.New(db)
+	if lvl, err := st.Get(ctx, settings.KeyLogLevel); err == nil {
+		_ = level.UnmarshalText([]byte(lvl))
+	}
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           server.New(web.FS(), st),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
 	go func() {
-		slog.Info("starting metadatarr", "version", version.Version, "addr", addr)
+		slog.Info("starting metadatarr", "version", version.Version, "addr", addr, "db", dbPath)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("server failed", "err", err)
 			os.Exit(1)

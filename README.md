@@ -19,7 +19,7 @@ TMDB has what's missing.
 - Configurable checks with a health score per item
 - A **"Missing logo"** view: which items TMDB can fix, in your language, with previews
 - Rescans triggered by Plex webhooks, plus manual scans
-- A tiny multi-arch Docker image (~10 MB, `amd64` / `arm64` / `arm/v7`)
+- A tiny multi-arch Docker image (~17 MB, `amd64` / `arm64` / `arm/v7`)
 
 ## Run with Docker
 
@@ -36,12 +36,17 @@ Then open http://localhost:8787.
 | Variable | Default | Description |
 |---|---|---|
 | `METADATARR_ADDR` | `:8787` | Listen address |
-| `METADATARR_CONFIG_DIR` | `/config` | Data directory (SQLite) |
-| `TMDB_TOKEN` | — | TMDB v4 read access token (can also be set in the UI) |
+| `METADATARR_CONFIG_DIR` | `./config` (`/config` in Docker) | Data directory (SQLite) |
+| `METADATARR_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `TMDB_TOKEN` | — | TMDB v4 read access token |
+
+Every variable except `METADATARR_ADDR` and `METADATARR_CONFIG_DIR` can also be set
+in the UI. When a variable is set in the environment, it wins and the UI shows that
+setting as read-only.
 
 ## Development
 
-Requirements: Go 1.24+ and Node 22+.
+Requirements: Go 1.26+ and Node 22+.
 
 ```bash
 make web    # build the frontend

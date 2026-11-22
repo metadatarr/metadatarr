@@ -1,11 +1,16 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
+
+	"github.com/vince5678/metadatarr/internal/settings"
+	"github.com/vince5678/metadatarr/internal/store"
 )
 
 func testUI() fstest.MapFS {
@@ -15,9 +20,20 @@ func testUI() fstest.MapFS {
 	}
 }
 
+func newTestHandler(t *testing.T) http.Handler {
+	t.Helper()
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), store.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	st := settings.NewWithEnv(db, func(string) (string, bool) { return "", false })
+	return New(testUI(), st)
+}
+
 func TestHealth(t *testing.T) {
 	rec := httptest.NewRecorder()
-	New(testUI()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	newTestHandler(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -29,7 +45,7 @@ func TestHealth(t *testing.T) {
 
 func TestUnknownAPIRouteIs404(t *testing.T) {
 	rec := httptest.NewRecorder()
-	New(testUI()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/nope", nil))
+	newTestHandler(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/nope", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
@@ -38,7 +54,7 @@ func TestUnknownAPIRouteIs404(t *testing.T) {
 func TestSPAFallback(t *testing.T) {
 	for _, p := range []string{"/", "/libraries/1", "/_app/main.js"} {
 		rec := httptest.NewRecorder()
-		New(testUI()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		newTestHandler(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s: status = %d, want 200", p, rec.Code)
 		}

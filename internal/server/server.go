@@ -9,16 +9,29 @@ import (
 	"path"
 	"strings"
 
+	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/version"
 )
 
+// Server holds the dependencies of the HTTP handlers.
+type Server struct {
+	settings *settings.Service
+}
+
 // New returns the root HTTP handler.
-func New(ui fs.FS) http.Handler {
+//
+// TODO(#3): every /api route except health, version and auth must require a
+// Plex session once sign-in exists.
+func New(ui fs.FS, st *settings.Service) http.Handler {
+	s := &Server{settings: st}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", handleHealth)
 	mux.HandleFunc("GET /api/version", handleVersion)
+	mux.HandleFunc("GET /api/settings", s.handleListSettings)
+	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeError(w, http.StatusNotFound, "not found")
 	})
 	mux.Handle("/", spaHandler(ui))
 	return mux
@@ -53,4 +66,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
 }

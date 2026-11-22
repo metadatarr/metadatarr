@@ -18,6 +18,8 @@ an issue explicitly asks for it.
 ```
 cmd/metadatarr/     entrypoint (HTTP server, `healthcheck` and `version` subcommands)
 internal/server/    HTTP API (/api/...) + SPA handler
+internal/store/     SQLite open + embedded migrations (migrations/NNNN_name.sql)
+internal/settings/  typed settings registry (env > db > default), Secret type
 internal/version/   build info injected via -ldflags
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
 web/embed.go        go:embed of web/build into the binary
@@ -69,7 +71,7 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
 
 ## Engineering conventions
 
-- **Keep the image tiny** (currently ~10 MB, `FROM scratch`). `CGO_ENABLED=0`
+- **Keep the image tiny** (currently ~17 MB, `FROM scratch`; target < 25 MB). `CGO_ENABLED=0`
   always. Use a pure-Go SQLite driver (`modernc.org/sqlite`). Justify every new
   Go dependency in the PR, and prefer the standard library (`net/http`,
   `log/slog`, `encoding/json`).
@@ -78,9 +80,13 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
 - Cross-compile with `GOOS/GOARCH/GOARM` from `$BUILDPLATFORM`. Don't add `RUN`
   steps to the final stage (that would require QEMU).
 - Config comes from env vars prefixed `METADATARR_` (plus `TMDB_TOKEN`), with
-  UI settings persisted in SQLite under `/config`.
+  UI settings persisted in SQLite under `/config`. New settings are added to
+  `settings.Definitions`. An env var always wins and makes the setting read-only.
+- Schema changes go in a new `internal/store/migrations/NNNN_name.sql` file.
+  Never edit a migration that has already been released.
 - **Secrets:** never log Plex or TMDB tokens and never return them from the
-  API. Redact them in errors.
+  API. Redact them in errors. Hold them as `settings.Secret` (it prints as
+  `[REDACTED]` everywhere) and call `Reveal()` only where the token is sent.
 - Be gentle with external APIs: throttle TMDB requests, retry 429/5xx with
   backoff, and cache responses in SQLite.
 - Go: table-driven tests and `httptest` for the API. Use fake Plex/TMDB servers
