@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
 // Scan statuses.
@@ -39,9 +40,11 @@ type Scan struct {
 	ID         int64      `json:"id"`
 	LibraryKey string     `json:"library_key"`
 	Status     string     `json:"status"`
+	Phase      string     `json:"phase"` // plex, then tmdb
 	Total      int64      `json:"total"`
 	Done       int64      `json:"done"`
 	Error      string     `json:"error,omitempty"`
+	Message    string     `json:"message,omitempty"` // e.g. why TMDB linking was skipped
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
@@ -55,6 +58,33 @@ type run struct {
 	cancel context.CancelFunc
 	total  atomic.Int64
 	done   atomic.Int64
+	phase  atomic.Value // string
+	msg    string       // set by the scan goroutine only
+}
+
+// SetTotal implements tmdb.Progress.
+func (r *run) SetTotal(n int64) { r.total.Store(n) }
+
+// Add implements tmdb.Progress.
+func (r *run) Add(n int64) { r.done.Add(n) }
+
+func (r *run) currentPhase() string {
+	if p, ok := r.phase.Load().(string); ok {
+		return p
+	}
+	return PhasePlex
+}
+
+// Scan phases.
+const (
+	PhasePlex = "plex"
+	PhaseTMDB = "tmdb"
+)
+
+// Linker links scanned items to TMDB (implemented by tmdb.Linker). A
+// tmdb.ErrNoToken error skips linking without failing the scan.
+type Linker interface {
+	Link(ctx context.Context, libraryKeys []string, p tmdb.Progress) error
 }
 
 // Manager starts scans and reports on them.
@@ -66,6 +96,8 @@ type Manager struct {
 	Workers int
 	// PageSize is the number of items requested per page.
 	PageSize int
+	// Linker, if set, runs after the Plex phase of every successful scan.
+	Linker Linker
 
 	baseCtx context.Context
 	stop    context.CancelFunc
@@ -128,9 +160,6 @@ func (m *Manager) start(ctx context.Context, libraryKey string) (int64, error) {
 		defer m.wg.Done()
 		defer cancel()
 		m.execute(runCtx, r, libraryKey, pms)
-		m.mu.Lock()
-		m.current = nil
-		m.mu.Unlock()
 	}()
 	return id, nil
 }
@@ -140,8 +169,9 @@ func (m *Manager) Get(ctx context.Context, id int64) (Scan, error) {
 	var s Scan
 	var started string
 	var finished sql.NullString
-	err := m.db.QueryRowContext(ctx, `SELECT id, library_key, status, total, done, error, started_at, finished_at
-		FROM scans WHERE id = ?`, id).Scan(&s.ID, &s.LibraryKey, &s.Status, &s.Total, &s.Done, &s.Error, &started, &finished)
+	err := m.db.QueryRowContext(ctx, `SELECT id, library_key, status, phase, total, done, error, message,
+		started_at, finished_at FROM scans WHERE id = ?`, id).Scan(&s.ID, &s.LibraryKey, &s.Status, &s.Phase,
+		&s.Total, &s.Done, &s.Error, &s.Message, &started, &finished)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Scan{}, ErrNotFound
 	}
@@ -155,7 +185,7 @@ func (m *Manager) Get(ctx context.Context, id int64) (Scan, error) {
 	}
 	m.mu.Lock()
 	if m.current != nil && m.current.id == id && s.Status == StatusRunning {
-		s.Total, s.Done = m.current.total.Load(), m.current.done.Load()
+		s.Total, s.Done, s.Phase = m.current.total.Load(), m.current.done.Load(), m.current.currentPhase()
 	}
 	m.mu.Unlock()
 	return s, nil
@@ -200,10 +230,17 @@ func (m *Manager) execute(ctx context.Context, r *run, libraryKey string, pms *p
 	case err != nil:
 		status, msg = StatusFailed, err.Error()
 	}
-	if _, uerr := m.db.Exec(`UPDATE scans SET status = ?, error = ?, total = ?, done = ?, finished_at = ? WHERE id = ?`,
-		status, msg, r.total.Load(), r.done.Load(), now(), r.id); uerr != nil {
+	// Record the final status and release the "running" slot atomically
+	// with respect to Start, so a scan that reads as finished can be
+	// followed immediately by a new one.
+	m.mu.Lock()
+	if _, uerr := m.db.Exec(`UPDATE scans SET status = ?, error = ?, message = ?, phase = ?, total = ?, done = ?,
+		finished_at = ? WHERE id = ?`,
+		status, msg, r.msg, r.currentPhase(), r.total.Load(), r.done.Load(), now(), r.id); uerr != nil {
 		slog.Error("finish scan", "scan", r.id, "err", uerr)
 	}
+	m.current = nil
+	m.mu.Unlock()
 	if err != nil {
 		slog.Warn("scan ended", "scan", r.id, "status", status, "err", err)
 	} else {
@@ -261,7 +298,36 @@ func (m *Manager) scan(ctx context.Context, r *run, libraryKey string, pms *plex
 			return fmt.Errorf("library %q: %w", lib.Title, err)
 		}
 	}
-	return m.finish(ctx, r.id, libs, libraryKey == "")
+	if err := m.finish(ctx, r.id, libs, libraryKey == ""); err != nil {
+		return err
+	}
+	if m.Linker == nil {
+		return nil
+	}
+
+	// Phase 2: link to TMDB. Plex data is already committed.
+	keys := make([]string, len(libs))
+	for i, l := range libs {
+		keys[i] = l.Key
+	}
+	plexTotal, plexDone := r.total.Load(), r.done.Load()
+	r.phase.Store(PhaseTMDB)
+	r.total.Store(0)
+	r.done.Store(0)
+	_, _ = m.db.ExecContext(ctx, `UPDATE scans SET phase = ?, total = 0, done = 0 WHERE id = ?`, PhaseTMDB, r.id)
+	err = m.Linker.Link(ctx, keys, r)
+	if errors.Is(err, tmdb.ErrNoToken) {
+		// Nothing was linked: report the Plex phase as the final state.
+		r.phase.Store(PhasePlex)
+		r.total.Store(plexTotal)
+		r.done.Store(plexDone)
+		r.msg = "TMDB linking skipped: no TMDB token configured (Settings)"
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("tmdb: %w", err)
+	}
+	return nil
 }
 
 func (m *Manager) upsertLibraries(ctx context.Context, libs []plex.Section) error {

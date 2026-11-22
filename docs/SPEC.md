@@ -72,12 +72,34 @@ v1 is **strictly read-only** towards Plex.
 
 ## 6. TMDB linking
 
-1. Use the Plex GUIDs on the item (`tmdb://`, `imdb://`, `tvdb://`).
-   `imdb`/`tvdb` IDs are resolved through TMDB `/find`.
-2. If there's no usable GUID, run a **fallback search** (title + year) and propose
-   candidates. The user **confirms** a match, and the confirmed match is stored locally.
-3. Every item in the UI shows its link status (`linked` / `suggested` /
-   `unmatched`) and a clickable link to the TMDB page.
+Linking runs as the second phase of every scan ("Linking with TMDB…"). If no
+token is configured, it is skipped and the scan explains why.
+
+1. **Movies, shows and collections:**
+   1. a `tmdb://` GUID on the Plex item → `linked` (source `guid`);
+   2. otherwise an `imdb://` or `tvdb://` GUID resolved through TMDB `/find`
+      → `linked` (source `find`; not available for collections);
+   3. otherwise a **search** by title + year, then by original title, then
+      without the year. Up to 5 results are kept as candidates → `suggested`.
+      With no result at all → `unmatched`.
+2. **Seasons** inherit their show's link (`/tv/{id}/season/{n}`). They are
+   `unmatched` if the show isn't linked or TMDB doesn't have that season.
+3. **Manual matches:** the user can confirm a candidate or search TMDB and
+   pick any result. Manual links (source `manual`) are never replaced by
+   automatic linking. "Reset to automatic" removes the manual link.
+4. A `tmdb://` ID that no longer exists on TMDB → `unmatched`.
+5. Items scanned before any linking ran show as `pending` ("not linked yet").
+
+Every item shows its link status and, when linked, a link to its TMDB page.
+
+**Cached TMDB data** (SQLite, refreshed after 7 days): title, original title
+and original language, year, **every image** (poster, backdrop, logo, each
+with its `iso_639_1` language, size and vote average) and the
+**translations** (title, overview, tagline per language).
+
+**Client:** TMDB API v3 with the v4 bearer token. Requests are throttled to
+20 per second, and HTTP 429 and 5xx responses are retried with exponential
+backoff (honouring `Retry-After`, 5 attempts).
 
 ## 7. Audited metadata
 

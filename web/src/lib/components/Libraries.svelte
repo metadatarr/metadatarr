@@ -73,18 +73,25 @@
 		</button>
 	</div>
 
-	{#if scan && (running || scan.status === 'failed')}
+	{#if scan && (running || scan.status === 'failed' || scan.message)}
 		<div class="mt-4 rounded-lg border border-slate-800 p-4 text-sm" aria-live="polite">
 			{#if running}
 				<div class="flex justify-between text-slate-300">
-					<span>Scanning{scan.library_key ? ' library' : ' all libraries'}…</span>
+					<span>
+						{scan.phase === 'tmdb'
+							? 'Linking with TMDB…'
+							: `Reading ${scan.library_key ? 'library' : 'all libraries'} from Plex…`}
+					</span>
 					<span>{scan.done} / {scan.total || '?'}</span>
 				</div>
 				<div class="mt-2 h-2 overflow-hidden rounded bg-slate-800">
 					<div class="h-full bg-amber-500 transition-all" style="width: {percent}%"></div>
 				</div>
-			{:else}
+			{:else if scan.status === 'failed'}
 				<span class="text-rose-400">Last scan failed: {scan.error}</span>
+			{:else if scan.message}
+				<span class="text-amber-300">{scan.message}</span>
+				<a href="/settings" class="ml-1 text-amber-400 underline">Open settings</a>
 			{/if}
 		</div>
 	{/if}
@@ -106,7 +113,7 @@
 				<li class="flex items-center justify-between gap-4 p-4">
 					<div class="min-w-0">
 						<div class="font-semibold">
-							{l.title}
+							<a href="/libraries/{l.key}" class="hover:text-amber-400">{l.title}</a>
 							<span class="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-xs font-normal text-slate-400">
 								{l.type === 'movie' ? 'Movies' : 'TV'} · {l.language || '?'}
 							</span>

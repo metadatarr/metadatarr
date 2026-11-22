@@ -25,7 +25,9 @@ internal/plex/      plex.tv client (PIN sign-in, resources), Plex Media Server c
                     (sections, paged items, details, children, collections)
 internal/plex/plextest/  fake plex.tv and fake Plex Media Server (with library data) for tests
 internal/auth/      sign-in flow, sessions, admin rule, server selection
-internal/scanner/   background library scans (Plex -> SQLite snapshot, progress)
+internal/scanner/   background library scans (Plex -> SQLite snapshot, then TMDB phase)
+internal/tmdb/      TMDB client (throttle, retries), linker, entity cache, item queries
+internal/tmdb/tmdbtest/  fake TMDB API for tests
 internal/version/   build info injected via -ldflags
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
 web/embed.go        go:embed of web/build into the binary

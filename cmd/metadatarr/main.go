@@ -16,9 +16,11 @@ import (
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/scanner"
+	"github.com/vince5678/metadatarr/internal/secret"
 	"github.com/vince5678/metadatarr/internal/server"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/store"
+	"github.com/vince5678/metadatarr/internal/tmdb"
 	"github.com/vince5678/metadatarr/internal/version"
 	"github.com/vince5678/metadatarr/web"
 )
@@ -67,10 +69,14 @@ func main() {
 		os.Exit(1)
 	}
 	defer sm.Close()
+	linker := tmdb.NewLinker(db, func(ctx context.Context) (secret.String, error) {
+		return st.GetSecret(ctx, settings.KeyTMDBToken)
+	})
+	sm.Linker = linker
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm}),
+		Handler:           server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -16,8 +16,11 @@ import (
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/plex/plextest"
 	"github.com/vince5678/metadatarr/internal/scanner"
+	"github.com/vince5678/metadatarr/internal/secret"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/store"
+	"github.com/vince5678/metadatarr/internal/tmdb"
+	"github.com/vince5678/metadatarr/internal/tmdb/tmdbtest"
 )
 
 func testUI() fstest.MapFS {
@@ -34,7 +37,9 @@ type testEnv struct {
 	srv *httptest.Server
 	tv  *plextest.PlexTV
 	pms *plextest.PMS // a fake Plex Media Server "machine-1" with token "server-token"
-	c   *http.Client
+	// tmdb is a fake TMDB accepting the token "tmdb-token".
+	tmdb *tmdbtest.Fake
+	c    *http.Client
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -53,9 +58,15 @@ func newEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(sm.Close)
-	srv := httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm}))
+	fakeTMDB := tmdbtest.New(t, "tmdb-token")
+	linker := tmdb.NewLinker(db, func(ctx context.Context) (secret.String, error) {
+		return st.GetSecret(ctx, settings.KeyTMDBToken)
+	})
+	linker.NewClient = fakeTMDB.Client
+	sm.Linker = linker
+	srv := httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker}))
 	t.Cleanup(srv.Close)
-	return &testEnv{t: t, srv: srv, tv: tv, pms: pms, c: newBrowser()}
+	return &testEnv{t: t, srv: srv, tv: tv, pms: pms, tmdb: fakeTMDB, c: newBrowser()}
 }
 
 func newBrowser() *http.Client {

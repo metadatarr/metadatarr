@@ -13,7 +13,15 @@
 
 <div class="min-h-screen">
 	<header class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
-		<span class="text-lg font-semibold tracking-tight">Metadatarr</span>
+		<div class="flex items-center gap-6">
+			<a href="/" class="text-lg font-semibold tracking-tight">Metadatarr</a>
+			{#if session.me?.authenticated && !session.me.setup_required}
+				<nav class="flex gap-4 text-sm text-slate-300">
+					<a href="/" class="hover:text-white">Libraries</a>
+					<a href="/settings" class="hover:text-white">Settings</a>
+				</nav>
+			{/if}
+		</div>
 		{#if session.me?.authenticated}
 			<div class="flex items-center gap-3 text-sm">
 				{#if session.me.user?.thumb}

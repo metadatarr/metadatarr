@@ -14,6 +14,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/plex/plextest"
 	"github.com/vince5678/metadatarr/internal/store"
+	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
 type env struct {
@@ -320,4 +321,52 @@ func TestLargeLibrary(t *testing.T) {
 		t.Fatalf("stored %d movies", n)
 	}
 	t.Logf("5000 items scanned in %s", time.Since(start))
+}
+
+type stubLinker struct {
+	err   error
+	keys  []string
+	items int64
+}
+
+func (s *stubLinker) Link(_ context.Context, keys []string, p tmdb.Progress) error {
+	s.keys = keys
+	if s.err != nil {
+		return s.err
+	}
+	p.SetTotal(s.items)
+	p.Add(s.items)
+	return nil
+}
+
+func TestTMDBPhase(t *testing.T) {
+	tests := []struct {
+		name                  string
+		linker                *stubLinker
+		wantStatus, wantPhase string
+		wantDone              int64
+		wantMessage           bool
+	}{
+		{"linked", &stubLinker{items: 7}, StatusCompleted, PhaseTMDB, 7, false},
+		{"no token", &stubLinker{err: tmdb.ErrNoToken}, StatusCompleted, PhasePlex, 5, true},
+		{"tmdb error", &stubLinker{err: errors.New("boom")}, StatusFailed, PhaseTMDB, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.seed()
+			e.m.Linker = tt.linker
+			s := e.scanAndWait(t, "")
+			if s.Status != tt.wantStatus || s.Phase != tt.wantPhase || s.Done != tt.wantDone || (s.Message != "") != tt.wantMessage {
+				t.Fatalf("scan = %+v", s)
+			}
+			if !reflect.DeepEqual(tt.linker.keys, []string{"1", "2"}) {
+				t.Errorf("linker got libraries %v", tt.linker.keys)
+			}
+			// Plex data is committed even when linking fails.
+			if n := e.count(t, "1 = 1"); n != 7 { // 3 movies, 1 collection, 1 show, 2 seasons
+				t.Errorf("rows = %d, want 7", n)
+			}
+		})
+	}
 }

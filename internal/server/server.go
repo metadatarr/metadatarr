@@ -12,6 +12,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/settings"
+	"github.com/vince5678/metadatarr/internal/tmdb"
 	"github.com/vince5678/metadatarr/internal/version"
 )
 
@@ -20,6 +21,7 @@ type Deps struct {
 	Settings *settings.Service
 	Auth     *auth.Manager
 	Scanner  *scanner.Manager
+	TMDB     *tmdb.Linker
 }
 
 // Server holds the dependencies of the HTTP handlers.
@@ -27,12 +29,13 @@ type Server struct {
 	settings *settings.Service
 	auth     *auth.Manager
 	scanner  *scanner.Manager
+	tmdb     *tmdb.Linker
 }
 
 // New returns the root HTTP handler. Every /api route except health, version
 // and the auth endpoints requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
-	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner}
+	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB}
 
 	mux := http.NewServeMux()
 	// Public.
@@ -53,6 +56,11 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/scans", s.requireSession(s.handleStartScan))
 	mux.HandleFunc("GET /api/scans/latest", s.requireSession(s.handleLatestScan))
 	mux.HandleFunc("GET /api/scans/{id}", s.requireSession(s.handleGetScan))
+	mux.HandleFunc("POST /api/tmdb/test", s.requireSession(s.handleTMDBTest))
+	mux.HandleFunc("GET /api/libraries/{key}/items", s.requireSession(s.handleLibraryItems))
+	mux.HandleFunc("GET /api/items/{key}/tmdb/search", s.requireSession(s.handleItemSearch))
+	mux.HandleFunc("PUT /api/items/{key}/tmdb", s.requireSession(s.handleSetLink))
+	mux.HandleFunc("DELETE /api/items/{key}/tmdb", s.requireSession(s.handleClearLink))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
