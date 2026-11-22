@@ -22,10 +22,12 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Link items to TMDB | ✅ | |
 | Health checks and scoring | ✅ | |
 | Preview TMDB artwork candidates | ✅ | |
-| Write fixes back to Plex (apply logo/poster/...) | ❌ | ✅ planned (minor version after v1) |
+| Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
+| Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
-v1 is **strictly read-only** towards Plex.
+Metadatarr writes to Plex **only** when the user applies a change on an item
+(artwork or text, see "Editing in Plex" in §8). Scans never write.
 
 ## 3. Deployment model
 
@@ -189,7 +191,7 @@ item falls in exactly one bucket:
   then width. Each shows its language, size and vote average, and links to the
   full-size image. The preview background can be switched between dark and
   light (many logos are white) and the choice is remembered in the browser.
-- Read-only: applying a logo to Plex is planned in #11.
+- A logo is applied from the item detail ("Use in Plex"). Bulk apply is not done yet.
 
 ### Library overview and item detail
 - **Dashboard (home):** for each library, its average health, item counts, last
@@ -216,10 +218,12 @@ item falls in exactly one bucket:
     (`?tab=&link=&score=&failing=&sort=&q=&item=`).
 - **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side:
   - **artwork:** poster, background and logo (seasons: poster only). Plex images
-    come through the image proxy; TMDB shows its best image for the target
-    language and how many it has;
+    come through the image proxy; next to each, **every** TMDB image of that
+    type in a scrollable strip, the best for the target language first, each
+    with its language, size and a "Use in Plex" button;
   - **text:** title, original title, summary, tagline and year, against TMDB's
-    text in the target language. Plex values that differ are highlighted;
+    text in the target language. Plex values that differ are highlighted.
+    "Edit" turns the Plex column into inputs, each with "← Use TMDB";
   - **audio and subtitles** (movies): the target language and TMDB's original
     language are marked;
   - **every enabled check** with its result (✓ / ✗ / n/a) and weight;
@@ -228,6 +232,17 @@ item falls in exactly one bucket:
     its show;
   - **details:** genres, studio, rating, release date, Plex IDs (linked to
     TMDB, IMDb and TVDB), last scan and TMDB data date.
+- **Editing in Plex** (#11), after a confirmation in the browser:
+  - `PUT /api/items/{key}/artwork` `{"kind": "poster|background|logo", "file_path": "/x.jpg"}`:
+    only a `file_path` among the item's cached TMDB images of that type is
+    accepted. Plex downloads it from `image.tmdb.org/t/p/original`
+    (`POST /library/metadata/{key}/posters|arts|clearLogos?url=`).
+  - `PATCH /api/items/{key}` `{"fields": {"title": "...", "year": "1999"}}`:
+    `title`, `original_title`, `sort_title`, `summary`, `tagline`, `year`
+    (`PUT /library/metadata/{key}?title.value=...`).
+  - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
+    metadata refresh keeps it. The item is then re-read from Plex, its checks
+    recomputed, and the updated detail returned.
 - **Image proxy** `GET /api/items/{key}/image/{poster|background|logo}?w=`:
   only stored Plex paths are served; logos are requested as PNG to keep their
   transparency, and the Plex token never reaches the browser. The scanner

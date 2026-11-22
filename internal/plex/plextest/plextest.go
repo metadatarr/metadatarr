@@ -162,6 +162,14 @@ type PMS struct {
 	failItem    string
 	// ItemRequests counts /library/metadata/{key} requests.
 	ItemRequests int
+	writes       []string
+}
+
+// Writes returns each write request so far as "METHOD path?query".
+func (p *PMS) Writes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string{}, p.writes...)
 }
 
 // NewPMS starts a fake Plex Media Server; it is closed when the test ends.
@@ -181,6 +189,8 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("GET /library/sections/{key}/collections", p.auth(p.listCollections))
 	mux.HandleFunc("GET /library/metadata/{key}", p.auth(p.item))
 	mux.HandleFunc("GET /library/metadata/{key}/children", p.auth(p.listChildren))
+	mux.HandleFunc("PUT /library/metadata/{key}", p.auth(p.editItem))
+	mux.HandleFunc("POST /library/metadata/{key}/{kind}", p.auth(p.uploadArtwork))
 	mux.HandleFunc("GET /photo/:/transcode", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Query().Get("url"), "/library/metadata/") {
 			http.NotFound(w, r)
@@ -349,4 +359,56 @@ func ServerResource(name, machineID, token string, uris ...string) plex.Resource
 		})
 	}
 	return r
+}
+
+// edit applies fn to the stored item; callers hold p.mu.
+func (p *PMS) edit(w http.ResponseWriter, r *http.Request, fn func(m *plex.Metadata)) {
+	p.writes = append(p.writes, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+	key := r.PathValue("key")
+	if _, ok := p.byKey[key]; !ok {
+		http.NotFound(w, r)
+		return
+	}
+	for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+		for _, list := range group {
+			for i := range list {
+				if list[i].RatingKey == key {
+					fn(&list[i])
+				}
+			}
+		}
+	}
+	p.reindexLocked()
+}
+
+// editItem applies field.value parameters (field.locked is only logged).
+func (p *PMS) editItem(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	q := r.URL.Query()
+	p.edit(w, r, func(m *plex.Metadata) {
+		for field, dst := range map[string]*string{"title": &m.Title, "originalTitle": &m.OriginalTitle,
+			"titleSort": &m.TitleSort, "summary": &m.Summary, "tagline": &m.Tagline} {
+			if q.Has(field + ".value") {
+				*dst = q.Get(field + ".value")
+			}
+		}
+		if q.Has("year.value") {
+			m.Year, _ = strconv.Atoi(q.Get("year.value"))
+		}
+	})
+}
+
+// uploadArtwork adds a poster (posters), background (arts) or logo (clearLogos).
+func (p *PMS) uploadArtwork(w http.ResponseWriter, r *http.Request) {
+	typ, ok := map[string]string{"posters": "coverPoster", "arts": "background", "clearLogos": "clearLogo"}[r.PathValue("kind")]
+	if !ok || r.URL.Query().Get("url") == "" {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.edit(w, r, func(m *plex.Metadata) {
+		m.Image = append(m.Image, plex.Image{Type: typ, URL: "/library/metadata/" + m.RatingKey + "/" + typ + "/1"})
+	})
 }

@@ -10,8 +10,9 @@ finding media that have no logo, and showing which ones TMDB can supply a logo f
 The full product spec is in [`docs/SPEC.md`](docs/SPEC.md). Read it before
 starting a feature, and update it when a decision changes.
 
-v1 is **read-only towards Plex**. Do not add code that writes to Plex unless
-an issue explicitly asks for it.
+Metadatarr writes to Plex only from the item edit routes
+(`internal/server/edit.go`, spec §8 "Editing in Plex"), on an explicit user
+action. Scans stay read-only. Do not add other writes unless an issue asks for it.
 
 ## Layout
 

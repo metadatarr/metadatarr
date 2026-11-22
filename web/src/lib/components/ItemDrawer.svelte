@@ -4,7 +4,7 @@
 
 	// Side drawer with one item's details. A modal <dialog> gives focus trapping,
 	// Esc to close and focus return for free.
-	let { itemKey, onclose, onlinked }: { itemKey: string; onclose: () => void; onlinked: (u: ItemView) => void } =
+	let { itemKey, onclose, onchanged }: { itemKey: string; onclose: () => void; onchanged: (u?: ItemView) => void } =
 		$props();
 
 	let dialog: HTMLDialogElement;
@@ -28,9 +28,9 @@
 		dialog.showModal();
 	});
 
-	async function linked(u: ItemView) {
+	async function changed(u?: ItemView) {
 		await load(itemKey);
-		onlinked(u);
+		onchanged(u);
 	}
 </script>
 
@@ -48,7 +48,7 @@
 		{:else if !item}
 			<p class="text-muted">Loading…</p>
 		{:else}
-			<ItemDetailView {item} onlinked={linked} />
+			<ItemDetailView {item} onchanged={changed} />
 		{/if}
 	</div>
 </dialog>

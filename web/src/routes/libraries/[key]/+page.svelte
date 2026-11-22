@@ -467,6 +467,6 @@
 
 {#if selected}
 	{#key selected}
-		<ItemDrawer itemKey={selected} onclose={() => openItem(null)} onlinked={updated} />
+		<ItemDrawer itemKey={selected} onclose={() => openItem(null)} onchanged={updated} />
 	{/key}
 {/if}

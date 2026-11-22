@@ -662,3 +662,24 @@ func (m *Manager) Libraries(ctx context.Context) ([]Library, error) {
 	}
 	return libs, counts.Err()
 }
+
+// RefreshItem re-reads one scanned item from Plex (after an edit) and saves
+// it under its last scan.
+func (m *Manager) RefreshItem(ctx context.Context, ratingKey string) error {
+	var libKey, parentKey, typ string
+	var scanID int64
+	if err := m.db.QueryRowContext(ctx, `SELECT library_key, parent_key, type, scan_id FROM items WHERE rating_key = ?`,
+		ratingKey).Scan(&libKey, &parentKey, &typ, &scanID); err != nil {
+		return err
+	}
+	pms, err := m.server(ctx)
+	if err != nil {
+		return err
+	}
+	full, err := pms.Item(ctx, ratingKey)
+	if err != nil {
+		return err
+	}
+	full.Type = typ // Plex reports collections with their own type names
+	return m.saveRows(ctx, scanID, []row{toRow(full, libKey, parentKey)})
+}

@@ -71,6 +71,8 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("PUT /api/libraries/{key}/target-language", s.requireSession(s.handleTargetLanguage))
 	mux.HandleFunc("GET /api/logos", s.requireSession(s.handleMissingLogos))
 	mux.HandleFunc("GET /api/items/{key}/image/{kind}", s.requireSession(s.handleImage))
+	mux.HandleFunc("PUT /api/items/{key}/artwork", s.requireSession(s.handleSetArtwork))
+	mux.HandleFunc("PATCH /api/items/{key}", s.requireSession(s.handleEditFields))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

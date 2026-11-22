@@ -43,5 +43,5 @@
 		{/if}
 	</nav>
 
-	<ItemDetailView {item} onlinked={() => load(key)} />
+	<ItemDetailView {item} onchanged={() => load(key)} />
 {/if}

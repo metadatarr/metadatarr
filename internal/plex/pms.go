@@ -233,3 +233,57 @@ func (p *PMS) Photo(ctx context.Context, path string, width, height int, format 
 	}
 	return resp.Body, resp.Header.Get("Content-Type"), nil
 }
+
+// send makes a write request; Plex answers with an empty body.
+func (p *PMS) send(ctx context.Context, method, path string, q url.Values) error {
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(p.BaseURL, "/")+path+"?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	setPlexHeaders(req, p.ClientID, p.Token)
+	resp, err := p.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("plex server request %s: %w", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return ErrUnauthorized
+	case resp.StatusCode >= 300:
+		return fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+	}
+	return nil
+}
+
+// Artwork kinds: the upload endpoint and the field to lock for each.
+var artwork = map[string]struct{ endpoint, field string }{
+	"poster":     {"posters", "thumb"},
+	"background": {"arts", "art"},
+	"logo":       {"clearLogos", "clearLogo"},
+}
+
+// SetArtwork makes Plex download imageURL as the item's poster, background or
+// logo, then locks the field so a metadata refresh keeps it.
+func (p *PMS) SetArtwork(ctx context.Context, ratingKey, kind, imageURL string) error {
+	a, ok := artwork[kind]
+	if !ok {
+		return fmt.Errorf("unknown artwork kind %q", kind)
+	}
+	base := "/library/metadata/" + url.PathEscape(ratingKey)
+	if err := p.send(ctx, http.MethodPost, base+"/"+a.endpoint, url.Values{"url": {imageURL}}); err != nil {
+		return err
+	}
+	return p.send(ctx, http.MethodPut, base, url.Values{a.field + ".locked": {"1"}})
+}
+
+// EditFields sets text fields by their Plex names (title, originalTitle,
+// titleSort, summary, tagline, year) and locks them.
+func (p *PMS) EditFields(ctx context.Context, ratingKey string, fields map[string]string) error {
+	q := url.Values{}
+	for k, v := range fields {
+		q.Set(k+".value", v)
+		q.Set(k+".locked", "1")
+	}
+	return p.send(ctx, http.MethodPut, "/library/metadata/"+url.PathEscape(ratingKey), q)
+}

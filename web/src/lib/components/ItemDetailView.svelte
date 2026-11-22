@@ -1,17 +1,56 @@
 <script lang="ts">
-	import { scoreClass, tmdbImage, type ItemDetail, type ItemView, type TMDBImage } from '#lib/api.ts';
+	import { api, scoreClass, tmdbImage, type ItemDetail, type ItemView, type TMDBImage } from '#lib/api.ts';
 	import MatchPanel from '#lib/components/MatchPanel.svelte';
 	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 
 	// The item's Plex metadata, TMDB counterpart and checks (item page and library drawer).
-	let { item, onlinked }: { item: ItemDetail; onlinked: (updated: ItemView) => void } = $props();
+	// onchanged runs after a match or an edit in Plex, so the parent reloads.
+	let { item, onchanged }: { item: ItemDetail; onchanged: (updated?: ItemView) => void } = $props();
 
 	let matching = $state(false);
+	let busy = $state(false);
+	let writeError = $state<string | null>(null);
+	let editing = $state(false);
+	let draft = $state<Record<string, string>>({});
 
 	function linked(u: ItemView) {
 		matching = false;
-		onlinked(u);
+		onchanged(u);
+	}
+
+	// write sends one change to Plex after a confirmation; true when it was saved.
+	async function write(method: string, path: string, body: unknown, question: string) {
+		if (!confirm(`${question}\n\nThis changes the item in Plex and locks the field, so a Plex metadata refresh keeps it.`)) return false;
+		busy = true;
+		writeError = null;
+		try {
+			await api(method, path, body);
+			onchanged();
+			return true;
+		} catch (e) {
+			writeError = (e as Error).message;
+			return false;
+		} finally {
+			busy = false;
+		}
+	}
+
+	const applyArt = (a: Art, im: TMDBImage) =>
+		write('PUT', `/api/items/${item.rating_key}/artwork`, { kind: a.plexKind, file_path: im.file_path },
+			`Use this TMDB ${a.label.toLowerCase()} (${im.lang || 'no text'}, ${im.width}×${im.height}) in Plex?`);
+
+	function startEdit() {
+		draft = Object.fromEntries(textRows.map((r) => [r.key, r.plex]));
+		editing = true;
+	}
+
+	async function saveText() {
+		const fields = Object.fromEntries(textRows.filter((r) => draft[r.key] !== r.plex).map((r) => [r.key, draft[r.key]]));
+		const n = Object.keys(fields).length;
+		if (n === 0 || (await write('PATCH', `/api/items/${item.rating_key}`, { fields }, `Save ${n} field${n > 1 ? 's' : ''} to Plex?`))) {
+			editing = false;
+		}
 	}
 
 	const norm = (s: string | undefined) => (s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -24,27 +63,26 @@
 	const textRows = $derived(
 		item
 			? [
-					{ label: 'Title', plex: item.title, tmdb: target?.title || item.tmdb?.title || '' },
-					{ label: 'Original title', plex: item.original_title, tmdb: item.tmdb?.original_title ?? '' },
-					{ label: 'Summary', plex: item.summary, tmdb: target?.overview ?? '' },
-					{ label: 'Tagline', plex: item.tagline, tmdb: target?.tagline ?? '' },
-					{ label: 'Year', plex: item.year ? String(item.year) : '', tmdb: item.tmdb?.year ? String(item.tmdb.year) : '' }
+					{ key: 'title', label: 'Title', plex: item.title, tmdb: target?.title || item.tmdb?.title || '' },
+					{ key: 'original_title', label: 'Original title', plex: item.original_title, tmdb: item.tmdb?.original_title ?? '' },
+					{ key: 'summary', label: 'Summary', plex: item.summary, tmdb: target?.overview ?? '' },
+					{ key: 'tagline', label: 'Tagline', plex: item.tagline, tmdb: target?.tagline ?? '' },
+					{ key: 'year', label: 'Year', plex: item.year ? String(item.year) : '', tmdb: item.tmdb?.year ? String(item.tmdb.year) : '' }
 				].filter((r) => item?.type !== 'season' || r.label === 'Title' || r.label === 'Summary')
 			: []
 	);
 
-	type Art = { label: string; plexKind: 'poster' | 'background' | 'logo'; has: boolean; preview?: boolean; tmdbType: 'poster' | 'backdrop' | 'logo'; box: string };
+	type Art = { label: string; plexKind: 'poster' | 'background' | 'logo'; has: boolean; preview?: boolean; tmdbType: 'poster' | 'backdrop' | 'logo'; box: string; thumb: string };
 	const artRows = $derived<Art[]>(
 		item
 			? ([
-					{ label: 'Poster', plexKind: 'poster', has: item.has_poster, tmdbType: 'poster', box: 'aspect-[2/3] max-w-40' },
-					{ label: 'Background', plexKind: 'background', has: item.has_background, tmdbType: 'backdrop', box: 'aspect-video max-w-72' },
-					{ label: 'Logo', plexKind: 'logo', has: item.has_logo, preview: item.logo_preview, tmdbType: 'logo', box: 'aspect-[5/2] max-w-72' }
+					{ label: 'Poster', plexKind: 'poster', has: item.has_poster, tmdbType: 'poster', box: 'aspect-[2/3] max-w-40', thumb: 'w-24' },
+					{ label: 'Background', plexKind: 'background', has: item.has_background, tmdbType: 'backdrop', box: 'aspect-video max-w-72', thumb: 'w-48' },
+					{ label: 'Logo', plexKind: 'logo', has: item.has_logo, preview: item.logo_preview, tmdbType: 'logo', box: 'aspect-[5/2] max-w-72', thumb: 'w-40' }
 				] as Art[]).filter((a) => item?.type !== 'season' || a.plexKind === 'poster')
 			: []
 	);
 
-	const tmdbFirst = (t: 'poster' | 'backdrop' | 'logo'): TMDBImage | undefined => item?.tmdb?.images[t]?.[0];
 	const guidLink = (g: string) => {
 		const [scheme, id] = g.split('://');
 		switch (scheme) {
@@ -105,39 +143,49 @@
 <!-- Artwork -->
 <section class="mt-6">
 	<h2 class="text-lg font-semibold">Artwork</h2>
-	<p class="mt-1 text-xs text-muted">Plex on the left, TMDB's best match for {item.target_language || 'any language'} on the right.</p>
+	<p class="mt-1 text-xs text-muted">
+		Plex on the left. On the right, every TMDB image, the best match for {item.target_language || 'any language'} first.
+	</p>
+	{#if writeError}<p class="mt-2 text-sm text-danger" role="alert">{writeError}</p>{/if}
 	<div class="mt-3 space-y-5">
 		{#each artRows as a (a.label)}
-			{@const best = tmdbFirst(a.tmdbType)}
+			{@const all = item.tmdb?.images[a.tmdbType] ?? []}
 			<div>
 				<h3 class="text-sm text-muted">{a.label}</h3>
-				<div class="mt-1.5 grid grid-cols-2 gap-3 sm:gap-6">
-					<div>
+				<div class="mt-1.5 flex gap-3 sm:gap-6">
+					<div class="w-1/3 max-w-72 shrink-0">
 						{#if a.has && a.preview === false}
 							<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-ok p-2 text-center text-xs text-ok">
 								in Plex · rescan to preview
 							</div>
 						{:else if a.has}
-							<img src="/api/items/{item.rating_key}/image/{a.plexKind}?w=400" alt="Plex {a.label.toLowerCase()}"
-								loading="lazy" class="{a.box} w-full rounded bg-paper object-contain" />
+							<!-- v= busts the browser cache after an edit (scanned_at changes) -->
+							<img src="/api/items/{item.rating_key}/image/{a.plexKind}?w=400&v={encodeURIComponent(item.scanned_at)}"
+								alt="Plex {a.label.toLowerCase()}" loading="lazy" class="{a.box} w-full rounded bg-paper object-contain" />
 						{:else}
 							<div class="{a.box} flex w-full items-center justify-center rounded border border-dashed border-danger text-xs text-danger">
 								missing in Plex
 							</div>
 						{/if}
 					</div>
-					<div>
-						{#if best}
-							<a href={tmdbImage(best.file_path, 'original')} target="_blank" rel="noopener" class="block">
-								<img src={tmdbImage(best.file_path, a.tmdbType === 'backdrop' ? 'w300' : 'w185')} alt="TMDB {a.label.toLowerCase()}"
-									loading="lazy" class="{a.box} w-full rounded border-2 border-line bg-night object-contain" />
-							</a>
-							<div class="mt-1 text-xs text-muted">
-								{best.lang || 'no text'} · {best.width}×{best.height}
-								{#if (item.tmdb?.image_counts[a.tmdbType] ?? 0) > 1}
-									· {item.tmdb?.image_counts[a.tmdbType]} on TMDB
-								{/if}
-							</div>
+					<div class="min-w-0 flex-1">
+						{#if all.length}
+							<ul class="flex gap-3 overflow-x-auto pb-2" aria-label="TMDB {a.label.toLowerCase()}s">
+								{#each all as im, i (im.file_path)}
+									<li class="{a.thumb} shrink-0">
+										<a href={tmdbImage(im.file_path, 'original')} target="_blank" rel="noopener" class="block">
+											<img src={tmdbImage(im.file_path, a.tmdbType === 'backdrop' ? 'w300' : 'w185')} alt="TMDB {a.label.toLowerCase()} {i + 1}"
+												loading="lazy" class="{a.box} w-full rounded border-2 {i === 0 ? 'border-ok' : 'border-line'} bg-night object-contain" />
+										</a>
+										<div class="mt-1 text-xs text-muted">
+											{im.lang || 'no text'} · {im.width}×{im.height}{i === 0 ? ' · best' : ''}
+										</div>
+										<button class="mt-1 btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={busy}
+											onclick={() => applyArt(a, im)}>Use in Plex</button>
+									</li>
+								{/each}
+							</ul>
+							<p class="text-xs text-muted">{all.length} on TMDB</p>
 						{:else if item.tmdb}
 							<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-line text-xs text-muted">
 								none on TMDB
@@ -156,7 +204,15 @@
 
 <!-- Text fields -->
 <section class="mt-6">
-	<h2 class="text-lg font-semibold">Text</h2>
+	<div class="flex items-center gap-2">
+		<h2 class="text-lg font-semibold">Text</h2>
+		{#if editing}
+			<button class="ml-auto btn-sticker bg-grass px-2.5 py-1" disabled={busy} onclick={saveText}>Save to Plex</button>
+			<button class="btn-sticker bg-card px-2.5 py-1 text-ink" disabled={busy} onclick={() => (editing = false)}>Cancel</button>
+		{:else}
+			<button class="ml-auto btn-sticker bg-card px-2.5 py-1 text-ink" onclick={startEdit}>Edit</button>
+		{/if}
+	</div>
 	<div class="mt-3 overflow-x-auto">
 		<table class="w-full text-sm">
 			<thead class="text-left text-xs text-muted">
@@ -170,13 +226,28 @@
 				{#each textRows as row (row.label)}
 					{@const differs = row.tmdb !== '' && norm(row.plex) !== norm(row.tmdb)}
 					<tr>
-						<td class="py-2 pr-3 text-muted">{row.label}</td>
-						<td class="py-2 pr-4 {row.plex ? '' : 'text-danger'} {differs ? 'border-l-2 border-sun bg-sun/30 pl-2 text-warn' : ''}"
-							title={differs ? 'Differs from TMDB' : undefined}>
-							{row.plex || 'empty'}
-						</td>
+						<td class="py-2 pr-3 text-muted"><label for="edit-{row.key}">{row.label}</label></td>
+						{#if editing}
+							<td class="py-2 pr-4">
+								{#if row.key === 'summary'}
+									<textarea id="edit-{row.key}" rows="5" class="input-sticker w-full" bind:value={draft[row.key]}></textarea>
+								{:else}
+									<input id="edit-{row.key}" class="input-sticker w-full" inputmode={row.key === 'year' ? 'numeric' : undefined}
+										bind:value={draft[row.key]} />
+								{/if}
+							</td>
+						{:else}
+							<td class="py-2 pr-4 {row.plex ? '' : 'text-danger'} {differs ? 'border-l-2 border-sun bg-sun/30 pl-2 text-warn' : ''}"
+								title={differs ? 'Differs from TMDB' : undefined}>
+								{row.plex || 'empty'}
+							</td>
+						{/if}
 						<td class="py-2 {row.tmdb ? 'text-ink' : 'text-muted'}">
 							{row.tmdb || (item.tmdb ? '—' : 'not linked')}
+							{#if editing && row.tmdb && draft[row.key] !== row.tmdb}
+								<button class="mt-1 block btn-sticker bg-card px-2 py-0.5 text-xs text-ink"
+									onclick={() => (draft[row.key] = row.tmdb)}>← Use TMDB</button>
+							{/if}
 						</td>
 					</tr>
 				{/each}

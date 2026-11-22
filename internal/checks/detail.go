@@ -10,9 +10,6 @@ import (
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
-// MaxImagesPerType bounds the TMDB images returned per type in a detail.
-const MaxImagesPerType = 6
-
 // CheckResult is one check's outcome for an item.
 type CheckResult struct {
 	ID     string `json:"id"`
@@ -33,7 +30,7 @@ type TMDBSide struct {
 	Year             int                     `json:"year"`
 	Target           *tmdb.Translation       `json:"target"` // translation in the target language, if any
 	Languages        []string                `json:"languages"`
-	Images           map[string][]tmdb.Image `json:"images"`       // poster, backdrop, logo: best first
+	Images           map[string][]tmdb.Image `json:"images"`       // poster, backdrop, logo: all, best first
 	ImageCounts      map[string]int          `json:"image_counts"` // all images per type
 	FetchedAt        string                  `json:"fetched_at"`
 }
@@ -198,9 +195,6 @@ func tmdbSide(l *tmdb.LinkView, title, origTitle, origLang string, year int, ima
 		list := byType[typ]
 		side.ImageCounts[typ] = len(list)
 		rankLogos(list, target) // same ranking for every type: target, textless, others
-		if len(list) > MaxImagesPerType {
-			list = list[:MaxImagesPerType]
-		}
 		side.Images[typ] = append([]tmdb.Image{}, list...)
 	}
 	return side
