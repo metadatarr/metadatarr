@@ -20,7 +20,10 @@
 		<svg viewBox="0 0 48 20" class="h-3" aria-hidden="true">
 			<text x="0" y="16" textLength="30" font-size="18" font-weight="800" font-family="system-ui, sans-serif"
 				fill="#ffffff">ple</text>
-			<polygon points="33,1 40,1 47,10 40,19 33,19 40,10" fill="#e5a00d" />
+			<!-- The "x": white outer arms on the right, the orange chevron over them. -->
+			<polygon points="41,1 47,1 43,6.14 40,2.29" fill="#ffffff" />
+			<polygon points="41,19 47,19 43,13.86 40,17.71" fill="#ffffff" />
+			<polygon points="33,1 39,1 46,10 39,19 33,19 40,10" fill="#e5a00d" />
 		</svg>
 	</a>
 {/if}
