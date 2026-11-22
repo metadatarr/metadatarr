@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { afterNavigate } from '$app/navigation';
 	import { api, ApiError, type ItemDetail } from '#lib/api.ts';
 	import ItemDetailView from '#lib/components/ItemDetailView.svelte';
 
@@ -24,6 +25,19 @@
 	$effect(() => {
 		if (key) load(key);
 	});
+
+	// Opened from inside the app: Back returns to that page as it was (filters,
+	// page, scroll). Opened directly (new tab, bookmark): fall back to the library.
+	let cameFromApp = $state(false);
+	afterNavigate(({ from }) => {
+		if (from) cameFromApp = true;
+	});
+	function back(e: MouseEvent) {
+		if (cameFromApp && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+			e.preventDefault();
+			history.back();
+		}
+	}
 </script>
 
 
@@ -35,12 +49,15 @@
 {:else if !item}
 	<p class="text-muted">Loading…</p>
 {:else}
-	<nav class="text-sm text-muted" aria-label="Breadcrumb">
-		<a href="/libraries/{item.library_key}" class="hover:text-ink">{item.library_title}</a>
-		{#if item.parent}
-			<span class="mx-1">/</span>
-			<a href="/items/{item.parent.rating_key}" class="hover:text-ink">{item.parent.title}</a>
-		{/if}
+	<nav class="flex flex-wrap items-center gap-x-3 text-sm text-muted" aria-label="Breadcrumb">
+		<a href="/libraries/{item.library_key}" onclick={back} class="btn-sticker bg-card px-2.5 py-0.5 text-ink">← Back</a>
+		<span>
+			<a href="/libraries/{item.library_key}" class="hover:text-ink">{item.library_title}</a>
+			{#if item.parent}
+				<span class="mx-1">/</span>
+				<a href="/items/{item.parent.rating_key}" class="hover:text-ink">{item.parent.title}</a>
+			{/if}
+		</span>
 	</nav>
 
 	<ItemDetailView {item} onchanged={() => load(key)} />

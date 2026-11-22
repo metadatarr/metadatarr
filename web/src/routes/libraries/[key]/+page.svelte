@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
-	import { untrack } from 'svelte';
+	import { goto, replaceState, snapshot } from '$app/navigation';
+	import { tick, untrack } from 'svelte';
 	import {
 		api,
 		minText,
@@ -14,7 +14,6 @@
 		type LinkStatus,
 		type ScoreBucket
 	} from '#lib/api.ts';
-	import ItemDrawer from '#lib/components/ItemDrawer.svelte';
 	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 
@@ -30,7 +29,8 @@
 	let items = $state<HealthItem[]>([]);
 	let total = $state(0);
 
-	// Filters, sort, tab and open item live in the URL (deep links, reload).
+	// Filters, sort, tab and page live in the URL (deep links, reload, Back
+	// from an item page lands on the same list).
 	const qp = page.url.searchParams;
 	let kind = $state<Kind | ''>((qp.get('tab') as Kind) ?? '');
 	let status = $state<'' | LinkStatus>((qp.get('link') as LinkStatus) ?? '');
@@ -38,8 +38,16 @@
 	let failing = $state(qp.get('failing') ?? '');
 	let sort = $state<Sort>((qp.get('sort') as Sort) ?? 'title');
 	let query = $state(qp.get('q') ?? '');
-	let offset = $state(0);
-	let selected = $state<string | null>(qp.get('item'));
+	let offset = $state(Math.max(0, Number(qp.get('offset')) || 0));
+
+	// Back from an item page: SvelteKit restores the scroll position before the
+	// list has loaded, so remember it and scroll once the first load is done.
+	let restoreY: number | null = null;
+	snapshot<number>({
+		id: 'library-scroll',
+		capture: () => window.scrollY,
+		restore: (y) => (restoreY = y)
+	});
 
 	let error = $state<string | null>(null);
 	let loading = $state(true);
@@ -139,7 +147,7 @@
 		set('failing', failing);
 		set('sort', sort === 'title' ? '' : sort);
 		set('q', query.trim());
-		set('item', selected);
+		set('offset', offset ? String(offset) : '');
 		const qs = params.toString();
 		replaceState(qs ? `?${qs}` : page.url.pathname, {});
 	}
@@ -166,6 +174,12 @@
 			error = (e as Error).message;
 		} finally {
 			loading = false;
+		}
+		if (restoreY !== null) {
+			const y = restoreY;
+			restoreY = null;
+			await tick();
+			window.scrollTo(0, y);
 		}
 	}
 
@@ -212,9 +226,13 @@
 		searchTimer = setTimeout(refilter, 250);
 	}
 
-	function openItem(k: string | null) {
-		selected = k;
-		syncUrl();
+	// Items open on their own page; Back returns here. Ctrl/⌘ or middle click
+	// opens a new tab, like a link.
+	function openItem(k: string, e?: MouseEvent) {
+		if ((e?.target as Element | null)?.closest('a')) return; // Plex/TMDB links
+		const href = `/items/${k}`;
+		if (e && (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1)) window.open(href, '_blank', 'noopener');
+		else goto(href);
 	}
 
 	function onRowKey(e: KeyboardEvent, k: string) {
@@ -224,12 +242,9 @@
 		}
 	}
 
-	async function updated() {
-		await Promise.all([load(), loadSummary()]);
-	}
-
 	function go(delta: number) {
 		offset = Math.max(0, offset + delta);
+		syncUrl();
 		load();
 	}
 
@@ -259,6 +274,12 @@
 	$effect(() => {
 		if (key) {
 			untrack(async () => {
+				// Old drawer deep links (?item=) now open the item page.
+				const legacy = page.url.searchParams.get('item');
+				if (legacy) {
+					goto(`/items/${legacy}`, { replace: true });
+					return;
+				}
 				loadSummary().catch((e) => (error = e.message));
 				try {
 					await loadStatic();
@@ -418,7 +439,7 @@
 				{#each items as it (it.rating_key)}
 					<tr tabindex="0" aria-label="{itemTitle(it)}: open details"
 						class="group cursor-pointer hover:bg-sun/20 focus-visible:bg-sun/20"
-						onclick={() => openItem(it.rating_key)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
+						onclick={(e) => openItem(it.rating_key, e)} onauxclick={(e) => e.button === 1 && openItem(it.rating_key, e)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
 						<td class="sticky left-0 z-10 border-b border-line/20 bg-card px-3 py-1.5 group-hover:bg-[color-mix(in_srgb,var(--color-sun)_20%,var(--color-card))]">
 							<div class="flex min-w-56 items-center gap-3">
 								{@render poster(it, 'h-12 w-8')}
@@ -459,7 +480,7 @@
 			<li>
 				<div role="button" tabindex="0" aria-label="{itemTitle(it)}: open details"
 					class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20"
-					onclick={() => openItem(it.rating_key)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
+					onclick={(e) => openItem(it.rating_key, e)} onauxclick={(e) => e.button === 1 && openItem(it.rating_key, e)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
 					{@render poster(it, 'h-24 w-16')}
 					<div class="min-w-0 flex-1">
 						<div class="flex items-start justify-between gap-2">
@@ -498,10 +519,4 @@
 		<button class="btn-sticker bg-card text-ink px-3 py-1"
 			disabled={offset + PAGE >= total} onclick={() => go(PAGE)}>Next</button>
 	</div>
-{/if}
-
-{#if selected}
-	{#key selected}
-		<ItemDrawer itemKey={selected} onclose={() => openItem(null)} onchanged={updated} />
-	{/key}
 {/if}

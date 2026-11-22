@@ -274,11 +274,12 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
   - **Cards** (< 768 px): the same data, with pass/fail chips (n/a hidden).
   - **Filters:** link status, completion bucket (100 %, 80–99 %, 50–79 %,
     < 50 %, no score) with counts for the tab, failing check, title.
-  - Clicking a row or card (or Enter/Space) opens a **drawer** (full screen on
-    phones) with the item detail below, including the match panel. Esc, ✕ or
-    the backdrop close it.
-  - Tab, filters, sort and the open item are kept in the URL
-    (`?tab=&link=&score=&failing=&sort=&q=&item=`).
+  - Clicking a row or card (or Enter/Space) opens the **item detail page**
+    below (Ctrl/⌘ or middle click: in a new tab). Browser Back, or the item
+    page's "← Back", returns to the list as it was, scroll position included.
+  - Tab, filters, sort, search and page are kept in the URL
+    (`?tab=&link=&score=&failing=&sort=&q=&offset=`). Old `?item=` links
+    redirect to the item page.
 - **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side:
   - **artwork:** poster, background and logo (seasons: poster only). Plex images
     come through the image proxy; next to each, **every** TMDB image of that

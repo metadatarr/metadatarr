@@ -17,7 +17,7 @@
 	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 
-	// The item's Plex metadata, TMDB counterpart and checks (item page and library drawer).
+	// The item's Plex metadata, TMDB counterpart and checks (item page).
 	// onchanged runs after a match or an edit in Plex, so the parent reloads.
 	let { item, onchanged }: { item: ItemDetail; onchanged: (updated?: ItemView) => void } = $props();
 
