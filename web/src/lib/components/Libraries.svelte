@@ -70,7 +70,7 @@
 	<div class="flex items-center justify-between">
 		<h2 class="text-xl font-semibold">Libraries</h2>
 		<button
-			class="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+			class="btn-sticker px-3 py-1.5 text-sm"
 			disabled={running}
 			onclick={() => start()}
 		>
@@ -79,9 +79,9 @@
 	</div>
 
 	{#if scan && (running || scan.status === 'failed' || scan.message)}
-		<div class="mt-4 rounded-lg border border-slate-800 p-4 text-sm" aria-live="polite">
+		<div class="mt-4 card-sticker p-4 text-sm" aria-live="polite">
 			{#if running}
-				<div class="flex justify-between text-slate-300">
+				<div class="flex justify-between text-ink">
 					<span>
 						{scan.phase === 'tmdb'
 							? 'Linking with TMDB…'
@@ -89,50 +89,50 @@
 					</span>
 					<span>{scan.done} / {scan.total || '?'}</span>
 				</div>
-				<div class="mt-2 h-2 overflow-hidden rounded bg-slate-800">
-					<div class="h-full bg-amber-500 transition-all" style="width: {percent}%"></div>
+				<div class="mt-2 h-[18px] overflow-hidden rounded-full border-3 border-line bg-paper">
+					<div class="h-full border-r-3 border-line bg-[repeating-linear-gradient(45deg,var(--color-sun)_0_10px,#ffb100_10px_20px)] transition-all" style="width: {percent}%"></div>
 				</div>
 			{:else if scan.status === 'failed'}
-				<span class="text-rose-400">Last scan failed: {scan.error}</span>
+				<span class="text-danger">Last scan failed: {scan.error}</span>
 			{:else if scan.message}
-				<span class="text-amber-300">{scan.message}</span>
-				<a href="/settings" class="ml-1 text-amber-400 underline">Open settings</a>
+				<span class="text-warn">{scan.message}</span>
+				<a href="/settings" class="ml-1 text-link underline">Open settings</a>
 			{/if}
 		</div>
 	{/if}
 
 	{#if error}
-		<p class="mt-4 text-sm text-rose-400">{error}</p>
+		<p class="mt-4 text-sm text-danger">{error}</p>
 	{/if}
 
 	{#if libraries === null}
-		<p class="mt-4 text-slate-400">Loading…</p>
+		<p class="mt-4 text-muted">Loading…</p>
 	{:else if libraries.length === 0 && !running}
-		<p class="mt-4 text-slate-400">
+		<p class="mt-4 text-muted">
 			No library scanned yet. Click <span class="font-semibold">Scan all</span> to read your movie and
 			TV libraries from Plex.
 		</p>
 	{:else}
-		<ul class="mt-4 divide-y divide-slate-800 rounded-lg border border-slate-800">
+		<ul class="mt-4 card-sticker divide-y-2 divide-line overflow-hidden">
 			{#each libraries as l (l.key)}
 				<li class="flex items-center justify-between gap-4 p-4">
-					<span class="w-14 shrink-0 rounded px-1.5 py-1 text-center text-sm font-semibold {scoreClass(l.health?.average_score ?? null)}"
+					<span class="flex h-14 w-14 shrink-0 items-center justify-center !border-3 text-center text-sm font-semibold {scoreClass(l.health?.average_score ?? null)}"
 						title="Average health">
 						{l.health?.average_score == null ? '—' : `${Math.round(l.health.average_score)}%`}
 					</span>
 					<div class="min-w-0 flex-1">
 						<div class="font-semibold">
-							<a href="/libraries/{l.key}" class="hover:text-amber-400">{l.title}</a>
-							<span class="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-xs font-normal text-slate-400">
+							<a href="/libraries/{l.key}" class="hover:text-link">{l.title}</a>
+							<span class="ml-2 rounded badge-sticker bg-sky px-1.5 py-0.5 text-xs font-normal ">
 								{l.type === 'movie' ? 'Movies' : 'TV'} · {l.language || '?'}
 							</span>
 						</div>
-						<div class="mt-0.5 text-xs text-slate-400">{label(l)} · {when(l.scanned_at)}</div>
+						<div class="mt-0.5 text-xs text-muted">{label(l)} · {when(l.scanned_at)}</div>
 						{#if l.health?.top_failing.length}
 							<div class="mt-1.5 flex flex-wrap gap-1">
 								{#each l.health.top_failing as f (f.id)}
 									<a href="/libraries/{l.key}?failing={f.id}"
-										class="rounded bg-rose-500/10 px-1.5 py-0.5 text-xs text-rose-300 hover:bg-rose-500/20">
+										class="rounded badge-sticker bg-cherry px-1.5 py-0.5 text-xs hover:brightness-105">
 										{f.name}: {f.count}
 									</a>
 								{/each}
@@ -140,7 +140,7 @@
 						{/if}
 					</div>
 					<button
-						class="shrink-0 rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800 disabled:opacity-50"
+						class="shrink-0 btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
 						disabled={running}
 						onclick={() => start(l.key)}
 					>

@@ -55,16 +55,16 @@
 <h1 class="text-3xl font-bold">Settings</h1>
 
 {#if error}
-	<p class="mt-4 text-sm text-rose-400">{error}</p>
+	<p class="mt-4 text-sm text-danger">{error}</p>
 {/if}
 
 {#if settings}
-	<section class="mt-8 max-w-2xl rounded-lg border border-slate-800 p-5">
+	<section class="mt-8 max-w-2xl card-sticker p-5">
 		<h2 class="text-lg font-semibold">TMDB</h2>
-		<p class="mt-1 text-sm text-slate-400">
-			Paste your TMDB <span class="font-medium text-slate-300">API Read Access Token</span> (the
+		<p class="mt-1 text-sm text-muted">
+			Paste your TMDB <span class="font-medium text-ink">API Read Access Token</span> (the
 			long "v4" token from
-			<a class="text-amber-400 underline" href="https://www.themoviedb.org/settings/api"
+			<a class="text-link underline" href="https://www.themoviedb.org/settings/api"
 				target="_blank" rel="noopener">themoviedb.org → Settings → API</a>). It is stored on this
 			server and never shown again.
 		</p>
@@ -72,20 +72,20 @@
 		<div class="mt-3 text-sm">
 			Status:
 			{#if tokenSetting?.is_set}
-				<span class="text-emerald-400">configured</span>
+				<span class="text-ok">configured</span>
 				{#if tokenSetting.source === 'env'}
-					<span class="text-slate-400">(from the {tokenSetting.env} environment variable)</span>
+					<span class="text-muted">(from the {tokenSetting.env} environment variable)</span>
 				{/if}
 			{:else}
-				<span class="text-amber-400">not configured</span>
+				<span class="text-link">not configured</span>
 			{/if}
 		</div>
 
 		{#if tokenSetting?.read_only}
-			<p class="mt-3 text-sm text-slate-400">
+			<p class="mt-3 text-sm text-muted">
 				Set by an environment variable: change it in your container configuration.
 			</p>
-			<button class="mt-3 rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800"
+			<button class="mt-3 btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
 				onclick={test} disabled={testing}>{testing ? 'Testing…' : 'Test token'}</button>
 		{:else}
 			<label class="mt-4 block text-sm" for="tmdb-token">
@@ -93,52 +93,52 @@
 			</label>
 			<input id="tmdb-token" type="password" autocomplete="off" bind:value={token}
 				placeholder="eyJhbGciOi…"
-				class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm" />
+				class="mt-1 w-full input-sticker px-3 py-2 font-mono text-sm" />
 			<div class="mt-3 flex flex-wrap gap-2">
-				<button class="rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800 disabled:opacity-50"
+				<button class="btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
 					onclick={test} disabled={testing || (!token && !tokenSetting?.is_set)}>
 					{testing ? 'Testing…' : token ? 'Test this token' : 'Test saved token'}
 				</button>
-				<button class="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+				<button class="btn-sticker px-3 py-1.5 text-sm"
 					onclick={() => save({ tmdb_token: token }, 'TMDB token saved')} disabled={!token}>
 					Save token
 				</button>
 				{#if tokenSetting?.is_set && tokenSetting.source === 'db'}
-					<button class="rounded-lg px-3 py-1.5 text-sm text-rose-400 hover:bg-slate-800"
+					<button class="rounded-xl px-3 py-1.5 text-sm text-danger hover:bg-paper"
 						onclick={() => save({ tmdb_token: null }, 'TMDB token removed')}>Remove</button>
 				{/if}
 			</div>
 		{/if}
 
 		{#if testResult}
-			<p class="mt-3 text-sm {testResult.ok ? 'text-emerald-400' : 'text-rose-400'}">
+			<p class="mt-3 text-sm {testResult.ok ? 'text-ok' : 'text-danger'}">
 				{testResult.ok ? 'Token works.' : testResult.error}
 			</p>
 		{/if}
 	</section>
 
-	<section class="mt-6 max-w-2xl rounded-lg border border-slate-800 p-5">
+	<section class="mt-6 max-w-2xl card-sticker p-5">
 		<h2 class="text-lg font-semibold">Logging</h2>
 		<label class="mt-3 block text-sm" for="log-level">Log level (applied at next restart)</label>
 		<div class="mt-1 flex gap-2">
 			<select id="log-level" bind:value={logLevel} disabled={logSetting?.read_only}
-				class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
+				class="input-sticker px-3 py-2 text-sm">
 				{#each ['debug', 'info', 'warn', 'error'] as lvl (lvl)}
 					<option value={lvl}>{lvl}</option>
 				{/each}
 			</select>
 			{#if !logSetting?.read_only}
-				<button class="rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800"
+				<button class="btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
 					onclick={() => save({ log_level: logLevel }, 'Log level saved')}>Save</button>
 			{/if}
 		</div>
 	</section>
 
 	{#if saved}
-		<p class="mt-4 text-sm text-emerald-400">{saved}.</p>
+		<p class="mt-4 text-sm text-ok">{saved}.</p>
 	{/if}
 
 	<ChecksSettings />
 {:else if !error}
-	<p class="mt-6 text-slate-400">Loading…</p>
+	<p class="mt-6 text-muted">Loading…</p>
 {/if}

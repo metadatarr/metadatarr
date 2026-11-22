@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import Mascot from '#lib/components/Mascot.svelte';
 	import { api, tmdbImage, type LogoBucket, type LogoItem, type LogoReport } from '#lib/api.ts';
 
 	const PAGE = 50;
@@ -46,10 +47,10 @@
 	]);
 
 	const bucketBadge: Record<LogoBucket, [string, string]> = {
-		in_language: ['bg-emerald-500/15 text-emerald-300', 'logo in your language'],
-		other_language: ['bg-amber-500/15 text-amber-300', 'other languages only'],
-		none_on_tmdb: ['bg-rose-500/15 text-rose-300', 'no logo on TMDB'],
-		not_linked: ['bg-slate-700/50 text-slate-300', 'not linked to TMDB']
+		in_language: ['badge-sticker bg-grass', 'logo in your language'],
+		other_language: ['badge-sticker bg-sun', 'other languages only'],
+		none_on_tmdb: ['badge-sticker bg-cherry', 'no logo on TMDB'],
+		not_linked: ['badge-sticker bg-card text-ink', 'not linked to TMDB']
 	};
 
 	async function load() {
@@ -96,29 +97,29 @@
 </script>
 
 <h1 class="text-3xl font-bold">Missing logos</h1>
-<p class="mt-2 max-w-2xl text-slate-400">
+<p class="mt-2 max-w-2xl text-muted">
 	Movies, shows and collections without a logo in Plex, and the logos TMDB has for them. Logos in
 	your library's language (or without text) are shown first.
 </p>
 
 <div class="mt-6 flex flex-wrap items-center gap-2 text-sm">
 	<select bind:value={library} onchange={refilter} aria-label="Library"
-		class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5">
+		class="input-sticker px-2 py-1.5">
 		<option value="">All libraries</option>
 		{#each report?.libraries ?? [] as l (l.key)}
 			<option value={l.key}>{l.title} ({l.missing} missing, {l.fixable} fixable)</option>
 		{/each}
 	</select>
 	<select bind:value={type} onchange={refilter} aria-label="Type"
-		class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5">
+		class="input-sticker px-2 py-1.5">
 		<option value="">All types</option>
 		<option value="movie">Movies</option>
 		<option value="show">Shows</option>
 		<option value="collection">Collections</option>
 	</select>
 	<input bind:value={query} oninput={onSearch} placeholder="Filter by title" aria-label="Filter by title"
-		class="w-52 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5" />
-	<button class="ml-auto rounded-lg border border-slate-700 px-3 py-1.5 hover:bg-slate-800" onclick={toggleBg}>
+		class="w-52 input-sticker px-3 py-1.5" />
+	<button class="ml-auto btn-sticker bg-card text-ink px-3 py-1.5" onclick={toggleBg}>
 		Logo background: {lightBg ? 'light' : 'dark'}
 	</button>
 </div>
@@ -126,9 +127,7 @@
 <div class="mt-4 flex flex-wrap gap-2" role="tablist">
 	{#each tabs as t (t.value)}
 		<button role="tab" aria-selected={bucket === t.value} title={t.hint}
-			class="rounded-full px-3 py-1 text-sm {bucket === t.value
-				? 'bg-amber-500 font-semibold text-slate-950'
-				: 'border border-slate-700 text-slate-300 hover:bg-slate-800'}"
+			class="tab-sticker px-3 py-1 text-sm"
 			onclick={() => setBucket(t.value)}>
 			{t.label} <span class="opacity-70">{t.n}</span>
 		</button>
@@ -136,36 +135,38 @@
 </div>
 
 {#if error}
-	<p class="mt-4 text-sm text-rose-400">{error}</p>
+	<p class="mt-4 text-sm text-danger">{error}</p>
 {/if}
 
 {#if report && !loading && report.items.length === 0}
-	<p class="mt-8 text-slate-400">
-		{all === 0 ? 'Every item has a logo. 🎉' : 'Nothing in this group.'}
-	</p>
+	<div class="mt-8 card-sticker p-6 text-center">
+		<Mascot mood="happy" class="mx-auto h-16 w-16" />
+		<p class='mt-2 text-lg font-semibold'>{all === 0 ? 'Every item has a logo' : 'Nothing in this group'}</p>
+		<p class='text-sm text-muted'>{all === 0 ? 'Nothing left to fix.' : 'Pick another tab to see more items.'}</p>
+	</div>
 {/if}
 
 <ul class="mt-4 space-y-3">
 	{#each report?.items ?? [] as it (it.rating_key)}
-		<li class="flex gap-4 rounded-lg border border-slate-800 p-3">
+		<li class="flex gap-4 card-sticker p-3">
 			{#if it.has_poster}
 				<img src="/api/items/{it.rating_key}/image/poster?w=120" alt="" loading="lazy" width="60" height="90"
-					class="h-[90px] w-[60px] shrink-0 rounded bg-slate-800 object-cover" />
+					class="h-[90px] w-[60px] shrink-0 rounded-lg border-2 border-line bg-paper object-cover" />
 			{:else}
-				<div class="h-[90px] w-[60px] shrink-0 rounded bg-slate-800"></div>
+				<div class="h-[90px] w-[60px] shrink-0 rounded-lg border-2 border-line bg-paper"></div>
 			{/if}
 			<div class="min-w-0 flex-1">
 				<div class="flex flex-wrap items-center gap-2">
-					<a href="/items/{it.rating_key}" class="font-semibold hover:text-amber-400">{it.title}</a>
-					{#if it.year}<span class="text-slate-400">({it.year})</span>{/if}
+					<a href="/items/{it.rating_key}" class="font-semibold hover:text-link">{it.title}</a>
+					{#if it.year}<span class="text-muted">({it.year})</span>{/if}
 					{#if it.type !== 'movie'}
-						<span class="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-400">{it.type}</span>
+						<span class="rounded badge-sticker bg-sky px-1.5 py-0.5 text-xs ">{it.type}</span>
 					{/if}
-					<span class="rounded px-2 py-0.5 text-xs {bucketBadge[it.bucket][0]}">{bucketBadge[it.bucket][1]}</span>
+					<span class="rounded-full px-2 py-0.5 text-xs {bucketBadge[it.bucket][0]}">{bucketBadge[it.bucket][1]}</span>
 					{#if it.link.url}
-						<a href={it.link.url} target="_blank" rel="noopener" class="text-sm text-amber-400 hover:underline">TMDB ↗</a>
+						<a href={it.link.url} target="_blank" rel="noopener" class="text-sm text-link hover:underline">TMDB ↗</a>
 					{:else}
-						<a href="/libraries/{it.library_key}" class="text-sm text-amber-400 hover:underline">Match in library →</a>
+						<a href="/libraries/{it.library_key}" class="text-sm text-link hover:underline">Match in library →</a>
 					{/if}
 				</div>
 
@@ -173,15 +174,15 @@
 					<div class="mt-2 flex gap-2 overflow-x-auto pb-1">
 						{#each it.logos as logo (logo.file_path)}
 							<a href={tmdbImage(logo.file_path, 'original')} target="_blank" rel="noopener"
-								class="group shrink-0 rounded-lg border p-1.5 {isTarget(it, logo.lang)
-									? 'border-emerald-600'
-									: 'border-slate-700'}" title="Open full size">
-								<div class="flex h-14 w-40 items-center justify-center rounded {lightBg ? 'bg-slate-200' : 'bg-slate-700'}">
+								class="group shrink-0 rounded-xl border-2 p-1.5 {isTarget(it, logo.lang)
+									? 'border-ok'
+									: 'border-line'}" title="Open full size">
+								<div class="flex h-14 w-40 items-center justify-center rounded {lightBg ? 'bg-white' : 'bg-night'}">
 									<img src={tmdbImage(logo.file_path, 'w185')} alt="Logo ({langLabel(logo.lang)})" loading="lazy"
 										class="max-h-12 max-w-36 object-contain" />
 								</div>
-								<div class="mt-1 flex justify-between gap-2 text-[11px] text-slate-400">
-									<span class={isTarget(it, logo.lang) ? 'font-semibold text-emerald-300' : ''}>
+								<div class="mt-1 flex justify-between gap-2 text-[11px] text-muted">
+									<span class={isTarget(it, logo.lang) ? 'font-semibold text-ok' : ''}>
 										{langLabel(logo.lang)}
 									</span>
 									<span>{logo.width}×{logo.height}</span>
@@ -191,15 +192,15 @@
 						{/each}
 						{#if it.logo_count > it.logos.length}
 							<a href={it.link.url} target="_blank" rel="noopener"
-								class="flex shrink-0 items-center px-2 text-xs text-slate-400 hover:text-slate-200">
+								class="flex shrink-0 items-center px-2 text-xs text-muted hover:text-ink">
 								+{it.logo_count - it.logos.length} more on TMDB
 							</a>
 						{/if}
 					</div>
 				{:else if it.bucket === 'none_on_tmdb'}
-					<p class="mt-2 text-sm text-slate-500">TMDB has no logo for this item yet.</p>
+					<p class="mt-2 text-sm text-muted">TMDB has no logo for this item yet.</p>
 				{:else if it.bucket === 'not_linked'}
-					<p class="mt-2 text-sm text-slate-500">Link this item to TMDB to see its logos.</p>
+					<p class="mt-2 text-sm text-muted">Link this item to TMDB to see its logos.</p>
 				{/if}
 			</div>
 		</li>
@@ -207,11 +208,11 @@
 </ul>
 
 {#if report && report.total > PAGE}
-	<div class="mt-4 flex items-center justify-between text-sm text-slate-400">
-		<button class="rounded-lg border border-slate-700 px-3 py-1 disabled:opacity-40" disabled={offset === 0}
+	<div class="mt-4 flex items-center justify-between text-sm text-muted">
+		<button class="btn-sticker bg-card text-ink px-3 py-1" disabled={offset === 0}
 			onclick={() => go(-PAGE)}>Previous</button>
 		<span>{offset + 1}–{Math.min(offset + PAGE, report.total)} of {report.total}</span>
-		<button class="rounded-lg border border-slate-700 px-3 py-1 disabled:opacity-40"
+		<button class="btn-sticker bg-card text-ink px-3 py-1"
 			disabled={offset + PAGE >= report.total} onclick={() => go(PAGE)}>Next</button>
 	</div>
 {/if}

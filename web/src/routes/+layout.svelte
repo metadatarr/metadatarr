@@ -1,10 +1,34 @@
 <script lang="ts">
 	import '../app.css';
+	import { page } from '$app/state';
 	import Login from '#lib/components/Login.svelte';
+	import Mascot from '#lib/components/Mascot.svelte';
 	import ServerSelect from '#lib/components/ServerSelect.svelte';
 	import { logout, refreshSession, session } from '#lib/session.svelte.ts';
 
 	let { children } = $props();
+
+	// app.html sets data-theme before first paint (saved choice, else the system setting).
+	let dark = $state(document.documentElement.dataset.theme === 'dark');
+	function toggleTheme() {
+		dark = !dark;
+		const theme = dark ? 'dark' : 'light';
+		document.documentElement.dataset.theme = theme;
+		try {
+			localStorage.setItem('metadatarr.theme', theme);
+		} catch {
+			// storage unavailable: the choice lasts for this page only
+		}
+	}
+
+	const nav = [
+		{ href: '/', label: 'Libraries' },
+		{ href: '/logos', label: 'Missing logos' },
+		{ href: '/settings', label: 'Settings' }
+	];
+	// Library and item pages live under "Libraries".
+	const active = (href: string) =>
+		href === '/' ? !['/logos', '/settings'].some((p) => page.url.pathname.startsWith(p)) : page.url.pathname.startsWith(href);
 
 	$effect(() => {
 		refreshSession();
@@ -12,32 +36,42 @@
 </script>
 
 <div class="min-h-screen">
-	<header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-slate-800 px-4 py-4 sm:px-6">
+	<header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b-3 border-line bg-sun px-4 text-on-fill py-3 sm:px-6">
 		<div class="flex flex-wrap items-center gap-x-6 gap-y-2">
-			<a href="/" class="text-lg font-semibold tracking-tight">Metadatarr</a>
+			<a href="/" class="flex items-center gap-2 text-2xl font-semibold">
+				<Mascot class="h-10 w-10" />
+				Metadatarr
+			</a>
 			{#if session.me?.authenticated && !session.me.setup_required}
-				<nav class="flex gap-4 text-sm whitespace-nowrap text-slate-300">
-					<a href="/" class="hover:text-white">Libraries</a>
-					<a href="/logos" class="hover:text-white">Missing logos</a>
-					<a href="/settings" class="hover:text-white">Settings</a>
+				<nav class="flex gap-1 text-sm font-medium whitespace-nowrap">
+					{#each nav as n (n.href)}
+						<a href={n.href} aria-current={active(n.href) ? 'page' : undefined}
+							class="rounded-full border-2 px-3 py-1 {active(n.href)
+								? 'border-line bg-card text-ink'
+								: 'border-transparent hover:border-line'}">{n.label}</a>
+					{/each}
 				</nav>
 			{/if}
 		</div>
+		<div class="flex items-center gap-3 text-sm whitespace-nowrap">
+			<button class="btn-sticker bg-card px-2 py-0.5 text-ink" onclick={toggleTheme}
+				aria-label={dark ? 'Switch to light paper' : 'Switch to dark paper'} title={dark ? 'Light paper' : 'Dark paper'}>
+				{dark ? '☀' : '☾'}
+			</button>
 		{#if session.me?.authenticated}
-			<div class="flex items-center gap-3 text-sm whitespace-nowrap">
 				{#if session.me.user?.thumb}
 					<img src={session.me.user.thumb} alt="" class="h-7 w-7 rounded-full" />
 				{/if}
-				<span class="hidden text-slate-300 sm:inline">{session.me.user?.username}</span>
-				<button class="text-slate-400 hover:text-slate-200" onclick={logout}>Sign out</button>
-			</div>
+				<span class="hidden sm:inline">{session.me.user?.username}</span>
+				<button class="font-medium hover:underline" onclick={logout}>Sign out</button>
 		{/if}
+		</div>
 	</header>
 	<main class="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
 		{#if session.error}
-			<p class="text-rose-400">Backend unreachable: {session.error}</p>
+			<p class="text-danger">Backend unreachable: {session.error}</p>
 		{:else if session.me === null}
-			<p class="text-slate-400">Loading…</p>
+			<p class="text-muted">Loading…</p>
 		{:else if !session.me.authenticated}
 			<Login setupRequired={session.me.setup_required} />
 		{:else if session.me.setup_required}

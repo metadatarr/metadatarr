@@ -136,12 +136,12 @@ export type LibrarySummary = {
 
 export const scoreClass = (s: number | null) =>
 	s === null
-		? 'bg-slate-700/50 text-slate-300'
+		? 'badge-sticker bg-card text-ink'
 		: s >= 80
-			? 'bg-emerald-500/15 text-emerald-300'
+			? 'badge-sticker bg-grass'
 			: s >= 50
-				? 'bg-amber-500/15 text-amber-300'
-				: 'bg-rose-500/15 text-rose-300';
+				? 'badge-sticker bg-sun'
+				: 'badge-sticker bg-cherry';
 
 export type TMDBImage = {
 	type: string;

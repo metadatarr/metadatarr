@@ -59,26 +59,26 @@
 	}
 </script>
 
-<div class="rounded-lg bg-slate-900 p-4">
+<div class="rounded-xl bg-card p-4">
 	<form class="flex flex-wrap gap-2" onsubmit={search}>
 		<input bind:value={query} aria-label="Search TMDB"
-			class="min-w-48 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm" />
+			class="min-w-48 flex-1 input-sticker px-3 py-1.5 text-sm" />
 		<input bind:value={year} aria-label="Year" placeholder="Year" inputmode="numeric"
-			class="w-20 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm" />
-		<button class="rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800 disabled:opacity-50"
+			class="w-20 input-sticker px-3 py-1.5 text-sm" />
+		<button class="btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
 			disabled={searching || !query.trim()}>{searching ? 'Searching…' : 'Search TMDB'}</button>
 		{#if item.link.status === 'linked' && item.link.source === 'manual'}
-			<button type="button" class="rounded-lg px-3 py-1.5 text-sm text-rose-400 hover:bg-slate-800"
+			<button type="button" class="rounded-xl px-3 py-1.5 text-sm text-danger hover:bg-paper"
 				onclick={clear} disabled={busy !== null}>Reset to automatic</button>
 		{/if}
 	</form>
 
 	{#if error}
-		<p class="mt-3 text-sm text-rose-400">{error}</p>
+		<p class="mt-3 text-sm text-danger">{error}</p>
 	{/if}
 
 	{#if results.length === 0}
-		<p class="mt-3 text-sm text-slate-400">No candidates. Try another title or remove the year.</p>
+		<p class="mt-3 text-sm text-muted">No candidates. Try another title or remove the year.</p>
 	{:else}
 		<ul class="mt-3 space-y-2">
 			{#each results as r (r.id)}
@@ -86,16 +86,16 @@
 					{#if r.poster_path}
 						<img src={tmdbImage(r.poster_path)} alt="" loading="lazy" class="h-14 w-10 rounded object-cover" />
 					{:else}
-						<div class="h-14 w-10 rounded bg-slate-800"></div>
+						<div class="h-14 w-10 rounded bg-paper"></div>
 					{/if}
 					<div class="min-w-0 flex-1 text-sm">
 						<div class="truncate font-medium">{r.title} {r.year ? `(${r.year})` : ''}</div>
 						{#if r.original_title && r.original_title !== r.title}
-							<div class="truncate text-xs text-slate-400">{r.original_title}</div>
+							<div class="truncate text-xs text-muted">{r.original_title}</div>
 						{/if}
-						<div class="text-xs text-slate-500">TMDB {r.id}</div>
+						<div class="text-xs text-muted">TMDB {r.id}</div>
 					</div>
-					<button class="shrink-0 rounded-lg bg-amber-500 px-3 py-1 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+					<button class="shrink-0 btn-sticker px-3 py-1 text-sm"
 						disabled={busy !== null} onclick={() => choose(r.id)}>
 						{busy === r.id ? 'Linking…' : 'Link'}
 					</button>

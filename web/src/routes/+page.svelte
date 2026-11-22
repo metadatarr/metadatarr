@@ -19,23 +19,23 @@
 </script>
 
 <h1 class="text-3xl font-bold">Plex metadata audit</h1>
-<p class="mt-3 text-slate-400">
+<p class="mt-3 text-muted">
 	Link your media to TMDB and find what's missing: logos, posters, languages and more.
 </p>
 
 {#if server}
-	<div class="mt-8 rounded-lg border border-slate-800 p-4 text-sm">
-		<span class="text-emerald-400">●</span> Connected to
+	<div class="mt-8 card-sticker p-4 text-sm">
+		<span class="text-ok">●</span> Connected to
 		<span class="font-semibold">{server.name}</span>
-		<span class="text-slate-400">(Plex {server.version})</span>
-		<div class="mt-1 text-xs text-slate-500">{server.url}</div>
+		<span class="text-muted">(Plex {server.version})</span>
+		<div class="mt-1 text-xs text-muted">{server.url}</div>
 	</div>
 {/if}
 
 {#if missing > 0}
-	<a href="/logos" class="mt-4 block rounded-lg border border-amber-700/50 bg-amber-500/5 p-4 hover:bg-amber-500/10">
+	<a href="/logos" class="mt-4 block card-sticker bg-sun p-4 text-on-fill hover:brightness-105">
 		<div class="font-semibold">{missing} item{missing === 1 ? '' : 's'} without a logo</div>
-		<div class="mt-1 text-sm text-slate-300">
+		<div class="mt-1 text-sm">
 			{fixable} can be fixed from TMDB ({logos?.in_language} in your language) →
 		</div>
 	</a>

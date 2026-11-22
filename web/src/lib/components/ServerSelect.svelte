@@ -37,36 +37,36 @@
 
 <div class="mx-auto mt-12 max-w-xl">
 	<h1 class="text-2xl font-bold">Choose your Plex server</h1>
-	<p class="mt-2 text-sm text-slate-400">
+	<p class="mt-2 text-sm text-muted">
 		Only servers owned by your account are listed. Metadatarr tests every connection and keeps the
 		best one, preferring local over remote over relay. Your account becomes this instance's admin.
 	</p>
 
 	{#if loadError}
-		<p class="mt-6 text-sm text-rose-400">{loadError}</p>
-		<button class="mt-2 text-sm text-amber-400 underline" onclick={load}>Retry</button>
+		<p class="mt-6 text-sm text-danger">{loadError}</p>
+		<button class="mt-2 text-sm text-link underline" onclick={load}>Retry</button>
 	{:else if servers === null}
-		<p class="mt-6 text-slate-400">Loading servers…</p>
+		<p class="mt-6 text-muted">Loading servers…</p>
 	{:else if servers.length === 0}
-		<p class="mt-6 text-slate-300">
+		<p class="mt-6 text-ink">
 			No server owned by this account was found. Sign in with the account that owns your Plex Media
 			Server.
 		</p>
 	{:else}
 		<ul class="mt-6 space-y-3">
 			{#each servers as s (s.id)}
-				<li class="flex items-center justify-between rounded-lg border border-slate-800 p-4">
+				<li class="flex items-center justify-between card-sticker p-4">
 					<div>
 						<div class="font-semibold">
-							<span class={s.online ? 'text-emerald-400' : 'text-slate-500'}>●</span>
+							<span class={s.online ? 'text-ok' : 'text-muted'}>●</span>
 							{s.name}
 						</div>
-						<div class="text-xs text-slate-400">
+						<div class="text-xs text-muted">
 							v{s.version} · {s.connections} connection{s.connections === 1 ? '' : 's'}
 						</div>
 					</div>
 					<button
-						class="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+						class="btn-sticker px-3 py-1.5 text-sm"
 						disabled={selecting !== null}
 						onclick={() => choose(s.id)}
 					>
@@ -78,6 +78,6 @@
 	{/if}
 
 	{#if selectError}
-		<p class="mt-4 text-sm text-rose-400">{selectError}</p>
+		<p class="mt-4 text-sm text-danger">{selectError}</p>
 	{/if}
 </div>

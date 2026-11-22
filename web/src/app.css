@@ -1,1 +1,114 @@
 @import 'tailwindcss';
+/* Self-hosted font (bundled by Vite, no external request). */
+@import '@fontsource/fredoka/latin-400.css';
+@import '@fontsource/fredoka/latin-500.css';
+@import '@fontsource/fredoka/latin-600.css';
+@import '@fontsource/fredoka/latin-ext-400.css';
+@import '@fontsource/fredoka/latin-ext-500.css';
+@import '@fontsource/fredoka/latin-ext-600.css';
+
+/* Cartoon "sticker" theme (#39). ink = theme text, line = outlines, on-fill = text on sun/grass/cherry/sky fills. */
+@theme {
+	--font-sans: 'Fredoka', ui-rounded, system-ui, sans-serif;
+	--color-ink: #1b1b2f;
+	--color-line: #1b1b2f;
+	--color-on-fill: #1b1b2f;
+	--color-night: #1b1b2f;
+	--color-paper: #fff8e7;
+	--color-card: #ffffff;
+	--color-sun: #ffc93c;
+	--color-grass: #4cd08a;
+	--color-cherry: #ff6b6b;
+	--color-sky: #6ec6ff;
+	--color-muted: #55526a;
+	/* Text-only colors, readable on paper and card (WCAG AA). */
+	--color-link: #1d5fa8;
+	--color-danger: #b4232a;
+	--color-ok: #1a6e43;
+	--color-warn: #7a4e00;
+	--shadow-sticker: 4px 4px 0 var(--color-line);
+	--shadow-sticker-sm: 3px 3px 0 var(--color-line);
+}
+
+/* Dark paper: same stickers, black outlines, cream text. */
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--color-ink: #fff8e7;
+	--color-line: #000000;
+	--color-paper: #1e1d33;
+	--color-card: #2c2a48;
+	--color-muted: #c9c5e0;
+	--color-link: #8cc8ff;
+	--color-danger: #ff9b9b;
+	--color-ok: #7ee2ad;
+	--color-warn: #ffd56b;
+}
+
+@utility card-sticker {
+	background: var(--color-card);
+	border: 3px solid var(--color-line);
+	border-radius: 1rem;
+	box-shadow: var(--shadow-sticker);
+}
+
+@utility btn-sticker {
+	font-weight: 600;
+	color: var(--color-on-fill);
+	background: var(--color-sun);
+	border: 3px solid var(--color-line);
+	border-radius: 0.75rem;
+	box-shadow: var(--shadow-sticker-sm);
+	cursor: pointer;
+	transition:
+		transform 0.08s,
+		box-shadow 0.08s;
+	&:active:not(:disabled) {
+		transform: translate(2px, 2px);
+		box-shadow: 1px 1px 0 var(--color-line);
+	}
+	&:disabled {
+		opacity: 0.5;
+		box-shadow: none;
+		cursor: not-allowed;
+	}
+}
+
+@utility badge-sticker {
+	border: 2px solid var(--color-line);
+	border-radius: 9999px;
+	color: var(--color-on-fill);
+	font-weight: 500;
+}
+
+@utility tab-sticker {
+	border: 2px solid var(--color-line);
+	border-radius: 9999px;
+	background: var(--color-card);
+	color: var(--color-ink);
+	&[aria-selected='true'],
+	&[aria-pressed='true'] {
+		background: var(--color-sun);
+		color: var(--color-on-fill);
+		font-weight: 600;
+		box-shadow: var(--shadow-sticker-sm);
+	}
+}
+
+@utility input-sticker {
+	border: 3px solid var(--color-line);
+	border-radius: 0.75rem;
+	background: var(--color-card);
+	color: var(--color-ink);
+}
+
+@layer base {
+	:focus-visible {
+		outline: 3px solid var(--color-sky);
+		outline-offset: 2px;
+	}
+	h1,
+	h2,
+	h3 {
+		font-weight: 600;
+	}
+}

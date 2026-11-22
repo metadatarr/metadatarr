@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Mascot from '#lib/components/Mascot.svelte';
 	import { api, ApiError } from '#lib/api.ts';
 	import { refreshSession } from '#lib/session.svelte.ts';
 
@@ -43,9 +44,10 @@
 	}
 </script>
 
-<div class="mx-auto mt-16 max-w-md rounded-xl border border-slate-800 bg-slate-900 p-8 text-center">
+<div class="mx-auto mt-16 max-w-md card-sticker p-8 text-center">
+	<Mascot class="mx-auto mb-3 h-16 w-16" />
 	<h1 class="text-2xl font-bold">Welcome to Metadatarr</h1>
-	<p class="mt-3 text-sm text-slate-400">
+	<p class="mt-3 text-sm text-muted">
 		{#if setupRequired}
 			Sign in with the Plex account that owns your server to get started.
 		{:else}
@@ -54,7 +56,7 @@
 	</p>
 
 	<button
-		class="mt-6 w-full rounded-lg bg-amber-500 px-4 py-2.5 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+		class="mt-6 w-full btn-sticker px-4 py-2.5"
 		onclick={signIn}
 		disabled={busy}
 	>
@@ -62,14 +64,14 @@
 	</button>
 
 	{#if fallbackUrl}
-		<p class="mt-4 text-sm text-slate-300">
+		<p class="mt-4 text-sm text-ink">
 			Your browser blocked the popup.
-			<a class="text-amber-400 underline" href={fallbackUrl} target="_blank" rel="noopener">
+			<a class="text-link underline" href={fallbackUrl} target="_blank" rel="noopener">
 				Open the Plex sign-in page
 			</a>, then come back here.
 		</p>
 	{/if}
 	{#if error}
-		<p class="mt-4 text-sm text-rose-400">{error}</p>
+		<p class="mt-4 text-sm text-danger">{error}</p>
 	{/if}
 </div>
