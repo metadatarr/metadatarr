@@ -162,10 +162,30 @@ title that would be identical to the original, which is why (a) is required.
   in #10.
 
 ### Missing-logo view (first use case)
-For items without `clearLogo`:
-- **TMDB has a logo** → "fixable" vs "no logo anywhere".
-- **Logo in my language**: whether TMDB has one in the target language, or only in other languages.
-- **Preview** the TMDB logo candidates (thumbnails, language, size, votes).
+The **Missing logos** page (also linked from the home page) lists every movie,
+show and collection that has no Plex `clearLogo`. Seasons are excluded. Each
+item falls in exactly one bucket:
+
+| Bucket | Meaning |
+|---|---|
+| **In your language** | TMDB has a logo in the library's target language, or a logo without text (`iso_639_1` null), which fits any language |
+| **Other languages only** | TMDB has logos, none of them usable in the target language |
+| **No logo anywhere** | linked to TMDB, and TMDB has no logo |
+| **Not linked** | not linked to TMDB (or no TMDB data yet): match it first |
+
+"Fixable from TMDB" = the first two buckets, and it is the default tab.
+
+- Filters: library (with missing/fixable counts per library), type, title.
+  Bucket tabs show counts for the current filters.
+- Each item shows its **Plex poster** (through a session-protected proxy,
+  `GET /api/items/{key}/poster`, so the Plex token never reaches the browser;
+  only stored poster paths can be fetched) and a link to TMDB.
+- **Logo candidates** (up to 12; a link to TMDB for the rest): the target
+  language first, then textless logos, then other languages, ordered by votes
+  then width. Each shows its language, size and vote average, and links to the
+  full-size image. The preview background can be switched between dark and
+  light (many logos are white) and the choice is remembered in the browser.
+- Read-only: applying a logo to Plex is planned in #11.
 
 ## 9. Scanning
 

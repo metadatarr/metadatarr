@@ -199,3 +199,33 @@ func (p *PMS) Children(ctx context.Context, ratingKey string) ([]Metadata, error
 	}
 	return mc.MediaContainer.Metadata, nil
 }
+
+// Photo returns a resized image from the server's photo transcoder. path is
+// an item's thumb or art path (e.g. "/library/metadata/1/thumb/1700000000").
+// The caller must close the body.
+func (p *PMS) Photo(ctx context.Context, path string, width, height int) (io.ReadCloser, string, error) {
+	q := url.Values{}
+	q.Set("url", path)
+	q.Set("width", strconv.Itoa(width))
+	q.Set("height", strconv.Itoa(height))
+	q.Set("minSize", "1")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		strings.TrimRight(p.BaseURL, "/")+"/photo/:/transcode?"+q.Encode(), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	setPlexHeaders(req, p.ClientID, p.Token)
+	req.Header.Set("Accept", "image/*")
+	resp, err := p.HTTP.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("plex server photo: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized {
+			return nil, "", ErrUnauthorized
+		}
+		return nil, "", fmt.Errorf("plex server photo: HTTP %d", resp.StatusCode)
+	}
+	return resp.Body, resp.Header.Get("Content-Type"), nil
+}

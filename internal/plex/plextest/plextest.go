@@ -181,6 +181,14 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("GET /library/sections/{key}/collections", p.auth(p.listCollections))
 	mux.HandleFunc("GET /library/metadata/{key}", p.auth(p.item))
 	mux.HandleFunc("GET /library/metadata/{key}/children", p.auth(p.listChildren))
+	mux.HandleFunc("GET /photo/:/transcode", p.auth(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Query().Get("url"), "/library/metadata/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("fake-jpeg:" + r.URL.Query().Get("url") + ":" + r.URL.Query().Get("width")))
+	}))
 	p.Server = httptest.NewServer(mux)
 	t.Cleanup(p.Close)
 	return p

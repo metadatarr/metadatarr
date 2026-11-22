@@ -141,3 +141,35 @@ export const scoreClass = (s: number | null) =>
 			: s >= 50
 				? 'bg-amber-500/15 text-amber-300'
 				: 'bg-rose-500/15 text-rose-300';
+
+export type TMDBImage = {
+	type: string;
+	file_path: string;
+	lang: string;
+	width: number;
+	height: number;
+	vote: number;
+};
+
+export type LogoBucket = 'in_language' | 'other_language' | 'none_on_tmdb' | 'not_linked';
+
+export type LogoItem = {
+	rating_key: string;
+	library_key: string;
+	type: 'movie' | 'show' | 'collection';
+	title: string;
+	year: number;
+	has_poster: boolean;
+	target_language: string;
+	bucket: LogoBucket;
+	link: ItemView['link'];
+	logos: TMDBImage[];
+	logo_count: number;
+};
+
+export type LogoReport = {
+	items: LogoItem[];
+	total: number;
+	counts: Record<LogoBucket, number>;
+	libraries: { key: string; title: string; missing: number; fixable: number }[];
+};
