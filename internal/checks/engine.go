@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -246,12 +247,14 @@ func (e *Engine) recompute(ctx context.Context, where string, args []any) error 
 	return e.save(ctx, out)
 }
 
+// normLangs normalises stored language codes, each once: Plex can report one
+// language as "fre", "fra" and "fr".
 func normLangs(raw string) []string {
 	var langs []string
 	_ = json.Unmarshal([]byte(raw), &langs)
 	out := make([]string, 0, len(langs))
 	for _, l := range langs {
-		if n := NormLang(l); n != "" {
+		if n := NormLang(l); n != "" && !slices.Contains(out, n) {
 			out = append(out, n)
 		}
 	}

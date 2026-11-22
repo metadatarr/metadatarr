@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/vince5678/metadatarr/internal/tmdb"
@@ -14,6 +15,19 @@ func TestNormLang(t *testing.T) {
 	for in, want := range tests {
 		if got := NormLang(in); got != want {
 			t.Errorf("NormLang(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestNormLangs(t *testing.T) {
+	tests := map[string][]string{
+		`["fre","fr","fra","eng","zh-Hant","zh","und"]`: {"fr", "en", "zh"},
+		`[]`: {},
+		``:   {},
+	}
+	for in, want := range tests {
+		if got := normLangs(in); !slices.Equal(got, want) {
+			t.Errorf("normLangs(%s) = %v, want %v", in, got, want)
 		}
 	}
 }
