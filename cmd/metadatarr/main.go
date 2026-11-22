@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/vince5678/metadatarr/internal/auth"
+	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/secret"
@@ -73,10 +74,12 @@ func main() {
 		return st.GetSecret(ctx, settings.KeyTMDBToken)
 	})
 	sm.Linker = linker
+	engine := checks.NewEngine(db)
+	sm.Checker = engine
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker}),
+		Handler:           server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Checks: engine}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

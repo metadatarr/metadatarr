@@ -263,40 +263,6 @@ func TestThrottle(t *testing.T) {
 	}
 }
 
-func TestItemsListingAndFilters(t *testing.T) {
-	e := newEnv(t)
-	e.fake.Add(tmdbtest.Entry{Kind: "movie", ID: 603, Title: "The Matrix", Year: 1999})
-	e.item(t, "101", "1", "movie", "The Matrix", 1999, "tmdb://603")
-	e.item(t, "102", "1", "movie", "Brazil", 1985)
-	e.item(t, "103", "1", "movie", "100%_Weird", 2000)
-
-	all, total, err := e.l.Items(e.ctx, "1", tmdb.ItemFilter{})
-	if err != nil || total != 3 || all[0].Title != "100%_Weird" || all[0].Link.Status != tmdb.StatusPending {
-		t.Fatalf("all = %+v, %d, %v", all, total, err)
-	}
-	e.link(t)
-	counts, _ := e.l.StatusCounts(e.ctx, "1")
-	if counts["linked"] != 1 || counts["unmatched"] != 2 {
-		t.Errorf("counts = %v", counts)
-	}
-	linked, total, _ := e.l.Items(e.ctx, "1", tmdb.ItemFilter{Status: "linked"})
-	if total != 1 || linked[0].RatingKey != "101" {
-		t.Errorf("linked = %+v", linked)
-	}
-	// LIKE wildcards in the query are escaped.
-	found, total, _ := e.l.Items(e.ctx, "1", tmdb.ItemFilter{Query: "%_"})
-	if total != 1 || found[0].RatingKey != "103" {
-		t.Errorf("query %%_ = %+v", found)
-	}
-	page, total, _ := e.l.Items(e.ctx, "1", tmdb.ItemFilter{Limit: 1, Offset: 1})
-	if total != 3 || len(page) != 1 || page[0].Title != "Brazil" {
-		t.Errorf("page = %+v", page)
-	}
-	if _, err := e.l.Item(e.ctx, "nope"); !errors.Is(err, tmdb.ErrItemNotFound) {
-		t.Errorf("unknown item err = %v", err)
-	}
-}
-
 func TestSearchAndSeasonsNotLinkable(t *testing.T) {
 	e := newEnv(t)
 	e.fake.Add(tmdbtest.Entry{Kind: "tv", ID: 1, Title: "Dark", Year: 2017})

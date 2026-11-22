@@ -28,6 +28,7 @@ internal/auth/      sign-in flow, sessions, admin rule, server selection
 internal/scanner/   background library scans (Plex -> SQLite snapshot, then TMDB phase)
 internal/tmdb/      TMDB client (throttle, retries), linker, entity cache, item queries
 internal/tmdb/tmdbtest/  fake TMDB API for tests
+internal/checks/    check catalog, engine (scores, results), item listing + library summary
 internal/version/   build info injected via -ldflags
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
 web/embed.go        go:embed of web/build into the binary
@@ -105,5 +106,8 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
 - SvelteKit 3 uses `#lib` (Node subpath imports declared in `web/package.json`)
   instead of `$lib`. Import with explicit extensions: `#lib/api.ts`,
   `#lib/session.svelte.ts`, `#lib/components/Login.svelte`.
+- A new check is one entry in `checks.Catalog` (pure function of `checks.Input`)
+  with a table-driven test in `internal/checks/catalog_test.go`. Document it
+  in the spec §8 table.
 - New API routes are protected by default: wrap them in `s.requireSession(...)`.
   Only `health`, `version` and `auth/*` are public.

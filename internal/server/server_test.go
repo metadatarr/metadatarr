@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 
 	"github.com/vince5678/metadatarr/internal/auth"
+	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/plex/plextest"
 	"github.com/vince5678/metadatarr/internal/scanner"
@@ -64,7 +65,9 @@ func newEnv(t *testing.T) *testEnv {
 	})
 	linker.NewClient = fakeTMDB.Client
 	sm.Linker = linker
-	srv := httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker}))
+	engine := checks.NewEngine(db)
+	sm.Checker = engine
+	srv := httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Checks: engine}))
 	t.Cleanup(srv.Close)
 	return &testEnv{t: t, srv: srv, tv: tv, pms: pms, tmdb: fakeTMDB, c: newBrowser()}
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, type Setting } from '#lib/api.ts';
+	import ChecksSettings from '#lib/components/ChecksSettings.svelte';
 
 	let settings = $state<Setting[] | null>(null);
 	let error = $state<string | null>(null);
@@ -136,6 +137,8 @@
 	{#if saved}
 		<p class="mt-4 text-sm text-emerald-400">{saved}.</p>
 	{/if}
+
+	<ChecksSettings />
 {:else if !error}
 	<p class="mt-6 text-slate-400">Loading…</p>
 {/if}

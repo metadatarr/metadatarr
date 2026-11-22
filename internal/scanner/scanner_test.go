@@ -370,3 +370,30 @@ func TestTMDBPhase(t *testing.T) {
 		})
 	}
 }
+
+type stubChecker struct {
+	keys [][]string
+	err  error
+}
+
+func (s *stubChecker) Recompute(_ context.Context, keys []string) error {
+	s.keys = append(s.keys, keys)
+	return s.err
+}
+
+func TestChecksRecomputedAfterScan(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	c := &stubChecker{}
+	e.m.Checker = c
+	if s := e.scanAndWait(t, "1"); s.Status != StatusCompleted {
+		t.Fatalf("scan = %+v", s)
+	}
+	if !reflect.DeepEqual(c.keys, [][]string{{"1"}}) {
+		t.Errorf("recomputed %v, want [[1]]", c.keys)
+	}
+	c.err = errors.New("boom")
+	if s := e.scanAndWait(t, ""); s.Status != StatusFailed || s.Error != "checks: boom" {
+		t.Errorf("scan with failing checker = %+v", s)
+	}
+}

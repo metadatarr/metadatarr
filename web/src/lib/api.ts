@@ -88,7 +88,7 @@ export type LinkStatus = 'linked' | 'suggested' | 'unmatched' | 'pending';
 
 export type ItemView = {
 	rating_key: string;
-	type: 'movie' | 'show' | 'collection';
+	type: 'movie' | 'show' | 'season' | 'collection';
 	title: string;
 	year: number;
 	link: {
@@ -103,3 +103,41 @@ export type ItemView = {
 
 export const tmdbImage = (path: string, size = 'w92') =>
 	path ? `https://image.tmdb.org/t/p/${size}${path}` : '';
+
+export type CheckView = {
+	id: string;
+	name: string;
+	description: string;
+	applies_to: string[];
+	default_enabled: boolean;
+	default_weight: number;
+	enabled: boolean;
+	weight: number;
+};
+
+export type HealthItem = ItemView & {
+	library_key: string;
+	parent_title?: string;
+	season_index?: number;
+	score: number | null;
+	failing: string[];
+};
+
+export type LibrarySummary = {
+	library_language: string;
+	target_language: string;
+	effective_language: string;
+	links: Record<string, number>;
+	average_score: number | null;
+	scored: number;
+	failing: Record<string, number>;
+};
+
+export const scoreClass = (s: number | null) =>
+	s === null
+		? 'bg-slate-700/50 text-slate-300'
+		: s >= 80
+			? 'bg-emerald-500/15 text-emerald-300'
+			: s >= 50
+				? 'bg-amber-500/15 text-amber-300'
+				: 'bg-rose-500/15 text-rose-300';

@@ -65,33 +65,6 @@ func (s *Server) handleTMDBTest(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handleLibraryItems(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
-	status := q.Get("status")
-	switch status {
-	case "", tmdb.StatusLinked, tmdb.StatusSuggested, tmdb.StatusUnmatched, tmdb.StatusPending:
-	default:
-		writeError(w, http.StatusBadRequest, "status must be linked, suggested, unmatched or pending")
-		return
-	}
-	key := r.PathValue("key")
-	items, total, err := s.tmdb.Items(r.Context(), key, tmdb.ItemFilter{Status: status, Query: q.Get("q"), Limit: limit, Offset: offset})
-	if err != nil {
-		slog.Error("list items", "err", err)
-		writeError(w, http.StatusInternalServerError, "could not list items")
-		return
-	}
-	counts, err := s.tmdb.StatusCounts(r.Context(), key)
-	if err != nil {
-		slog.Error("count items", "err", err)
-		writeError(w, http.StatusInternalServerError, "could not count items")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "counts": counts})
-}
-
 func (s *Server) handleItemSearch(w http.ResponseWriter, r *http.Request) {
 	year, _ := strconv.Atoi(r.URL.Query().Get("year"))
 	res, err := s.tmdb.Search(r.Context(), r.PathValue("key"), r.URL.Query().Get("q"), year)
@@ -116,6 +89,7 @@ func (s *Server) handleSetLink(w http.ResponseWriter, r *http.Request) {
 		writeTMDBError(w, err)
 		return
 	}
+	s.recomputeItem(r, item.RatingKey)
 	writeJSON(w, http.StatusOK, map[string]any{"item": item})
 }
 
@@ -125,5 +99,6 @@ func (s *Server) handleClearLink(w http.ResponseWriter, r *http.Request) {
 		writeTMDBError(w, err)
 		return
 	}
+	s.recomputeItem(r, item.RatingKey)
 	writeJSON(w, http.StatusOK, map[string]any{"item": item})
 }

@@ -59,8 +59,28 @@ type itemsResponse struct {
 			} `json:"candidates"`
 		} `json:"link"`
 	} `json:"items"`
-	Total  int            `json:"total"`
-	Counts map[string]int `json:"counts"`
+	Total int `json:"total"`
+}
+
+type summaryResponse struct {
+	Summary struct {
+		Links             map[string]int `json:"links"`
+		Failing           map[string]int `json:"failing"`
+		AverageScore      *float64       `json:"average_score"`
+		EffectiveLanguage string         `json:"effective_language"`
+		TargetLanguage    string         `json:"target_language"`
+	} `json:"summary"`
+}
+
+func (e *testEnv) summary(lib string) summaryResponse {
+	e.t.Helper()
+	var s summaryResponse
+	r := e.do(http.MethodGet, "/api/libraries/"+lib+"/summary", "")
+	if r.Code != http.StatusOK {
+		e.t.Fatalf("summary: %d %s", r.Code, r.Body)
+	}
+	r.decode(e.t, &s)
+	return s
 }
 
 func seedLibrary(e *testEnv) {
@@ -81,8 +101,8 @@ func TestScanWithoutTokenSkipsLinking(t *testing.T) {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
 	var items itemsResponse
-	e.do(http.MethodGet, "/api/libraries/1/items", "").decode(t, &items)
-	if items.Total != 2 || items.Counts["pending"] != 2 {
+	e.do(http.MethodGet, "/api/items?library=1", "").decode(t, &items)
+	if items.Total != 2 || e.summary("1").Summary.Links["pending"] != 2 {
 		t.Fatalf("items = %+v", items)
 	}
 }
@@ -116,9 +136,9 @@ func TestLinkingFlowOverHTTP(t *testing.T) {
 	}
 
 	var items itemsResponse
-	e.do(http.MethodGet, "/api/libraries/1/items", "").decode(t, &items)
-	if items.Counts["linked"] != 1 || items.Counts["suggested"] != 1 {
-		t.Fatalf("counts = %v", items.Counts)
+	e.do(http.MethodGet, "/api/items?library=1", "").decode(t, &items)
+	if links := e.summary("1").Summary.Links; links["linked"] != 1 || links["suggested"] != 1 {
+		t.Fatalf("counts = %v", links)
 	}
 	var heat string
 	for _, it := range items.Items {
@@ -135,11 +155,11 @@ func TestLinkingFlowOverHTTP(t *testing.T) {
 		}
 	}
 
-	e.do(http.MethodGet, "/api/libraries/1/items?status=suggested", "").decode(t, &items)
+	e.do(http.MethodGet, "/api/items?library=1&link=suggested", "").decode(t, &items)
 	if items.Total != 1 {
 		t.Errorf("filtered total = %d", items.Total)
 	}
-	if r := e.do(http.MethodGet, "/api/libraries/1/items?status=bogus", ""); r.Code != http.StatusBadRequest {
+	if r := e.do(http.MethodGet, "/api/items?library=1&link=bogus", ""); r.Code != http.StatusBadRequest {
 		t.Errorf("bad status filter = %d", r.Code)
 	}
 
@@ -174,7 +194,11 @@ func TestTMDBRoutesRequireSession(t *testing.T) {
 	e := newEnv(t)
 	for _, rt := range []struct{ method, path string }{
 		{http.MethodPost, "/api/tmdb/test"},
-		{http.MethodGet, "/api/libraries/1/items"},
+		{http.MethodGet, "/api/items"},
+		{http.MethodGet, "/api/checks"},
+		{http.MethodPut, "/api/checks"},
+		{http.MethodGet, "/api/libraries/1/summary"},
+		{http.MethodPut, "/api/libraries/1/target-language"},
 		{http.MethodGet, "/api/items/1/tmdb/search"},
 		{http.MethodPut, "/api/items/1/tmdb"},
 		{http.MethodDelete, "/api/items/1/tmdb"},

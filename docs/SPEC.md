@@ -111,21 +111,55 @@ For each item (and season, for shows):
 - **Text fields:** title, original title, sort title, summary, tagline,
   year/originally available, content rating, studio, genres, ...
 - **Languages:**
-  - *Metadata language:* the text fields are in the target language.
-  - *Artwork language:* the text language of the poster/logo (TMDB `iso_639_1` on images).
-  - *Audio tracks:* languages present in the media streams.
-  - *Subtitles:* languages present (embedded and sidecar).
-- **Target language:** defaults to each **Plex library's configured language**,
-  and can be overridden per library.
+  - *Metadata language:* is the title/summary in the target language? Detected by
+    comparing with TMDB's translations (see `title_in_target_lang` and
+    `summary_in_target_lang` below).
+  - *Audio tracks* and *subtitles:* languages present in the media streams
+    (movies; episodes are not scanned in v1).
+  - *Artwork language:* **Plex does not expose which language its poster or
+    logo is in**, only whether one exists. So no Plex-side check is possible.
+    TMDB's artwork languages (`iso_639_1`) are cached and used by the
+    missing-logo view (#7): "TMDB has a logo in your language".
+- **Target language:** the primary subtag of the Plex library's language
+  (`fr-FR` → `fr`), overridable per library. Plex ISO 639-2 stream codes
+  (`fra`, `fre`) and BCP 47 tags (`fr`, `pt-BR`) are normalised to ISO 639-1.
 
 ## 8. Checks & scoring
 
-- A **catalog of checks** (for example `has_logo`, `logo_in_target_lang`,
-  `tmdb_logo_available`, `poster_in_target_lang`, `has_summary`,
-  `has_audio_<lang>`, `has_subtitle_<lang>`, `tmdb_linked`, ...).
-- Each check can be **enabled/disabled and weighted** in settings.
-- Each item gets a **score (0–100 %)** and the list of failing checks.
-- Every view can be filtered by failing check, library, type and link status.
+Each check returns **pass**, **fail** or **n/a** (wrong item type, or not
+enough data to decide). n/a checks don't count.
+
+| Check | Applies to | Default | Rule |
+|---|---|---|---|
+| `tmdb_linked` | all | on, 3 | linked to TMDB (auto or manual) |
+| `has_poster` | all | on, 3 | `coverPoster` image or a `thumb` |
+| `has_background` | movie, show, collection | on, 2 | `background` image or `art` |
+| `has_logo` | movie, show, collection | on, 2 | `clearLogo` image |
+| `has_summary` | movie, show, collection | on, 2 | non-empty summary |
+| `has_tagline` | movie | on, 1 | non-empty tagline |
+| `title_in_target_lang` | movie, show, collection | on, 2 | see below |
+| `summary_in_target_lang` | movie, show, collection | on, 2 | see below |
+| `audio_target_lang` | movie | on, 2 | an audio track in the target language |
+| `audio_original_lang` | movie | off, 1 | an audio track in TMDB's original language |
+| `subtitle_target_lang` | movie | off, 1 | a subtitle track in the target language |
+
+**Text in the target language:** the check fails only when (a) TMDB has the
+text in the target language, (b) the Plex text differs from it, and (c) the
+Plex text equals TMDB's text in **another** language. Comparisons ignore case,
+punctuation and spacing. A custom title or summary passes, and without TMDB
+data in the target language the check is n/a. TMDB often omits a translated
+title that would be identical to the original, which is why (a) is required.
+
+- Each check can be **enabled/disabled and weighted (0–10)** in Settings.
+- **Score** = Σ weights of passed checks ÷ Σ weights of applicable enabled
+  checks, from 0 to 100 % with one decimal. It is empty if no enabled check applies.
+- **When results are computed:** at the end of every scan, after a
+  configuration change, after a target-language change, and after a manual
+  TMDB match (the item and its seasons).
+- Every list can be filtered by failing check(s), library, type (seasons
+  included) and link status, and sorted by worst score.
+- Mobile/square artwork (`has_square_art`) will be added after the research
+  in #10.
 
 ### Missing-logo view (first use case)
 For items without `clearLogo`:

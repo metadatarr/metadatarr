@@ -87,6 +87,12 @@ type Linker interface {
 	Link(ctx context.Context, libraryKeys []string, p tmdb.Progress) error
 }
 
+// Checker recomputes the health checks of scanned libraries (implemented by
+// checks.Engine).
+type Checker interface {
+	Recompute(ctx context.Context, libraryKeys []string) error
+}
+
 // Manager starts scans and reports on them.
 type Manager struct {
 	db     *sql.DB
@@ -98,6 +104,8 @@ type Manager struct {
 	PageSize int
 	// Linker, if set, runs after the Plex phase of every successful scan.
 	Linker Linker
+	// Checker, if set, recomputes the checks at the end of every successful scan.
+	Checker Checker
 
 	baseCtx context.Context
 	stop    context.CancelFunc
@@ -301,21 +309,31 @@ func (m *Manager) scan(ctx context.Context, r *run, libraryKey string, pms *plex
 	if err := m.finish(ctx, r.id, libs, libraryKey == ""); err != nil {
 		return err
 	}
-	if m.Linker == nil {
-		return nil
-	}
-
-	// Phase 2: link to TMDB. Plex data is already committed.
 	keys := make([]string, len(libs))
 	for i, l := range libs {
 		keys[i] = l.Key
 	}
+	if m.Linker != nil {
+		if err := m.link(ctx, r, keys); err != nil {
+			return err
+		}
+	}
+	if m.Checker != nil {
+		if err := m.Checker.Recompute(ctx, keys); err != nil {
+			return fmt.Errorf("checks: %w", err)
+		}
+	}
+	return nil
+}
+
+// link runs phase 2: link to TMDB. Plex data is already committed.
+func (m *Manager) link(ctx context.Context, r *run, keys []string) error {
 	plexTotal, plexDone := r.total.Load(), r.done.Load()
 	r.phase.Store(PhaseTMDB)
 	r.total.Store(0)
 	r.done.Store(0)
 	_, _ = m.db.ExecContext(ctx, `UPDATE scans SET phase = ?, total = 0, done = 0 WHERE id = ?`, PhaseTMDB, r.id)
-	err = m.Linker.Link(ctx, keys, r)
+	err := m.Linker.Link(ctx, keys, r)
 	if errors.Is(err, tmdb.ErrNoToken) {
 		// Nothing was linked: report the Plex phase as the final state.
 		r.phase.Store(PhasePlex)

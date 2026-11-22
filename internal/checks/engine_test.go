@@ -1,0 +1,303 @@
+package checks
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/vince5678/metadatarr/internal/store"
+	"github.com/vince5678/metadatarr/internal/tmdb"
+)
+
+type env struct {
+	ctx context.Context
+	db  *sql.DB
+	e   *Engine
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), store.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	env := &env{ctx: ctx, db: db, e: NewEngine(db)}
+	env.exec(t, `INSERT INTO libraries (key, title, type, language) VALUES ('1', 'Films', 'movie', 'fr-FR'), ('2', 'Séries', 'show', 'en-US')`)
+	return env
+}
+
+func (e *env) exec(t *testing.T, q string, args ...any) {
+	t.Helper()
+	if _, err := e.db.Exec(q, args...); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+}
+
+func js(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+type row struct {
+	key, lib, parent, typ, title, summary string
+	images, audio                         []string
+	season                                int
+}
+
+func (e *env) item(t *testing.T, r row) {
+	t.Helper()
+	e.exec(t, `INSERT INTO items (rating_key, library_key, parent_key, type, title, summary, images, audio_languages,
+		season_index, scan_id, scanned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'now')`,
+		r.key, r.lib, r.parent, r.typ, r.title, r.summary, js(append([]string{}, r.images...)),
+		js(append([]string{}, r.audio...)), r.season)
+}
+
+func (e *env) link(t *testing.T, key, kind string, id int64, season int, ent *tmdb.Entity) {
+	t.Helper()
+	e.exec(t, `INSERT INTO tmdb_links (rating_key, status, source, tmdb_kind, tmdb_id, season_number, updated_at)
+		VALUES (?, 'linked', 'guid', ?, ?, ?, 'now')`, key, kind, id, season)
+	if ent != nil {
+		e.exec(t, `INSERT OR REPLACE INTO tmdb_entities (kind, tmdb_id, season_number, original_title, original_language,
+			translations, fetched_at) VALUES (?, ?, ?, ?, ?, ?, 'now')`,
+			kind, id, season, ent.OriginalTitle, ent.OriginalLanguage, js(ent.Translations))
+	}
+}
+
+func (e *env) results(t *testing.T, key string) map[string]string {
+	t.Helper()
+	rows, err := e.db.Query(`SELECT check_id, result FROM item_checks WHERE rating_key = ?`, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, r string
+		_ = rows.Scan(&id, &r)
+		out[id] = r
+	}
+	return out
+}
+
+func (e *env) score(t *testing.T, key string) *float64 {
+	t.Helper()
+	var s sql.NullFloat64
+	if err := e.db.QueryRow(`SELECT score FROM item_health WHERE rating_key = ?`, key).Scan(&s); err != nil {
+		t.Fatalf("health of %s: %v", key, err)
+	}
+	if !s.Valid {
+		return nil
+	}
+	return &s.Float64
+}
+
+// seed: a French movie library and an English show library.
+func (e *env) seed(t *testing.T) {
+	t.Helper()
+	full := []string{"coverPoster", "background", "clearLogo"}
+	e.item(t, row{key: "101", lib: "1", typ: "movie", title: "Matrix", summary: "Un pirate découvre la vérité.", images: full, audio: []string{"fra", "eng"}})
+	e.item(t, row{key: "102", lib: "1", typ: "movie", title: "The Matrix", summary: "A hacker learns the truth.", images: []string{"coverPoster"}, audio: []string{"eng"}})
+	e.item(t, row{key: "103", lib: "1", typ: "movie", title: "100%_Weird"})
+	e.link(t, "101", "movie", 603, -1, matrix)
+	e.link(t, "102", "movie", 603, -1, nil) // shares the cached entity
+	e.item(t, row{key: "201", lib: "2", typ: "show", title: "Dark", summary: "x", images: []string{"coverPoster"}})
+	e.item(t, row{key: "2011", lib: "2", parent: "201", typ: "season", title: "Season 1", season: 1})
+}
+
+func TestRecomputeAndScores(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t)
+	if err := e.e.Recompute(e.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if r := e.results(t, "101"); r["title_in_target_lang"] != "pass" || r["has_logo"] != "pass" || r["audio_target_lang"] != "pass" {
+		t.Errorf("101 = %v", r)
+	}
+	r102 := e.results(t, "102")
+	for _, id := range []string{"has_logo", "has_background", "title_in_target_lang", "summary_in_target_lang", "audio_target_lang"} {
+		if r102[id] != "fail" {
+			t.Errorf("102 %s = %q, want fail (all: %v)", id, r102[id], r102)
+		}
+	}
+	if _, ok := r102["subtitle_target_lang"]; ok {
+		t.Error("disabled-by-default check was stored")
+	}
+	// 101 fails only has_tagline (weight 1) out of 19 applicable weight: 18/19.
+	if s := e.score(t, "101"); s == nil || *s != 94.7 {
+		t.Errorf("101 score = %v, want 94.7", *s)
+	}
+	if s := e.score(t, "102"); s == nil || *s >= 50 {
+		t.Errorf("102 score = %v, want < 50", s)
+	}
+	if r := e.results(t, "2011"); !reflect.DeepEqual(r, map[string]string{"tmdb_linked": "fail", "has_poster": "fail"}) {
+		t.Errorf("season = %v", r)
+	}
+}
+
+func TestConfigureRecomputes(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t)
+	off, five := false, 5
+	if err := e.e.Configure(e.ctx, map[string]Update{"has_logo": {Enabled: &off}, "has_tagline": {Weight: &five}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.results(t, "102")["has_logo"]; ok {
+		t.Error("disabled check still stored")
+	}
+	views, _ := e.e.Checks(e.ctx)
+	for _, v := range views {
+		if v.ID == "has_logo" && v.Enabled || v.ID == "has_tagline" && v.Weight != 5 {
+			t.Errorf("config not saved: %+v", v)
+		}
+	}
+
+	bad := 11
+	for _, ch := range []map[string]Update{
+		{"nope": {Enabled: &off}},
+		{"has_poster": {Enabled: &off}, "has_summary": {Weight: &bad}},
+	} {
+		if err := e.e.Configure(e.ctx, ch); err == nil {
+			t.Errorf("Configure(%v) accepted", ch)
+		}
+	}
+	views, _ = e.e.Checks(e.ctx)
+	for _, v := range views {
+		if v.ID == "has_poster" && !v.Enabled {
+			t.Error("rejected batch was partially applied")
+		}
+	}
+}
+
+func TestTargetLanguageOverride(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t)
+	if err := e.e.Recompute(e.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.e.SetTargetLanguage(e.ctx, "1", "eng"); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.results(t, "102"); r["title_in_target_lang"] != "pass" || r["audio_target_lang"] != "pass" {
+		t.Errorf("after override to en: %v", r)
+	}
+	s, err := e.e.LibrarySummary(e.ctx, "1")
+	if err != nil || s.TargetLanguage != "en" || s.EffectiveLanguage != "en" || s.LibraryLanguage != "fr-FR" {
+		t.Errorf("summary = %+v, %v", s, err)
+	}
+	if err := e.e.SetTargetLanguage(e.ctx, "1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.results(t, "102"); r["title_in_target_lang"] != "fail" {
+		t.Errorf("after reset: %v", r)
+	}
+	if err := e.e.SetTargetLanguage(e.ctx, "1", "klingon"); !errors.Is(err, ErrInvalidLanguage) {
+		t.Errorf("invalid language err = %v", err)
+	}
+	if err := e.e.SetTargetLanguage(e.ctx, "9", "fr"); !errors.Is(err, ErrLibraryNotFound) {
+		t.Errorf("unknown library err = %v", err)
+	}
+}
+
+func TestItemsFiltersAndSummary(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t)
+	if err := e.e.Recompute(e.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	keys := func(items []Item) []string {
+		out := []string{}
+		for _, it := range items {
+			out = append(out, it.RatingKey)
+		}
+		return out
+	}
+	tests := []struct {
+		name  string
+		f     Filter
+		want  []string
+		total int
+	}{
+		{"library by title", Filter{Library: "1"}, []string{"103", "101", "102"}, 3},
+		{"worst first", Filter{Library: "1", Sort: "score"}, []string{"103", "102", "101"}, 3},
+		{"failing has_logo", Filter{Failing: []string{"has_logo"}}, []string{"103", "201", "102"}, 3},
+		{"failing two checks", Filter{Library: "1", Failing: []string{"has_logo", "title_in_target_lang"}}, []string{"102"}, 1},
+		{"linked", Filter{Library: "1", Link: "linked"}, []string{"101", "102"}, 2},
+		{"pending", Filter{Library: "1", Link: "pending"}, []string{"103"}, 1},
+		{"like escaped", Filter{Query: "%_"}, []string{"103"}, 1},
+		{"seasons with parent title", Filter{Type: "season", Query: "dark"}, []string{"2011"}, 1},
+		{"paging", Filter{Library: "1", Limit: 1, Offset: 1}, []string{"101"}, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			items, total, err := e.e.Items(e.ctx, tt.f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := keys(items); !reflect.DeepEqual(got, tt.want) || total != tt.total {
+				t.Errorf("got %v (total %d), want %v (total %d)", got, total, tt.want, tt.total)
+			}
+		})
+	}
+
+	items, _, _ := e.e.Items(e.ctx, Filter{Library: "1", Link: "linked"})
+	if items[0].Link.URL != "https://www.themoviedb.org/movie/603" || items[0].Score == nil {
+		t.Errorf("item = %+v", items[0])
+	}
+	if f := items[1].Failing; len(f) == 0 || f[0] != "has_background" {
+		t.Errorf("failing not in catalog order: %v", f)
+	}
+	seasons, _, _ := e.e.Items(e.ctx, Filter{Type: "season"})
+	if seasons[0].ParentTitle != "Dark" || seasons[0].SeasonIndex != 1 {
+		t.Errorf("season = %+v", seasons[0])
+	}
+
+	for _, f := range []Filter{{Type: "episode"}, {Link: "bogus"}, {Failing: []string{"nope"}}, {Sort: "random"}} {
+		if _, _, err := e.e.Items(e.ctx, f); !errors.Is(err, ErrInvalidFilter) {
+			t.Errorf("Items(%+v) err = %v", f, err)
+		}
+	}
+
+	s, err := e.e.LibrarySummary(e.ctx, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.EffectiveLanguage != "fr" || s.Links["linked"] != 2 || s.Links["pending"] != 1 || s.Scored != 3 ||
+		s.AverageScore == nil || s.Failing["has_logo"] != 2 {
+		t.Errorf("summary = %+v", s)
+	}
+	if _, err := e.e.LibrarySummary(e.ctx, "9"); !errors.Is(err, ErrLibraryNotFound) {
+		t.Errorf("unknown library err = %v", err)
+	}
+}
+
+func TestRecomputeItemsAndCascade(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t)
+	if err := e.e.Recompute(e.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Linking the show (as a manual match would) and recomputing it also
+	// recomputes its season.
+	e.link(t, "201", "tv", 1, -1, nil)
+	e.link(t, "2011", "season", 1, 1, nil)
+	if err := e.e.RecomputeItems(e.ctx, []string{"201"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.results(t, "2011"); r["tmdb_linked"] != "pass" {
+		t.Errorf("season after RecomputeItems = %v", r)
+	}
+	e.exec(t, `DELETE FROM items WHERE rating_key = '101'`)
+	var n int
+	_ = e.db.QueryRow(`SELECT (SELECT COUNT(*) FROM item_checks WHERE rating_key = '101') +
+		(SELECT COUNT(*) FROM item_health WHERE rating_key = '101')`).Scan(&n)
+	if n != 0 {
+		t.Error("results not deleted with the item")
+	}
+}
