@@ -27,7 +27,7 @@ func TestDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.LibraryTitle != "Films" || d.TargetLanguage != "fr" || !d.HasPoster || !d.HasLogo || !d.HasBackground {
+	if d.LibraryTitle != "Films" || d.TargetLanguage != "fr" || !d.HasPoster || !d.HasLogo || !d.LogoPreview || !d.HasBackground {
 		t.Errorf("plex side = %+v", d)
 	}
 	if !reflect.DeepEqual(d.AudioLanguages, []string{"fr", "en"}) || !reflect.DeepEqual(d.Genres, []string{"Action", "Sci-Fi"}) {
@@ -77,5 +77,22 @@ func TestDetail(t *testing.T) {
 
 	if _, err := e.e.Detail(e.ctx, "nope"); !errors.Is(err, ErrItemNotFound) {
 		t.Errorf("unknown item err = %v", err)
+	}
+}
+
+// An item scanned before image URLs were stored has a logo (as the has_logo
+// check says) that the proxy cannot serve yet.
+func TestDetailLogoWithoutURL(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t)
+	if err := e.e.Recompute(e.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	d, err := e.e.Detail(e.ctx, "101")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.HasLogo || d.LogoPreview || e.results(t, "101")["has_logo"] != "pass" {
+		t.Errorf("has_logo = %v, logo_preview = %v, check = %s", d.HasLogo, d.LogoPreview, e.results(t, "101")["has_logo"])
 	}
 }

@@ -32,13 +32,13 @@
 			: []
 	);
 
-	type Art = { label: string; plexKind: 'poster' | 'background' | 'logo'; has: boolean; tmdbType: 'poster' | 'backdrop' | 'logo'; box: string };
+	type Art = { label: string; plexKind: 'poster' | 'background' | 'logo'; has: boolean; preview?: boolean; tmdbType: 'poster' | 'backdrop' | 'logo'; box: string };
 	const artRows = $derived<Art[]>(
 		item
 			? ([
 					{ label: 'Poster', plexKind: 'poster', has: item.has_poster, tmdbType: 'poster', box: 'aspect-[2/3] max-w-40' },
 					{ label: 'Background', plexKind: 'background', has: item.has_background, tmdbType: 'backdrop', box: 'aspect-video max-w-72' },
-					{ label: 'Logo', plexKind: 'logo', has: item.has_logo, tmdbType: 'logo', box: 'aspect-[5/2] max-w-72' }
+					{ label: 'Logo', plexKind: 'logo', has: item.has_logo, preview: item.logo_preview, tmdbType: 'logo', box: 'aspect-[5/2] max-w-72' }
 				] as Art[]).filter((a) => item?.type !== 'season' || a.plexKind === 'poster')
 			: []
 	);
@@ -111,7 +111,11 @@
 				<h3 class="text-sm text-muted">{a.label}</h3>
 				<div class="mt-1.5 grid grid-cols-2 gap-3 sm:gap-6">
 					<div>
-						{#if a.has}
+						{#if a.has && a.preview === false}
+							<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-ok p-2 text-center text-xs text-ok">
+								in Plex · rescan to preview
+							</div>
+						{:else if a.has}
 							<img src="/api/items/{item.rating_key}/image/{a.plexKind}?w=400" alt="Plex {a.label.toLowerCase()}"
 								loading="lazy" class="{a.box} w-full rounded bg-paper object-contain" />
 						{:else}

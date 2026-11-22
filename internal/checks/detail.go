@@ -66,6 +66,7 @@ type ItemDetail struct {
 	HasPoster           bool          `json:"has_poster"`
 	HasBackground       bool          `json:"has_background"`
 	HasLogo             bool          `json:"has_logo"`
+	LogoPreview         bool          `json:"logo_preview"` // the image proxy can serve the logo
 	AudioLanguages      []string      `json:"audio_languages"`
 	SubtitleLanguages   []string      `json:"subtitle_languages"`
 	TargetLanguage      string        `json:"target_language"`
@@ -127,7 +128,9 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 	_ = json.Unmarshal([]byte(imageURLs), &urls)
 	d.HasPoster = slices.Contains(d.Images, "coverPoster") || thumb != ""
 	d.HasBackground = slices.Contains(d.Images, "background") || art != ""
-	d.HasLogo = urls["clearLogo"] != "" // the image proxy needs its URL
+	d.HasLogo = slices.Contains(d.Images, "clearLogo") // same rule as the has_logo check
+	// Items scanned before image URLs were stored have a logo but no URL until the next scan.
+	d.LogoPreview = urls["clearLogo"] != ""
 	d.TargetLanguage = NormLang(target)
 	if d.TargetLanguage == "" {
 		d.TargetLanguage = NormLang(libLang)

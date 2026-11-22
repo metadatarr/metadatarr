@@ -208,6 +208,7 @@ export type ItemDetail = {
 	has_poster: boolean;
 	has_background: boolean;
 	has_logo: boolean;
+	logo_preview: boolean;
 	audio_languages: string[];
 	subtitle_languages: string[];
 	target_language: string;
