@@ -33,7 +33,7 @@ jobs:
     name: Linked issue
     runs-on: ubuntu-latest
     # Dependabot PRs don't have an issue.
-    if: github.actor != 'dependabot[bot]'
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     steps:
       - name: PR body must reference an issue (Closes/Fixes/Refs #N)
         env:
