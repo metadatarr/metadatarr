@@ -44,6 +44,8 @@ admin, and from then on only it can sign in.
 | `METADATARR_CONFIG_DIR` | `./config` (`/config` in Docker) | Data directory (SQLite) |
 | `METADATARR_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `TMDB_TOKEN` | — | TMDB v4 read access token |
+| `METADATARR_FANART_API_KEY` | — | Optional fanart.tv project API key (second logo source) |
+| `METADATARR_FANART_CLIENT_KEY` | — | Optional fanart.tv personal key (newer artwork sooner) |
 
 Every variable except `METADATARR_ADDR` and `METADATARR_CONFIG_DIR` can also be set
 in the UI. When a variable is set in the environment, it wins and the UI shows that

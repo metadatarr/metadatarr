@@ -15,6 +15,7 @@ import (
 
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/checks"
+	"github.com/vince5678/metadatarr/internal/fanart"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/secret"
@@ -74,12 +75,37 @@ func main() {
 		return st.GetSecret(ctx, settings.KeyTMDBToken)
 	})
 	sm.Linker = linker
+	fetcher := fanart.NewFetcher(db, func(ctx context.Context) (secret.String, secret.String, error) {
+		api, err := st.GetSecret(ctx, settings.KeyFanartAPIKey)
+		if err != nil {
+			return "", "", err
+		}
+		client, err := st.GetSecret(ctx, settings.KeyFanartClientKey)
+		return api, client, err
+	})
+	// Shows Plex knows only by their TMDB ID: ask TMDB for the TVDB ID.
+	fetcher.TVDB = func(ctx context.Context) (fanart.TVDBFunc, error) {
+		c, err := linker.Client(ctx)
+		if errors.Is(err, tmdb.ErrNoToken) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context, tmdbID int64) (string, error) {
+			id, err := c.TVDBID(ctx, tmdbID)
+			if errors.Is(err, tmdb.ErrNotFound) {
+				return "", nil
+			}
+			return id, err
+		}, nil
+	}
+	sm.Fanart = fetcher
 	engine := checks.NewEngine(db)
 	sm.Checker = engine
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Checks: engine}),
+		Handler:           server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

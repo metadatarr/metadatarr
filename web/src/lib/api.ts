@@ -56,7 +56,7 @@ export type Scan = {
 	id: number;
 	library_key: string;
 	status: 'running' | 'completed' | 'failed' | 'cancelled';
-	phase: 'plex' | 'tmdb';
+	phase: 'plex' | 'tmdb' | 'fanart';
 	message?: string;
 	total: number;
 	done: number;
@@ -155,6 +155,27 @@ export type TMDBImage = {
 	vote: number;
 };
 
+// A logo a provider offers for an item (Missing logos view, item detail).
+export type LogoCandidate = {
+	source: 'tmdb' | 'fanart';
+	file_path?: string; // TMDB only
+	url: string; // full size
+	preview_url: string;
+	lang: string;
+	width: number;
+	height: number;
+	vote: number; // TMDB
+	likes: number; // fanart.tv
+};
+
+export type FanartRef = { kind: 'movie' | 'tv'; id: string; url: string };
+
+export const sourceLabel = { tmdb: 'TMDB', fanart: 'fanart.tv' } as const;
+
+// The apply-route body for a logo candidate.
+export const logoBody = (c: LogoCandidate) =>
+	c.source === 'fanart' ? { kind: 'logo', source: 'fanart', url: c.url } : { kind: 'logo', file_path: c.file_path };
+
 export type LogoBucket = 'in_language' | 'other_language' | 'none_on_tmdb' | 'not_linked';
 
 export type LogoItem = {
@@ -167,7 +188,8 @@ export type LogoItem = {
 	target_language: string;
 	bucket: LogoBucket;
 	link: ItemView['link'];
-	logos: TMDBImage[];
+	fanart: FanartRef | null;
+	logos: LogoCandidate[];
 	logo_count: number;
 };
 
@@ -230,6 +252,7 @@ export type ItemDetail = {
 		image_counts: Record<'poster' | 'backdrop' | 'logo', number>;
 		fetched_at: string;
 	} | null;
+	fanart: (FanartRef & { found: boolean; logos: LogoCandidate[]; fetched_at: string }) | null;
 	score: number | null;
 	checks: CheckResult[];
 	seasons?: HealthItem[];

@@ -426,6 +426,31 @@ func (c *Client) Fetch(ctx context.Context, kind string, id int64, season int) (
 	return Entity{}, fmt.Errorf("unknown TMDB kind %q", kind)
 }
 
+// TVDBID returns the TVDB ID of a TMDB show ("" if TMDB has none).
+func (c *Client) TVDBID(ctx context.Context, tvID int64) (string, error) {
+	var out struct {
+		TVDBID *int64 `json:"tvdb_id"`
+	}
+	if err := c.get(ctx, fmt.Sprintf("/3/tv/%d/external_ids", tvID), nil, &out); err != nil {
+		return "", err
+	}
+	if out.TVDBID == nil || *out.TVDBID <= 0 {
+		return "", nil
+	}
+	return strconv.FormatInt(*out.TVDBID, 10), nil
+}
+
+// ImageBase is where TMDB serves artwork; append a size and the file path.
+const ImageBase = "https://image.tmdb.org/t/p/"
+
+// ImageURL returns the URL of a TMDB image at a size ("w185", "original"…).
+func ImageURL(filePath, size string) string {
+	if filePath == "" {
+		return ""
+	}
+	return ImageBase + size + filePath
+}
+
 // URL is the public TMDB page of an entity.
 func URL(kind string, id int64, season int) string {
 	switch kind {

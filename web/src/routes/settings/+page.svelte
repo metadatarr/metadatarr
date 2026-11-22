@@ -12,6 +12,34 @@
 	let testResult = $state<{ ok: boolean; error?: string } | null>(null);
 
 	const tokenSetting = $derived(settings?.find((s) => s.key === 'tmdb_token'));
+	const fanartKey = $derived(settings?.find((s) => s.key === 'fanart_api_key'));
+	const fanartClient = $derived(settings?.find((s) => s.key === 'fanart_client_key'));
+
+	let apiKey = $state('');
+	let clientKey = $state('');
+	let fanartTesting = $state(false);
+	let fanartResult = $state<{ ok: boolean; error?: string } | null>(null);
+
+	async function testFanart() {
+		fanartTesting = true;
+		fanartResult = null;
+		try {
+			fanartResult = await api('POST', '/api/fanart/test', apiKey ? { api_key: apiKey } : {});
+		} catch (e) {
+			fanartResult = { ok: false, error: (e as Error).message };
+		} finally {
+			fanartTesting = false;
+		}
+	}
+
+	async function saveFanart(changes: Record<string, string | null>, label: string) {
+		await save(changes, label);
+		apiKey = '';
+		clientKey = '';
+	}
+
+	const status = (st: Setting | undefined) =>
+		!st?.is_set ? 'not configured' : st.source === 'env' ? `configured (from ${st.env})` : 'configured';
 	const logSetting = $derived(settings?.find((s) => s.key === 'log_level'));
 
 	async function load() {
@@ -113,6 +141,49 @@
 		{#if testResult}
 			<p class="mt-3 text-sm {testResult.ok ? 'text-ok' : 'text-danger'}">
 				{testResult.ok ? 'Token works.' : testResult.error}
+			</p>
+		{/if}
+	</section>
+
+	<section class="mt-6 max-w-2xl card-sticker p-5">
+		<h2 class="text-lg font-semibold">fanart.tv <span class="text-sm font-normal text-muted">(optional)</span></h2>
+		<p class="mt-1 text-sm text-muted">
+			A second source of logos, often in more languages than TMDB. Get a project API key from
+			<a class="text-link underline" href="https://fanart.tv/get-an-api-key/" target="_blank" rel="noopener">fanart.tv</a>.
+			A personal key is optional: with it, new artwork reaches you after about 2 days instead of 7.
+			Logos are looked up at the next scan, for items without a logo only. Keys are stored on this
+			server and never shown again.
+		</p>
+
+		{#each [{ st: fanartKey, key: 'fanart_api_key', label: 'API key', get: () => apiKey, set: (v: string) => (apiKey = v) },
+			{ st: fanartClient, key: 'fanart_client_key', label: 'Personal key', get: () => clientKey, set: (v: string) => (clientKey = v) }] as f (f.key)}
+			<div class="mt-4 text-sm">
+				<span class="font-medium">{f.label}:</span>
+				<span class={f.st?.is_set ? 'text-ok' : 'text-muted'}>{status(f.st)}</span>
+			</div>
+			{#if !f.st?.read_only}
+				<div class="mt-1 flex flex-wrap gap-2">
+					<input id={f.key} type="password" autocomplete="off" aria-label={f.label}
+						value={f.get()} oninput={(e) => f.set(e.currentTarget.value)}
+						placeholder={f.st?.is_set ? 'Replace…' : ''}
+						class="min-w-0 flex-1 input-sticker px-3 py-1.5 font-mono text-sm" />
+					<button class="btn-sticker px-3 py-1.5 text-sm" disabled={!f.get()}
+						onclick={() => saveFanart({ [f.key]: f.get() }, `fanart.tv ${f.label.toLowerCase()} saved`)}>Save</button>
+					{#if f.st?.is_set && f.st.source === 'db'}
+						<button class="rounded-xl px-3 py-1.5 text-sm text-danger hover:bg-paper"
+							onclick={() => saveFanart({ [f.key]: null }, `fanart.tv ${f.label.toLowerCase()} removed`)}>Remove</button>
+					{/if}
+				</div>
+			{/if}
+		{/each}
+
+		<button class="mt-4 btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
+			onclick={testFanart} disabled={fanartTesting || (!apiKey && !fanartKey?.is_set)}>
+			{fanartTesting ? 'Testing…' : apiKey ? 'Test this API key' : 'Test saved API key'}
+		</button>
+		{#if fanartResult}
+			<p class="mt-3 text-sm {fanartResult.ok ? 'text-ok' : 'text-danger'}">
+				{fanartResult.ok ? 'API key works.' : fanartResult.error}
 			</p>
 		{/if}
 	</section>

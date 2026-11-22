@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/vince5678/metadatarr/internal/fanart"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
@@ -33,6 +34,14 @@ type TMDBSide struct {
 	Images           map[string][]tmdb.Image `json:"images"`       // poster, backdrop, logo: all, best first
 	ImageCounts      map[string]int          `json:"image_counts"` // all images per type
 	FetchedAt        string                  `json:"fetched_at"`
+}
+
+// FanartSide is what fanart.tv has for the item (logos only for now).
+type FanartSide struct {
+	FanartRef
+	Found     bool            `json:"found"`
+	Logos     []LogoCandidate `json:"logos"` // best first
+	FetchedAt string          `json:"fetched_at"`
 }
 
 // Ref is a link to another item.
@@ -71,6 +80,7 @@ type ItemDetail struct {
 	Parent              *Ref          `json:"parent,omitempty"`
 	Link                tmdb.LinkView `json:"link"`
 	TMDB                *TMDBSide     `json:"tmdb"`
+	Fanart              *FanartSide   `json:"fanart"` // nil until a scan looked the item up on fanart.tv
 	Score               *float64      `json:"score"`
 	Checks              []CheckResult `json:"checks"`
 	Seasons             []Item        `json:"seasons,omitempty"`
@@ -154,6 +164,9 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 		}
 	}
 
+	if d.Fanart, err = e.fanartSide(ctx, ratingKey, d.TargetLanguage); err != nil {
+		return ItemDetail{}, err
+	}
 	if d.Checks, err = e.itemChecks(ctx, ratingKey); err != nil {
 		return ItemDetail{}, err
 	}
@@ -194,10 +207,31 @@ func tmdbSide(l *tmdb.LinkView, title, origTitle, origLang string, year int, ima
 	for _, typ := range []string{"poster", "backdrop", "logo"} {
 		list := byType[typ]
 		side.ImageCounts[typ] = len(list)
-		rankLogos(list, target) // same ranking for every type: target, textless, others
+		rankImages(list, target) // same ranking for every type: target, textless, others
 		side.Images[typ] = append([]tmdb.Image{}, list...)
 	}
 	return side
+}
+
+// fanartSide returns the item's cached fanart.tv entity, or nil.
+func (e *Engine) fanartSide(ctx context.Context, ratingKey, target string) (*FanartSide, error) {
+	var side FanartSide
+	var images string
+	err := e.db.QueryRowContext(ctx, `SELECT fl.kind, fl.fanart_id, fe.found, fe.images, fe.fetched_at
+		FROM fanart_links fl JOIN fanart_entities fe ON fe.kind = fl.kind AND fe.fanart_id = fl.fanart_id
+		WHERE fl.rating_key = ?`, ratingKey).Scan(&side.Kind, &side.ID, &side.Found, &images, &side.FetchedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	side.URL = fanart.PageURL(side.Kind, side.ID)
+	var imgs []fanart.Image
+	_ = json.Unmarshal([]byte(images), &imgs)
+	side.Logos = fanartCandidates(imgs)
+	rankLogos(side.Logos, target)
+	return &side, nil
 }
 
 // itemChecks returns every enabled check with its result for the item (n/a

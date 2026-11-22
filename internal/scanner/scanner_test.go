@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vince5678/metadatarr/internal/fanart"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/plex/plextest"
 	"github.com/vince5678/metadatarr/internal/store"
@@ -366,6 +367,47 @@ func TestTMDBPhase(t *testing.T) {
 			// Plex data is committed even when linking fails.
 			if n := e.count(t, "1 = 1"); n != 7 { // 3 movies, 1 collection, 1 show, 2 seasons
 				t.Errorf("rows = %d, want 7", n)
+			}
+		})
+	}
+}
+
+type stubFanart struct {
+	err   error
+	items int64
+}
+
+func (s *stubFanart) Fetch(_ context.Context, _ []string, p fanart.Progress) error {
+	if s.err != nil {
+		return s.err
+	}
+	p.SetTotal(s.items)
+	p.Add(s.items)
+	return nil
+}
+
+func TestFanartPhase(t *testing.T) {
+	tests := []struct {
+		name        string
+		fanart      *stubFanart
+		wantPhase   string
+		wantDone    int64
+		wantMessage string
+	}{
+		{"fetched", &stubFanart{items: 3}, PhaseFanart, 3, ""},
+		{"no key: TMDB phase stays final", &stubFanart{err: fanart.ErrNoKey}, PhaseTMDB, 7, ""},
+		{"rejected key", &stubFanart{err: fanart.ErrUnauthorized}, PhaseFanart, 0, "fanart.tv skipped: it rejected the API key (Settings)"},
+		{"error does not fail the scan", &stubFanart{err: errors.New("boom")}, PhaseFanart, 0, "fanart.tv logos incomplete: boom"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.seed()
+			e.m.Linker = &stubLinker{items: 7}
+			e.m.Fanart = tt.fanart
+			s := e.scanAndWait(t, "")
+			if s.Status != StatusCompleted || s.Phase != tt.wantPhase || s.Done != tt.wantDone || s.Message != tt.wantMessage {
+				t.Fatalf("scan = %+v", s)
 			}
 		})
 	}

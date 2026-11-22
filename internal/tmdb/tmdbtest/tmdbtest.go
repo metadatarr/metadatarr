@@ -26,6 +26,7 @@ type Entry struct {
 	Language     string
 	Images       []tmdb.Image
 	Translations []tmdb.Translation
+	TVDBID       int64 // shows: answered by /3/tv/{id}/external_ids (0: none)
 }
 
 // Fake is a fake TMDB API.
@@ -195,6 +196,12 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case len(parts) == 3 && parts[2] == "images":
 			write(w, rawImages(e.Images))
+		case len(parts) == 3 && parts[2] == "external_ids":
+			var tvdb any
+			if e.TVDBID > 0 {
+				tvdb = e.TVDBID
+			}
+			write(w, map[string]any{"id": e.ID, "tvdb_id": tvdb})
 		case len(parts) == 3 && parts[2] == "translations":
 			write(w, rawTranslations(e.Translations))
 		case len(parts) == 2:

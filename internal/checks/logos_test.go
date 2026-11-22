@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/vince5678/metadatarr/internal/fanart"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
@@ -177,5 +178,87 @@ func TestImagePath(t *testing.T) {
 		if got != tt.want || !errors.Is(err, tt.err) {
 			t.Errorf("ImagePath(%s, %s) = %q, %v; want %q, %v", tt.key, tt.kind, got, err, tt.want, tt.err)
 		}
+	}
+}
+
+func (e *env) fanartEntity(t *testing.T, ratingKey, kind, id string, found bool, imgs []fanart.Image) {
+	t.Helper()
+	e.exec(t, `INSERT INTO fanart_links (rating_key, kind, fanart_id, updated_at) VALUES (?, ?, ?, 'now')`, ratingKey, kind, id)
+	e.exec(t, `INSERT OR REPLACE INTO fanart_entities (kind, fanart_id, found, images, fetched_at) VALUES (?, ?, ?, ?, 'now')`,
+		kind, id, found, js(imgs))
+}
+
+func fl(lang string, likes int) fanart.Image {
+	return fanart.Image{Type: "logo", ID: lang, URL: "https://assets.fanart.tv/fanart/movies/x/" + lang + ".png",
+		Language: lang, Likes: likes, Width: 800, Height: 310}
+}
+
+func TestMissingLogosWithFanart(t *testing.T) {
+	tests := []struct {
+		name       string
+		linked     bool
+		tmdb       []tmdb.Image
+		fanart     []fanart.Image
+		found      bool
+		wantBucket string
+		wantOrder  []string // source:lang
+	}{
+		{"fanart adds the target language", true, []tmdb.Image{lg("en", 9)}, []fanart.Image{fl("fr", 3)}, true,
+			BucketInLanguage, []string{"fanart:fr", "tmdb:en"}},
+		{"tmdb first within a language", true, []tmdb.Image{lg("fr", 1)}, []fanart.Image{fl("fr", 50), fl("", 2)}, true,
+			BucketInLanguage, []string{"tmdb:fr", "fanart:fr", "fanart:"}},
+		{"fanart only, not linked", false, nil, []fanart.Image{fl("de", 1)}, true,
+			BucketOtherLanguage, []string{"fanart:de"}},
+		{"nothing anywhere", true, nil, nil, false, BucketNoneOnTMDB, nil},
+		{"not linked, fanart found nothing", false, nil, nil, false, BucketNotLinked, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.item(t, row{key: "1", lib: "1", typ: "movie", title: "Film"})
+			if tt.linked {
+				e.link(t, "1", "movie", 7, -1, nil)
+				e.entityImages(t, "movie", 7, tt.tmdb)
+			}
+			e.fanartEntity(t, "1", "movie", "7", tt.found, tt.fanart)
+			r, err := e.e.MissingLogos(e.ctx, LogoFilter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			it := r.Items[0]
+			if it.Bucket != tt.wantBucket {
+				t.Errorf("bucket = %q, want %q", it.Bucket, tt.wantBucket)
+			}
+			var order []string
+			for _, c := range it.Logos {
+				order = append(order, c.Source+":"+c.Language)
+				if c.URL == "" || c.PreviewURL == "" {
+					t.Errorf("candidate without URLs: %+v", c)
+				}
+			}
+			if !reflect.DeepEqual(order, tt.wantOrder) {
+				t.Errorf("order = %v, want %v", order, tt.wantOrder)
+			}
+			if tt.found != (it.Fanart != nil) {
+				t.Errorf("fanart ref = %+v", it.Fanart)
+			}
+		})
+	}
+}
+
+func TestDetailFanartSide(t *testing.T) {
+	e := newEnv(t)
+	e.item(t, row{key: "1", lib: "1", typ: "movie", title: "Film"})
+	e.item(t, row{key: "2", lib: "1", typ: "movie", title: "Other"})
+	e.fanartEntity(t, "1", "movie", "550", true, []fanart.Image{fl("en", 9), fl("fr", 1)})
+	d, err := e.e.Detail(e.ctx, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Fanart == nil || d.Fanart.URL != "https://fanart.tv/movie/550" || len(d.Fanart.Logos) != 2 || d.Fanart.Logos[0].Language != "fr" {
+		t.Errorf("fanart = %+v", d.Fanart)
+	}
+	if d, _ := e.e.Detail(e.ctx, "2"); d.Fanart != nil {
+		t.Errorf("unlooked-up item has fanart side: %+v", d.Fanart)
 	}
 }

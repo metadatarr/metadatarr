@@ -42,8 +42,10 @@ type Definition struct {
 
 // Key names, for use by other packages.
 const (
-	KeyTMDBToken = "tmdb_token"
-	KeyLogLevel  = "log_level"
+	KeyTMDBToken       = "tmdb_token"
+	KeyFanartAPIKey    = "fanart_api_key"
+	KeyFanartClientKey = "fanart_client_key"
+	KeyLogLevel        = "log_level"
 )
 
 // Definitions is the registry of every setting the application knows about.
@@ -53,6 +55,18 @@ var Definitions = []Definition{
 		Env:         "TMDB_TOKEN",
 		Secret:      true,
 		Description: "TMDB API Read Access Token (v4 bearer token).",
+	},
+	{
+		Key:         KeyFanartAPIKey,
+		Env:         "METADATARR_FANART_API_KEY",
+		Secret:      true,
+		Description: "fanart.tv project API key. Leave empty to use TMDB only.",
+	},
+	{
+		Key:         KeyFanartClientKey,
+		Env:         "METADATARR_FANART_CLIENT_KEY",
+		Secret:      true,
+		Description: "Optional fanart.tv personal API key: new artwork reaches you sooner.",
 	},
 	{
 		Key:         KeyLogLevel,

@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vince5678/metadatarr/internal/fanart"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
@@ -40,11 +41,11 @@ type Scan struct {
 	ID         int64      `json:"id"`
 	LibraryKey string     `json:"library_key"`
 	Status     string     `json:"status"`
-	Phase      string     `json:"phase"` // plex, then tmdb
+	Phase      string     `json:"phase"` // plex, then tmdb, then fanart
 	Total      int64      `json:"total"`
 	Done       int64      `json:"done"`
 	Error      string     `json:"error,omitempty"`
-	Message    string     `json:"message,omitempty"` // e.g. why TMDB linking was skipped
+	Message    string     `json:"message,omitempty"` // e.g. why TMDB linking or fanart.tv was skipped
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
@@ -62,6 +63,14 @@ type run struct {
 	msg    string       // set by the scan goroutine only
 }
 
+// note appends an informational message (several phases may add one).
+func (r *run) note(msg string) {
+	if r.msg != "" {
+		r.msg += "; "
+	}
+	r.msg += msg
+}
+
 // SetTotal implements tmdb.Progress.
 func (r *run) SetTotal(n int64) { r.total.Store(n) }
 
@@ -77,14 +86,22 @@ func (r *run) currentPhase() string {
 
 // Scan phases.
 const (
-	PhasePlex = "plex"
-	PhaseTMDB = "tmdb"
+	PhasePlex   = "plex"
+	PhaseTMDB   = "tmdb"
+	PhaseFanart = "fanart"
 )
 
 // Linker links scanned items to TMDB (implemented by tmdb.Linker). A
 // tmdb.ErrNoToken error skips linking without failing the scan.
 type Linker interface {
 	Link(ctx context.Context, libraryKeys []string, p tmdb.Progress) error
+}
+
+// ArtFetcher fetches logos from a second provider (implemented by
+// fanart.Fetcher). A fanart.ErrNoKey error skips the phase; any other error is
+// reported in the scan message without failing the scan.
+type ArtFetcher interface {
+	Fetch(ctx context.Context, libraryKeys []string, p fanart.Progress) error
 }
 
 // Checker recomputes the health checks of scanned libraries (implemented by
@@ -104,6 +121,8 @@ type Manager struct {
 	PageSize int
 	// Linker, if set, runs after the Plex phase of every successful scan.
 	Linker Linker
+	// Fanart, if set, runs after the TMDB phase of every successful scan.
+	Fanart ArtFetcher
 	// Checker, if set, recomputes the checks at the end of every successful scan.
 	Checker Checker
 
@@ -318,6 +337,11 @@ func (m *Manager) scan(ctx context.Context, r *run, libraryKey string, pms *plex
 			return err
 		}
 	}
+	if m.Fanart != nil {
+		if err := m.fetchFanart(ctx, r, keys); err != nil {
+			return err
+		}
+	}
 	if m.Checker != nil {
 		if err := m.Checker.Recompute(ctx, keys); err != nil {
 			return fmt.Errorf("checks: %w", err)
@@ -339,11 +363,42 @@ func (m *Manager) link(ctx context.Context, r *run, keys []string) error {
 		r.phase.Store(PhasePlex)
 		r.total.Store(plexTotal)
 		r.done.Store(plexDone)
-		r.msg = "TMDB linking skipped: no TMDB token configured (Settings)"
+		r.note("TMDB linking skipped: no TMDB token configured (Settings)")
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("tmdb: %w", err)
+	}
+	return nil
+}
+
+// fetchFanart runs phase 3: fetch fanart.tv logos. It never fails the scan,
+// except when the scan is cancelled.
+func (m *Manager) fetchFanart(ctx context.Context, r *run, keys []string) error {
+	prevPhase, prevTotal, prevDone := r.currentPhase(), r.total.Load(), r.done.Load()
+	restore := func() {
+		r.phase.Store(prevPhase)
+		r.total.Store(prevTotal)
+		r.done.Store(prevDone)
+	}
+	r.phase.Store(PhaseFanart)
+	r.total.Store(0)
+	r.done.Store(0)
+	_, _ = m.db.ExecContext(ctx, `UPDATE scans SET phase = ?, total = 0, done = 0 WHERE id = ?`, PhaseFanart, r.id)
+	err := m.Fanart.Fetch(ctx, keys, r)
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, fanart.ErrNoKey):
+		restore() // quietly: fanart.tv is optional
+		return nil
+	case errors.Is(err, fanart.ErrUnauthorized):
+		r.note("fanart.tv skipped: it rejected the API key (Settings)")
+	default:
+		slog.Warn("fanart.tv phase", "scan", r.id, "err", err)
+		r.note("fanart.tv logos incomplete: " + err.Error())
 	}
 	return nil
 }

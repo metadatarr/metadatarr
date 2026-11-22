@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, scoreClass, tmdbImage, type ItemDetail, type ItemView, type TMDBImage } from '#lib/api.ts';
+	import { api, logoBody, scoreClass, tmdbImage, type ItemDetail, type ItemView, type LogoCandidate, type TMDBImage } from '#lib/api.ts';
 	import MatchPanel from '#lib/components/MatchPanel.svelte';
 	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
@@ -39,6 +39,10 @@
 	const applyArt = (a: Art, im: TMDBImage) =>
 		write('PUT', `/api/items/${item.rating_key}/artwork`, { kind: a.plexKind, file_path: im.file_path },
 			`Use this TMDB ${a.label.toLowerCase()} (${im.lang || 'no text'}, ${im.width}×${im.height}) in Plex?`);
+
+	const applyFanart = (c: LogoCandidate) =>
+		write('PUT', `/api/items/${item.rating_key}/artwork`, logoBody(c),
+			`Use this fanart.tv logo (${c.lang || 'no text'}, ${c.width}×${c.height}) in Plex?`);
 
 	function startEdit() {
 		draft = Object.fromEntries(textRows.map((r) => [r.key, r.plex]));
@@ -144,7 +148,7 @@
 <section class="mt-6">
 	<h2 class="text-lg font-semibold">Artwork</h2>
 	<p class="mt-1 text-xs text-muted">
-		Plex on the left. On the right, every TMDB image, the best match for {item.target_language || 'any language'} first.
+		Plex on the left. On the right, every TMDB image (and fanart.tv logo), the best match for {item.target_language || 'any language'} first.
 	</p>
 	{#if writeError}<p class="mt-2 text-sm text-danger" role="alert">{writeError}</p>{/if}
 	<div class="mt-3 space-y-5">
@@ -194,6 +198,33 @@
 							<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-line p-2 text-center text-xs text-muted">
 								link to TMDB to compare
 							</div>
+						{/if}
+						{#if a.plexKind === 'logo' && item.fanart}
+							{@const fa = item.fanart}
+							{#if fa.logos.length}
+								<ul class="mt-3 flex gap-3 overflow-x-auto pb-2" aria-label="fanart.tv logos">
+									{#each fa.logos as c, i (c.url)}
+										<li class="{a.thumb} shrink-0">
+											<a href={c.url} target="_blank" rel="noopener" class="block">
+												<img src={c.preview_url} alt="fanart.tv logo {i + 1}" loading="lazy"
+													class="{a.box} w-full rounded border-2 border-line bg-night object-contain" />
+											</a>
+											<div class="mt-1 text-xs text-muted">
+												{c.lang || 'no text'} · {c.width}×{c.height} · ♥ {c.likes}
+											</div>
+											<button class="mt-1 btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={busy}
+												onclick={() => applyFanart(c)}>Use in Plex</button>
+										</li>
+									{/each}
+								</ul>
+								<p class="text-xs text-muted">
+									{fa.logos.length} on <a href={fa.url} target="_blank" rel="noopener" class="text-link hover:underline">fanart.tv ↗</a>
+								</p>
+							{:else}
+								<p class="mt-2 text-xs text-muted">
+									None on <a href={fa.url} target="_blank" rel="noopener" class="text-link hover:underline">fanart.tv</a>.
+								</p>
+							{/if}
 						{/if}
 					</div>
 				</div>

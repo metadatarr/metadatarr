@@ -29,6 +29,8 @@ internal/auth/      sign-in flow, sessions, admin rule, server selection
 internal/scanner/   background library scans (Plex -> SQLite snapshot, then TMDB phase)
 internal/tmdb/      TMDB client (throttle, retries), linker, entity cache, item queries
 internal/tmdb/tmdbtest/  fake TMDB API for tests
+internal/fanart/    fanart.tv client (throttle, retries), logo fetcher + cache (scan phase 3)
+internal/fanart/fanarttest/  fake fanart.tv API for tests
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
 internal/version/   build info injected via -ldflags
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
@@ -94,7 +96,7 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
   `settings.Definitions`. An env var always wins and makes the setting read-only.
 - Schema changes go in a new `internal/store/migrations/NNNN_name.sql` file.
   Never edit a migration that has already been released.
-- **Secrets:** never log Plex or TMDB tokens and never return them from the
+- **Secrets:** never log Plex, TMDB or fanart.tv keys and never return them from the
   API. Redact them in errors. Hold them as `secret.String` (it prints as
   `[REDACTED]` everywhere) and call `Reveal()` only where the token is sent.
 - Be gentle with external APIs: throttle TMDB requests, retry 429/5xx with

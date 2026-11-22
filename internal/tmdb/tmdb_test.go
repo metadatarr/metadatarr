@@ -276,3 +276,25 @@ func TestSearchAndSeasonsNotLinkable(t *testing.T) {
 		t.Errorf("manual on season err = %v", err)
 	}
 }
+
+func TestTVDBID(t *testing.T) {
+	e := newEnv(t)
+	e.fake.Add(tmdbtest.Entry{Kind: "tv", ID: 1399, Title: "GoT", TVDBID: 121361})
+	e.fake.Add(tmdbtest.Entry{Kind: "tv", ID: 2, Title: "No TVDB"})
+	c := e.fake.Client(token)
+	tests := []struct {
+		id      int64
+		want    string
+		wantErr error
+	}{
+		{1399, "121361", nil},
+		{2, "", nil},
+		{3, "", tmdb.ErrNotFound},
+	}
+	for _, tt := range tests {
+		got, err := c.TVDBID(e.ctx, tt.id)
+		if got != tt.want || !errors.Is(err, tt.wantErr) {
+			t.Errorf("TVDBID(%d) = %q, %v; want %q, %v", tt.id, got, err, tt.want, tt.wantErr)
+		}
+	}
+}

@@ -9,34 +9,85 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/vince5678/metadatarr/internal/fanart"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
 // Missing-logo buckets.
 const (
-	BucketInLanguage    = "in_language"    // TMDB has a logo in the target language (or a textless one)
-	BucketOtherLanguage = "other_language" // TMDB has logos, none usable in the target language
-	BucketNoneOnTMDB    = "none_on_tmdb"   // linked, TMDB has no logo
-	BucketNotLinked     = "not_linked"     // not linked (or TMDB data missing): unknown
+	BucketInLanguage    = "in_language"    // a provider has a logo in the target language (or a textless one)
+	BucketOtherLanguage = "other_language" // providers have logos, none usable in the target language
+	BucketNoneOnTMDB    = "none_on_tmdb"   // linked to TMDB, and neither TMDB nor fanart.tv has a logo
+	BucketNotLinked     = "not_linked"     // no logo found, and not linked (or TMDB data missing): unknown
 	BucketFixable       = "fixable"        // filter only: in_language + other_language
 )
 
 // MaxLogosPerItem bounds the logo candidates returned per item.
 const MaxLogosPerItem = 12
 
-// LogoItem is an item without a Plex logo, with TMDB's logo candidates.
+// Logo sources.
+const (
+	SourceTMDB   = "tmdb"
+	SourceFanart = "fanart"
+)
+
+// LogoCandidate is a logo a provider offers for an item.
+type LogoCandidate struct {
+	Source     string  `json:"source"`              // tmdb | fanart
+	FilePath   string  `json:"file_path,omitempty"` // TMDB only: what the apply route takes
+	URL        string  `json:"url"`                 // full size (what Plex downloads)
+	PreviewURL string  `json:"preview_url"`         // small, for lists
+	Language   string  `json:"lang"`                // ISO 639-1, "" = no text
+	Width      int     `json:"width"`
+	Height     int     `json:"height"`
+	Vote       float64 `json:"vote"`  // TMDB vote average
+	Likes      int     `json:"likes"` // fanart.tv likes
+}
+
+// FanartRef is the fanart.tv entity of an item.
+type FanartRef struct {
+	Kind string `json:"kind"` // movie | tv
+	ID   string `json:"id"`
+	URL  string `json:"url"`
+}
+
+func tmdbCandidates(imgs []tmdb.Image) []LogoCandidate {
+	out := make([]LogoCandidate, 0, len(imgs))
+	for _, im := range imgs {
+		out = append(out, LogoCandidate{Source: SourceTMDB, FilePath: im.FilePath,
+			URL: tmdb.ImageURL(im.FilePath, "original"), PreviewURL: tmdb.ImageURL(im.FilePath, "w185"),
+			Language: im.Language, Width: im.Width, Height: im.Height, Vote: im.Vote})
+	}
+	return out
+}
+
+func fanartCandidates(imgs []fanart.Image) []LogoCandidate {
+	out := make([]LogoCandidate, 0, len(imgs))
+	for _, im := range imgs {
+		if im.Type != "logo" {
+			continue
+		}
+		out = append(out, LogoCandidate{Source: SourceFanart, URL: im.URL, PreviewURL: fanart.PreviewURL(im.URL),
+			Language: im.Language, Width: im.Width, Height: im.Height, Likes: im.Likes})
+	}
+	return out
+}
+
+// LogoItem is an item without a Plex logo, with the logo candidates of every
+// provider.
 type LogoItem struct {
-	RatingKey      string        `json:"rating_key"`
-	LibraryKey     string        `json:"library_key"`
-	Type           string        `json:"type"`
-	Title          string        `json:"title"`
-	Year           int           `json:"year"`
-	HasPoster      bool          `json:"has_poster"`
-	TargetLanguage string        `json:"target_language"`
-	Bucket         string        `json:"bucket"`
-	Link           tmdb.LinkView `json:"link"`
-	Logos          []tmdb.Image  `json:"logos"`      // best first, at most MaxLogosPerItem
-	LogoCount      int           `json:"logo_count"` // all TMDB logos
+	RatingKey      string          `json:"rating_key"`
+	LibraryKey     string          `json:"library_key"`
+	Type           string          `json:"type"`
+	Title          string          `json:"title"`
+	Year           int             `json:"year"`
+	HasPoster      bool            `json:"has_poster"`
+	TargetLanguage string          `json:"target_language"`
+	Bucket         string          `json:"bucket"`
+	Link           tmdb.LinkView   `json:"link"`
+	Fanart         *FanartRef      `json:"fanart"`     // nil when fanart.tv has nothing for the item
+	Logos          []LogoCandidate `json:"logos"`      // best first, at most MaxLogosPerItem
+	LogoCount      int             `json:"logo_count"` // all logos, every provider
 }
 
 // LogoFilter selects items in the missing-logo view. Bucket is one of the
@@ -66,22 +117,24 @@ type LogoReport struct {
 	Libraries []LogoLibrary  `json:"libraries"`
 }
 
-// rankLogos orders logos: target language, then textless, then other
-// languages; higher votes and wider images first.
-func rankLogos(logos []tmdb.Image, target string) {
-	rank := func(im tmdb.Image) int {
-		switch {
-		case target != "" && NormLang(im.Language) == target:
-			return 0
-		case im.Language == "":
-			return 1
-		default:
-			return 2
-		}
+// langRank orders languages: target, then textless, then the others.
+func langRank(lang, target string) int {
+	switch {
+	case target != "" && NormLang(lang) == target:
+		return 0
+	case lang == "":
+		return 1
+	default:
+		return 2
 	}
-	sort.SliceStable(logos, func(i, j int) bool {
-		a, b := logos[i], logos[j]
-		if ra, rb := rank(a), rank(b); ra != rb {
+}
+
+// rankImages orders TMDB images: target language, then textless, then other
+// languages; higher votes and wider images first.
+func rankImages(imgs []tmdb.Image, target string) {
+	sort.SliceStable(imgs, func(i, j int) bool {
+		a, b := imgs[i], imgs[j]
+		if ra, rb := langRank(a.Language, target), langRank(b.Language, target); ra != rb {
 			return ra < rb
 		}
 		if a.Vote != b.Vote {
@@ -91,19 +144,50 @@ func rankLogos(logos []tmdb.Image, target string) {
 	})
 }
 
-func bucketOf(linked, hasEntity bool, logos []tmdb.Image, target string) string {
-	if !linked || !hasEntity {
-		return BucketNotLinked
+// rankLogos orders logo candidates by language (target, textless, others),
+// then TMDB before fanart.tv (their scores are not comparable), then by votes
+// or likes and width.
+func rankLogos(logos []LogoCandidate, target string) {
+	src := func(c LogoCandidate) int {
+		if c.Source == SourceTMDB {
+			return 0
+		}
+		return 1
 	}
-	if len(logos) == 0 {
-		return BucketNoneOnTMDB
-	}
-	for _, im := range logos {
-		if im.Language == "" || (target != "" && NormLang(im.Language) == target) {
+	sort.SliceStable(logos, func(i, j int) bool {
+		a, b := logos[i], logos[j]
+		if ra, rb := langRank(a.Language, target), langRank(b.Language, target); ra != rb {
+			return ra < rb
+		}
+		if sa, sb := src(a), src(b); sa != sb {
+			return sa < sb
+		}
+		if a.Vote != b.Vote {
+			return a.Vote > b.Vote
+		}
+		if a.Likes != b.Likes {
+			return a.Likes > b.Likes
+		}
+		return a.Width > b.Width
+	})
+}
+
+// bucketOf sorts an item by what the providers can offer. Any logo makes it
+// fixable, even when the item is not linked to TMDB (fanart.tv finds shows by
+// their TVDB ID).
+func bucketOf(linked, hasEntity bool, logos []LogoCandidate, target string) string {
+	for _, c := range logos {
+		if langRank(c.Language, target) < 2 {
 			return BucketInLanguage
 		}
 	}
-	return BucketOtherLanguage
+	switch {
+	case len(logos) > 0:
+		return BucketOtherLanguage
+	case !linked || !hasEntity:
+		return BucketNotLinked
+	}
+	return BucketNoneOnTMDB
 }
 
 func matchesBucket(bucket, filter string) bool {
@@ -156,17 +240,21 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 	}
 
 	// Candidates: every top-level item without a clearLogo, all libraries
-	// (needed for the per-library counts); TMDB logos only, extracted in SQL.
+	// (needed for the per-library counts); TMDB logos extracted in SQL, plus
+	// the cached fanart.tv logos.
 	rows, err = e.db.QueryContext(ctx, `SELECT i.rating_key, i.library_key, i.type, i.title, i.original_title, i.year,
 			i.thumb != '' OR EXISTS (SELECT 1 FROM json_each(i.images) WHERE value = 'coverPoster'),
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
 			en.tmdb_id IS NOT NULL,
 			COALESCE((SELECT json_group_array(json(j.value)) FROM json_each(en.images) j
-				WHERE json_extract(j.value, '$.type') = 'logo'), '[]')
+				WHERE json_extract(j.value, '$.type') = 'logo'), '[]'),
+			COALESCE(fl.kind, ''), COALESCE(fl.fanart_id, ''), COALESCE(fe.found, 0), COALESCE(fe.images, '[]')
 		FROM items i
 		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
 		LEFT JOIN tmdb_entities en ON t.status = 'linked' AND en.kind = t.tmdb_kind
 			AND en.tmdb_id = t.tmdb_id AND en.season_number = t.season_number
+		LEFT JOIN fanart_links fl ON fl.rating_key = i.rating_key
+		LEFT JOIN fanart_entities fe ON fe.kind = fl.kind AND fe.fanart_id = fl.fanart_id
 		WHERE i.type IN ('movie', 'show', 'collection')
 			AND NOT EXISTS (SELECT 1 FROM json_each(i.images) WHERE value = 'clearLogo')
 		ORDER BY COALESCE(NULLIF(i.sort_title, ''), i.title) COLLATE NOCASE, i.rating_key`)
@@ -187,15 +275,22 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 	matched := 0
 	for rows.Next() {
 		var it LogoItem
-		var originalTitle, logosJSON string
-		var hasEntity bool
+		var originalTitle, logosJSON, fanartKind, fanartID, fanartJSON string
+		var hasEntity, fanartFound bool
 		l := &it.Link
 		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.Type, &it.Title, &originalTitle, &it.Year,
-			&it.HasPoster, &l.Status, &l.Source, &l.Kind, &l.ID, &hasEntity, &logosJSON); err != nil {
+			&it.HasPoster, &l.Status, &l.Source, &l.Kind, &l.ID, &hasEntity, &logosJSON,
+			&fanartKind, &fanartID, &fanartFound, &fanartJSON); err != nil {
 			return LogoReport{}, err
 		}
-		var logos []tmdb.Image
-		_ = json.Unmarshal([]byte(logosJSON), &logos)
+		var tmdbLogos []tmdb.Image
+		_ = json.Unmarshal([]byte(logosJSON), &tmdbLogos)
+		logos := tmdbCandidates(tmdbLogos)
+		if fanartFound {
+			var fa []fanart.Image
+			_ = json.Unmarshal([]byte(fanartJSON), &fa)
+			logos = append(logos, fanartCandidates(fa)...)
+		}
 		it.TargetLanguage = targets[it.LibraryKey]
 		linked := l.Status == tmdb.StatusLinked
 		it.Bucket = bucketOf(linked, hasEntity, logos, it.TargetLanguage)
@@ -232,12 +327,15 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 		if linked {
 			l.URL = tmdb.URL(l.Kind, l.ID, -1)
 		}
+		if fanartFound {
+			it.Fanart = &FanartRef{Kind: fanartKind, ID: fanartID, URL: fanart.PageURL(fanartKind, fanartID)}
+		}
 		rankLogos(logos, it.TargetLanguage)
 		it.LogoCount = len(logos)
 		if len(logos) > MaxLogosPerItem {
 			logos = logos[:MaxLogosPerItem]
 		}
-		it.Logos = append([]tmdb.Image{}, logos...)
+		it.Logos = append([]LogoCandidate{}, logos...)
 		report.Items = append(report.Items, it)
 	}
 	if err := rows.Err(); err != nil {

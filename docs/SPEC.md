@@ -22,6 +22,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Link items to TMDB | ✅ | |
 | Health checks and scoring | ✅ | |
 | Preview TMDB artwork candidates | ✅ | |
+| fanart.tv as a second logo source (optional) | ✅ (#52) | posters, backgrounds, clearart |
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
@@ -64,6 +65,16 @@ Metadatarr writes to Plex **only** when the user applies a change on an item
   (or `TMDB_TOKEN` env var).
 - Respect TMDB rate limits (client-side throttle + retry with backoff on 429).
 
+### fanart.tv (optional)
+- A **project API key** in settings (or `METADATARR_FANART_API_KEY`), plus an
+  optional **personal key** (`METADATARR_FANART_CLIENT_KEY`). fanart.tv
+  documents that new images reach a project key after about 7 days and a
+  personal key after about 2. Without a key, fanart.tv is skipped and nothing
+  is reported.
+- Both keys are secrets: write-only through the API, sent only in the
+  `api-key` / `client-key` request headers (never in a URL), never logged.
+- `POST /api/fanart/test` checks a key (the one in the body, or the saved one).
+
 ## 5. Libraries & depth
 
 | Plex type | TMDB entity | Depth |
@@ -102,6 +113,26 @@ with its `iso_639_1` language, size and vote average) and the
 **Client:** TMDB API v3 with the v4 bearer token. Requests are throttled to
 20 per second, and HTTP 429 and 5xx responses are retried with exponential
 backoff (honouring `Retry-After`, 5 attempts).
+
+## 6b. fanart.tv lookup
+
+The third phase of a scan ("Looking up logos on fanart.tv…"), after TMDB
+linking. Only **movies and shows without a Plex `clearLogo`** are looked up:
+
+- **Movies** by their TMDB ID (the TMDB link, else a `tmdb://` GUID), else an
+  `imdb://` GUID.
+- **Shows** by their TVDB ID: a `tvdb://` GUID, else the TVDB ID TMDB has for
+  the linked show (`/3/tv/{id}/external_ids`, remembered per item).
+- **Collections are not looked up**: fanart.tv serves them on its movie
+  endpoint by TMDB collection ID, which can collide with a movie ID.
+
+Kept: the logos only (`hdmovielogo`/`movielogo`, `hdtvlogo`/`clearlogo`),
+with their language (`00` = no text), likes and size (HD 800×310, SD 400×155).
+Responses, including "not found", are cached in SQLite for 7 days. Requests
+are throttled to 10 per second and 429/5xx are retried with backoff.
+
+The phase never fails a scan: a rejected key or an outage is reported in the
+scan message ("fanart.tv skipped: …"), and the TMDB data stays.
 
 ## 7. Audited metadata
 
@@ -174,21 +205,24 @@ item falls in exactly one bucket:
 
 | Bucket | Meaning |
 |---|---|
-| **In your language** | TMDB has a logo in the library's target language, or a logo without text (`iso_639_1` null), which fits any language |
-| **Other languages only** | TMDB has logos, none of them usable in the target language |
-| **No logo anywhere** | linked to TMDB, and TMDB has no logo |
-| **Not linked** | not linked to TMDB (or no TMDB data yet): match it first |
+| **In your language** | TMDB or fanart.tv has a logo in the library's target language, or a logo without text, which fits any language |
+| **Other languages only** | logos exist, none of them usable in the target language |
+| **No logo anywhere** | linked to TMDB, and neither TMDB nor fanart.tv has a logo (API value `none_on_tmdb`) |
+| **Not linked** | no logo found, and not linked to TMDB (or no TMDB data yet): match it first |
 
-"Fixable from TMDB" = the first two buckets, and it is the default tab.
+An item not linked to TMDB can still be fixable: fanart.tv finds shows by
+their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
 
 - Filters: library (with missing/fixable counts per library), type, title.
   Bucket tabs show counts for the current filters.
 - Each item shows its **Plex poster** (through a session-protected proxy,
   `GET /api/items/{key}/poster`, so the Plex token never reaches the browser;
-  only stored poster paths can be fetched) and a link to TMDB.
-- **Logo candidates** (up to 12; a link to TMDB for the rest): the target
-  language first, then textless logos, then other languages, ordered by votes
-  then width. Each shows its language, size and vote average; clicking it opens the
+  only stored poster paths can be fetched) and links to TMDB and fanart.tv.
+- **Logo candidates** from both providers (up to 12; a link to the item detail
+  for the rest): the target language first, then textless logos, then other
+  languages. Within a language, TMDB logos come before fanart.tv ones (TMDB
+  votes and fanart.tv likes are not comparable), then by votes or likes, then
+  width. Each shows its language, source, size and its vote (★) or likes (♥); clicking it opens the
   preview dialog below. The preview background can be switched between dark and
   light (many logos are white) and the choice is remembered in the browser.
 - Clicking a candidate opens a preview dialog (large logo on the chosen
@@ -223,7 +257,8 @@ item falls in exactly one bucket:
   - **artwork:** poster, background and logo (seasons: poster only). Plex images
     come through the image proxy; next to each, **every** TMDB image of that
     type in a scrollable strip, the best for the target language first, each
-    with its language, size and a "Use in Plex" button;
+    with its language, size and a "Use in Plex" button. Under the TMDB logos,
+    the item's fanart.tv logos (when it was looked up) with the same button;
   - **text:** title, original title, summary, tagline and year, against TMDB's
     text in the target language. Plex values that differ are highlighted.
     "Edit" turns the Plex column into inputs, each with "← Use TMDB";
@@ -240,6 +275,9 @@ item falls in exactly one bucket:
     only a `file_path` among the item's cached TMDB images of that type is
     accepted. Plex downloads it from `image.tmdb.org/t/p/original`
     (`POST /library/metadata/{key}/posters|arts|clearLogos?url=`).
+  - `PUT /api/items/{key}/artwork` `{"kind": "logo", "source": "fanart", "url": "https://assets.fanart.tv/..."}`:
+    only a URL among the item's cached fanart.tv logos is accepted; Plex
+    downloads it from `assets.fanart.tv`.
   - `PATCH /api/items/{key}` `{"fields": {"title": "...", "year": "1999"}}`:
     `title`, `original_title`, `sort_title`, `summary`, `tagline`, `year`
     (`PUT /library/metadata/{key}?title.value=...`).
@@ -287,12 +325,12 @@ item falls in exactly one bucket:
 │  metadatarr (single static Go binary)            │
 │   ├─ HTTP API  /api/...                          │
 │   ├─ Embedded SvelteKit SPA (static, go:embed)   │
-│   ├─ Scanner (Plex client, TMDB client)          │
+│   ├─ Scanner (Plex, TMDB, fanart.tv clients)     │
 │   └─ SQLite (/config/metadatarr.db)              │
 └──────────────────────────────────────────────────┘
         │                       │
    Plex Media Server        api.themoviedb.org
-   (+ plex.tv auth)
+   (+ plex.tv auth)         webservice.fanart.tv (optional)
 ```
 
 - Backend: **Go** (stdlib `net/http`, no heavy framework).
