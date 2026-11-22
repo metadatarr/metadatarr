@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import Mascot from '#lib/components/Mascot.svelte';
-	import { api, tmdbImage, type LogoBucket, type LogoItem, type LogoReport } from '#lib/api.ts';
+	import { api, tmdbImage, type LogoBucket, type LogoItem, type LogoReport, type TMDBImage } from '#lib/api.ts';
 
 	const PAGE = 50;
 
@@ -94,6 +94,33 @@
 	$effect(() => {
 		untrack(load);
 	});
+
+	// Preview dialog: a modal <dialog> gives focus trapping, Esc and focus return.
+	let dialog = $state<HTMLDialogElement>();
+	let preview = $state<{ it: LogoItem; logo: TMDBImage } | null>(null);
+	let applying = $state(false);
+	let applyError = $state<string | null>(null);
+
+	function open(it: LogoItem, logo: TMDBImage) {
+		preview = { it, logo };
+		applyError = null;
+		dialog?.showModal();
+	}
+
+	async function apply() {
+		if (!preview) return;
+		applying = true;
+		applyError = null;
+		try {
+			await api('PUT', `/api/items/${preview.it.rating_key}/artwork`, { kind: 'logo', file_path: preview.logo.file_path });
+			dialog?.close();
+			load(); // the item has a logo now, so it leaves the list
+		} catch (e) {
+			applyError = (e as Error).message;
+		} finally {
+			applying = false;
+		}
+	}
 </script>
 
 <h1 class="text-3xl font-bold">Missing logos</h1>
@@ -173,10 +200,10 @@
 				{#if it.logos.length}
 					<div class="mt-2 flex gap-2 overflow-x-auto pb-1">
 						{#each it.logos as logo (logo.file_path)}
-							<a href={tmdbImage(logo.file_path, 'original')} target="_blank" rel="noopener"
-								class="group shrink-0 rounded-xl border-2 p-1.5 {isTarget(it, logo.lang)
+							<button type="button" onclick={() => open(it, logo)}
+								class="group shrink-0 rounded-xl border-2 p-1.5 text-left {isTarget(it, logo.lang)
 									? 'border-ok'
-									: 'border-line'}" title="Open full size">
+									: 'border-line'}" title="Preview and apply">
 								<div class="flex h-14 w-40 items-center justify-center rounded {lightBg ? 'bg-white' : 'bg-night'}">
 									<img src={tmdbImage(logo.file_path, 'w185')} alt="Logo ({langLabel(logo.lang)})" loading="lazy"
 										class="max-h-12 max-w-36 object-contain" />
@@ -188,7 +215,7 @@
 									<span>{logo.width}×{logo.height}</span>
 									<span title="TMDB vote average">★ {logo.vote.toFixed(1)}</span>
 								</div>
-							</a>
+							</button>
 						{/each}
 						{#if it.logo_count > it.logos.length}
 							<a href={it.link.url} target="_blank" rel="noopener"
@@ -216,3 +243,36 @@
 			disabled={offset + PAGE >= report.total} onclick={() => go(PAGE)}>Next</button>
 	</div>
 {/if}
+
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<dialog bind:this={dialog} aria-label="Logo preview" onclose={() => (preview = null)}
+	onclick={(e) => e.target === dialog && !applying && dialog?.close()}
+	class="m-auto w-[min(42rem,calc(100vw-2rem))] card-sticker bg-paper p-0 text-ink backdrop:bg-night/60">
+	{#if preview}
+		{@const { it, logo } = preview}
+		<div class="p-4">
+			<div class="flex items-start gap-3">
+				<h2 class="text-lg font-semibold">{it.title}{#if it.year}<span class="font-normal text-muted"> ({it.year})</span>{/if}</h2>
+				<button class="ml-auto btn-sticker bg-card px-2.5 py-0.5 text-ink" aria-label="Close" onclick={() => dialog?.close()}>✕</button>
+			</div>
+			<div class="mt-3 flex min-h-48 items-center justify-center rounded-xl p-6 {lightBg ? 'bg-white' : 'bg-night'}">
+				<img src={tmdbImage(logo.file_path, 'w500')} alt="Logo ({langLabel(logo.lang)})" class="max-h-56 max-w-full object-contain" />
+			</div>
+			<p class="mt-2 text-sm text-muted">
+				<span class={isTarget(it, logo.lang) ? 'font-semibold text-ok' : ''}>{langLabel(logo.lang)}</span>
+				· {logo.width}×{logo.height} · ★ {logo.vote.toFixed(1)} ·
+				<a href={tmdbImage(logo.file_path, 'original')} target="_blank" rel="noopener" class="text-link hover:underline">full size ↗</a>
+			</p>
+			{#if applyError}<p class="mt-2 text-sm text-danger" role="alert">{applyError}</p>{/if}
+			<div class="mt-4 flex flex-wrap items-center gap-2">
+				<button class="btn-sticker bg-card px-3 py-1 text-ink" onclick={toggleBg}>Background: {lightBg ? 'light' : 'dark'}</button>
+				<span class="ml-auto text-xs text-muted">The logo is locked in Plex so a refresh keeps it.</span>
+				<button class="btn-sticker bg-card px-3 py-1 text-ink" disabled={applying} onclick={() => dialog?.close()}>Cancel</button>
+				<button class="btn-sticker bg-grass px-3 py-1" disabled={applying} onclick={apply}>
+					{applying ? 'Applying…' : 'Apply to Plex'}
+				</button>
+			</div>
+		</div>
+	{/if}
+</dialog>

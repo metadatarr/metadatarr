@@ -188,10 +188,13 @@ item falls in exactly one bucket:
   only stored poster paths can be fetched) and a link to TMDB.
 - **Logo candidates** (up to 12; a link to TMDB for the rest): the target
   language first, then textless logos, then other languages, ordered by votes
-  then width. Each shows its language, size and vote average, and links to the
-  full-size image. The preview background can be switched between dark and
+  then width. Each shows its language, size and vote average; clicking it opens the
+  preview dialog below. The preview background can be switched between dark and
   light (many logos are white) and the choice is remembered in the browser.
-- A logo is applied from the item detail ("Use in Plex"). Bulk apply is not done yet.
+- Clicking a candidate opens a preview dialog (large logo on the chosen
+  background, language, size, full-size link) with **Apply to Plex**; the item
+  then leaves the list. Logos can also be applied from the item detail. Bulk
+  apply is not done yet.
 
 ### Library overview and item detail
 - **Dashboard (home):** for each library, its average health, item counts, last
