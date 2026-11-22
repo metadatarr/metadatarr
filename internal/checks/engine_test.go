@@ -226,6 +226,12 @@ func TestItemsFiltersAndSummary(t *testing.T) {
 	}{
 		{"library by title", Filter{Library: "1"}, []string{"103", "101", "102"}, 3},
 		{"worst first", Filter{Library: "1", Sort: "score"}, []string{"103", "102", "101"}, 3},
+		{"best first", Filter{Library: "1", Sort: "-score"}, []string{"101", "102", "103"}, 3},
+		{"title reversed", Filter{Library: "1", Sort: "-title"}, []string{"102", "101", "103"}, 3},
+		{"score 80-99", Filter{Library: "1", Score: "high"}, []string{"101"}, 1},
+		{"score under 50", Filter{Library: "1", Score: "low", Sort: "-score"}, []string{"102", "103"}, 2},
+		{"score 100", Filter{Library: "1", Score: "full"}, []string{}, 0},
+		{"movies only", Filter{Library: "1", Type: "movie"}, []string{"103", "101", "102"}, 3},
 		{"failing has_logo", Filter{Failing: []string{"has_logo"}}, []string{"103", "201", "102"}, 3},
 		{"failing two checks", Filter{Library: "1", Failing: []string{"has_logo", "title_in_target_lang"}}, []string{"102"}, 1},
 		{"linked", Filter{Library: "1", Link: "linked"}, []string{"101", "102"}, 2},
@@ -253,12 +259,15 @@ func TestItemsFiltersAndSummary(t *testing.T) {
 	if f := items[1].Failing; len(f) == 0 || f[0] != "has_background" {
 		t.Errorf("failing not in catalog order: %v", f)
 	}
+	if r := items[0].Results; r["has_logo"] != Pass || r["has_tagline"] != Fail || r["audio_original_lang"] != "" {
+		t.Errorf("results = %v", r)
+	}
 	seasons, _, _ := e.e.Items(e.ctx, Filter{Type: "season"})
 	if seasons[0].ParentTitle != "Dark" || seasons[0].SeasonIndex != 1 {
 		t.Errorf("season = %+v", seasons[0])
 	}
 
-	for _, f := range []Filter{{Type: "episode"}, {Link: "bogus"}, {Failing: []string{"nope"}}, {Sort: "random"}} {
+	for _, f := range []Filter{{Type: "episode"}, {Link: "bogus"}, {Failing: []string{"nope"}}, {Sort: "random"}, {Score: "50"}} {
 		if _, _, err := e.e.Items(e.ctx, f); !errors.Is(err, ErrInvalidFilter) {
 			t.Errorf("Items(%+v) err = %v", f, err)
 		}
@@ -271,6 +280,9 @@ func TestItemsFiltersAndSummary(t *testing.T) {
 	if s.EffectiveLanguage != "fr" || s.Links["linked"] != 2 || s.Links["pending"] != 1 || s.Scored != 3 ||
 		s.AverageScore == nil || s.Failing["has_logo"] != 2 {
 		t.Errorf("summary = %+v", s)
+	}
+	if m := s.Types["movie"]; m.Count != 3 || m.Links["linked"] != 2 || m.Scores["high"] != 1 || m.Scores["low"] != 2 {
+		t.Errorf("movie counts = %+v", m)
 	}
 	if _, err := e.e.LibrarySummary(e.ctx, "9"); !errors.Is(err, ErrLibraryNotFound) {
 		t.Errorf("unknown library err = %v", err)

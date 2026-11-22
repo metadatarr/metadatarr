@@ -43,12 +43,13 @@ func (s *Server) handleConfigureChecks(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleItems lists items with their TMDB link, score and failing checks.
-// Query: library, type, link, failing (comma-separated), q, sort, limit, offset.
+// Query: library, type, link, failing (comma-separated), q, score (bucket),
+// sort (title, score, -title, -score), limit, offset.
 func (s *Server) handleItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := checks.Filter{
 		Library: q.Get("library"), Type: q.Get("type"), Link: q.Get("link"),
-		Query: q.Get("q"), Sort: q.Get("sort"),
+		Query: q.Get("q"), Score: q.Get("score"), Sort: q.Get("sort"),
 	}
 	if v := q.Get("failing"); v != "" {
 		f.Failing = strings.Split(v, ",")

@@ -1,17 +1,22 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import {
 		api,
 		scoreClass,
 		type CheckView,
 		type HealthItem,
-		type ItemView,
 		type Library,
 		type LibrarySummary,
-		type LinkStatus
+		type LinkStatus,
+		type ScoreBucket
 	} from '#lib/api.ts';
-	import MatchPanel from '#lib/components/MatchPanel.svelte';
+	import ItemDrawer from '#lib/components/ItemDrawer.svelte';
+	import TmdbLink from '#lib/components/TmdbLink.svelte';
+
+	type Kind = 'movie' | 'show' | 'season' | 'collection';
+	type Sort = 'title' | '-title' | 'score' | '-score';
 
 	const PAGE = 100;
 	const key = $derived(page.params.key ?? '');
@@ -22,34 +27,73 @@
 	let items = $state<HealthItem[]>([]);
 	let total = $state(0);
 
-	// Filters.
-	let status = $state<'' | LinkStatus>('');
-	// Deep link: /libraries/1?failing=has_logo
-	let failing = $state(page.url.searchParams.get('failing') ?? '');
-	let kind = $state<'' | 'season'>('');
-	let sort = $state<'title' | 'score'>('title');
-	let query = $state('');
+	// Filters, sort, tab and open item live in the URL (deep links, reload).
+	const qp = page.url.searchParams;
+	let kind = $state<Kind | ''>((qp.get('tab') as Kind) ?? '');
+	let status = $state<'' | LinkStatus>((qp.get('link') as LinkStatus) ?? '');
+	let bucket = $state<'' | ScoreBucket>((qp.get('score') as ScoreBucket) ?? '');
+	let failing = $state(qp.get('failing') ?? '');
+	let sort = $state<Sort>((qp.get('sort') as Sort) ?? 'title');
+	let query = $state(qp.get('q') ?? '');
 	let offset = $state(0);
+	let selected = $state<string | null>(qp.get('item'));
 
-	let open = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let loading = $state(true);
 	let langInput = $state('');
 	let langError = $state<string | null>(null);
 
-	const tabs: { value: '' | LinkStatus; label: string }[] = [
+	const kindTabs = $derived<{ value: Kind; label: string }[]>(
+		library?.type === 'show'
+			? [
+					{ value: 'show', label: 'Shows' },
+					{ value: 'season', label: 'Seasons' },
+					{ value: 'collection', label: 'Collections' }
+				]
+			: [
+					{ value: 'movie', label: 'Films' },
+					{ value: 'collection', label: 'Collections' }
+				]
+	);
+	const linkTabs: { value: '' | LinkStatus; label: string }[] = [
 		{ value: '', label: 'All' },
 		{ value: 'linked', label: 'Linked' },
 		{ value: 'suggested', label: 'To confirm' },
 		{ value: 'unmatched', label: 'Unmatched' },
 		{ value: 'pending', label: 'Not linked yet' }
 	];
-	const links = $derived(summary?.links ?? {});
-	const allCount = $derived(Object.values(links).reduce((a, b) => a + b, 0));
-	const checkName = $derived(Object.fromEntries(checks.map((c) => [c.id, c.name])));
-	const failingOptions = $derived(
-		checks.filter((c) => c.enabled && (summary?.failing[c.id] ?? 0) > 0)
-	);
+	const bucketTabs: { value: '' | ScoreBucket; label: string }[] = [
+		{ value: '', label: 'Any score' },
+		{ value: 'full', label: '100 %' },
+		{ value: 'high', label: '80–99 %' },
+		{ value: 'mid', label: '50–79 %' },
+		{ value: 'low', label: '< 50 %' },
+		{ value: 'none', label: 'No score' }
+	];
+	const counts = $derived(summary?.types[kind] ?? { count: 0, links: {}, scores: {} });
+	// Columns: enabled checks that apply to the tab's item type, in catalog order.
+	const columns = $derived(checks.filter((c) => c.enabled && c.applies_to.includes(kind)));
+	const failingOptions = $derived(columns.filter((c) => (summary?.failing[c.id] ?? 0) > 0));
+
+	const short: Record<string, string> = {
+		tmdb_linked: 'TMDB',
+		has_poster: 'Poster',
+		has_background: 'Backdrop',
+		has_logo: 'Logo',
+		has_summary: 'Summary',
+		has_tagline: 'Tagline',
+		title_in_target_lang: 'Title lang',
+		summary_in_target_lang: 'Summary lang',
+		audio_target_lang: 'Audio',
+		audio_original_lang: 'Orig. audio',
+		subtitle_target_lang: 'Subtitles'
+	};
+	const cell = {
+		pass: { icon: '✓', cls: 'bg-grass/35 text-ok', word: 'yes' },
+		fail: { icon: '✗', cls: 'bg-cherry/35 text-danger', word: 'missing' },
+		na: { icon: '–', cls: 'text-muted', word: 'does not apply' }
+	};
+	const result = (it: HealthItem, id: string) => cell[it.results[id] ?? 'na'];
 
 	const badge: Record<LinkStatus, string> = {
 		linked: 'badge-sticker bg-grass',
@@ -64,15 +108,30 @@
 		pending: 'not linked yet'
 	};
 
+	function syncUrl() {
+		const params = new URLSearchParams();
+		const set = (k: string, v: string | null) => v && params.set(k, v);
+		set('tab', kind);
+		set('link', status);
+		set('score', bucket);
+		set('failing', failing);
+		set('sort', sort === 'title' ? '' : sort);
+		set('q', query.trim());
+		set('item', selected);
+		const qs = params.toString();
+		replaceState(qs ? `?${qs}` : page.url.pathname, {});
+	}
+
 	async function load() {
 		loading = true;
 		error = null;
 		try {
 			const qs = new URLSearchParams({
 				library: key,
-				link: status,
-				failing,
 				type: kind,
+				link: status,
+				score: bucket,
+				failing,
 				sort,
 				q: query,
 				limit: String(PAGE),
@@ -100,18 +159,30 @@
 		]);
 		library = libs.libraries.find((l) => l.key === key) ?? null;
 		checks = cs.checks;
+		if (!kindTabs.some((t) => t.value === kind)) kind = kindTabs[0].value;
 	}
 
 	function refilter() {
 		offset = 0;
-		open = null;
+		syncUrl();
 		load();
 	}
 
-	function setStatus(s: '' | LinkStatus) {
-		status = s;
+	function setKind(k: Kind) {
+		kind = k;
+		// The failing filter may not apply to the new tab's columns.
+		if (!checks.some((c) => c.id === failing && c.applies_to.includes(k))) failing = '';
 		refilter();
 	}
+
+	function toggleSort(field: 'title' | 'score') {
+		sort = sort === field ? (`-${field}` as Sort) : field;
+		refilter();
+	}
+
+	const ariaSort = (field: 'title' | 'score') =>
+		sort === field ? 'ascending' : sort === `-${field}` ? 'descending' : 'none';
+	const arrow = (field: 'title' | 'score') => (sort === field ? '▲' : sort === `-${field}` ? '▼' : '');
 
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	function onSearch() {
@@ -119,14 +190,24 @@
 		searchTimer = setTimeout(refilter, 250);
 	}
 
-	async function updated(_: ItemView) {
-		open = null;
+	function openItem(k: string | null) {
+		selected = k;
+		syncUrl();
+	}
+
+	function onRowKey(e: KeyboardEvent, k: string) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			openItem(k);
+		}
+	}
+
+	async function updated() {
 		await Promise.all([load(), loadSummary()]);
 	}
 
 	function go(delta: number) {
 		offset = Math.max(0, offset + delta);
-		open = null;
 		load();
 	}
 
@@ -149,17 +230,39 @@
 		return it.type === 'season' ? `${it.parent_title} · ${it.title || `Season ${it.season_index}`}` : it.title;
 	}
 
+	const scoreText = (s: number | null) => (s === null ? '—' : `${Math.round(s)}%`);
+	const hideBroken = (e: Event) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden');
+
 	// Reload only when the library changes; filters call load() themselves.
 	$effect(() => {
 		if (key) {
-			untrack(() => {
-				loadStatic().catch((e) => (error = e.message));
+			untrack(async () => {
 				loadSummary().catch((e) => (error = e.message));
+				try {
+					await loadStatic();
+				} catch (e) {
+					error = (e as Error).message;
+				}
 				load();
 			});
 		}
 	});
 </script>
+
+{#snippet poster(it: HealthItem, cls: string)}
+	<div class="{cls} shrink-0 overflow-hidden rounded border-2 border-line bg-paper">
+		<img src="/api/items/{it.rating_key}/image/poster?w=80" alt="" loading="lazy" onerror={hideBroken}
+			class="h-full w-full object-cover" />
+	</div>
+{/snippet}
+
+{#snippet tmdb(it: HealthItem)}
+	{#if it.link.url}
+		<TmdbLink href={it.link.url} />
+	{:else}
+		<span class="rounded-full px-2 py-0.5 text-xs whitespace-nowrap {badge[it.link.status]}">{statusLabel[it.link.status]}</span>
+	{/if}
+{/snippet}
 
 <a href="/" class="text-sm text-muted hover:text-ink">← Libraries</a>
 <div class="mt-2 flex flex-wrap items-end justify-between gap-4">
@@ -173,7 +276,7 @@
 		<div class="flex items-center gap-3">
 			<span class="text-sm text-muted">Average health</span>
 			<span class="rounded-xl px-3 py-1 text-lg font-semibold {scoreClass(summary.average_score)}">
-				{summary.average_score === null ? '—' : `${Math.round(summary.average_score)}%`}
+				{scoreText(summary.average_score)}
 			</span>
 		</div>
 	{/if}
@@ -198,42 +301,57 @@
 	</div>
 {/if}
 
-<div class="mt-6 flex flex-wrap items-center gap-2">
-	{#each tabs as t (t.value)}
-		<button
-			aria-pressed={status === t.value}
-			class="tab-sticker px-3 py-1 text-sm"
-			onclick={() => setStatus(t.value)}
-		>
+<!-- Item type tabs -->
+<div class="mt-6 flex flex-wrap gap-1 border-b-3 border-line" role="tablist" aria-label="Item type">
+	{#each kindTabs as t (t.value)}
+		<button role="tab" aria-selected={kind === t.value}
+			class="-mb-[3px] rounded-t-xl border-3 px-4 py-1.5 font-semibold {kind === t.value
+				? 'border-line border-b-paper bg-paper'
+				: 'border-transparent text-muted hover:text-ink'}"
+			onclick={() => setKind(t.value)}>
 			{t.label}
-			<span class="opacity-70">{t.value === '' ? allCount : (links[t.value] ?? 0)}</span>
+			<span class="ml-1 text-sm font-normal opacity-70">{summary?.types[t.value]?.count ?? 0}</span>
+		</button>
+	{/each}
+</div>
+
+<div class="mt-4 flex flex-wrap items-center gap-2">
+	{#each linkTabs as t (t.value)}
+		<button aria-pressed={status === t.value} class="tab-sticker px-3 py-1 text-sm"
+			onclick={() => ((status = t.value), refilter())}>
+			{t.label}
+			<span class="opacity-70">{t.value === '' ? counts.count : (counts.links[t.value] ?? 0)}</span>
+		</button>
+	{/each}
+</div>
+
+<div class="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Completion">
+	{#each bucketTabs as t (t.value)}
+		<button aria-pressed={bucket === t.value} class="tab-sticker px-3 py-1 text-sm"
+			onclick={() => ((bucket = t.value), refilter())}>
+			{t.label}
+			<span class="opacity-70">{t.value === '' ? counts.count : (counts.scores[t.value] ?? 0)}</span>
 		</button>
 	{/each}
 </div>
 
 <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
 	<label class="text-muted" for="failing">Failing check</label>
-	<select id="failing" bind:value={failing} onchange={refilter}
-		class="input-sticker px-2 py-1.5">
+	<select id="failing" bind:value={failing} onchange={refilter} class="input-sticker px-2 py-1.5">
 		<option value="">Any</option>
 		{#each failingOptions as c (c.id)}
 			<option value={c.id}>{c.name} ({summary?.failing[c.id]})</option>
 		{/each}
 	</select>
-	{#if library?.type === 'show'}
-		<select bind:value={kind} onchange={refilter} aria-label="Item type"
-			class="input-sticker px-2 py-1.5">
-			<option value="">Shows</option>
-			<option value="season">Seasons</option>
-		</select>
-	{/if}
-	<select bind:value={sort} onchange={refilter} aria-label="Sort"
-		class="input-sticker px-2 py-1.5">
-		<option value="title">By title</option>
-		<option value="score">Worst health first</option>
+	<!-- Cards have no column headers to sort by. -->
+	<select bind:value={sort} onchange={refilter} aria-label="Sort" class="input-sticker px-2 py-1.5 md:hidden">
+		<option value="title">Title A–Z</option>
+		<option value="-title">Title Z–A</option>
+		<option value="score">Worst score first</option>
+		<option value="-score">Best score first</option>
 	</select>
 	<input bind:value={query} oninput={onSearch} placeholder="Filter by title" aria-label="Filter by title"
-		class="ml-auto w-56 input-sticker px-3 py-1.5" />
+		class="w-full input-sticker px-3 py-1.5 sm:ml-auto sm:w-56" />
 </div>
 
 {#if error}
@@ -242,54 +360,95 @@
 
 {#if !loading && items.length === 0}
 	<p class="mt-6 text-muted">No items match.</p>
-{/if}
+{:else}
+	<!-- Table (md and up) -->
+	<div class="mt-4 hidden max-h-[75vh] overflow-auto card-sticker md:block">
+		<table class="w-full border-separate border-spacing-0 text-sm">
+			<thead class="sticky top-0 z-20 bg-card text-xs">
+				<tr>
+					<th scope="col" aria-sort={ariaSort('title')}
+						class="sticky left-0 z-30 border-b-2 border-line bg-card px-3 py-2 text-left">
+						<button class="font-semibold hover:text-link" onclick={() => toggleSort('title')}>Title {arrow('title')}</button>
+					</th>
+					<th scope="col" aria-sort={ariaSort('score')} class="border-b-2 border-line px-2 py-2">
+						<button class="font-semibold whitespace-nowrap hover:text-link" onclick={() => toggleSort('score')}>Score {arrow('score')}</button>
+					</th>
+					{#each columns as c (c.id)}
+						<th scope="col" title={c.description} class="w-16 border-b-2 border-line px-1 py-2 font-medium leading-tight">
+							{short[c.id] ?? c.name}
+						</th>
+					{/each}
+					<th scope="col" class="border-b-2 border-line px-3 py-2"><span class="sr-only">TMDB</span></th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each items as it (it.rating_key)}
+					<tr tabindex="0" aria-label="{itemTitle(it)}: open details"
+						class="group cursor-pointer hover:bg-sun/20 focus-visible:bg-sun/20"
+						onclick={() => openItem(it.rating_key)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
+						<td class="sticky left-0 z-10 border-b border-line/20 bg-card px-3 py-1.5 group-hover:bg-[color-mix(in_srgb,var(--color-sun)_20%,var(--color-card))]">
+							<div class="flex min-w-56 items-center gap-3">
+								{@render poster(it, 'h-12 w-8')}
+								<div class="min-w-0">
+									<div class="truncate font-medium">{itemTitle(it)}</div>
+									{#if it.year}<div class="text-xs text-muted">{it.year}</div>{/if}
+								</div>
+							</div>
+						</td>
+						<td class="border-b border-line/20 px-2 text-center">
+							<span class="inline-block w-12 rounded-full px-1.5 py-0.5 text-xs font-semibold {scoreClass(it.score)}">
+								{scoreText(it.score)}
+							</span>
+						</td>
+						{#each columns as c (c.id)}
+							{@const r = result(it, c.id)}
+							<td class="border-b border-line/20 p-1 text-center">
+								<span class="inline-flex h-7 w-full items-center justify-center rounded-md text-base font-bold {r.cls}"
+									title="{c.name}: {r.word}" aria-label="{c.name}: {r.word}">{r.icon}</span>
+							</td>
+						{/each}
+						<td class="border-b border-line/20 px-3 text-right">{@render tmdb(it)}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 
-<ul class="mt-4 card-sticker divide-y-2 divide-line overflow-hidden">
-	{#each items as it (it.rating_key)}
-		<li class="p-3">
-			<div class="flex items-center gap-3">
-				<span class="w-12 shrink-0 rounded-full px-1.5 py-0.5 text-center text-xs font-semibold {scoreClass(it.score)}"
-					title="Health score">
-					{it.score === null ? '—' : `${Math.round(it.score)}%`}
-				</span>
-				<div class="min-w-0 flex-1">
-					<div>
-						<a href="/items/{it.rating_key}" class="font-medium hover:text-link">{itemTitle(it)}</a>
-						{#if it.year}<span class="text-muted"> ({it.year})</span>{/if}
-						{#if it.type === 'collection'}
-							<span class="ml-1 rounded badge-sticker bg-sky px-1.5 py-0.5 text-xs ">collection</span>
-						{/if}
-					</div>
-					{#if it.failing.length}
-						<div class="mt-1 flex flex-wrap gap-1">
-							{#each it.failing as f (f)}
-								<span class="rounded badge-sticker bg-cherry px-1.5 py-0.5 text-xs hover:brightness-105">{checkName[f] ?? f}</span>
+	<!-- Cards (below md) -->
+	<ul class="mt-4 space-y-3 md:hidden">
+		{#each items as it (it.rating_key)}
+			<li>
+				<div role="button" tabindex="0" aria-label="{itemTitle(it)}: open details"
+					class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20"
+					onclick={() => openItem(it.rating_key)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
+					{@render poster(it, 'h-24 w-16')}
+					<div class="min-w-0 flex-1">
+						<div class="flex items-start justify-between gap-2">
+							<div class="min-w-0">
+								<div class="font-medium">{itemTitle(it)}</div>
+								{#if it.year}<div class="text-xs text-muted">{it.year}</div>{/if}
+							</div>
+							<span class="w-12 shrink-0 rounded-full px-1.5 py-0.5 text-center text-xs font-semibold {scoreClass(it.score)}">
+								{scoreText(it.score)}
+							</span>
+						</div>
+						<div class="mt-2 flex flex-wrap gap-1">
+							{#each columns as c (c.id)}
+								{#if it.results[c.id]}
+									{@const r = result(it, c.id)}
+									<span class="rounded-md px-1.5 py-0.5 text-xs font-medium {r.cls}" aria-label="{c.name}: {r.word}">
+										{r.icon} {short[c.id] ?? c.name}
+									</span>
+								{/if}
 							{/each}
 						</div>
-					{/if}
+						<div class="mt-2">{@render tmdb(it)}</div>
+					</div>
 				</div>
-				<span class="rounded-full px-2 py-0.5 text-xs {badge[it.link.status]}">
-					{statusLabel[it.link.status]}{it.link.source === 'manual' ? ' · manual' : ''}
-				</span>
-				{#if it.link.url}
-					<a href={it.link.url} target="_blank" rel="noopener"
-						class="text-sm text-link hover:underline">TMDB ↗</a>
-				{/if}
-				{#if it.type !== 'season'}
-					<button class="btn-sticker bg-card text-ink px-2.5 py-1 text-sm"
-						onclick={() => (open = open === it.rating_key ? null : it.rating_key)}>
-						{open === it.rating_key ? 'Close' : it.link.status === 'linked' ? 'Change' : 'Match'}
-					</button>
-				{/if}
-			</div>
-			{#if open === it.rating_key}
-				<div class="mt-3">
-					<MatchPanel item={it} onchange={updated} />
-				</div>
-			{/if}
-		</li>
-	{/each}
-</ul>
+			</li>
+		{/each}
+	</ul>
+{/if}
 
 {#if total > PAGE}
 	<div class="mt-4 flex items-center justify-between text-sm text-muted">
@@ -299,4 +458,10 @@
 		<button class="btn-sticker bg-card text-ink px-3 py-1"
 			disabled={offset + PAGE >= total} onclick={() => go(PAGE)}>Next</button>
 	</div>
+{/if}
+
+{#if selected}
+	{#key selected}
+		<ItemDrawer itemKey={selected} onclose={() => openItem(null)} onlinked={updated} />
+	{/key}
 {/if}

@@ -157,7 +157,11 @@ title that would be identical to the original, which is why (a) is required.
   configuration change, after a target-language change, and after a manual
   TMDB match (the item and its seasons).
 - Every list can be filtered by failing check(s), library, type (seasons
-  included) and link status, and sorted by worst score.
+  included), link status and score bucket (`full` 100 %, `high` 80–99 %,
+  `mid` 50–79 %, `low` < 50 %, `none`), and sorted by title or score in
+  either direction (`sort=title|-title|score|-score`). Each item carries its
+  per-check results (`results`: pass or fail; absent = n/a), and the library
+  summary counts items per type, link status and score bucket.
 - Mobile/square artwork (`has_square_art`) will be added after the research
   in #10.
 
@@ -192,8 +196,22 @@ item falls in exactly one bucket:
   scan, "Scan", and its 3 most frequently failing checks. Each check links to
   the library filtered on it (`/libraries/{key}?failing=<check>`). It also has
   a missing-logo summary card.
-- **Library page:** the item list with link status, score, failing checks,
-  filters and sorting (§8). Titles open the item detail.
+- **Library page** (#38): a metadata completion matrix.
+  - **Tabs per item type:** Films | Collections (movie libraries), Shows |
+    Seasons | Collections (TV libraries), each with its count.
+  - **Table** (≥ 768 px): poster thumbnail, title (year), score, one column per
+    enabled check that applies to the tab's type (✓ pass, ✗ fail, – n/a, told
+    apart by icon and label, not only colour), and "Open in TMDB" (TMDB
+    wordmark) or the link status when not linked. Sticky header and title
+    column. Clicking the Title or Score header sorts, again to reverse.
+  - **Cards** (< 768 px): the same data, with pass/fail chips (n/a hidden).
+  - **Filters:** link status, completion bucket (100 %, 80–99 %, 50–79 %,
+    < 50 %, no score) with counts for the tab, failing check, title.
+  - Clicking a row or card (or Enter/Space) opens a **drawer** (full screen on
+    phones) with the item detail below, including the match panel. Esc, ✕ or
+    the backdrop close it.
+  - Tab, filters, sort and the open item are kept in the URL
+    (`?tab=&link=&score=&failing=&sort=&q=&item=`).
 - **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side:
   - **artwork:** poster, background and logo (seasons: poster only). Plex images
     come through the image proxy; TMDB shows its best image for the target

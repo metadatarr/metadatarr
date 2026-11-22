@@ -10,9 +10,10 @@ import (
 
 type healthItems struct {
 	Items []struct {
-		RatingKey string   `json:"rating_key"`
-		Score     *float64 `json:"score"`
-		Failing   []string `json:"failing"`
+		RatingKey string            `json:"rating_key"`
+		Score     *float64          `json:"score"`
+		Failing   []string          `json:"failing"`
+		Results   map[string]string `json:"results"`
 	} `json:"items"`
 	Total int `json:"total"`
 }
@@ -38,6 +39,13 @@ func TestChecksFlowOverHTTP(t *testing.T) {
 	e.do(http.MethodGet, "/api/items?failing=has_logo", "").decode(t, &items)
 	if items.Total != 1 || items.Items[0].RatingKey != "102" {
 		t.Fatalf("failing has_logo = %+v", items)
+	}
+	e.do(http.MethodGet, "/api/items?library=1&type=movie&sort=-score", "").decode(t, &items)
+	if items.Total != 2 || items.Items[0].RatingKey != "101" || items.Items[0].Results["has_logo"] != "pass" {
+		t.Fatalf("best first = %+v", items)
+	}
+	if r := e.do(http.MethodGet, "/api/items?score=bogus", ""); r.Code != http.StatusBadRequest {
+		t.Errorf("invalid score bucket = %d", r.Code)
 	}
 	sum := e.summary("1").Summary
 	if sum.EffectiveLanguage != "fr" || sum.Failing["has_logo"] != 1 || sum.AverageScore == nil {

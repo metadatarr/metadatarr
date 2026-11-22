@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,21 +18,30 @@ var ErrInvalidFilter = errors.New("invalid filter")
 
 // Item is an item with its TMDB link and health.
 type Item struct {
-	RatingKey   string        `json:"rating_key"`
-	LibraryKey  string        `json:"library_key"`
-	Type        string        `json:"type"`
-	Title       string        `json:"title"`
-	Year        int           `json:"year"`
-	ParentTitle string        `json:"parent_title,omitempty"` // show title, for seasons
-	SeasonIndex int           `json:"season_index,omitempty"`
-	Link        tmdb.LinkView `json:"link"`
-	Score       *float64      `json:"score"` // nil: not computed or no applicable check
-	Failing     []string      `json:"failing"`
+	RatingKey   string            `json:"rating_key"`
+	LibraryKey  string            `json:"library_key"`
+	Type        string            `json:"type"`
+	Title       string            `json:"title"`
+	Year        int               `json:"year"`
+	ParentTitle string            `json:"parent_title,omitempty"` // show title, for seasons
+	SeasonIndex int               `json:"season_index,omitempty"`
+	Link        tmdb.LinkView     `json:"link"`
+	Score       *float64          `json:"score"` // nil: not computed or no applicable check
+	Failing     []string          `json:"failing"`
+	Results     map[string]Result `json:"results"` // pass | fail per enabled check; absent: n/a
 }
+
+// ScoreBuckets are the completion ranges lists can be filtered by.
+var ScoreBuckets = []string{"full", "high", "mid", "low", "none"}
+
+// scoreBucket maps h.score to a ScoreBuckets entry.
+const scoreBucket = `CASE WHEN h.score IS NULL THEN 'none' WHEN h.score >= 100 THEN 'full'
+	WHEN h.score >= 80 THEN 'high' WHEN h.score >= 50 THEN 'mid' ELSE 'low' END`
 
 // Filter selects items. Empty fields do not filter. Type "" means movies,
 // shows and collections (not seasons). Failing lists check IDs that must all
-// fail. Sort is "title" (default) or "score" (worst first).
+// fail. Score is a ScoreBuckets entry. Sort is "title" (default), "score"
+// (worst first), or either prefixed with "-" to reverse it.
 type Filter struct {
 	Library string
 	Parent  string // a show's rating key: its seasons
@@ -39,6 +49,7 @@ type Filter struct {
 	Link    string
 	Failing []string
 	Query   string
+	Score   string
 	Sort    string
 	Limit   int
 	Offset  int
@@ -82,6 +93,13 @@ func (f Filter) where() (string, []any, error) {
 			AND c.check_id = ? AND c.result = 'fail')`)
 		args = append(args, id)
 	}
+	if f.Score != "" {
+		if !slices.Contains(ScoreBuckets, f.Score) {
+			return "", nil, fmt.Errorf("%w: score %q", ErrInvalidFilter, f.Score)
+		}
+		conds = append(conds, scoreBucket+` = ?`)
+		args = append(args, f.Score)
+	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
 		conds = append(conds, `(i.title LIKE ? ESCAPE '\' OR i.original_title LIKE ? ESCAPE '\' OR p.title LIKE ? ESCAPE '\')`)
@@ -106,11 +124,17 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 		return nil, 0, err
 	}
 
-	order := `COALESCE(p.title, ''), COALESCE(NULLIF(i.sort_title, ''), i.title) COLLATE NOCASE, i.season_index, i.rating_key`
+	byTitle := `COALESCE(p.title, '') %[1]s, COALESCE(NULLIF(i.sort_title, ''), i.title) COLLATE NOCASE %[1]s,
+		i.season_index %[1]s, i.rating_key %[1]s`
+	order := fmt.Sprintf(byTitle, "ASC")
 	switch f.Sort {
 	case "", "title":
+	case "-title":
+		order = fmt.Sprintf(byTitle, "DESC")
 	case "score":
-		order = `h.score IS NULL, h.score, ` + order
+		order = `h.score IS NULL, h.score ASC, ` + order
+	case "-score":
+		order = `h.score IS NULL, h.score DESC, ` + order
 	default:
 		return nil, 0, fmt.Errorf("%w: sort %q", ErrInvalidFilter, f.Sort)
 	}
@@ -122,8 +146,8 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 			COALESCE(p.title, ''), i.season_index,
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
 			COALESCE(t.season_number, -1), COALESCE(t.candidates, '[]'), h.score,
-			(SELECT COALESCE(group_concat(c.check_id), '') FROM item_checks c
-				WHERE c.rating_key = i.rating_key AND c.result = 'fail')`+
+			(SELECT COALESCE(group_concat(c.check_id || ':' || c.result), '') FROM item_checks c
+				WHERE c.rating_key = i.rating_key)`+
 		fromItems+` WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`,
 		append(args, limit, max(0, f.Offset))...)
 	if err != nil {
@@ -133,11 +157,11 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 	out := []Item{}
 	for rows.Next() {
 		var it Item
-		var cands, failing string
+		var cands, results string
 		var score sql.NullFloat64
 		l := &it.Link
 		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.Type, &it.Title, &it.Year, &it.ParentTitle,
-			&it.SeasonIndex, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score, &failing); err != nil {
+			&it.SeasonIndex, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score, &results); err != nil {
 			return nil, 0, err
 		}
 		if l.Status == "" {
@@ -153,41 +177,57 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 			s := score.Float64
 			it.Score = &s
 		}
-		it.Failing = orderedFailing(failing)
+		it.Results, it.Failing = parseResults(results)
 		out = append(out, it)
 	}
 	return out, total, rows.Err()
 }
 
-// orderedFailing sorts check IDs in catalog order.
-func orderedFailing(csv string) []string {
-	out := []string{}
+// parseResults reads "id:result,..." into a result map and the failing check
+// IDs in catalog order.
+func parseResults(csv string) (map[string]Result, []string) {
+	results := map[string]Result{}
+	failing := []string{}
 	if csv == "" {
-		return out
+		return results, failing
+	}
+	for _, pair := range strings.Split(csv, ",") {
+		id, r, _ := strings.Cut(pair, ":")
+		results[id] = Result(r)
+		if Result(r) == Fail {
+			failing = append(failing, id)
+		}
 	}
 	pos := map[string]int{}
 	for i, c := range Catalog {
 		pos[c.ID] = i
 	}
-	out = strings.Split(csv, ",")
-	sort.Slice(out, func(i, j int) bool { return pos[out[i]] < pos[out[j]] })
-	return out
+	sort.Slice(failing, func(i, j int) bool { return pos[failing[i]] < pos[failing[j]] })
+	return results, failing
 }
 
 // Summary describes the health of one library.
 type Summary struct {
-	LibraryLanguage   string         `json:"library_language"`
-	TargetLanguage    string         `json:"target_language"`    // override, "" if none
-	EffectiveLanguage string         `json:"effective_language"` // what checks use
-	Links             map[string]int `json:"links"`              // top-level items per link status
-	AverageScore      *float64       `json:"average_score"`      // over scored top-level items
-	Scored            int            `json:"scored"`
-	Failing           map[string]int `json:"failing"` // items (seasons included) failing each check
+	LibraryLanguage   string                `json:"library_language"`
+	TargetLanguage    string                `json:"target_language"`    // override, "" if none
+	EffectiveLanguage string                `json:"effective_language"` // what checks use
+	Links             map[string]int        `json:"links"`              // top-level items per link status
+	AverageScore      *float64              `json:"average_score"`      // over scored top-level items
+	Scored            int                   `json:"scored"`
+	Failing           map[string]int        `json:"failing"` // items (seasons included) failing each check
+	Types             map[string]TypeCounts `json:"types"`   // per item type, seasons included
+}
+
+// TypeCounts counts one item type's items, per link status and score bucket.
+type TypeCounts struct {
+	Count  int            `json:"count"`
+	Links  map[string]int `json:"links"`
+	Scores map[string]int `json:"scores"`
 }
 
 // LibrarySummary returns a library's health summary.
 func (e *Engine) LibrarySummary(ctx context.Context, libraryKey string) (Summary, error) {
-	s := Summary{Links: map[string]int{}, Failing: map[string]int{}}
+	s := Summary{Links: map[string]int{}, Failing: map[string]int{}, Types: map[string]TypeCounts{}}
 	err := e.db.QueryRowContext(ctx, `SELECT language, target_language FROM libraries WHERE key = ?`, libraryKey).
 		Scan(&s.LibraryLanguage, &s.TargetLanguage)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -201,22 +241,36 @@ func (e *Engine) LibrarySummary(ctx context.Context, libraryKey string) (Summary
 		s.EffectiveLanguage = NormLang(s.LibraryLanguage)
 	}
 
-	rows, err := e.db.QueryContext(ctx, `SELECT COALESCE(t.status, 'pending'), COUNT(*)
+	rows, err := e.db.QueryContext(ctx, `SELECT i.type, COALESCE(t.status, 'pending'), `+scoreBucket+`, COUNT(*)
 		FROM items i LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
-		WHERE i.library_key = ? AND i.type IN ('movie', 'show', 'collection') GROUP BY 1`, libraryKey)
+		LEFT JOIN item_health h ON h.rating_key = i.rating_key
+		WHERE i.library_key = ? GROUP BY 1, 2, 3`, libraryKey)
 	if err != nil {
 		return Summary{}, err
 	}
 	for rows.Next() {
-		var st string
+		var typ, st, bucket string
 		var n int
-		if err := rows.Scan(&st, &n); err != nil {
+		if err := rows.Scan(&typ, &st, &bucket, &n); err != nil {
 			_ = rows.Close()
 			return Summary{}, err
 		}
-		s.Links[st] = n
+		tc, ok := s.Types[typ]
+		if !ok {
+			tc = TypeCounts{Links: map[string]int{}, Scores: map[string]int{}}
+		}
+		tc.Count += n
+		tc.Links[st] += n
+		tc.Scores[bucket] += n
+		s.Types[typ] = tc
+		if typ != "season" {
+			s.Links[st] += n
+		}
 	}
 	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return Summary{}, err
+	}
 
 	var avg sql.NullFloat64
 	if err := e.db.QueryRowContext(ctx, `SELECT AVG(h.score), COUNT(h.score) FROM items i

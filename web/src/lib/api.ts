@@ -122,7 +122,9 @@ export type HealthItem = ItemView & {
 	season_index?: number;
 	score: number | null;
 	failing: string[];
+	results: Record<string, 'pass' | 'fail'>; // per enabled check; absent: n/a
 };
+export type ScoreBucket = 'full' | 'high' | 'mid' | 'low' | 'none';
 
 export type LibrarySummary = {
 	library_language: string;
@@ -132,6 +134,7 @@ export type LibrarySummary = {
 	average_score: number | null;
 	scored: number;
 	failing: Record<string, number>;
+	types: Record<string, { count: number; links: Record<string, number>; scores: Record<string, number> }>;
 };
 
 export const scoreClass = (s: number | null) =>
