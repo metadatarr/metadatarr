@@ -41,3 +41,23 @@ export type ServerInfo = {
 	online: boolean;
 	connections: number;
 };
+
+export type Library = {
+	key: string;
+	title: string;
+	type: 'movie' | 'show';
+	language: string;
+	scanned_at: string | null;
+	counts: Record<string, number>;
+};
+
+export type Scan = {
+	id: number;
+	library_key: string;
+	status: 'running' | 'completed' | 'failed' | 'cancelled';
+	total: number;
+	done: number;
+	error?: string;
+	started_at: string;
+	finished_at?: string;
+};

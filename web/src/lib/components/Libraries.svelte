@@ -1,0 +1,127 @@
+<script lang="ts">
+	import { api, type Library, type Scan } from '#lib/api.ts';
+
+	let libraries = $state<Library[] | null>(null);
+	let scan = $state<Scan | null>(null);
+	let error = $state<string | null>(null);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const running = $derived(scan?.status === 'running');
+	const percent = $derived(
+		scan && scan.total > 0 ? Math.min(100, Math.round((scan.done / scan.total) * 100)) : 0
+	);
+
+	async function loadLibraries() {
+		libraries = (await api<{ libraries: Library[] }>('GET', '/api/libraries')).libraries;
+	}
+
+	async function pollScan() {
+		clearTimeout(timer);
+		try {
+			scan = (await api<{ scan: Scan | null }>('GET', '/api/scans/latest')).scan;
+			if (scan?.status === 'running') {
+				timer = setTimeout(pollScan, 1000);
+			} else {
+				await loadLibraries();
+			}
+		} catch (e) {
+			error = (e as Error).message;
+		}
+	}
+
+	async function start(libraryKey = '') {
+		error = null;
+		try {
+			scan = (await api<{ scan: Scan }>('POST', '/api/scans', { library_key: libraryKey })).scan;
+			timer = setTimeout(pollScan, 500);
+		} catch (e) {
+			error = (e as Error).message;
+		}
+	}
+
+	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+	function label(l: Library): string {
+		const c = l.counts;
+		const parts =
+			l.type === 'movie'
+				? [plural(c.movie ?? 0, 'movie')]
+				: [plural(c.show ?? 0, 'show'), plural(c.season ?? 0, 'season')];
+		if (c.collection) parts.push(plural(c.collection, 'collection'));
+		return parts.join(' · ');
+	}
+
+	function when(ts: string | null): string {
+		return ts ? new Date(ts).toLocaleString() : 'never scanned';
+	}
+
+	$effect(() => {
+		pollScan();
+		return () => clearTimeout(timer);
+	});
+</script>
+
+<section class="mt-10">
+	<div class="flex items-center justify-between">
+		<h2 class="text-xl font-semibold">Libraries</h2>
+		<button
+			class="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+			disabled={running}
+			onclick={() => start()}
+		>
+			Scan all
+		</button>
+	</div>
+
+	{#if scan && (running || scan.status === 'failed')}
+		<div class="mt-4 rounded-lg border border-slate-800 p-4 text-sm" aria-live="polite">
+			{#if running}
+				<div class="flex justify-between text-slate-300">
+					<span>Scanning{scan.library_key ? ' library' : ' all libraries'}…</span>
+					<span>{scan.done} / {scan.total || '?'}</span>
+				</div>
+				<div class="mt-2 h-2 overflow-hidden rounded bg-slate-800">
+					<div class="h-full bg-amber-500 transition-all" style="width: {percent}%"></div>
+				</div>
+			{:else}
+				<span class="text-rose-400">Last scan failed: {scan.error}</span>
+			{/if}
+		</div>
+	{/if}
+
+	{#if error}
+		<p class="mt-4 text-sm text-rose-400">{error}</p>
+	{/if}
+
+	{#if libraries === null}
+		<p class="mt-4 text-slate-400">Loading…</p>
+	{:else if libraries.length === 0 && !running}
+		<p class="mt-4 text-slate-400">
+			No library scanned yet. Click <span class="font-semibold">Scan all</span> to read your movie and
+			TV libraries from Plex.
+		</p>
+	{:else}
+		<ul class="mt-4 divide-y divide-slate-800 rounded-lg border border-slate-800">
+			{#each libraries as l (l.key)}
+				<li class="flex items-center justify-between gap-4 p-4">
+					<div class="min-w-0">
+						<div class="font-semibold">
+							{l.title}
+							<span class="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-xs font-normal text-slate-400">
+								{l.type === 'movie' ? 'Movies' : 'TV'} · {l.language || '?'}
+							</span>
+						</div>
+						<div class="mt-0.5 text-xs text-slate-400">{label(l)} · {when(l.scanned_at)}</div>
+					</div>
+					<button
+						class="shrink-0 rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800 disabled:opacity-50"
+						disabled={running}
+						onclick={() => start(l.key)}
+					>
+						Scan
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+</section>

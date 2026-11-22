@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Libraries from '#lib/components/Libraries.svelte';
 	import { session } from '#lib/session.svelte.ts';
 
 	const server = $derived(session.me?.server);
@@ -17,3 +18,5 @@
 		<div class="mt-1 text-xs text-slate-500">{server.url}</div>
 	</div>
 {/if}
+
+<Libraries />

@@ -35,6 +35,7 @@ var (
 	ErrLoginExpired   = errors.New("sign-in expired, start again")
 	ErrTooManyLogins  = errors.New("too many sign-ins in progress, try again later")
 	ErrServerNotFound = errors.New("server not found among the servers owned by this account")
+	ErrNoServer       = errors.New("no Plex server selected yet")
 )
 
 // Config is the stored Plex configuration.
@@ -352,4 +353,16 @@ func (m *Manager) SelectServer(ctx context.Context, s *Session, serverID string)
 		return Config{}, err
 	}
 	return m.Config(ctx)
+}
+
+// ServerClient returns a client for the selected Plex server, or ErrNoServer.
+func (m *Manager) ServerClient(ctx context.Context) (*plex.PMS, error) {
+	cfg, err := m.Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.Configured() {
+		return nil, ErrNoServer
+	}
+	return plex.NewPMS(cfg.ServerURL, cfg.ServerToken, cfg.ClientID), nil
 }

@@ -1,0 +1,565 @@
+// Package scanner takes a snapshot of Plex libraries (movies, shows and
+// their seasons, collections) into SQLite. Scans run in the background, one
+// at a time, and report progress.
+package scanner
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/vince5678/metadatarr/internal/plex"
+)
+
+// Scan statuses.
+const (
+	StatusRunning   = "running"
+	StatusCompleted = "completed"
+	StatusFailed    = "failed"
+	StatusCancelled = "cancelled"
+)
+
+// Errors.
+var (
+	ErrRunning  = errors.New("a scan is already running")
+	ErrNotFound = errors.New("not found")
+)
+
+// Scan is a scan job.
+type Scan struct {
+	ID         int64      `json:"id"`
+	LibraryKey string     `json:"library_key"`
+	Status     string     `json:"status"`
+	Total      int64      `json:"total"`
+	Done       int64      `json:"done"`
+	Error      string     `json:"error,omitempty"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// ServerFunc returns a client for the selected Plex server. Its error is
+// returned as-is by Start (e.g. auth.ErrNoServer).
+type ServerFunc func(ctx context.Context) (*plex.PMS, error)
+
+type run struct {
+	id     int64
+	cancel context.CancelFunc
+	total  atomic.Int64
+	done   atomic.Int64
+}
+
+// Manager starts scans and reports on them.
+type Manager struct {
+	db     *sql.DB
+	server ServerFunc
+
+	// Workers is the number of concurrent item-detail requests to Plex.
+	Workers int
+	// PageSize is the number of items requested per page.
+	PageSize int
+
+	baseCtx context.Context
+	stop    context.CancelFunc
+	wg      sync.WaitGroup
+
+	mu      sync.Mutex
+	current *run
+}
+
+// NewManager returns a Manager. Scans left "running" by a previous process
+// are marked failed.
+func NewManager(ctx context.Context, db *sql.DB, server ServerFunc) (*Manager, error) {
+	if _, err := db.ExecContext(ctx, `UPDATE scans SET status = ?, error = 'interrupted by a restart',
+		finished_at = ? WHERE status = ?`, StatusFailed, now(), StatusRunning); err != nil {
+		return nil, fmt.Errorf("reset interrupted scans: %w", err)
+	}
+	base, stop := context.WithCancel(context.Background())
+	return &Manager{db: db, server: server, Workers: 4, PageSize: 200, baseCtx: base, stop: stop}, nil
+}
+
+// Close cancels a running scan and waits for it to stop.
+func (m *Manager) Close() {
+	m.stop()
+	m.wg.Wait()
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339) }
+
+// Start launches a scan of one library (libraryKey) or of all of them ("").
+func (m *Manager) Start(ctx context.Context, libraryKey string) (Scan, error) {
+	id, err := m.start(ctx, libraryKey)
+	if err != nil {
+		return Scan{}, err
+	}
+	return m.Get(ctx, id) // Get takes m.mu: call it after start released it
+}
+
+func (m *Manager) start(ctx context.Context, libraryKey string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.current != nil {
+		return 0, ErrRunning
+	}
+	pms, err := m.server(ctx)
+	if err != nil {
+		return 0, err
+	}
+	res, err := m.db.ExecContext(ctx, `INSERT INTO scans (library_key, status, started_at) VALUES (?, ?, ?)`,
+		libraryKey, StatusRunning, now())
+	if err != nil {
+		return 0, fmt.Errorf("create scan: %w", err)
+	}
+	id, _ := res.LastInsertId()
+
+	runCtx, cancel := context.WithCancel(m.baseCtx)
+	r := &run{id: id, cancel: cancel}
+	m.current = r
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer cancel()
+		m.execute(runCtx, r, libraryKey, pms)
+		m.mu.Lock()
+		m.current = nil
+		m.mu.Unlock()
+	}()
+	return id, nil
+}
+
+// Get returns a scan, with live progress if it is running.
+func (m *Manager) Get(ctx context.Context, id int64) (Scan, error) {
+	var s Scan
+	var started string
+	var finished sql.NullString
+	err := m.db.QueryRowContext(ctx, `SELECT id, library_key, status, total, done, error, started_at, finished_at
+		FROM scans WHERE id = ?`, id).Scan(&s.ID, &s.LibraryKey, &s.Status, &s.Total, &s.Done, &s.Error, &started, &finished)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Scan{}, ErrNotFound
+	}
+	if err != nil {
+		return Scan{}, err
+	}
+	s.StartedAt, _ = time.Parse(time.RFC3339, started)
+	if finished.Valid {
+		t, _ := time.Parse(time.RFC3339, finished.String)
+		s.FinishedAt = &t
+	}
+	m.mu.Lock()
+	if m.current != nil && m.current.id == id && s.Status == StatusRunning {
+		s.Total, s.Done = m.current.total.Load(), m.current.done.Load()
+	}
+	m.mu.Unlock()
+	return s, nil
+}
+
+// Latest returns the most recent scan, or ErrNotFound.
+func (m *Manager) Latest(ctx context.Context) (Scan, error) {
+	var id int64
+	err := m.db.QueryRowContext(ctx, `SELECT id FROM scans ORDER BY id DESC LIMIT 1`).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Scan{}, ErrNotFound
+	}
+	if err != nil {
+		return Scan{}, err
+	}
+	return m.Get(ctx, id)
+}
+
+func (m *Manager) execute(ctx context.Context, r *run, libraryKey string, pms *plex.PMS) {
+	// Persist progress every second so it survives restarts and shows in Latest.
+	flushDone := make(chan struct{})
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-flushDone:
+				return
+			case <-t.C:
+				_, _ = m.db.Exec(`UPDATE scans SET total = ?, done = ? WHERE id = ?`, r.total.Load(), r.done.Load(), r.id)
+			}
+		}
+	}()
+
+	err := m.scan(ctx, r, libraryKey, pms)
+	close(flushDone)
+
+	status, msg := StatusCompleted, ""
+	switch {
+	case errors.Is(err, context.Canceled):
+		status, msg = StatusCancelled, "cancelled"
+	case err != nil:
+		status, msg = StatusFailed, err.Error()
+	}
+	if _, uerr := m.db.Exec(`UPDATE scans SET status = ?, error = ?, total = ?, done = ?, finished_at = ? WHERE id = ?`,
+		status, msg, r.total.Load(), r.done.Load(), now(), r.id); uerr != nil {
+		slog.Error("finish scan", "scan", r.id, "err", uerr)
+	}
+	if err != nil {
+		slog.Warn("scan ended", "scan", r.id, "status", status, "err", err)
+	} else {
+		slog.Info("scan completed", "scan", r.id, "items", r.done.Load())
+	}
+}
+
+func scanType(sectionType string) (int, bool) {
+	switch sectionType {
+	case "movie":
+		return plex.TypeMovie, true
+	case "show":
+		return plex.TypeShow, true
+	}
+	return 0, false
+}
+
+func (m *Manager) scan(ctx context.Context, r *run, libraryKey string, pms *plex.PMS) error {
+	sections, err := pms.Sections(ctx)
+	if err != nil {
+		return err
+	}
+	var libs []plex.Section
+	for _, s := range sections {
+		if _, ok := scanType(s.Type); !ok {
+			continue
+		}
+		if libraryKey == "" || s.Key == libraryKey {
+			libs = append(libs, s)
+		}
+	}
+	if libraryKey != "" && len(libs) == 0 {
+		return fmt.Errorf("library %q not found on the Plex server (or not a movie/show library)", libraryKey)
+	}
+
+	// Totals first, for a meaningful progress bar.
+	for _, lib := range libs {
+		typ, _ := scanType(lib.Type)
+		_, n, err := pms.Items(ctx, lib.Key, typ, 0, 0)
+		if err != nil {
+			return err
+		}
+		_, c, err := pms.Collections(ctx, lib.Key, 0, 0)
+		if err != nil {
+			return err
+		}
+		r.total.Add(int64(n + c))
+	}
+
+	if err := m.upsertLibraries(ctx, libs); err != nil {
+		return err
+	}
+	for _, lib := range libs {
+		if err := m.scanLibrary(ctx, r, lib, pms); err != nil {
+			return fmt.Errorf("library %q: %w", lib.Title, err)
+		}
+	}
+	return m.finish(ctx, r.id, libs, libraryKey == "")
+}
+
+func (m *Manager) upsertLibraries(ctx context.Context, libs []plex.Section) error {
+	for _, l := range libs {
+		if _, err := m.db.ExecContext(ctx, `INSERT INTO libraries (key, uuid, title, type, language, agent)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(key) DO UPDATE SET uuid = excluded.uuid, title = excluded.title, type = excluded.type,
+				language = excluded.language, agent = excluded.agent`,
+			l.Key, l.UUID, l.Title, l.Type, l.Language, l.Agent); err != nil {
+			return fmt.Errorf("save library: %w", err)
+		}
+	}
+	return nil
+}
+
+// fetchFunc turns one listed item into rows to store.
+type fetchFunc func(ctx context.Context, listed plex.Metadata) ([]row, error)
+
+func (m *Manager) scanLibrary(ctx context.Context, r *run, lib plex.Section, pms *plex.PMS) error {
+	typ, _ := scanType(lib.Type)
+	items := func(ctx context.Context, start, size int) ([]plex.Metadata, int, error) {
+		return pms.Items(ctx, lib.Key, typ, start, size)
+	}
+	fetchItem := func(ctx context.Context, listed plex.Metadata) ([]row, error) {
+		full, err := pms.Item(ctx, listed.RatingKey)
+		if err != nil {
+			return nil, err
+		}
+		rows := []row{toRow(full, lib.Key, "")}
+		if full.Type == "show" {
+			seasons, err := pms.Children(ctx, full.RatingKey)
+			if err != nil {
+				return nil, err
+			}
+			for _, s := range seasons {
+				if s.Type == "season" {
+					rows = append(rows, toRow(s, lib.Key, full.RatingKey))
+				}
+			}
+		}
+		return rows, nil
+	}
+	if err := m.paged(ctx, r, lib.Key, items, fetchItem); err != nil {
+		return err
+	}
+
+	collections := func(ctx context.Context, start, size int) ([]plex.Metadata, int, error) {
+		return pms.Collections(ctx, lib.Key, start, size)
+	}
+	fetchCollection := func(ctx context.Context, listed plex.Metadata) ([]row, error) {
+		full, err := pms.Item(ctx, listed.RatingKey)
+		if err != nil {
+			return nil, err
+		}
+		full.Type = "collection"
+		return []row{toRow(full, lib.Key, "")}, nil
+	}
+	return m.paged(ctx, r, lib.Key, collections, fetchCollection)
+}
+
+// paged walks every page, fetches details with bounded concurrency and stores
+// each page in one transaction.
+func (m *Manager) paged(ctx context.Context, r *run, libKey string,
+	list func(ctx context.Context, start, size int) ([]plex.Metadata, int, error), fetch fetchFunc) error {
+	for start := 0; ; {
+		listed, total, err := list(ctx, start, m.PageSize)
+		if err != nil {
+			return err
+		}
+		if len(listed) == 0 {
+			return nil
+		}
+
+		results := make([][]row, len(listed))
+		errs := make([]error, len(listed))
+		sem := make(chan struct{}, max(1, m.Workers))
+		var wg sync.WaitGroup
+		for i, it := range listed {
+			if ctx.Err() != nil {
+				break
+			}
+			sem <- struct{}{}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				results[i], errs[i] = fetch(ctx, it)
+			}()
+		}
+		wg.Wait()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := errors.Join(errs...); err != nil {
+			return err
+		}
+		if err := m.saveRows(ctx, r.id, slices.Concat(results...)); err != nil {
+			return err
+		}
+		r.done.Add(int64(len(listed)))
+
+		start += len(listed)
+		if start >= total {
+			return nil
+		}
+	}
+}
+
+// finish removes items that disappeared from Plex and marks libraries as
+// scanned. It only runs after every library scanned successfully.
+func (m *Manager) finish(ctx context.Context, scanID int64, libs []plex.Section, all bool) error {
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ts := now()
+	keys := make([]any, 0, len(libs))
+	for _, l := range libs {
+		keys = append(keys, l.Key)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM items WHERE library_key = ? AND scan_id != ?`, l.Key, scanID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE libraries SET scanned_at = ? WHERE key = ?`, ts, l.Key); err != nil {
+			return err
+		}
+	}
+	if all {
+		// Libraries removed from Plex (or no longer movie/show) disappear too.
+		q := `DELETE FROM libraries`
+		if len(keys) > 0 {
+			q += ` WHERE key NOT IN (?` + strings.Repeat(",?", len(keys)-1) + `)`
+		}
+		if _, err := tx.ExecContext(ctx, q, keys...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// row is one item to store.
+type row struct {
+	RatingKey, LibraryKey, ParentKey, Type, GUID             string
+	Title, OriginalTitle, SortTitle, Summary, Tagline        string
+	Year                                                     int
+	OriginallyAvailable, ContentRating, Studio               string
+	SeasonIndex                                              int
+	Thumb, Art                                               string
+	Genres, GUIDs, Images, AudioLanguages, SubtitleLanguages []string
+	AddedAt, UpdatedAt                                       int64
+}
+
+func uniqueSorted(in []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, s := range in {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func toRow(md plex.Metadata, libKey, parentKey string) row {
+	r := row{
+		RatingKey: md.RatingKey, LibraryKey: libKey, ParentKey: parentKey, Type: md.Type, GUID: md.GUID,
+		Title: md.Title, OriginalTitle: md.OriginalTitle, SortTitle: md.TitleSort, Summary: md.Summary,
+		Tagline: md.Tagline, Year: md.Year, OriginallyAvailable: md.OriginallyAvailableAt,
+		ContentRating: md.ContentRating, Studio: md.Studio, Thumb: md.Thumb, Art: md.Art,
+		AddedAt: md.AddedAt, UpdatedAt: md.UpdatedAt,
+	}
+	if md.Type == "season" {
+		r.SeasonIndex = md.Index
+	}
+	var genres, guids, images, audio, subs []string
+	for _, g := range md.Genre {
+		genres = append(genres, g.Tag)
+	}
+	for _, g := range md.Guids {
+		guids = append(guids, g.ID)
+	}
+	for _, im := range md.Image {
+		images = append(images, im.Type)
+	}
+	for _, media := range md.Media {
+		for _, part := range media.Part {
+			for _, st := range part.Stream {
+				lang := st.LanguageTag
+				if lang == "" {
+					lang = st.LanguageCode
+				}
+				switch st.StreamType {
+				case 2:
+					audio = append(audio, lang)
+				case 3:
+					subs = append(subs, lang)
+				}
+			}
+		}
+	}
+	r.Genres, r.GUIDs, r.Images = uniqueSorted(genres), uniqueSorted(guids), uniqueSorted(images)
+	r.AudioLanguages, r.SubtitleLanguages = uniqueSorted(audio), uniqueSorted(subs)
+	return r
+}
+
+func toJSON(v []string) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error {
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO items (rating_key, library_key, parent_key, type, guid, title,
+		original_title, sort_title, summary, tagline, year, originally_available, content_rating, studio,
+		season_index, thumb, art, genres, guids, images, audio_languages, subtitle_languages,
+		plex_added_at, plex_updated_at, scan_id, scanned_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(rating_key) DO UPDATE SET library_key = excluded.library_key, parent_key = excluded.parent_key,
+			type = excluded.type, guid = excluded.guid, title = excluded.title, original_title = excluded.original_title,
+			sort_title = excluded.sort_title, summary = excluded.summary, tagline = excluded.tagline, year = excluded.year,
+			originally_available = excluded.originally_available, content_rating = excluded.content_rating,
+			studio = excluded.studio, season_index = excluded.season_index, thumb = excluded.thumb, art = excluded.art,
+			genres = excluded.genres, guids = excluded.guids, images = excluded.images,
+			audio_languages = excluded.audio_languages, subtitle_languages = excluded.subtitle_languages,
+			plex_added_at = excluded.plex_added_at, plex_updated_at = excluded.plex_updated_at,
+			scan_id = excluded.scan_id, scanned_at = excluded.scanned_at`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	ts := now()
+	for _, r := range rows {
+		if _, err := stmt.ExecContext(ctx, r.RatingKey, r.LibraryKey, r.ParentKey, r.Type, r.GUID, r.Title,
+			r.OriginalTitle, r.SortTitle, r.Summary, r.Tagline, r.Year, r.OriginallyAvailable, r.ContentRating,
+			r.Studio, r.SeasonIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images),
+			toJSON(r.AudioLanguages), toJSON(r.SubtitleLanguages), r.AddedAt, r.UpdatedAt, scanID, ts); err != nil {
+			return fmt.Errorf("save item %s: %w", r.RatingKey, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// Library is the API view of a scanned library.
+type Library struct {
+	Key       string         `json:"key"`
+	Title     string         `json:"title"`
+	Type      string         `json:"type"`
+	Language  string         `json:"language"`
+	ScannedAt *string        `json:"scanned_at"`
+	Counts    map[string]int `json:"counts"`
+}
+
+// Libraries lists the scanned libraries with item counts per type.
+func (m *Manager) Libraries(ctx context.Context) ([]Library, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT key, title, type, language, scanned_at FROM libraries ORDER BY title`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	libs := []Library{}
+	idx := map[string]int{}
+	for rows.Next() {
+		var l Library
+		var scanned sql.NullString
+		if err := rows.Scan(&l.Key, &l.Title, &l.Type, &l.Language, &scanned); err != nil {
+			return nil, err
+		}
+		if scanned.Valid {
+			l.ScannedAt = &scanned.String
+		}
+		l.Counts = map[string]int{}
+		idx[l.Key] = len(libs)
+		libs = append(libs, l)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	counts, err := m.db.QueryContext(ctx, `SELECT library_key, type, COUNT(*) FROM items GROUP BY library_key, type`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = counts.Close() }()
+	for counts.Next() {
+		var key, typ string
+		var n int
+		if err := counts.Scan(&key, &typ, &n); err != nil {
+			return nil, err
+		}
+		if i, ok := idx[key]; ok {
+			libs[i].Counts[typ] = n
+		}
+	}
+	return libs, counts.Err()
+}

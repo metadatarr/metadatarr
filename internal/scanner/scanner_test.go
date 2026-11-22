@@ -1,0 +1,323 @@
+package scanner
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/vince5678/metadatarr/internal/plex/plextest"
+	"github.com/vince5678/metadatarr/internal/store"
+)
+
+type env struct {
+	ctx context.Context
+	db  *sql.DB
+	pms *plextest.PMS
+	m   *Manager
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), store.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	pms := plextest.NewPMS(t, "machine-1", "stok")
+	m, err := NewManager(ctx, db, func(context.Context) (*plex.PMS, error) {
+		return plex.NewPMS(pms.URL, "stok", "client"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	m.PageSize = 2 // force pagination in tests
+	return &env{ctx: ctx, db: db, pms: pms, m: m}
+}
+
+func movie(key, title string, opts ...func(*plex.Metadata)) plex.Metadata {
+	m := plex.Metadata{RatingKey: key, Type: "movie", Title: title, Year: 1999}
+	for _, o := range opts {
+		o(&m)
+	}
+	return m
+}
+
+func withImages(types ...string) func(*plex.Metadata) {
+	return func(m *plex.Metadata) {
+		for _, t := range types {
+			m.Image = append(m.Image, plex.Image{Type: t, URL: "/x/" + t})
+		}
+	}
+}
+
+func withGuids(ids ...string) func(*plex.Metadata) {
+	return func(m *plex.Metadata) {
+		for _, id := range ids {
+			m.Guids = append(m.Guids, plex.GUID{ID: id})
+		}
+	}
+}
+
+func withStreams(streams ...plex.Stream) func(*plex.Metadata) {
+	return func(m *plex.Metadata) {
+		m.Media = []plex.Media{{Part: []plex.Part{{Stream: streams}}}}
+	}
+}
+
+// seed builds a movie library (3 movies, 1 collection) and a show library
+// (1 show with 2 seasons).
+func (e *env) seed() {
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.AddSection(plex.Section{Key: "2", Type: "show", Title: "Séries", Language: "en-US"})
+	e.pms.AddSection(plex.Section{Key: "3", Type: "artist", Title: "Music"})
+	e.pms.SetItems("1",
+		movie("101", "The Matrix",
+			withImages("coverPoster", "background", "clearLogo"),
+			withGuids("tmdb://603", "imdb://tt0133093"),
+			withStreams(
+				plex.Stream{StreamType: 1},
+				plex.Stream{StreamType: 2, LanguageTag: "en", LanguageCode: "eng"},
+				plex.Stream{StreamType: 2, LanguageTag: "fr", LanguageCode: "fra"},
+				plex.Stream{StreamType: 3, LanguageCode: "fra"}, // no tag: falls back to code
+			)),
+		movie("102", "Amélie", withImages("coverPoster"), withGuids("tmdb://194")),
+		movie("103", "No Metadata"),
+	)
+	e.pms.SetCollections("1", plex.Metadata{RatingKey: "900", Type: "collection", Title: "Matrix Collection",
+		Image: []plex.Image{{Type: "coverPoster"}}})
+	e.pms.SetItems("2", plex.Metadata{RatingKey: "201", Type: "show", Title: "Dark",
+		Guids: []plex.GUID{{ID: "tmdb://70523"}}, Image: []plex.Image{{Type: "clearLogo"}}})
+	e.pms.SetChildren("201",
+		plex.Metadata{RatingKey: "2011", Type: "season", Title: "Season 1", Index: 1, Thumb: "/s1"},
+		plex.Metadata{RatingKey: "2012", Type: "season", Title: "Season 2", Index: 2},
+	)
+}
+
+func (e *env) wait(t *testing.T, id int64) Scan {
+	t.Helper()
+	// Generous: CI runners with -race and coverage are several times slower.
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		s, err := e.m.Get(e.ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Status != StatusRunning {
+			return s
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("scan did not finish")
+	return Scan{}
+}
+
+func (e *env) scanAndWait(t *testing.T, libraryKey string) Scan {
+	t.Helper()
+	s, err := e.m.Start(e.ctx, libraryKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.wait(t, s.ID)
+}
+
+func (e *env) jsonCol(t *testing.T, ratingKey, col string) []string {
+	t.Helper()
+	var raw string
+	if err := e.db.QueryRowContext(e.ctx, `SELECT `+col+` FROM items WHERE rating_key = ?`, ratingKey).Scan(&raw); err != nil {
+		t.Fatalf("%s.%s: %v", ratingKey, col, err)
+	}
+	var out []string
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func (e *env) count(t *testing.T, where string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM items WHERE `+where, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestFullScan(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	s := e.scanAndWait(t, "")
+	if s.Status != StatusCompleted || s.Error != "" {
+		t.Fatalf("scan = %+v", s)
+	}
+	// 3 movies + 1 collection + 1 show (seasons are not counted in progress).
+	if s.Total != 5 || s.Done != 5 {
+		t.Errorf("progress = %d/%d, want 5/5", s.Done, s.Total)
+	}
+
+	if got := e.jsonCol(t, "101", "images"); !reflect.DeepEqual(got, []string{"background", "clearLogo", "coverPoster"}) {
+		t.Errorf("images = %v", got)
+	}
+	if got := e.jsonCol(t, "101", "guids"); !reflect.DeepEqual(got, []string{"imdb://tt0133093", "tmdb://603"}) {
+		t.Errorf("guids = %v", got)
+	}
+	if got := e.jsonCol(t, "101", "audio_languages"); !reflect.DeepEqual(got, []string{"en", "fr"}) {
+		t.Errorf("audio = %v", got)
+	}
+	if got := e.jsonCol(t, "101", "subtitle_languages"); !reflect.DeepEqual(got, []string{"fra"}) {
+		t.Errorf("subtitles = %v", got)
+	}
+	if got := e.jsonCol(t, "103", "images"); len(got) != 0 {
+		t.Errorf("item without artwork has images %v", got)
+	}
+
+	if n := e.count(t, "type = 'season' AND parent_key = '201'"); n != 2 {
+		t.Errorf("seasons = %d, want 2", n)
+	}
+	var idx int
+	_ = e.db.QueryRow(`SELECT season_index FROM items WHERE rating_key = '2012'`).Scan(&idx)
+	if idx != 2 {
+		t.Errorf("season index = %d", idx)
+	}
+	if n := e.count(t, "type = 'collection' AND library_key = '1'"); n != 1 {
+		t.Errorf("collections = %d, want 1", n)
+	}
+
+	libs, err := e.m.Libraries(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(libs) != 2 {
+		t.Fatalf("libraries = %+v (music must be skipped)", libs)
+	}
+	for _, l := range libs {
+		if l.ScannedAt == nil {
+			t.Errorf("library %s not marked scanned", l.Key)
+		}
+		if l.Key == "1" && (l.Language != "fr-FR" || l.Counts["movie"] != 3 || l.Counts["collection"] != 1) {
+			t.Errorf("films library = %+v", l)
+		}
+		if l.Key == "2" && (l.Counts["show"] != 1 || l.Counts["season"] != 2) {
+			t.Errorf("series library = %+v", l)
+		}
+	}
+}
+
+func TestRescanUpdatesAndRemoves(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	e.scanAndWait(t, "")
+
+	// Amélie gets a logo, "No Metadata" is deleted from Plex.
+	e.pms.SetItems("1",
+		movie("101", "The Matrix", withImages("coverPoster")),
+		movie("102", "Amélie", withImages("coverPoster", "clearLogo")),
+	)
+	if s := e.scanAndWait(t, "1"); s.Status != StatusCompleted {
+		t.Fatalf("rescan = %+v", s)
+	}
+	if got := e.jsonCol(t, "102", "images"); !reflect.DeepEqual(got, []string{"clearLogo", "coverPoster"}) {
+		t.Errorf("updated images = %v", got)
+	}
+	if n := e.count(t, "rating_key = '103'"); n != 0 {
+		t.Error("deleted item still stored")
+	}
+	// The other library was not part of this scan and is untouched.
+	if n := e.count(t, "library_key = '2'"); n != 3 {
+		t.Errorf("show library rows = %d, want 3", n)
+	}
+}
+
+func TestFailedScanKeepsExistingData(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	e.scanAndWait(t, "")
+	before := e.count(t, "1 = 1")
+
+	e.pms.SetItems("1", movie("101", "The Matrix")) // would delete 102 and 103...
+	e.pms.FailItem("101")                           // ...but the scan fails
+	s := e.scanAndWait(t, "1")
+	if s.Status != StatusFailed || s.Error == "" {
+		t.Fatalf("scan = %+v, want failed", s)
+	}
+	if after := e.count(t, "1 = 1"); after != before {
+		t.Errorf("rows after failed scan = %d, want %d", after, before)
+	}
+}
+
+func TestUnknownLibrary(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	if s := e.scanAndWait(t, "3"); s.Status != StatusFailed {
+		t.Errorf("music library scan = %+v, want failed", s)
+	}
+	if s := e.scanAndWait(t, "42"); s.Status != StatusFailed {
+		t.Errorf("unknown library scan = %+v, want failed", s)
+	}
+}
+
+func TestOnlyOneScanAtATime(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	first, err := e.m.Start(e.ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.Start(e.ctx, ""); !errors.Is(err, ErrRunning) {
+		t.Errorf("second start: err = %v, want ErrRunning", err)
+	}
+	e.wait(t, first.ID)
+	if _, err := e.m.Start(e.ctx, ""); err != nil {
+		t.Errorf("start after finish: %v", err)
+	}
+}
+
+func TestNotConfigured(t *testing.T) {
+	e := newEnv(t)
+	errNoServer := errors.New("no server")
+	e.m.server = func(context.Context) (*plex.PMS, error) { return nil, errNoServer }
+	if _, err := e.m.Start(e.ctx, ""); !errors.Is(err, errNoServer) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestInterruptedScansAreMarkedFailed(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.db.Exec(`INSERT INTO scans (status, started_at) VALUES ('running', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewManager(e.ctx, e.db, nil); err != nil {
+		t.Fatal(err)
+	}
+	s, err := e.m.Latest(e.ctx)
+	if err != nil || s.Status != StatusFailed {
+		t.Fatalf("latest = %+v, %v", s, err)
+	}
+}
+
+func TestLargeLibrary(t *testing.T) {
+	e := newEnv(t)
+	e.m.PageSize = 200
+	e.m.Workers = 8
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Big"})
+	items := make([]plex.Metadata, 5000)
+	for i := range items {
+		items[i] = movie(fmt.Sprint(10000+i), fmt.Sprint("Movie ", i), withImages("coverPoster"))
+	}
+	e.pms.SetItems("1", items...)
+	start := time.Now()
+	s := e.scanAndWait(t, "")
+	if s.Status != StatusCompleted || s.Done != 5000 {
+		t.Fatalf("scan = %+v", s)
+	}
+	if n := e.count(t, "type = 'movie'"); n != 5000 {
+		t.Fatalf("stored %d movies", n)
+	}
+	t.Logf("5000 items scanned in %s", time.Since(start))
+}

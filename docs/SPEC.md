@@ -113,13 +113,31 @@ For items without `clearLogo`:
 
 ## 9. Scanning
 
-- **Manual:** a "Scan now" button for each library and for everything.
-- **Plex webhooks** (requires Plex Pass and Plex being able to reach Metadatarr):
-  `library.new` and similar events trigger an incremental rescan of the item.
-  Note: Plex doesn't send a webhook when someone edits artwork by hand, so a
-  manual rescan is still needed for those changes.
-- Results are cached in SQLite with timestamps. Scans run in the background
-  and report progress in the UI.
+- **Manual:** a "Scan now" button for each library and a "Scan all" button.
+- **What is read:**
+  - Movie and show libraries only (`/library/sections`); each library's
+    configured language is kept.
+  - Items are listed page by page (`/all`, 200 per page). Each item's full
+    record (`/library/metadata/{key}`) is then fetched, 4 at a time. The full
+    record is the only place with the artwork types (`Image`), the GUIDs and the
+    audio and subtitle streams.
+  - Shows: their seasons (`/children`). Episodes are not read in v1.
+  - Collections are scanned for each library.
+- **Stored:**
+  - Artwork as the list of Plex image types present (e.g. `coverPoster`,
+    `background`, `clearLogo`), plus the `thumb` and `art` paths.
+  - Audio and subtitle languages as their BCP 47 tag (`fr`), or the ISO 639-2
+    code (`fra`) when Plex has no tag.
+- **Rescans** update rows in place. Items and libraries that disappeared from
+  Plex are deleted, but only once the scan has completed successfully, so a
+  failed scan never wipes data.
+- **Jobs:** one scan at a time, run in the background. Progress (items done /
+  total) is saved to SQLite every second. A scan interrupted by a restart is
+  marked `failed`.
+- **Plex webhooks** (planned, #9; requires Plex Pass and Plex being able to
+  reach Metadatarr): `library.new` and similar events trigger an incremental
+  rescan of the item. Plex doesn't send a webhook when someone edits artwork
+  by hand, so a manual rescan is still needed for those changes.
 
 ## 10. Architecture
 

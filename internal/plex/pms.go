@@ -1,0 +1,201 @@
+package plex
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/vince5678/metadatarr/internal/secret"
+)
+
+// Plex metadata type numbers used by /library/sections/{key}/all?type=N.
+const (
+	TypeMovie = 1
+	TypeShow  = 2
+)
+
+// PMS is a client for one Plex Media Server.
+type PMS struct {
+	BaseURL  string
+	Token    secret.String
+	ClientID string
+	HTTP     *http.Client
+}
+
+// NewPMS returns a client for the server at baseURL.
+func NewPMS(baseURL string, token secret.String, clientID string) *PMS {
+	return &PMS{BaseURL: baseURL, Token: token, ClientID: clientID, HTTP: &http.Client{Timeout: 60 * time.Second}}
+}
+
+// Section is a library.
+type Section struct {
+	Key      string `json:"key"`
+	UUID     string `json:"uuid"`
+	Type     string `json:"type"` // movie, show, artist, photo
+	Title    string `json:"title"`
+	Language string `json:"language"`
+	Agent    string `json:"agent"`
+}
+
+// Tag is a named tag (genre, ...).
+type Tag struct {
+	Tag string `json:"tag"`
+}
+
+// GUID is an external identifier such as "tmdb://603".
+type GUID struct {
+	ID string `json:"id"`
+}
+
+// Image is an artwork entry; Type is e.g. coverPoster, background, clearLogo.
+type Image struct {
+	Type string `json:"type"`
+	URL  string `json:"url"`
+}
+
+// Stream is an audio (2) or subtitle (3) track; video is 1.
+type Stream struct {
+	StreamType   int    `json:"streamType"`
+	LanguageCode string `json:"languageCode"` // ISO 639-2, e.g. "fra"
+	LanguageTag  string `json:"languageTag"`  // BCP 47, e.g. "fr"
+}
+
+// Part is a media file.
+type Part struct {
+	Stream []Stream `json:"Stream"`
+}
+
+// Media is one version of an item.
+type Media struct {
+	Part []Part `json:"Part"`
+}
+
+// Metadata is a Plex item (movie, show, season, collection).
+type Metadata struct {
+	RatingKey             string  `json:"ratingKey"`
+	ParentRatingKey       string  `json:"parentRatingKey"`
+	GUID                  string  `json:"guid"`
+	Type                  string  `json:"type"`
+	Title                 string  `json:"title"`
+	TitleSort             string  `json:"titleSort"`
+	OriginalTitle         string  `json:"originalTitle"`
+	Summary               string  `json:"summary"`
+	Tagline               string  `json:"tagline"`
+	Year                  int     `json:"year"`
+	OriginallyAvailableAt string  `json:"originallyAvailableAt"`
+	ContentRating         string  `json:"contentRating"`
+	Studio                string  `json:"studio"`
+	Thumb                 string  `json:"thumb"`
+	Art                   string  `json:"art"`
+	Index                 int     `json:"index"`
+	AddedAt               int64   `json:"addedAt"`
+	UpdatedAt             int64   `json:"updatedAt"`
+	Genre                 []Tag   `json:"Genre"`
+	Guids                 []GUID  `json:"Guid"`
+	Image                 []Image `json:"Image"`
+	Media                 []Media `json:"Media"`
+}
+
+type mediaContainer struct {
+	MediaContainer struct {
+		Size      int        `json:"size"`
+		TotalSize int        `json:"totalSize"`
+		Directory []Section  `json:"Directory"`
+		Metadata  []Metadata `json:"Metadata"`
+	} `json:"MediaContainer"`
+}
+
+func (p *PMS) get(ctx context.Context, path string, q url.Values) (*mediaContainer, error) {
+	u := strings.TrimRight(p.BaseURL, "/") + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	setPlexHeaders(req, p.ClientID, p.Token)
+	resp, err := p.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("plex server request %s: %w", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, ErrUnauthorized
+	}
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		return nil, fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+	}
+	var mc mediaContainer
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&mc); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+	return &mc, nil
+}
+
+// Sections lists the server's libraries.
+func (p *PMS) Sections(ctx context.Context) ([]Section, error) {
+	mc, err := p.get(ctx, "/library/sections", nil)
+	if err != nil {
+		return nil, err
+	}
+	return mc.MediaContainer.Directory, nil
+}
+
+func page(start, size int) url.Values {
+	q := url.Values{}
+	q.Set("X-Plex-Container-Start", strconv.Itoa(start))
+	q.Set("X-Plex-Container-Size", strconv.Itoa(size))
+	return q
+}
+
+// Items returns one page of a library's top-level items of the given type
+// and the total number of items.
+func (p *PMS) Items(ctx context.Context, sectionKey string, typ, start, size int) ([]Metadata, int, error) {
+	q := page(start, size)
+	q.Set("type", strconv.Itoa(typ))
+	mc, err := p.get(ctx, "/library/sections/"+url.PathEscape(sectionKey)+"/all", q)
+	if err != nil {
+		return nil, 0, err
+	}
+	return mc.MediaContainer.Metadata, mc.MediaContainer.TotalSize, nil
+}
+
+// Collections returns one page of a library's collections and their total.
+func (p *PMS) Collections(ctx context.Context, sectionKey string, start, size int) ([]Metadata, int, error) {
+	mc, err := p.get(ctx, "/library/sections/"+url.PathEscape(sectionKey)+"/collections", page(start, size))
+	if err != nil {
+		return nil, 0, err
+	}
+	return mc.MediaContainer.Metadata, mc.MediaContainer.TotalSize, nil
+}
+
+// Item returns the full metadata of one item (GUIDs, images, streams).
+func (p *PMS) Item(ctx context.Context, ratingKey string) (Metadata, error) {
+	q := url.Values{}
+	q.Set("includeGuids", "1")
+	mc, err := p.get(ctx, "/library/metadata/"+url.PathEscape(ratingKey), q)
+	if err != nil {
+		return Metadata{}, err
+	}
+	if len(mc.MediaContainer.Metadata) == 0 {
+		return Metadata{}, fmt.Errorf("plex server: item %s not found", ratingKey)
+	}
+	return mc.MediaContainer.Metadata[0], nil
+}
+
+// Children returns the children of an item (the seasons of a show).
+func (p *PMS) Children(ctx context.Context, ratingKey string) ([]Metadata, error) {
+	mc, err := p.get(ctx, "/library/metadata/"+url.PathEscape(ratingKey)+"/children", nil)
+	if err != nil {
+		return nil, err
+	}
+	return mc.MediaContainer.Metadata, nil
+}

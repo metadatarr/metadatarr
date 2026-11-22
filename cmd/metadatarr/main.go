@@ -15,6 +15,7 @@ import (
 
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/server"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/store"
@@ -59,9 +60,17 @@ func main() {
 		_ = level.UnmarshalText([]byte(lvl))
 	}
 
+	am := auth.NewManager(db, plex.NewClient, nil)
+	sm, err := scanner.NewManager(ctx, db, am.ServerClient)
+	if err != nil {
+		slog.Error("cannot start scanner", "err", err)
+		os.Exit(1)
+	}
+	defer sm.Close()
+
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(web.FS(), st, auth.NewManager(db, plex.NewClient, nil)),
+		Handler:           server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

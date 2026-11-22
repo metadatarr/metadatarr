@@ -15,6 +15,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/plex/plextest"
+	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/store"
 )
@@ -32,6 +33,7 @@ type testEnv struct {
 	t   *testing.T
 	srv *httptest.Server
 	tv  *plextest.PlexTV
+	pms *plextest.PMS // a fake Plex Media Server "machine-1" with token "server-token"
 	c   *http.Client
 }
 
@@ -43,10 +45,17 @@ func newEnv(t *testing.T) *testEnv {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	tv := plextest.NewPlexTV(t)
+	pms := plextest.NewPMS(t, "machine-1", "server-token")
 	st := settings.NewWithEnv(db, func(string) (string, bool) { return "", false })
-	srv := httptest.NewServer(New(testUI(), st, auth.NewManager(db, tv.Client, nil)))
+	am := auth.NewManager(db, tv.Client, nil)
+	sm, err := scanner.NewManager(context.Background(), db, am.ServerClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sm.Close)
+	srv := httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm}))
 	t.Cleanup(srv.Close)
-	return &testEnv{t: t, srv: srv, tv: tv, c: newBrowser()}
+	return &testEnv{t: t, srv: srv, tv: tv, pms: pms, c: newBrowser()}
 }
 
 func newBrowser() *http.Client {

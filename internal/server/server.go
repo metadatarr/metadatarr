@@ -10,20 +10,29 @@ import (
 	"strings"
 
 	"github.com/vince5678/metadatarr/internal/auth"
+	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/version"
 )
+
+// Deps are the services the HTTP handlers use.
+type Deps struct {
+	Settings *settings.Service
+	Auth     *auth.Manager
+	Scanner  *scanner.Manager
+}
 
 // Server holds the dependencies of the HTTP handlers.
 type Server struct {
 	settings *settings.Service
 	auth     *auth.Manager
+	scanner  *scanner.Manager
 }
 
 // New returns the root HTTP handler. Every /api route except health, version
 // and the auth endpoints requires a Plex session.
-func New(ui fs.FS, st *settings.Service, am *auth.Manager) http.Handler {
-	s := &Server{settings: st, auth: am}
+func New(ui fs.FS, d Deps) http.Handler {
+	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner}
 
 	mux := http.NewServeMux()
 	// Public.
@@ -40,6 +49,10 @@ func New(ui fs.FS, st *settings.Service, am *auth.Manager) http.Handler {
 	mux.HandleFunc("PUT /api/plex/server", s.requireSession(s.handleSelectServer))
 	mux.HandleFunc("GET /api/settings", s.requireSession(s.handleListSettings))
 	mux.HandleFunc("PUT /api/settings", s.requireSession(s.handleUpdateSettings))
+	mux.HandleFunc("GET /api/libraries", s.requireSession(s.handleLibraries))
+	mux.HandleFunc("POST /api/scans", s.requireSession(s.handleStartScan))
+	mux.HandleFunc("GET /api/scans/latest", s.requireSession(s.handleLatestScan))
+	mux.HandleFunc("GET /api/scans/{id}", s.requireSession(s.handleGetScan))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

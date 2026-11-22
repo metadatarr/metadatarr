@@ -21,9 +21,11 @@ internal/server/    HTTP API (/api/...) + SPA handler
 internal/store/     SQLite open + embedded migrations (migrations/NNNN_name.sql)
 internal/settings/  typed settings registry (env > db > default)
 internal/secret/    secret.String: a token type that prints as [REDACTED]
-internal/plex/      plex.tv client (PIN sign-in, resources) + server connection tests
-internal/plex/plextest/  fake plex.tv and fake Plex Media Server for tests
+internal/plex/      plex.tv client (PIN sign-in, resources), Plex Media Server client
+                    (sections, paged items, details, children, collections)
+internal/plex/plextest/  fake plex.tv and fake Plex Media Server (with library data) for tests
 internal/auth/      sign-in flow, sessions, admin rule, server selection
+internal/scanner/   background library scans (Plex -> SQLite snapshot, progress)
 internal/version/   build info injected via -ldflags
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
 web/embed.go        go:embed of web/build into the binary

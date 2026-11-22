@@ -144,19 +144,183 @@ func (f *PlexTV) listResources(w http.ResponseWriter, r *http.Request) {
 // machineID when called with token.
 func NewServer(t *testing.T, machineID, token string) *httptest.Server {
 	t.Helper()
+	return NewPMS(t, machineID, token).Server
+}
+
+// PMS is a fake Plex Media Server with an in-memory library.
+type PMS struct {
+	*httptest.Server
+	MachineID string
+	Token     string
+
+	mu          sync.Mutex
+	sections    []plex.Section
+	items       map[string][]plex.Metadata // section key -> full metadata of movies/shows
+	collections map[string][]plex.Metadata // section key -> full metadata of collections
+	children    map[string][]plex.Metadata // show rating key -> seasons
+	byKey       map[string]plex.Metadata   // rating key -> full metadata (items and collections)
+	failItem    string
+	// ItemRequests counts /library/metadata/{key} requests.
+	ItemRequests int
+}
+
+// NewPMS starts a fake Plex Media Server; it is closed when the test ends.
+func NewPMS(t *testing.T, machineID, token string) *PMS {
+	t.Helper()
+	p := &PMS{MachineID: machineID, Token: token,
+		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
+		byKey: map[string]plex.Metadata{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /identity", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Plex-Token") != token {
+	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"MediaContainer": map[string]any{
+			"machineIdentifier": p.MachineID, "version": "1.41.0",
+		}})
+	}))
+	mux.HandleFunc("GET /library/sections", p.auth(p.listSections))
+	mux.HandleFunc("GET /library/sections/{key}/all", p.auth(p.listItems))
+	mux.HandleFunc("GET /library/sections/{key}/collections", p.auth(p.listCollections))
+	mux.HandleFunc("GET /library/metadata/{key}", p.auth(p.item))
+	mux.HandleFunc("GET /library/metadata/{key}/children", p.auth(p.listChildren))
+	p.Server = httptest.NewServer(mux)
+	t.Cleanup(p.Close)
+	return p
+}
+
+func (p *PMS) auth(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Plex-Token") != p.Token {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		writeJSON(w, map[string]any{"MediaContainer": map[string]any{
-			"machineIdentifier": machineID, "version": "1.41.0",
-		}})
-	})
-	s := httptest.NewServer(mux)
-	t.Cleanup(s.Close)
-	return s
+		h(w, r)
+	}
+}
+
+// AddSection adds a library.
+func (p *PMS) AddSection(s plex.Section) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sections = append(p.sections, s)
+}
+
+// SetItems replaces the movies/shows of a section (full metadata).
+func (p *PMS) SetItems(sectionKey string, items ...plex.Metadata) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.items[sectionKey] = items
+	p.reindexLocked()
+}
+
+// reindexLocked rebuilds byKey; callers hold p.mu.
+func (p *PMS) reindexLocked() {
+	p.byKey = map[string]plex.Metadata{}
+	for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+		for _, list := range group {
+			for _, m := range list {
+				p.byKey[m.RatingKey] = m
+			}
+		}
+	}
+}
+
+// SetCollections replaces the collections of a section (full metadata).
+func (p *PMS) SetCollections(sectionKey string, items ...plex.Metadata) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.collections[sectionKey] = items
+	p.reindexLocked()
+}
+
+// SetChildren sets the seasons of a show.
+func (p *PMS) SetChildren(showKey string, seasons ...plex.Metadata) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.children[showKey] = seasons
+}
+
+// FailItem makes /library/metadata/{ratingKey} answer HTTP 500.
+func (p *PMS) FailItem(ratingKey string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.failItem = ratingKey
+}
+
+func container(metadata []plex.Metadata, total int) map[string]any {
+	if metadata == nil {
+		metadata = []plex.Metadata{}
+	}
+	return map[string]any{"MediaContainer": map[string]any{
+		"size": len(metadata), "totalSize": total, "Metadata": metadata,
+	}}
+}
+
+// pageOf applies X-Plex-Container-Start/Size and strips what list views do
+// not include (images, GUIDs, streams), so callers must fetch details.
+func pageOf(r *http.Request, all []plex.Metadata) ([]plex.Metadata, int) {
+	start, _ := strconv.Atoi(r.URL.Query().Get("X-Plex-Container-Start"))
+	size, err := strconv.Atoi(r.URL.Query().Get("X-Plex-Container-Size"))
+	if err != nil {
+		size = len(all)
+	}
+	start = min(start, len(all))
+	end := min(start+size, len(all))
+	out := make([]plex.Metadata, 0, end-start)
+	for _, m := range all[start:end] {
+		m.Image, m.Guids, m.Media = nil, nil, nil
+		out = append(out, m)
+	}
+	return out, len(all)
+}
+
+func (p *PMS) listSections(w http.ResponseWriter, _ *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	writeJSON(w, map[string]any{"MediaContainer": map[string]any{"Directory": p.sections}})
+}
+
+func (p *PMS) listItems(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	want := map[string]string{"1": "movie", "2": "show"}[r.URL.Query().Get("type")]
+	var all []plex.Metadata
+	for _, m := range p.items[r.PathValue("key")] {
+		if want == "" || m.Type == want {
+			all = append(all, m)
+		}
+	}
+	page, total := pageOf(r, all)
+	writeJSON(w, container(page, total))
+}
+
+func (p *PMS) listCollections(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	page, total := pageOf(r, p.collections[r.PathValue("key")])
+	writeJSON(w, container(page, total))
+}
+
+func (p *PMS) item(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ItemRequests++
+	key := r.PathValue("key")
+	if key == p.failItem {
+		http.Error(w, "boom", http.StatusInternalServerError)
+		return
+	}
+	m, ok := p.byKey[key]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, container([]plex.Metadata{m}, 1))
+}
+
+func (p *PMS) listChildren(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	kids := p.children[r.PathValue("key")]
+	writeJSON(w, container(kids, len(kids)))
 }
 
 // ServerResource builds an owned server resource with the given connections.
