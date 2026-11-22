@@ -1,0 +1,20 @@
+# Go
+/bin/
+*.test
+coverage.out
+
+# Frontend
+web/node_modules/
+web/.svelte-kit/
+web/build/*
+!web/build/.gitkeep
+
+# Local data
+/config/
+*.db
+.env
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

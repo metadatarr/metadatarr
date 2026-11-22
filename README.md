@@ -1,0 +1,57 @@
+# Metadatarr
+
+Audit your **Plex** library metadata against **TMDB**.
+
+Metadatarr connects to your Plex Media Server, links every movie, show and
+collection to The Movie Database, and shows where the metadata falls short:
+missing **logos**, posters or backgrounds in the wrong language, empty summaries,
+missing audio or subtitle languages, and more. For each gap it tells you whether
+TMDB has what's missing.
+
+> 🚧 Early development. See the [spec](docs/SPEC.md) and the
+> [issues](https://github.com/vince5678/metadatarr/issues) for the roadmap.
+
+## Highlights (planned for v1)
+
+- Sign in with your Plex account (plex.tv)
+- Movies, TV shows (and seasons) and collections
+- Each item linked to TMDB (via Plex GUIDs, with a confirmable search fallback)
+- Configurable checks with a health score per item
+- A **"Missing logo"** view: which items TMDB can fix, in your language, with previews
+- Rescans triggered by Plex webhooks, plus manual scans
+- A tiny multi-arch Docker image (~10 MB, `amd64` / `arm64` / `arm/v7`)
+
+## Run with Docker
+
+```bash
+docker run -d --name metadatarr \
+  -p 8787:8787 \
+  -v ./config:/config \
+  -e TMDB_TOKEN=<your TMDB API read access token> \
+  ghcr.io/vince5678/metadatarr:latest
+```
+
+Then open http://localhost:8787.
+
+| Variable | Default | Description |
+|---|---|---|
+| `METADATARR_ADDR` | `:8787` | Listen address |
+| `METADATARR_CONFIG_DIR` | `/config` | Data directory (SQLite) |
+| `TMDB_TOKEN` | — | TMDB v4 read access token (can also be set in the UI) |
+
+## Development
+
+Requirements: Go 1.24+ and Node 22+.
+
+```bash
+make web    # build the frontend
+make run    # build and start the server on :8787
+cd web && npm run dev   # hot-reload UI (proxies /api to :8787)
+```
+
+Contributions follow the workflow in [CLAUDE.md](CLAUDE.md): an issue first,
+Conventional Commits, and CI passing. Releases are automated with semantic-release.
+
+## License
+
+[MIT](LICENSE)

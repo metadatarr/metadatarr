@@ -1,0 +1,90 @@
+# CLAUDE.md
+
+Guidance for Claude (and humans) working in this repository.
+
+## Project
+
+**Metadatarr** audits the metadata of a Plex Media Server (artwork, logos,
+languages, text fields) and links each item to TMDB. Its first use case is
+finding media that have no logo, and showing which ones TMDB can supply a logo for.
+The full product spec is in [`docs/SPEC.md`](docs/SPEC.md). Read it before
+starting a feature, and update it when a decision changes.
+
+v1 is **read-only towards Plex**. Do not add code that writes to Plex unless
+an issue explicitly asks for it.
+
+## Layout
+
+```
+cmd/metadatarr/     entrypoint (HTTP server, `healthcheck` and `version` subcommands)
+internal/server/    HTTP API (/api/...) + SPA handler
+internal/version/   build info injected via -ldflags
+web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
+web/embed.go        go:embed of web/build into the binary
+docs/SPEC.md        product specification
+```
+
+## Commands
+
+```bash
+make web      # npm ci + build the SPA into web/build (needed before go build for a real UI)
+make build    # static binary -> bin/metadatarr
+make run      # build and run on :8787
+make test     # go test -race + svelte-check
+make lint     # gofmt + go vet (CI also runs golangci-lint)
+make docker   # multi-arch buildx build
+cd web && npm run dev   # Vite dev server; proxies /api to :8787
+```
+
+## Workflow rules (mandatory)
+
+1. **Issue first, always.** Every change, however small, starts from a GitHub
+   issue. Use the Feature or Bug template. If no issue exists for the work,
+   create one before writing code.
+2. **Branch per issue:** `<type>/<issue-number>-<short-slug>`,
+   e.g. `feat/12-plex-pin-login`, `fix/31-tmdb-rate-limit`.
+3. **Conventional Commits** for commits and for the **PR title** (CI lints it).
+   Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`,
+   `chore`, `revert`. Optional scope: `plex`, `tmdb`, `checks`, `scanner`, `ui`,
+   `api`, `docker`.
+4. **The PR body must contain `Closes #<issue>`** (CI enforces this). Fill in the PR template.
+5. **CI must be green** before merging. `main` is protected, and PRs are
+   **squash-merged**, so the PR title becomes the commit on `main`.
+6. Never push directly to `main`. Never rewrite `main` history.
+
+## Versioning & releases
+
+- **Semantic Versioning**, fully automated by **semantic-release**
+  (`.releaserc.json`, `.github/workflows/release.yml`).
+- On every push to `main`, the squashed commit decides the bump:
+  - `fix:` / `perf:` → patch
+  - `feat:` → minor
+  - `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer → major
+  - `docs`, `chore`, `ci`, `test`, `refactor`, `build` → no release
+- When a release is cut, the workflow tags `vX.Y.Z`, publishes GitHub Release
+  notes, and pushes `ghcr.io/vince5678/metadatarr` with the tags `X.Y.Z`, `X.Y`, `X`
+  (`X` only from 1.0 on) and `latest`, for `linux/amd64`, `linux/arm64` and `linux/arm/v7`.
+- Do not edit versions by hand. There is no version file: the version is
+  injected into the binary at build time.
+
+## Engineering conventions
+
+- **Keep the image tiny** (currently ~10 MB, `FROM scratch`). `CGO_ENABLED=0`
+  always. Use a pure-Go SQLite driver (`modernc.org/sqlite`). Justify every new
+  Go dependency in the PR, and prefer the standard library (`net/http`,
+  `log/slog`, `encoding/json`).
+- The image has no shell. Anything the container needs at runtime must be in
+  the Go binary (see the `healthcheck` subcommand).
+- Cross-compile with `GOOS/GOARCH/GOARM` from `$BUILDPLATFORM`. Don't add `RUN`
+  steps to the final stage (that would require QEMU).
+- Config comes from env vars prefixed `METADATARR_` (plus `TMDB_TOKEN`), with
+  UI settings persisted in SQLite under `/config`.
+- **Secrets:** never log Plex or TMDB tokens and never return them from the
+  API. Redact them in errors.
+- Be gentle with external APIs: throttle TMDB requests, retry 429/5xx with
+  backoff, and cache responses in SQLite.
+- Go: table-driven tests and `httptest` for the API. Use fake Plex/TMDB servers
+  in tests and never call the real services.
+- Frontend: Svelte 5 runes (`$state`, `$effect`, `$props`) and TypeScript.
+  SvelteKit 3 config lives in `vite.config.ts` (`sveltekit({...})`), not in
+  `svelte.config.js`. The app is a pure SPA (`ssr = false`) served by the Go binary.

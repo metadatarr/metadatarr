@@ -1,0 +1,141 @@
+# Metadatarr — Product Specification
+
+> Living document. Decisions below come from the initial "grill me" design session.
+> Change them through an issue + PR like any other change.
+
+## 1. Vision
+
+Metadatarr connects to a **Plex Media Server**, audits the metadata of every
+movie, show and collection, and links each item to **The Movie Database (TMDB)**.
+It tells you which items have problems (no logo, poster in the wrong language,
+missing summary, no French audio, ...) and, when possible, whether TMDB has
+the missing data.
+
+**Main use case:** *"Show me every item in my libraries that has no logo, and
+tell me which ones have a logo available on TMDB, ideally in my language."*
+
+## 2. Scope
+
+| Area | v1 (audit) | Later |
+|---|---|---|
+| Read Plex metadata | ✅ | |
+| Link items to TMDB | ✅ | |
+| Health checks and scoring | ✅ | |
+| Preview TMDB artwork candidates | ✅ | |
+| Write fixes back to Plex (apply logo/poster/...) | ❌ | ✅ planned (minor version after v1) |
+| Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
+
+v1 is **strictly read-only** towards Plex.
+
+## 3. Deployment model
+
+- Self-hosted, **single user**, runs next to Plex (like the *arr apps).
+- One Docker image published to **GHCR**: `ghcr.io/vince5678/metadatarr`.
+- Architectures: `linux/amd64`, `linux/arm64`, `linux/arm/v7`.
+- Image size: as small as possible: a static Go binary on `scratch` (target < 25 MB).
+- State: a local **SQLite** database in the `/config` volume (pure-Go driver, no CGO).
+- Configuration: environment variables plus settings in the UI (persisted in SQLite).
+
+## 4. Authentication
+
+### Plex — plex.tv login only
+- The user signs in with the **plex.tv PIN/OAuth flow**: the app opens plex.tv,
+  the user approves, and the app receives an account token.
+- The app lists the account's servers/connections and the user picks one.
+- The same login **protects the Metadatarr UI**: only the selected server's
+  owner (and optionally allowed Plex users) can sign in. There is no separate password.
+- Tokens are stored in SQLite and never logged.
+
+### TMDB
+- The user supplies a **TMDB API Read Access Token (v4 bearer)** in settings
+  (or `TMDB_TOKEN` env var).
+- Respect TMDB rate limits (client-side throttle + retry with backoff on 429).
+
+## 5. Libraries & depth
+
+| Plex type | TMDB entity | Depth |
+|---|---|---|
+| Movie | `movie` | item |
+| TV Show | `tv` | show + seasons (episodes ignored in v1) |
+| Collection | `collection` | item |
+
+## 6. TMDB linking
+
+1. Use the Plex GUIDs on the item (`tmdb://`, `imdb://`, `tvdb://`).
+   `imdb`/`tvdb` IDs are resolved through TMDB `/find`.
+2. If there's no usable GUID, run a **fallback search** (title + year) and propose
+   candidates. The user **confirms** a match, and the confirmed match is stored locally.
+3. Every item in the UI shows its link status (`linked` / `suggested` /
+   `unmatched`) and a clickable link to the TMDB page.
+
+## 7. Audited metadata
+
+For each item (and season, for shows):
+
+- **Artwork:** poster (`thumb`), background (`art`), **logo** (`clearLogo`),
+  **mobile/square artwork** (exact Plex field to confirm, see the research issue),
+  theme music (shows).
+- **Text fields:** title, original title, sort title, summary, tagline,
+  year/originally available, content rating, studio, genres, ...
+- **Languages:**
+  - *Metadata language:* the text fields are in the target language.
+  - *Artwork language:* the text language of the poster/logo (TMDB `iso_639_1` on images).
+  - *Audio tracks:* languages present in the media streams.
+  - *Subtitles:* languages present (embedded and sidecar).
+- **Target language:** defaults to each **Plex library's configured language**,
+  and can be overridden per library.
+
+## 8. Checks & scoring
+
+- A **catalog of checks** (for example `has_logo`, `logo_in_target_lang`,
+  `tmdb_logo_available`, `poster_in_target_lang`, `has_summary`,
+  `has_audio_<lang>`, `has_subtitle_<lang>`, `tmdb_linked`, ...).
+- Each check can be **enabled/disabled and weighted** in settings.
+- Each item gets a **score (0–100 %)** and the list of failing checks.
+- Every view can be filtered by failing check, library, type and link status.
+
+### Missing-logo view (first use case)
+For items without `clearLogo`:
+- **TMDB has a logo** → "fixable" vs "no logo anywhere".
+- **Logo in my language**: whether TMDB has one in the target language, or only in other languages.
+- **Preview** the TMDB logo candidates (thumbnails, language, size, votes).
+
+## 9. Scanning
+
+- **Manual:** a "Scan now" button for each library and for everything.
+- **Plex webhooks** (requires Plex Pass and Plex being able to reach Metadatarr):
+  `library.new` and similar events trigger an incremental rescan of the item.
+  Note: Plex doesn't send a webhook when someone edits artwork by hand, so a
+  manual rescan is still needed for those changes.
+- Results are cached in SQLite with timestamps. Scans run in the background
+  and report progress in the UI.
+
+## 10. Architecture
+
+```
+┌──────────────── Docker (scratch) ────────────────┐
+│  metadatarr (single static Go binary)            │
+│   ├─ HTTP API  /api/...                          │
+│   ├─ Embedded SvelteKit SPA (static, go:embed)   │
+│   ├─ Scanner (Plex client, TMDB client)          │
+│   └─ SQLite (/config/metadatarr.db)              │
+└──────────────────────────────────────────────────┘
+        │                       │
+   Plex Media Server        api.themoviedb.org
+   (+ plex.tv auth)
+```
+
+- Backend: **Go** (stdlib `net/http`, no heavy framework).
+- Frontend: **SvelteKit** (`adapter-static`) + **Tailwind CSS**, built at image
+  build time and embedded into the binary.
+- Cross-compiled for each architecture (`GOOS/GOARCH/GOARM`); the image build
+  needs no QEMU.
+
+## 11. Engineering process
+
+- **Every change starts from a GitHub issue.** See `CLAUDE.md`.
+- **Conventional Commits** (the PR title is linted), squash-merge into `main`.
+- **Semantic versioning** with **semantic-release**: each merge to `main` that
+  contains `feat`/`fix`/breaking changes cuts a release (`vX.Y.Z`), publishes
+  the GitHub Release notes, and pushes the multi-arch image to GHCR.
+- CI (lint, tests, frontend check, multi-arch Docker build) must pass before merging.

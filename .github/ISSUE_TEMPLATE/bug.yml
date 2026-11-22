@@ -1,0 +1,42 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: ["type: bug", "status: triage"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Metadatarr version
+      description: Shown in the UI, or `docker run --rm ghcr.io/vince5678/metadatarr version`
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform / architecture
+      placeholder: e.g. Synology DS920+ (amd64), Raspberry Pi 4 (arm64)
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Remove any Plex/TMDB tokens before pasting.
+      render: text

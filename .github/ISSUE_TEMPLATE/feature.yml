@@ -1,0 +1,37 @@
+name: Feature request
+description: Propose a new capability or an improvement
+labels: ["type: feature", "status: triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to achieve? Why does it matter?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it behave (UI, API, config)?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: A checklist that defines "done".
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [plex, tmdb, checks, scanner, ui, api, docker, ci, docs]
+      multiple: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes / alternatives considered
