@@ -39,12 +39,23 @@ v1 is **strictly read-only** towards Plex.
 ## 4. Authentication
 
 ### Plex — plex.tv login only
-- The user signs in with the **plex.tv PIN/OAuth flow**: the app opens plex.tv,
-  the user approves, and the app receives an account token.
-- The app lists the account's servers/connections and the user picks one.
-- The same login **protects the Metadatarr UI**: only the selected server's
-  owner (and optionally allowed Plex users) can sign in. There is no separate password.
-- Tokens are stored in SQLite and never logged.
+- The user signs in with the **plex.tv PIN flow**: Metadatarr creates a PIN, opens
+  `app.plex.tv/auth` in a popup, and polls the PIN until the user approves it.
+  The PIN is tied to the browser that started it by a short-lived `HttpOnly` cookie.
+- **Setup mode:** until a server is selected, any Plex account can sign in. It can
+  only pick a server **it owns**. That account becomes the instance's **admin**,
+  and all other sessions are revoked.
+- **After setup**, only the admin account can sign in. Other Plex accounts get
+  `403`. Allowing extra Plex users is a possible later feature.
+- Server connection: every connection plex.tv lists for the server is tested
+  through `/identity` (the machine ID must match). The best one that works is
+  kept: local before remote before relay, https before http.
+- UI sessions: a random 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie
+  (`Secure` behind HTTPS or with `X-Forwarded-Proto: https`). Only its SHA-256
+  is stored in SQLite. Sessions last 30 days.
+- Every `/api/*` route requires a session except `health`, `version` and `auth/*`.
+- Plex tokens (account and server) are stored in SQLite, never logged and never
+  returned by the API.
 
 ### TMDB
 - The user supplies a **TMDB API Read Access Token (v4 bearer)** in settings

@@ -19,7 +19,11 @@ an issue explicitly asks for it.
 cmd/metadatarr/     entrypoint (HTTP server, `healthcheck` and `version` subcommands)
 internal/server/    HTTP API (/api/...) + SPA handler
 internal/store/     SQLite open + embedded migrations (migrations/NNNN_name.sql)
-internal/settings/  typed settings registry (env > db > default), Secret type
+internal/settings/  typed settings registry (env > db > default)
+internal/secret/    secret.String: a token type that prints as [REDACTED]
+internal/plex/      plex.tv client (PIN sign-in, resources) + server connection tests
+internal/plex/plextest/  fake plex.tv and fake Plex Media Server for tests
+internal/auth/      sign-in flow, sessions, admin rule, server selection
 internal/version/   build info injected via -ldflags
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
 web/embed.go        go:embed of web/build into the binary
@@ -85,7 +89,7 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
 - Schema changes go in a new `internal/store/migrations/NNNN_name.sql` file.
   Never edit a migration that has already been released.
 - **Secrets:** never log Plex or TMDB tokens and never return them from the
-  API. Redact them in errors. Hold them as `settings.Secret` (it prints as
+  API. Redact them in errors. Hold them as `secret.String` (it prints as
   `[REDACTED]` everywhere) and call `Reveal()` only where the token is sent.
 - Be gentle with external APIs: throttle TMDB requests, retry 429/5xx with
   backoff, and cache responses in SQLite.
@@ -94,3 +98,8 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
 - Frontend: Svelte 5 runes (`$state`, `$effect`, `$props`) and TypeScript.
   SvelteKit 3 config lives in `vite.config.ts` (`sveltekit({...})`), not in
   `svelte.config.js`. The app is a pure SPA (`ssr = false`) served by the Go binary.
+- SvelteKit 3 uses `#lib` (Node subpath imports declared in `web/package.json`)
+  instead of `$lib`. Import with explicit extensions: `#lib/api.ts`,
+  `#lib/session.svelte.ts`, `#lib/components/Login.svelte`.
+- New API routes are protected by default: wrap them in `s.requireSession(...)`.
+  Only `health`, `version` and `auth/*` are public.

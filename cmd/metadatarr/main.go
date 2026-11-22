@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vince5678/metadatarr/internal/auth"
+	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/server"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/store"
@@ -59,7 +61,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(web.FS(), st),
+		Handler:           server.New(web.FS(), st, auth.NewManager(db, plex.NewClient, nil)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"os"
 	"slices"
+
+	"github.com/vince5678/metadatarr/internal/secret"
 )
 
 // Source tells where a setting's effective value comes from.
@@ -181,7 +183,7 @@ func (s *Service) Get(ctx context.Context, key string) (string, error) {
 
 // GetSecret returns the effective value of a secret setting, wrapped so that
 // it cannot be logged or serialised by accident.
-func (s *Service) GetSecret(ctx context.Context, key string) (Secret, error) {
+func (s *Service) GetSecret(ctx context.Context, key string) (secret.String, error) {
 	d, ok := lookup(key)
 	if !ok {
 		return "", fmt.Errorf("%w: %q", ErrUnknownKey, key)
@@ -194,7 +196,7 @@ func (s *Service) GetSecret(ctx context.Context, key string) (Secret, error) {
 		return "", err
 	}
 	v, _ := s.resolve(d, stored)
-	return Secret(v), nil
+	return secret.String(v), nil
 }
 
 // List returns every known setting, with secret values redacted.

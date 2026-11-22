@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/version"
 )
@@ -16,20 +17,29 @@ import (
 // Server holds the dependencies of the HTTP handlers.
 type Server struct {
 	settings *settings.Service
+	auth     *auth.Manager
 }
 
-// New returns the root HTTP handler.
-//
-// TODO(#3): every /api route except health, version and auth must require a
-// Plex session once sign-in exists.
-func New(ui fs.FS, st *settings.Service) http.Handler {
-	s := &Server{settings: st}
+// New returns the root HTTP handler. Every /api route except health, version
+// and the auth endpoints requires a Plex session.
+func New(ui fs.FS, st *settings.Service, am *auth.Manager) http.Handler {
+	s := &Server{settings: st, auth: am}
 
 	mux := http.NewServeMux()
+	// Public.
 	mux.HandleFunc("GET /api/health", handleHealth)
 	mux.HandleFunc("GET /api/version", handleVersion)
-	mux.HandleFunc("GET /api/settings", s.handleListSettings)
-	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
+	mux.HandleFunc("GET /api/auth/me", s.handleMe)
+	mux.HandleFunc("POST /api/auth/plex/start", s.handleLoginStart)
+	mux.HandleFunc("POST /api/auth/plex/poll", s.handleLoginPoll)
+	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
+
+	// Signed-in only.
+	mux.HandleFunc("GET /api/plex/servers", s.requireSession(s.handleListServers))
+	mux.HandleFunc("GET /api/plex/server", s.requireSession(s.handleGetServer))
+	mux.HandleFunc("PUT /api/plex/server", s.requireSession(s.handleSelectServer))
+	mux.HandleFunc("GET /api/settings", s.requireSession(s.handleListSettings))
+	mux.HandleFunc("PUT /api/settings", s.requireSession(s.handleUpdateSettings))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

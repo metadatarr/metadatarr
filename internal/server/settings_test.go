@@ -1,19 +1,10 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
-
-func do(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
-	return rec
-}
 
 type settingsResponse struct {
 	Settings []struct {
@@ -24,30 +15,36 @@ type settingsResponse struct {
 	} `json:"settings"`
 }
 
+func TestSettingsRequireSession(t *testing.T) {
+	e := newEnv(t)
+	for _, m := range []string{http.MethodGet, http.MethodPut} {
+		if r := e.do(m, "/api/settings", `{"log_level":"debug"}`); r.Code != http.StatusUnauthorized {
+			t.Errorf("%s without session: status = %d, want 401", m, r.Code)
+		}
+	}
+}
+
 func TestSettingsAPI(t *testing.T) {
-	h := newTestHandler(t)
+	e := signedIn(t)
 	const token = "tmdb-secret-123"
 
-	rec := do(t, h, http.MethodPut, "/api/settings", `{"tmdb_token":"`+token+`","log_level":"debug"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT status = %d, body %s", rec.Code, rec.Body)
+	r := e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"`+token+`","log_level":"debug"}`)
+	if r.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d, body %s", r.Code, r.Body)
 	}
-	if strings.Contains(rec.Body.String(), token) {
+	if strings.Contains(r.Body, token) {
 		t.Fatal("PUT response leaks the token")
 	}
 
-	rec = do(t, h, http.MethodGet, "/api/settings", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET status = %d", rec.Code)
+	r = e.do(http.MethodGet, "/api/settings", "")
+	if r.Code != http.StatusOK {
+		t.Fatalf("GET status = %d", r.Code)
 	}
-	if strings.Contains(rec.Body.String(), token) {
+	if strings.Contains(r.Body, token) {
 		t.Fatal("GET response leaks the token")
 	}
 	var resp settingsResponse
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]string{}
+	r.decode(t, &resp)
 	for _, s := range resp.Settings {
 		switch s.Key {
 		case "tmdb_token":
@@ -55,13 +52,10 @@ func TestSettingsAPI(t *testing.T) {
 				t.Errorf("tmdb_token = %+v", s)
 			}
 		case "log_level":
-			if s.Value != nil {
-				got["log_level"] = *s.Value
+			if s.Value == nil || *s.Value != "debug" {
+				t.Errorf("log_level = %v, want debug", s.Value)
 			}
 		}
-	}
-	if got["log_level"] != "debug" {
-		t.Errorf("log_level = %q, want debug", got["log_level"])
 	}
 }
 
@@ -77,11 +71,11 @@ func TestSettingsAPIErrors(t *testing.T) {
 		{"invalid value", `{"log_level":"loud"}`, http.StatusBadRequest},
 		{"non-string value", `{"log_level":3}`, http.StatusBadRequest},
 	}
+	e := signedIn(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rec := do(t, newTestHandler(t), http.MethodPut, "/api/settings", tt.body)
-			if rec.Code != tt.want {
-				t.Fatalf("status = %d, want %d (body %s)", rec.Code, tt.want, rec.Body)
+			if r := e.do(http.MethodPut, "/api/settings", tt.body); r.Code != tt.want {
+				t.Fatalf("status = %d, want %d (body %s)", r.Code, tt.want, r.Body)
 			}
 		})
 	}

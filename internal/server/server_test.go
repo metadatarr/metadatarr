@@ -3,12 +3,18 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/vince5678/metadatarr/internal/auth"
+	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/vince5678/metadatarr/internal/plex/plextest"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/store"
 )
@@ -20,43 +26,111 @@ func testUI() fstest.MapFS {
 	}
 }
 
-func newTestHandler(t *testing.T) http.Handler {
+// testEnv is a running Metadatarr API backed by a fake plex.tv. Its client
+// keeps cookies like a browser.
+type testEnv struct {
+	t   *testing.T
+	srv *httptest.Server
+	tv  *plextest.PlexTV
+	c   *http.Client
+}
+
+func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), store.FileName))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	tv := plextest.NewPlexTV(t)
 	st := settings.NewWithEnv(db, func(string) (string, bool) { return "", false })
-	return New(testUI(), st)
+	srv := httptest.NewServer(New(testUI(), st, auth.NewManager(db, tv.Client, nil)))
+	t.Cleanup(srv.Close)
+	return &testEnv{t: t, srv: srv, tv: tv, c: newBrowser()}
+}
+
+func newBrowser() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar}
+}
+
+type response struct {
+	Code int
+	Body string
+}
+
+func (r response) decode(t *testing.T, v any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(r.Body), v); err != nil {
+		t.Fatalf("decode %q: %v", r.Body, err)
+	}
+}
+
+func (e *testEnv) doWith(c *http.Client, method, path, body string) response {
+	e.t.Helper()
+	req, err := http.NewRequest(method, e.srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return response{Code: resp.StatusCode, Body: string(b)}
+}
+
+func (e *testEnv) do(method, path, body string) response {
+	e.t.Helper()
+	return e.doWith(e.c, method, path, body)
+}
+
+// signIn runs the PIN flow in client c for the account behind token and
+// returns the final poll response.
+func (e *testEnv) signIn(c *http.Client, token string) response {
+	e.t.Helper()
+	if r := e.doWith(c, http.MethodPost, "/api/auth/plex/start", ""); r.Code != http.StatusOK {
+		e.t.Fatalf("start: %d %s", r.Code, r.Body)
+	}
+	if r := e.doWith(c, http.MethodPost, "/api/auth/plex/poll", ""); r.Code != http.StatusAccepted {
+		e.t.Fatalf("poll before approval: %d %s", r.Code, r.Body)
+	}
+	e.tv.ApproveLastPin(token)
+	return e.doWith(c, http.MethodPost, "/api/auth/plex/poll", "")
+}
+
+// signedIn returns an env whose default client is signed in as "alice".
+func signedIn(t *testing.T) *testEnv {
+	t.Helper()
+	e := newEnv(t)
+	e.tv.AddUser("tok-alice", plex.User{UUID: "alice", Username: "alice"})
+	if r := e.signIn(e.c, "tok-alice"); r.Code != http.StatusOK {
+		t.Fatalf("sign-in: %d %s", r.Code, r.Body)
+	}
+	return e
 }
 
 func TestHealth(t *testing.T) {
-	rec := httptest.NewRecorder()
-	newTestHandler(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
+	r := newEnv(t).do(http.MethodGet, "/api/health", "")
 	var body map[string]string
-	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil || body["status"] != "ok" {
-		t.Fatalf("unexpected body %q (err %v)", rec.Body.String(), err)
+	r.decode(t, &body)
+	if r.Code != http.StatusOK || body["status"] != "ok" {
+		t.Fatalf("health = %d %s", r.Code, r.Body)
 	}
 }
 
 func TestUnknownAPIRouteIs404(t *testing.T) {
-	rec := httptest.NewRecorder()
-	newTestHandler(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/nope", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", rec.Code)
+	if r := newEnv(t).do(http.MethodGet, "/api/nope", ""); r.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", r.Code)
 	}
 }
 
 func TestSPAFallback(t *testing.T) {
+	e := newEnv(t)
 	for _, p := range []string{"/", "/libraries/1", "/_app/main.js"} {
-		rec := httptest.NewRecorder()
-		newTestHandler(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
-		if rec.Code != http.StatusOK {
-			t.Errorf("%s: status = %d, want 200", p, rec.Code)
+		if r := e.do(http.MethodGet, p, ""); r.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", p, r.Code)
 		}
 	}
 }

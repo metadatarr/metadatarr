@@ -31,7 +31,12 @@ docker run -d --name metadatarr \
   ghcr.io/vince5678/metadatarr:latest
 ```
 
-Then open http://localhost:8787.
+Then open http://localhost:8787 and sign in with the Plex account that **owns**
+your server. On first run, you pick the server. Your account then becomes the
+admin, and from then on only it can sign in.
+
+> Put Metadatarr behind HTTPS (reverse proxy) if you expose it outside your LAN.
+> The session cookie is marked `Secure` automatically when `X-Forwarded-Proto: https` is set.
 
 | Variable | Default | Description |
 |---|---|---|
