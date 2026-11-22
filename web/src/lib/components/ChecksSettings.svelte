@@ -2,18 +2,27 @@
 	import { api, type CheckView } from '#lib/api.ts';
 
 	let checks = $state<CheckView[] | null>(null);
-	// Edited copy: id -> {enabled, weight}.
-	let draft = $state<Record<string, { enabled: boolean; weight: number }>>({});
+	// Edited copy: id -> {enabled, weight, minimum image size (resolution checks)}.
+	type Draft = { enabled: boolean; weight: number; minW: number; minH: number };
+	let draft = $state<Record<string, Draft>>({});
 	let saving = $state(false);
 	let message = $state<{ ok: boolean; text: string } | null>(null);
 
-	const dirty = $derived(
-		checks?.some((c) => draft[c.id]?.enabled !== c.enabled || draft[c.id]?.weight !== c.weight) ?? false
-	);
+	const toDraft = (enabled: boolean, weight: number, min?: { width: number; height: number }): Draft => ({
+		enabled,
+		weight,
+		minW: min?.width ?? 0,
+		minH: min?.height ?? 0
+	});
+	const sizeChanged = (c: CheckView) =>
+		!!c.min_size && (Number(draft[c.id].minW) !== c.min_size.width || Number(draft[c.id].minH) !== c.min_size.height);
+	const changed = (c: CheckView) =>
+		draft[c.id] && (draft[c.id].enabled !== c.enabled || Number(draft[c.id].weight) !== c.weight || sizeChanged(c));
+	const dirty = $derived(checks?.some(changed) ?? false);
 
 	function reset(list: CheckView[]) {
 		checks = list;
-		draft = Object.fromEntries(list.map((c) => [c.id, { enabled: c.enabled, weight: c.weight }]));
+		draft = Object.fromEntries(list.map((c) => [c.id, toDraft(c.enabled, c.weight, c.min_size)]));
 	}
 
 	async function load() {
@@ -29,9 +38,11 @@
 		saving = true;
 		message = null;
 		const changes = Object.fromEntries(
-			checks
-				.filter((c) => draft[c.id].enabled !== c.enabled || draft[c.id].weight !== c.weight)
-				.map((c) => [c.id, { enabled: draft[c.id].enabled, weight: Number(draft[c.id].weight) }])
+			checks.filter(changed).map((c) => {
+				const d = draft[c.id];
+				const min = c.min_size ? { min_size: { width: Number(d.minW), height: Number(d.minH) } } : {};
+				return [c.id, { enabled: d.enabled, weight: Number(d.weight), ...min }];
+			})
 		);
 		try {
 			reset((await api<{ checks: CheckView[] }>('PUT', '/api/checks', changes)).checks);
@@ -46,7 +57,7 @@
 	function restoreDefaults() {
 		if (!checks) return;
 		draft = Object.fromEntries(
-			checks.map((c) => [c.id, { enabled: c.default_enabled, weight: c.default_weight }])
+			checks.map((c) => [c.id, toDraft(c.default_enabled, c.default_weight, c.default_min_size)])
 		);
 	}
 
@@ -82,6 +93,19 @@
 							<div class="font-medium {draft[c.id].enabled ? '' : 'text-muted'}">{c.name}</div>
 							<div class="text-xs text-muted">{c.description}</div>
 							<div class="text-xs text-muted">Applies to: {c.applies_to.join(', ')}</div>
+							{#if c.min_size}
+								<div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+									<span class="text-muted">Warn below</span>
+									<input type="number" min="0" max="10000" step="10" bind:value={draft[c.id].minW}
+										disabled={!draft[c.id].enabled} aria-label="Minimum width of {c.name}, in pixels"
+										class="w-20 input-sticker px-2 py-0.5 disabled:opacity-40" />
+									<span aria-hidden="true">×</span>
+									<input type="number" min="0" max="10000" step="10" bind:value={draft[c.id].minH}
+										disabled={!draft[c.id].enabled} aria-label="Minimum height of {c.name}, in pixels"
+										class="w-20 input-sticker px-2 py-0.5 disabled:opacity-40" />
+									<span class="text-muted">px (width × height, 0 = any)</span>
+								</div>
+							{/if}
 						</td>
 						<td class="py-2">
 							<input type="number" min="0" max="10" bind:value={draft[c.id].weight}

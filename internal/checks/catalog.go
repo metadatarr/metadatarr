@@ -5,6 +5,7 @@ package checks
 import (
 	"slices"
 
+	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
@@ -33,6 +34,9 @@ type Input struct {
 	SubtitleLanguages []string // normalised ISO 639-1
 	TargetLanguage    string   // ISO 639-1, "" if unknown
 
+	ImageSizes map[string]plex.Size // measured Plex poster, background, logo; absent: unknown
+	MinSizes   map[string]plex.Size // configured minimum size per image kind; absent: default
+
 	Linked bool         // TMDB link status == linked
 	Entity *tmdb.Entity // cached TMDB entity, nil if not linked or not cached
 }
@@ -45,6 +49,11 @@ type Check struct {
 	AppliesTo      []string `json:"applies_to"`
 	DefaultEnabled bool     `json:"default_enabled"`
 	DefaultWeight  int      `json:"default_weight"`
+	Severity       string   `json:"severity,omitempty"` // "" or SeverityWarning
+	// Resolution checks: the image kind (poster, background, logo) and its
+	// default minimum size (0 = any).
+	ImageKind      string     `json:"image_kind,omitempty"`
+	DefaultMinSize *plex.Size `json:"default_min_size,omitempty"`
 
 	eval func(Input) Result
 }
@@ -95,6 +104,30 @@ var Catalog = []Check{
 		Description: "Plex has a clear logo for the item.",
 		AppliesTo:   topLevel, DefaultEnabled: true, DefaultWeight: 2,
 		eval: func(in Input) Result { return passIf(slices.Contains(in.Images, "clearLogo")) },
+	},
+	{
+		ID: "poster_resolution", Name: "Sharp poster",
+		Description: "The Plex poster is at least the minimum size, so it does not look pixelated. " +
+			"N/a until a scan has measured it.",
+		AppliesTo: allTypes, DefaultEnabled: true, DefaultWeight: 1, Severity: SeverityWarning,
+		ImageKind: plex.ArtPoster, DefaultMinSize: defaultMinSize(plex.ArtPoster),
+		eval: resolutionCheck(plex.ArtPoster),
+	},
+	{
+		ID: "background_resolution", Name: "Sharp background",
+		Description: "The Plex background is at least the minimum size, so it does not look pixelated. " +
+			"N/a until a scan has measured it.",
+		AppliesTo: topLevel, DefaultEnabled: true, DefaultWeight: 1, Severity: SeverityWarning,
+		ImageKind: plex.ArtBackground, DefaultMinSize: defaultMinSize(plex.ArtBackground),
+		eval: resolutionCheck(plex.ArtBackground),
+	},
+	{
+		ID: "logo_resolution", Name: "Sharp logo",
+		Description: "The Plex logo is at least the minimum size, so it does not look pixelated. " +
+			"N/a until a scan has measured it.",
+		AppliesTo: topLevel, DefaultEnabled: true, DefaultWeight: 1, Severity: SeverityWarning,
+		ImageKind: plex.ArtLogo, DefaultMinSize: defaultMinSize(plex.ArtLogo),
+		eval: resolutionCheck(plex.ArtLogo),
 	},
 	{
 		ID: "has_summary", Name: "Has a summary",

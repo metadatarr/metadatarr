@@ -98,3 +98,43 @@ func TestChecksFlowOverHTTP(t *testing.T) {
 		}
 	}
 }
+
+// A scan measures the Plex poster; a low-resolution one fails its check
+// until the minimum is lowered over the API.
+func TestResolutionCheckOverHTTP(t *testing.T) {
+	e := configured(t)
+	seedLibrary(e)
+	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix",
+		Thumb: "/library/metadata/101/thumb/1", Image: []plex.Image{{Type: "coverPoster", URL: "/library/metadata/101/thumb/1"}}})
+	e.pms.SetImage("/library/metadata/101/thumb/1", 680, 1000)
+	if st := e.scanAll(); st.Scan.Status != "completed" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+
+	var items struct {
+		Items []struct {
+			Results    map[string]string `json:"results"`
+			Resolution map[string]struct {
+				Width    int  `json:"width"`
+				MinWidth int  `json:"min_width"`
+				Low      bool `json:"low"`
+			} `json:"resolution"`
+		} `json:"items"`
+	}
+	e.do(http.MethodGet, "/api/items?failing=poster_resolution", "").decode(t, &items)
+	if len(items.Items) != 1 || !items.Items[0].Resolution["poster"].Low || items.Items[0].Resolution["poster"].Width != 680 {
+		t.Fatalf("low-res items = %+v", items)
+	}
+
+	if r := e.do(http.MethodPut, "/api/checks", `{"poster_resolution":{"min_size":{"width":-5,"height":0}}}`); r.Code != http.StatusBadRequest {
+		t.Errorf("negative min size = %d %s", r.Code, r.Body)
+	}
+	r := e.do(http.MethodPut, "/api/checks", `{"poster_resolution":{"min_size":{"width":600,"height":900}}}`)
+	if r.Code != http.StatusOK || !strings.Contains(r.Body, `"min_size":{"width":600,"height":900}`) {
+		t.Fatalf("configure = %d %s", r.Code, r.Body)
+	}
+	e.do(http.MethodGet, "/api/items?failing=poster_resolution", "").decode(t, &items)
+	if len(items.Items) != 0 {
+		t.Errorf("after lowering the minimum: %+v", items)
+	}
+}

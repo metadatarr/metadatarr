@@ -105,6 +105,11 @@ export type ItemView = {
 export const tmdbImage = (path: string, size = 'w92') =>
 	path ? `https://image.tmdb.org/t/p/${size}${path}` : '';
 
+export type Size = { width: number; height: number };
+
+// Plex artwork kinds measured by the scan.
+export type ArtKind = 'poster' | 'background' | 'logo';
+
 export type CheckView = {
 	id: string;
 	name: string;
@@ -112,9 +117,30 @@ export type CheckView = {
 	applies_to: string[];
 	default_enabled: boolean;
 	default_weight: number;
+	severity?: 'warning'; // a failure is shown as a warning
+	image_kind?: ArtKind; // resolution checks
+	default_min_size?: Size;
 	enabled: boolean;
 	weight: number;
+	min_size?: Size; // resolution checks: 0 = any
 };
+
+// A measured Plex image against its resolution check.
+export type Resolution = Size & {
+	min_width: number;
+	min_height: number;
+	low: boolean; // smaller than the minimum: may look pixelated
+	sharper: number; // TMDB / fanart.tv images that meet the minimum
+	suggestion?: LogoCandidate; // item detail: the best sharper image
+};
+
+export const sizeText = (s: { width: number; height: number }) => `${s.width}×${s.height}`;
+export const minText = (r: Resolution) =>
+	r.min_width && r.min_height
+		? `${r.min_width}×${r.min_height}`
+		: r.min_height
+			? `${r.min_height} px tall`
+			: `${r.min_width} px wide`;
 
 export type HealthItem = ItemView & {
 	library_key: string;
@@ -123,6 +149,7 @@ export type HealthItem = ItemView & {
 	score: number | null;
 	failing: string[];
 	results: Record<string, 'pass' | 'fail'>; // per enabled check; absent: n/a
+	resolution?: Partial<Record<ArtKind, Resolution>>; // low-resolution images only
 };
 export type ScoreBucket = 'full' | 'high' | 'mid' | 'low' | 'none';
 
@@ -205,6 +232,7 @@ export type CheckResult = {
 	name: string;
 	weight: number;
 	result: 'pass' | 'fail' | 'na';
+	severity?: 'warning';
 };
 
 export type Translation = { lang: string; region: string; title?: string; overview?: string; tagline?: string };
@@ -231,6 +259,8 @@ export type ItemDetail = {
 	has_background: boolean;
 	has_logo: boolean;
 	logo_preview: boolean;
+	image_sizes: Partial<Record<ArtKind, Size>>;
+	resolution: Partial<Record<ArtKind, Resolution>>;
 	audio_languages: string[];
 	subtitle_languages: string[];
 	target_language: string;

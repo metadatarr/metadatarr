@@ -421,6 +421,15 @@ type fetchFunc func(ctx context.Context, listed plex.Metadata) ([]row, error)
 
 func (m *Manager) scanLibrary(ctx context.Context, r *run, lib plex.Section, pms *plex.PMS) error {
 	typ, _ := scanType(lib.Type)
+	prev, err := m.storedSizes(ctx, `library_key = ?`, lib.Key)
+	if err != nil {
+		return err
+	}
+	toMeasuredRow := func(ctx context.Context, md plex.Metadata, parentKey string) row {
+		rw := toRow(md, lib.Key, parentKey)
+		rw.ImageSizes = measure(ctx, pms, rw, prev[rw.RatingKey])
+		return rw
+	}
 	items := func(ctx context.Context, start, size int) ([]plex.Metadata, int, error) {
 		return pms.Items(ctx, lib.Key, typ, start, size)
 	}
@@ -429,7 +438,7 @@ func (m *Manager) scanLibrary(ctx context.Context, r *run, lib plex.Section, pms
 		if err != nil {
 			return nil, err
 		}
-		rows := []row{toRow(full, lib.Key, "")}
+		rows := []row{toMeasuredRow(ctx, full, "")}
 		if full.Type == "show" {
 			seasons, err := pms.Children(ctx, full.RatingKey)
 			if err != nil {
@@ -437,7 +446,7 @@ func (m *Manager) scanLibrary(ctx context.Context, r *run, lib plex.Section, pms
 			}
 			for _, s := range seasons {
 				if s.Type == "season" {
-					rows = append(rows, toRow(s, lib.Key, full.RatingKey))
+					rows = append(rows, toMeasuredRow(ctx, s, full.RatingKey))
 				}
 			}
 		}
@@ -456,9 +465,54 @@ func (m *Manager) scanLibrary(ctx context.Context, r *run, lib plex.Section, pms
 			return nil, err
 		}
 		full.Type = "collection"
-		return []row{toRow(full, lib.Key, "")}, nil
+		return []row{toMeasuredRow(ctx, full, "")}, nil
 	}
 	return m.paged(ctx, r, lib.Key, collections, fetchCollection)
+}
+
+// storedSizes returns the measured image sizes of the items matching where,
+// per rating key.
+func (m *Manager) storedSizes(ctx context.Context, where string, args ...any) (map[string]map[string]plex.MeasuredImage, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT rating_key, image_sizes FROM items WHERE `+where, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read image sizes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]map[string]plex.MeasuredImage{}
+	for rows.Next() {
+		var key, raw string
+		if err := rows.Scan(&key, &raw); err != nil {
+			return nil, err
+		}
+		sizes := map[string]plex.MeasuredImage{}
+		_ = json.Unmarshal([]byte(raw), &sizes)
+		out[key] = sizes
+	}
+	return out, rows.Err()
+}
+
+// measure returns the size of the item's poster, background and logo. Sizes
+// of images whose path did not change are reused; the others are read from
+// Plex (the image header only). An image that cannot be measured is left out:
+// its resolution check is n/a, and the next scan tries again.
+func measure(ctx context.Context, pms *plex.PMS, r row, prev map[string]plex.MeasuredImage) map[string]plex.MeasuredImage {
+	out := map[string]plex.MeasuredImage{}
+	for kind, path := range plex.ArtworkPaths(r.Thumb, r.Art, r.ImageURLs) {
+		if p, ok := prev[kind]; ok && p.Path == path && p.Width > 0 {
+			out[kind] = p
+			continue
+		}
+		if ctx.Err() != nil {
+			return out
+		}
+		size, err := pms.ImageSize(ctx, path)
+		if err != nil {
+			slog.Debug("measure plex image", "item", r.RatingKey, "kind", kind, "err", err)
+			continue
+		}
+		out[kind] = plex.MeasuredImage{Path: path, Size: size}
+	}
+	return out
 }
 
 // paged walks every page, fetches details with bounded concurrency and stores
@@ -550,7 +604,8 @@ type row struct {
 	SeasonIndex                                              int
 	Thumb, Art                                               string
 	Genres, GUIDs, Images, AudioLanguages, SubtitleLanguages []string
-	ImageURLs                                                map[string]string // type -> Plex URL
+	ImageURLs                                                map[string]string             // type -> Plex URL
+	ImageSizes                                               map[string]plex.MeasuredImage // poster|background|logo
 	AddedAt, UpdatedAt                                       int64
 }
 
@@ -623,6 +678,14 @@ func toJSONMap(m map[string]string) string {
 	return string(b)
 }
 
+func sizesJSON(m map[string]plex.MeasuredImage) string {
+	if m == nil {
+		return "{}"
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
 func toJSON(v []string) string {
 	b, _ := json.Marshal(v)
 	return string(b)
@@ -636,15 +699,16 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	defer func() { _ = tx.Rollback() }()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO items (rating_key, library_key, parent_key, type, guid, title,
 		original_title, sort_title, summary, tagline, year, originally_available, content_rating, studio,
-		season_index, thumb, art, genres, guids, images, image_urls, audio_languages, subtitle_languages,
+		season_index, thumb, art, genres, guids, images, image_urls, image_sizes, audio_languages, subtitle_languages,
 		plex_added_at, plex_updated_at, scan_id, scanned_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(rating_key) DO UPDATE SET library_key = excluded.library_key, parent_key = excluded.parent_key,
 			type = excluded.type, guid = excluded.guid, title = excluded.title, original_title = excluded.original_title,
 			sort_title = excluded.sort_title, summary = excluded.summary, tagline = excluded.tagline, year = excluded.year,
 			originally_available = excluded.originally_available, content_rating = excluded.content_rating,
 			studio = excluded.studio, season_index = excluded.season_index, thumb = excluded.thumb, art = excluded.art,
 			genres = excluded.genres, guids = excluded.guids, images = excluded.images, image_urls = excluded.image_urls,
+			image_sizes = excluded.image_sizes,
 			audio_languages = excluded.audio_languages, subtitle_languages = excluded.subtitle_languages,
 			plex_added_at = excluded.plex_added_at, plex_updated_at = excluded.plex_updated_at,
 			scan_id = excluded.scan_id, scanned_at = excluded.scanned_at`)
@@ -656,7 +720,7 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	for _, r := range rows {
 		if _, err := stmt.ExecContext(ctx, r.RatingKey, r.LibraryKey, r.ParentKey, r.Type, r.GUID, r.Title,
 			r.OriginalTitle, r.SortTitle, r.Summary, r.Tagline, r.Year, r.OriginallyAvailable, r.ContentRating,
-			r.Studio, r.SeasonIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images), toJSONMap(r.ImageURLs),
+			r.Studio, r.SeasonIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images), toJSONMap(r.ImageURLs), sizesJSON(r.ImageSizes),
 			toJSON(r.AudioLanguages), toJSON(r.SubtitleLanguages), r.AddedAt, r.UpdatedAt, scanID, ts); err != nil {
 			return fmt.Errorf("save item %s: %w", r.RatingKey, err)
 		}
@@ -736,5 +800,11 @@ func (m *Manager) RefreshItem(ctx context.Context, ratingKey string) error {
 		return err
 	}
 	full.Type = typ // Plex reports collections with their own type names
-	return m.saveRows(ctx, scanID, []row{toRow(full, libKey, parentKey)})
+	prev, err := m.storedSizes(ctx, `rating_key = ?`, ratingKey)
+	if err != nil {
+		return err
+	}
+	rw := toRow(full, libKey, parentKey)
+	rw.ImageSizes = measure(ctx, pms, rw, prev[ratingKey])
+	return m.saveRows(ctx, scanID, []row{rw})
 }

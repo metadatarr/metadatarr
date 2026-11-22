@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
@@ -110,6 +111,35 @@ func TestHasLogo(t *testing.T) {
 		{"no logo", Input{Type: "show", Images: []string{"coverPoster"}}, Fail},
 		{"collection without logo", Input{Type: "collection"}, Fail},
 		{"season n/a", Input{Type: "season"}, NA},
+	})
+}
+
+func TestResolution(t *testing.T) {
+	sized := func(typ, kind string, w, h int) Input {
+		return Input{Type: typ, ImageSizes: map[string]plex.Size{kind: {Width: w, Height: h}}}
+	}
+	run(t, "poster_resolution", cases{
+		{"2000x3000", sized("movie", "poster", 2000, 3000), Pass},
+		{"exactly the minimum", sized("movie", "poster", 1000, 1500), Pass},
+		{"680x1000 is too small", sized("movie", "poster", 680, 1000), Fail},
+		{"wide enough, too short", sized("show", "poster", 1000, 1400), Fail},
+		{"season poster", sized("season", "poster", 500, 750), Fail},
+		{"not measured", Input{Type: "movie", Images: []string{"coverPoster"}}, NA},
+		{"zero size", sized("movie", "poster", 0, 0), NA},
+		{"configured minimum", Input{Type: "movie", ImageSizes: map[string]plex.Size{"poster": {Width: 680, Height: 1000}},
+			MinSizes: map[string]plex.Size{"poster": {Width: 600, Height: 900}}}, Pass},
+	})
+	run(t, "background_resolution", cases{
+		{"4K", sized("movie", "background", 3840, 2160), Pass},
+		{"720p", sized("collection", "background", 1280, 720), Fail},
+		{"height ignored when 0", Input{Type: "movie", ImageSizes: map[string]plex.Size{"background": {Width: 1920, Height: 800}},
+			MinSizes: map[string]plex.Size{"background": {Width: 1920}}}, Pass},
+		{"season n/a", sized("season", "background", 100, 100), NA},
+	})
+	run(t, "logo_resolution", cases{
+		{"HD logo", sized("show", "logo", 800, 310), Pass},
+		{"SD logo", sized("movie", "logo", 400, 155), Fail},
+		{"another image's size does not count", sized("movie", "poster", 400, 155), NA},
 	})
 }
 

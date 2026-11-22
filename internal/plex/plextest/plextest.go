@@ -3,7 +3,10 @@
 package plextest
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -160,6 +163,9 @@ type PMS struct {
 	children    map[string][]plex.Metadata // show rating key -> seasons
 	byKey       map[string]plex.Metadata   // rating key -> full metadata (items and collections)
 	failItem    string
+	images      map[string]plex.Size // image path -> size served
+	// ImageRequests counts image requests (/library/metadata/{key}/{kind}/{id}).
+	ImageRequests int
 	// ItemRequests counts /library/metadata/{key} requests.
 	ItemRequests int
 	writes       []string
@@ -177,7 +183,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	t.Helper()
 	p := &PMS{MachineID: machineID, Token: token,
 		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
-		byKey: map[string]plex.Metadata{}}
+		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"MediaContainer": map[string]any{
@@ -191,6 +197,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("GET /library/metadata/{key}/children", p.auth(p.listChildren))
 	mux.HandleFunc("PUT /library/metadata/{key}", p.auth(p.editItem))
 	mux.HandleFunc("POST /library/metadata/{key}/{kind}", p.auth(p.uploadArtwork))
+	mux.HandleFunc("GET /library/metadata/{key}/{kind}/{id}", p.auth(p.serveImage))
 	mux.HandleFunc("GET /photo/:/transcode", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Query().Get("url"), "/library/metadata/") {
 			http.NotFound(w, r)
@@ -259,6 +266,43 @@ func (p *PMS) SetChildren(showKey string, seasons ...plex.Metadata) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.children[showKey] = seasons
+}
+
+// SetImage makes the server serve a PNG of the given size at path (e.g.
+// "/library/metadata/1/thumb/1"). Other image paths answer 404.
+func (p *PMS) SetImage(path string, width, height int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.images[path] = plex.Size{Width: width, Height: height}
+}
+
+func (p *PMS) serveImage(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	p.ImageRequests++
+	size, ok := p.images[r.URL.Path]
+	p.mu.Unlock()
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(PNGHeader(size.Width, size.Height))
+}
+
+// PNGHeader returns the start of a PNG file of the given size: enough for
+// its dimensions to be read, not a whole image.
+func PNGHeader(width, height int) []byte {
+	var b bytes.Buffer
+	b.WriteString("\x89PNG\r\n\x1a\n")
+	ihdr := make([]byte, 17)
+	copy(ihdr, "IHDR")
+	binary.BigEndian.PutUint32(ihdr[4:], uint32(width))
+	binary.BigEndian.PutUint32(ihdr[8:], uint32(height))
+	ihdr[12], ihdr[13] = 8, 6 // 8-bit RGBA
+	_ = binary.Write(&b, binary.BigEndian, uint32(13))
+	b.Write(ihdr)
+	_ = binary.Write(&b, binary.BigEndian, crc32.ChecksumIEEE(ihdr))
+	return b.Bytes()
 }
 
 // FailItem makes /library/metadata/{ratingKey} answer HTTP 500.

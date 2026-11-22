@@ -4,7 +4,9 @@
 	import { untrack } from 'svelte';
 	import {
 		api,
+		minText,
 		scoreClass,
+		sizeText,
 		type CheckView,
 		type HealthItem,
 		type Library,
@@ -81,6 +83,9 @@
 		has_poster: 'Poster',
 		has_background: 'Backdrop',
 		has_logo: 'Logo',
+		poster_resolution: 'Poster res',
+		background_resolution: 'Backdrop res',
+		logo_resolution: 'Logo res',
 		has_summary: 'Summary',
 		has_tagline: 'Tagline',
 		title_in_target_lang: 'Title lang',
@@ -94,7 +99,23 @@
 		fail: { icon: '✗', cls: 'bg-cherry/35 text-danger', word: 'missing' },
 		na: { icon: '–', cls: 'text-muted', word: 'does not apply' }
 	};
-	const result = (it: HealthItem, id: string) => cell[it.results[id] ?? 'na'];
+	// A failing warning check (low-resolution image) is shown as a warning.
+	const warn = { icon: '⚠', cls: 'bg-sun/45 text-warn', word: 'may look pixelated' };
+	const result = (it: HealthItem, c: CheckView) => {
+		const r = it.results[c.id] ?? 'na';
+		return r === 'fail' && c.severity === 'warning' ? warn : cell[r];
+	};
+	const lowRes = (it: HealthItem, c: CheckView) => (c.image_kind ? it.resolution?.[c.image_kind] : undefined);
+	// Cell tooltip and label: for a low-resolution image, its size and what to do.
+	function hint(it: HealthItem, c: CheckView): string {
+		const r = result(it, c);
+		const res = lowRes(it, c);
+		if (!res) return `${c.name}: ${r.word}`;
+		const fix = res.sharper
+			? `${res.sharper} sharper image${res.sharper > 1 ? 's' : ''} on TMDB or fanart.tv: open the item to use one.`
+			: 'No sharper image found on TMDB or fanart.tv.';
+		return `${c.name}: ${sizeText(res)}, below ${minText(res)}, may look pixelated. ${fix}`;
+	}
 
 	const badge: Record<LinkStatus, string> = {
 		linked: 'badge-sticker bg-grass',
@@ -362,6 +383,13 @@
 	<p class="mt-4 text-sm text-danger">{error}</p>
 {/if}
 
+{#if columns.some((c) => c.severity === 'warning')}
+	<p class="mt-3 text-xs text-muted">
+		⚠ = the Plex image is smaller than the minimum size set in Settings and may look pixelated;
+		↑ = TMDB or fanart.tv has a sharper one (open the item to use it).
+	</p>
+{/if}
+
 {#if !loading && items.length === 0}
 	<p class="mt-6 text-muted">No items match.</p>
 {:else}
@@ -406,10 +434,16 @@
 							</span>
 						</td>
 						{#each columns as c (c.id)}
-							{@const r = result(it, c.id)}
+							{@const r = result(it, c)}
+							{@const res = lowRes(it, c)}
 							<td class="border-b border-line/20 p-1 text-center">
-								<span class="inline-flex h-7 w-full items-center justify-center rounded-md text-base font-bold {r.cls}"
-									title="{c.name}: {r.word}" aria-label="{c.name}: {r.word}">{r.icon}</span>
+								<span class="flex min-h-7 w-full flex-col items-center justify-center rounded-md text-base leading-none font-bold {r.cls}"
+									title={hint(it, c)} aria-label={hint(it, c)}>
+									{r.icon}
+									{#if res}
+										<span class="mt-0.5 text-[10px] font-medium whitespace-nowrap">{sizeText(res)}{res.sharper ? ' ↑' : ''}</span>
+									{/if}
+								</span>
 							</td>
 						{/each}
 						<td class="border-b border-line/20 px-3">{@render links(it)}</td>
@@ -440,9 +474,10 @@
 						<div class="mt-2 flex flex-wrap gap-1">
 							{#each columns as c (c.id)}
 								{#if it.results[c.id]}
-									{@const r = result(it, c.id)}
-									<span class="rounded-md px-1.5 py-0.5 text-xs font-medium {r.cls}" aria-label="{c.name}: {r.word}">
-										{r.icon} {short[c.id] ?? c.name}
+									{@const r = result(it, c)}
+									{@const res = lowRes(it, c)}
+									<span class="rounded-md px-1.5 py-0.5 text-xs font-medium {r.cls}" title={hint(it, c)} aria-label={hint(it, c)}>
+										{r.icon} {short[c.id] ?? c.name}{res ? ` ${sizeText(res)}` : ''}
 									</span>
 								{/if}
 							{/each}

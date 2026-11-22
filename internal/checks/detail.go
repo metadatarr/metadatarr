@@ -8,15 +8,17 @@ import (
 	"slices"
 
 	"github.com/vince5678/metadatarr/internal/fanart"
+	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
 // CheckResult is one check's outcome for an item.
 type CheckResult struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Weight int    `json:"weight"`
-	Result Result `json:"result"` // pass | fail | na
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Weight   int    `json:"weight"`
+	Result   Result `json:"result"`             // pass | fail | na
+	Severity string `json:"severity,omitempty"` // "" or SeverityWarning
 }
 
 // TMDBSide is the TMDB half of the Plex-vs-TMDB comparison.
@@ -52,38 +54,43 @@ type Ref struct {
 
 // ItemDetail is everything known about one item.
 type ItemDetail struct {
-	RatingKey           string        `json:"rating_key"`
-	LibraryKey          string        `json:"library_key"`
-	LibraryTitle        string        `json:"library_title"`
-	Type                string        `json:"type"`
-	Title               string        `json:"title"`
-	OriginalTitle       string        `json:"original_title"`
-	SortTitle           string        `json:"sort_title"`
-	Summary             string        `json:"summary"`
-	Tagline             string        `json:"tagline"`
-	Year                int           `json:"year"`
-	OriginallyAvailable string        `json:"originally_available"`
-	ContentRating       string        `json:"content_rating"`
-	Studio              string        `json:"studio"`
-	SeasonIndex         int           `json:"season_index"`
-	Genres              []string      `json:"genres"`
-	GUIDs               []string      `json:"guids"`
-	Images              []string      `json:"images"`
-	HasPoster           bool          `json:"has_poster"`
-	HasBackground       bool          `json:"has_background"`
-	HasLogo             bool          `json:"has_logo"`
-	LogoPreview         bool          `json:"logo_preview"` // the image proxy can serve the logo
-	AudioLanguages      []string      `json:"audio_languages"`
-	SubtitleLanguages   []string      `json:"subtitle_languages"`
-	TargetLanguage      string        `json:"target_language"`
-	ScannedAt           string        `json:"scanned_at"`
-	Parent              *Ref          `json:"parent,omitempty"`
-	Link                tmdb.LinkView `json:"link"`
-	TMDB                *TMDBSide     `json:"tmdb"`
-	Fanart              *FanartSide   `json:"fanart"` // nil until a scan looked the item up on fanart.tv
-	Score               *float64      `json:"score"`
-	Checks              []CheckResult `json:"checks"`
-	Seasons             []Item        `json:"seasons,omitempty"`
+	RatingKey           string   `json:"rating_key"`
+	LibraryKey          string   `json:"library_key"`
+	LibraryTitle        string   `json:"library_title"`
+	Type                string   `json:"type"`
+	Title               string   `json:"title"`
+	OriginalTitle       string   `json:"original_title"`
+	SortTitle           string   `json:"sort_title"`
+	Summary             string   `json:"summary"`
+	Tagline             string   `json:"tagline"`
+	Year                int      `json:"year"`
+	OriginallyAvailable string   `json:"originally_available"`
+	ContentRating       string   `json:"content_rating"`
+	Studio              string   `json:"studio"`
+	SeasonIndex         int      `json:"season_index"`
+	Genres              []string `json:"genres"`
+	GUIDs               []string `json:"guids"`
+	Images              []string `json:"images"`
+	HasPoster           bool     `json:"has_poster"`
+	HasBackground       bool     `json:"has_background"`
+	HasLogo             bool     `json:"has_logo"`
+	LogoPreview         bool     `json:"logo_preview"` // the image proxy can serve the logo
+	// ImageSizes are the measured Plex image sizes (poster, background, logo).
+	ImageSizes map[string]plex.Size `json:"image_sizes"`
+	// Resolution compares them with the enabled resolution checks, with a
+	// sharper image to suggest for each low-resolution one.
+	Resolution        map[string]Resolution `json:"resolution"`
+	AudioLanguages    []string              `json:"audio_languages"`
+	SubtitleLanguages []string              `json:"subtitle_languages"`
+	TargetLanguage    string                `json:"target_language"`
+	ScannedAt         string                `json:"scanned_at"`
+	Parent            *Ref                  `json:"parent,omitempty"`
+	Link              tmdb.LinkView         `json:"link"`
+	TMDB              *TMDBSide             `json:"tmdb"`
+	Fanart            *FanartSide           `json:"fanart"` // nil until a scan looked the item up on fanart.tv
+	Score             *float64              `json:"score"`
+	Checks            []CheckResult         `json:"checks"`
+	Seasons           []Item                `json:"seasons,omitempty"`
 }
 
 func unmarshalList(raw string) []string {
@@ -97,14 +104,14 @@ func unmarshalList(raw string) []string {
 func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, error) {
 	var d ItemDetail
 	var genres, guids, images, imageURLs, audio, subs, libLang, target, cands string
-	var parentKey, parentTitle, thumb, art string
+	var parentKey, parentTitle, thumb, art, sizes string
 	var score sql.NullFloat64
 	var eTitle, eOrigTitle, eLang, eImages, eTrans, eFetched sql.NullString
 	var eYear sql.NullInt64
 	l := &d.Link
 	err := e.db.QueryRowContext(ctx, `SELECT i.rating_key, i.library_key, lib.title, i.type, i.title, i.original_title,
 			i.sort_title, i.summary, i.tagline, i.year, i.originally_available, i.content_rating, i.studio,
-			i.season_index, i.genres, i.guids, i.images, i.image_urls, i.thumb, i.art, i.audio_languages,
+			i.season_index, i.genres, i.guids, i.images, i.image_urls, i.image_sizes, i.thumb, i.art, i.audio_languages,
 			i.subtitle_languages, i.scanned_at, lib.language, lib.target_language, i.parent_key, COALESCE(p.title, ''),
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
 			COALESCE(t.season_number, -1), COALESCE(t.candidates, '[]'), h.score,
@@ -119,7 +126,7 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 		WHERE i.rating_key = ?`, ratingKey).Scan(
 		&d.RatingKey, &d.LibraryKey, &d.LibraryTitle, &d.Type, &d.Title, &d.OriginalTitle, &d.SortTitle,
 		&d.Summary, &d.Tagline, &d.Year, &d.OriginallyAvailable, &d.ContentRating, &d.Studio, &d.SeasonIndex,
-		&genres, &guids, &images, &imageURLs, &thumb, &art, &audio, &subs, &d.ScannedAt, &libLang, &target,
+		&genres, &guids, &images, &imageURLs, &sizes, &thumb, &art, &audio, &subs, &d.ScannedAt, &libLang, &target,
 		&parentKey, &parentTitle, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score,
 		&eTitle, &eOrigTitle, &eLang, &eYear, &eImages, &eTrans, &eFetched)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -138,6 +145,7 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 	d.HasLogo = slices.Contains(d.Images, "clearLogo") // same rule as the has_logo check
 	// Items scanned before image URLs were stored have a logo but no URL until the next scan.
 	d.LogoPreview = urls["clearLogo"] != ""
+	d.ImageSizes = parseSizes(sizes)
 	d.TargetLanguage = NormLang(target)
 	if d.TargetLanguage == "" {
 		d.TargetLanguage = NormLang(libLang)
@@ -167,9 +175,24 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 	if d.Fanart, err = e.fanartSide(ctx, ratingKey, d.TargetLanguage); err != nil {
 		return ItemDetail{}, err
 	}
-	if d.Checks, err = e.itemChecks(ctx, ratingKey); err != nil {
+	views, err := e.Checks(ctx)
+	if err != nil {
 		return ItemDetail{}, err
 	}
+	if d.Checks, err = e.itemChecks(ctx, ratingKey, views); err != nil {
+		return ItemDetail{}, err
+	}
+	var tmdbImgs []tmdb.Image
+	if d.TMDB != nil {
+		for _, list := range d.TMDB.Images {
+			tmdbImgs = append(tmdbImgs, list...)
+		}
+	}
+	var fanartLogos []LogoCandidate
+	if d.Fanart != nil {
+		fanartLogos = d.Fanart.Logos
+	}
+	d.Resolution = resolutions(d.ImageSizes, applicableMinSizes(views, d.Type), tmdbImgs, fanartLogos, d.TargetLanguage, true)
 	if d.Type == "show" {
 		if d.Seasons, _, err = e.Items(ctx, Filter{Parent: ratingKey, Type: "season", Limit: 500}); err != nil {
 			return ItemDetail{}, err
@@ -236,11 +259,7 @@ func (e *Engine) fanartSide(ctx context.Context, ratingKey, target string) (*Fan
 
 // itemChecks returns every enabled check with its result for the item (n/a
 // when it did not apply).
-func (e *Engine) itemChecks(ctx context.Context, ratingKey string) ([]CheckResult, error) {
-	views, err := e.Checks(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (e *Engine) itemChecks(ctx context.Context, ratingKey string, views []CheckView) ([]CheckResult, error) {
 	rows, err := e.db.QueryContext(ctx, `SELECT check_id, result FROM item_checks WHERE rating_key = ?`, ratingKey)
 	if err != nil {
 		return nil, err
@@ -266,7 +285,7 @@ func (e *Engine) itemChecks(ctx context.Context, ratingKey string) ([]CheckResul
 		if !ok {
 			r = NA
 		}
-		out = append(out, CheckResult{ID: v.ID, Name: v.Name, Weight: v.Weight, Result: r})
+		out = append(out, CheckResult{ID: v.ID, Name: v.Name, Weight: v.Weight, Result: r, Severity: v.Severity})
 	}
 	return out, nil
 }

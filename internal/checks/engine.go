@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
@@ -42,13 +43,14 @@ func NewEngine(db *sql.DB) *Engine {
 // CheckView is a catalog entry with its current configuration.
 type CheckView struct {
 	Check
-	Enabled bool `json:"enabled"`
-	Weight  int  `json:"weight"`
+	Enabled bool       `json:"enabled"`
+	Weight  int        `json:"weight"`
+	MinSize *plex.Size `json:"min_size,omitempty"` // resolution checks only
 }
 
 // Checks returns the catalog with the effective configuration.
 func (e *Engine) Checks(ctx context.Context) ([]CheckView, error) {
-	rows, err := e.db.QueryContext(ctx, `SELECT check_id, enabled, weight FROM check_config`)
+	rows, err := e.db.QueryContext(ctx, `SELECT check_id, enabled, weight, min_width, min_height FROM check_config`)
 	if err != nil {
 		return nil, err
 	}
@@ -56,12 +58,14 @@ func (e *Engine) Checks(ctx context.Context) ([]CheckView, error) {
 	type cfg struct {
 		enabled bool
 		weight  int
+		minW    sql.NullInt64
+		minH    sql.NullInt64
 	}
 	stored := map[string]cfg{}
 	for rows.Next() {
 		var id string
 		var c cfg
-		if err := rows.Scan(&id, &c.enabled, &c.weight); err != nil {
+		if err := rows.Scan(&id, &c.enabled, &c.weight, &c.minW, &c.minH); err != nil {
 			return nil, err
 		}
 		stored[id] = c
@@ -72,8 +76,15 @@ func (e *Engine) Checks(ctx context.Context) ([]CheckView, error) {
 	out := make([]CheckView, 0, len(Catalog))
 	for _, c := range Catalog {
 		v := CheckView{Check: c, Enabled: c.DefaultEnabled, Weight: c.DefaultWeight}
+		if c.DefaultMinSize != nil {
+			min := *c.DefaultMinSize
+			v.MinSize = &min
+		}
 		if s, ok := stored[c.ID]; ok {
 			v.Enabled, v.Weight = s.enabled, s.weight
+			if v.MinSize != nil && s.minW.Valid && s.minH.Valid {
+				v.MinSize = &plex.Size{Width: int(s.minW.Int64), Height: int(s.minH.Int64)}
+			}
 		}
 		out = append(out, v)
 	}
@@ -82,8 +93,9 @@ func (e *Engine) Checks(ctx context.Context) ([]CheckView, error) {
 
 // Update changes some checks' configuration. Nil fields are left as they are.
 type Update struct {
-	Enabled *bool `json:"enabled"`
-	Weight  *int  `json:"weight"`
+	Enabled *bool      `json:"enabled"`
+	Weight  *int       `json:"weight"`
+	MinSize *plex.Size `json:"min_size"` // resolution checks only
 }
 
 // Configure validates and saves configuration changes, then recomputes every
@@ -111,6 +123,13 @@ func (e *Engine) Configure(ctx context.Context, changes map[string]Update) error
 			}
 			c.Weight = *u.Weight
 		}
+		if u.MinSize != nil {
+			m := *u.MinSize
+			if c.ImageKind == "" || m.Width < 0 || m.Height < 0 || m.Width > MaxImageDimension || m.Height > MaxImageDimension {
+				return fmt.Errorf("%q: %w", id, ErrInvalidMinSize)
+			}
+			c.MinSize = &m
+		}
 		byID[id] = c
 	}
 
@@ -121,9 +140,15 @@ func (e *Engine) Configure(ctx context.Context, changes map[string]Update) error
 	defer func() { _ = tx.Rollback() }()
 	for id := range changes {
 		c := byID[id]
-		if _, err := tx.ExecContext(ctx, `INSERT INTO check_config (check_id, enabled, weight) VALUES (?, ?, ?)
-			ON CONFLICT(check_id) DO UPDATE SET enabled = excluded.enabled, weight = excluded.weight`,
-			id, c.Enabled, c.Weight); err != nil {
+		var minW, minH sql.NullInt64
+		if c.MinSize != nil {
+			minW = sql.NullInt64{Int64: int64(c.MinSize.Width), Valid: true}
+			minH = sql.NullInt64{Int64: int64(c.MinSize.Height), Valid: true}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO check_config (check_id, enabled, weight, min_width, min_height)
+			VALUES (?, ?, ?, ?, ?) ON CONFLICT(check_id) DO UPDATE SET enabled = excluded.enabled,
+			weight = excluded.weight, min_width = excluded.min_width, min_height = excluded.min_height`,
+			id, c.Enabled, c.Weight, minW, minH); err != nil {
 			return err
 		}
 	}
@@ -202,9 +227,10 @@ func (e *Engine) recompute(ctx context.Context, where string, args []any) error 
 			enabled = append(enabled, c)
 		}
 	}
+	minSizes := enabledMinSizes(checks)
 
 	rows, err := e.db.QueryContext(ctx, `SELECT i.rating_key, i.type, i.title, i.original_title, i.summary, i.tagline,
-			i.thumb, i.art, i.images, i.audio_languages, i.subtitle_languages, l.language, l.target_language,
+			i.thumb, i.art, i.images, i.image_sizes, i.audio_languages, i.subtitle_languages, l.language, l.target_language,
 			COALESCE(t.status, ''), en.original_title, en.original_language, en.translations
 		FROM items i
 		JOIN libraries l ON l.key = i.library_key
@@ -218,14 +244,16 @@ func (e *Engine) recompute(ctx context.Context, where string, args []any) error 
 	var out []evaluated
 	for rows.Next() {
 		var in Input
-		var key, images, audio, subs, libLang, target, status string
+		var key, images, sizes, audio, subs, libLang, target, status string
 		var eTitle, eLang, eTrans sql.NullString
 		if err := rows.Scan(&key, &in.Type, &in.Title, &in.OriginalTitle, &in.Summary, &in.Tagline, &in.Thumb,
-			&in.Art, &images, &audio, &subs, &libLang, &target, &status, &eTitle, &eLang, &eTrans); err != nil {
+			&in.Art, &images, &sizes, &audio, &subs, &libLang, &target, &status, &eTitle, &eLang, &eTrans); err != nil {
 			_ = rows.Close()
 			return err
 		}
 		_ = json.Unmarshal([]byte(images), &in.Images)
+		in.ImageSizes = parseSizes(sizes)
+		in.MinSizes = minSizes
 		in.AudioLanguages = normLangs(audio)
 		in.SubtitleLanguages = normLangs(subs)
 		in.TargetLanguage = NormLang(target)

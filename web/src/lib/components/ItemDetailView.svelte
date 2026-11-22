@@ -1,5 +1,18 @@
 <script lang="ts">
-	import { api, logoBody, scoreClass, tmdbImage, type ItemDetail, type ItemView, type LogoCandidate, type TMDBImage } from '#lib/api.ts';
+	import {
+		api,
+		logoBody,
+		minText,
+		scoreClass,
+		sizeText,
+		sourceLabel,
+		tmdbImage,
+		type ItemDetail,
+		type ItemView,
+		type LogoCandidate,
+		type Resolution,
+		type TMDBImage
+	} from '#lib/api.ts';
 	import MatchPanel from '#lib/components/MatchPanel.svelte';
 	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
@@ -44,6 +57,22 @@
 		write('PUT', `/api/items/${item.rating_key}/artwork`, logoBody(c),
 			`Use this fanart.tv logo (${c.lang || 'no text'}, ${c.width}×${c.height}) in Plex?`);
 
+	// The suggested sharper image of a low-resolution Plex image (TMDB or fanart.tv).
+	const applySuggestion = (a: Art, c: LogoCandidate) =>
+		c.source === 'fanart'
+			? applyFanart(c)
+			: applyArt(a, { type: a.tmdbType, file_path: c.file_path ?? '', lang: c.lang, width: c.width, height: c.height, vote: c.vote });
+
+	// Smaller than the resolution check's minimum: would look pixelated too.
+	const tooSmall = (res: Resolution | undefined, w: number, h: number) =>
+		!!res && (w < res.min_width || h < res.min_height);
+	// The candidate to highlight: the suggestion when the Plex image is low-res, else the best one.
+	const highlighted = (res: Resolution | undefined, source: 'tmdb' | 'fanart', key: string, first: boolean) => {
+		if (!res?.low) return first ? 'best' : '';
+		const s = res.suggestion;
+		return s && s.source === source && (s.file_path === key || s.url === key) ? 'suggested' : '';
+	};
+
 	function startEdit() {
 		draft = Object.fromEntries(textRows.map((r) => [r.key, r.plex]));
 		editing = true;
@@ -61,6 +90,7 @@
 	const typeLabel: Record<string, string> = { movie: 'Movie', show: 'TV show', season: 'Season', collection: 'Collection' };
 	const resultIcon = { pass: '✓', fail: '✗', na: '–' };
 	const resultClass = { pass: 'text-ok', fail: 'text-danger', na: 'text-muted' };
+	const warned = (c: { result: string; severity?: string }) => c.result === 'fail' && c.severity === 'warning';
 
 	const target = $derived(item.tmdb?.target ?? null);
 	// TMDB side of each text field: target-language translation, else TMDB's own text.
@@ -154,6 +184,8 @@
 	<div class="mt-3 space-y-5">
 		{#each artRows as a (a.label)}
 			{@const all = item.tmdb?.images[a.tmdbType] ?? []}
+			{@const res = item.resolution?.[a.plexKind]}
+			{@const size = item.image_sizes?.[a.plexKind]}
 			<div>
 				<h3 class="text-sm text-muted">{a.label}</h3>
 				<div class="mt-1.5 flex gap-3 sm:gap-6">
@@ -171,18 +203,37 @@
 								missing in Plex
 							</div>
 						{/if}
+						{#if a.has && res?.low}
+							<div class="mt-1.5 rounded-md border-2 border-sun bg-sun/30 p-2 text-xs text-warn" role="note">
+								<p><span aria-hidden="true">⚠</span> {sizeText(res)}, below {minText(res)}: may look pixelated.</p>
+								{#if res.suggestion}
+									{@const sg = res.suggestion}
+									<p class="mt-1 text-ink">
+										Suggested: {sourceLabel[sg.source]} {a.label.toLowerCase()}, {sg.lang || 'no text'}, {sizeText(sg)}.
+									</p>
+									<button class="mt-1 btn-sticker bg-grass px-2 py-0.5 text-xs" disabled={busy}
+										onclick={() => applySuggestion(a, sg)}>Use the suggestion</button>
+								{:else}
+									<p class="mt-1 text-ink">No sharper image on TMDB{a.plexKind === 'logo' ? ' or fanart.tv' : ''}.</p>
+								{/if}
+							</div>
+						{:else if a.has && size}
+							<p class="mt-1 text-xs text-muted">{sizeText(size)}</p>
+						{/if}
 					</div>
 					<div class="min-w-0 flex-1">
 						{#if all.length}
 							<ul class="flex gap-3 overflow-x-auto pb-2" aria-label="TMDB {a.label.toLowerCase()}s">
 								{#each all as im, i (im.file_path)}
+									{@const mark = highlighted(res, 'tmdb', im.file_path, i === 0)}
 									<li class="{a.thumb} shrink-0">
 										<a href={tmdbImage(im.file_path, 'original')} target="_blank" rel="noopener" class="block">
 											<img src={tmdbImage(im.file_path, a.tmdbType === 'backdrop' ? 'w300' : 'w185')} alt="TMDB {a.label.toLowerCase()} {i + 1}"
-												loading="lazy" class="{a.box} w-full rounded border-2 {i === 0 ? 'border-ok' : 'border-line'} bg-night object-contain" />
+												loading="lazy" class="{a.box} w-full rounded border-2 {mark ? 'border-ok' : 'border-line'} bg-night object-contain" />
 										</a>
 										<div class="mt-1 text-xs text-muted">
-											{im.lang || 'no text'} · {im.width}×{im.height}{i === 0 ? ' · best' : ''}
+											{im.lang || 'no text'} · {im.width}×{im.height}{mark ? ` · ${mark}` : ''}
+											{#if tooSmall(res, im.width, im.height)}<span class="text-warn"> · low-res</span>{/if}
 										</div>
 										<button class="mt-1 btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={busy}
 											onclick={() => applyArt(a, im)}>Use in Plex</button>
@@ -204,13 +255,15 @@
 							{#if fa.logos.length}
 								<ul class="mt-3 flex gap-3 overflow-x-auto pb-2" aria-label="fanart.tv logos">
 									{#each fa.logos as c, i (c.url)}
+										{@const mark = highlighted(res, 'fanart', c.url, false)}
 										<li class="{a.thumb} shrink-0">
 											<a href={c.url} target="_blank" rel="noopener" class="block">
 												<img src={c.preview_url} alt="fanart.tv logo {i + 1}" loading="lazy"
-													class="{a.box} w-full rounded border-2 border-line bg-night object-contain" />
+													class="{a.box} w-full rounded border-2 {mark ? 'border-ok' : 'border-line'} bg-night object-contain" />
 											</a>
 											<div class="mt-1 text-xs text-muted">
-												{c.lang || 'no text'} · {c.width}×{c.height} · ♥ {c.likes}
+												{c.lang || 'no text'} · {c.width}×{c.height} · ♥ {c.likes}{mark ? ` · ${mark}` : ''}
+												{#if tooSmall(res, c.width, c.height)}<span class="text-warn"> · low-res</span>{/if}
 											</div>
 											<button class="mt-1 btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={busy}
 												onclick={() => applyFanart(c)}>Use in Plex</button>
@@ -326,13 +379,14 @@
 	<ul class="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
 		{#each item.checks as c (c.id)}
 			<li class="flex items-center gap-2">
-				<span class="w-4 text-center font-bold {resultClass[c.result]}" aria-label={c.result}>{resultIcon[c.result]}</span>
+				<span class="w-4 text-center font-bold {warned(c) ? 'text-warn' : resultClass[c.result]}"
+					aria-label={warned(c) ? 'warning' : c.result}>{warned(c) ? '⚠' : resultIcon[c.result]}</span>
 				<span class={c.result === 'na' ? 'text-muted' : ''}>{c.name}</span>
 				<span class="text-xs text-muted">×{c.weight}</span>
 			</li>
 		{/each}
 	</ul>
-	<p class="mt-2 text-xs text-muted">– = does not apply to this item. Configure checks in <a href="/settings" class="underline">Settings</a>.</p>
+	<p class="mt-2 text-xs text-muted">⚠ = warning (the image may look pixelated), – = does not apply to this item. Configure checks in <a href="/settings" class="underline">Settings</a>.</p>
 </section>
 
 <!-- Seasons -->

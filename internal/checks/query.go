@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/vince5678/metadatarr/internal/fanart"
+	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
@@ -29,7 +31,29 @@ type Item struct {
 	Score       *float64          `json:"score"` // nil: not computed or no applicable check
 	Failing     []string          `json:"failing"`
 	Results     map[string]Result `json:"results"` // pass | fail per enabled check; absent: n/a
+	// Resolution describes the low-resolution images (failing resolution
+	// checks), per kind: poster, background, logo.
+	Resolution map[string]Resolution `json:"resolution,omitempty"`
 }
+
+// lowResImages selects the provider images of items failing a resolution
+// check (to count sharper alternatives); '[]' for the others.
+var lowResImages = func() string {
+	ids := []string{}
+	for _, c := range Catalog {
+		if c.ImageKind != "" {
+			ids = append(ids, "'"+c.ID+"'")
+		}
+	}
+	failing := `EXISTS (SELECT 1 FROM item_checks c WHERE c.rating_key = i.rating_key AND c.result = 'fail'
+		AND c.check_id IN (` + strings.Join(ids, ", ") + `))`
+	return `CASE WHEN ` + failing + ` THEN COALESCE((SELECT en.images FROM tmdb_entities en
+			WHERE t.status = 'linked' AND en.kind = t.tmdb_kind AND en.tmdb_id = t.tmdb_id
+			AND en.season_number = t.season_number), '[]') ELSE '[]' END,
+		CASE WHEN ` + failing + ` THEN COALESCE((SELECT fe.images FROM fanart_links fl
+			JOIN fanart_entities fe ON fe.kind = fl.kind AND fe.fanart_id = fl.fanart_id
+			WHERE fl.rating_key = i.rating_key), '[]') ELSE '[]' END`
+}()
 
 // ScoreBuckets are the completion ranges lists can be filtered by.
 var ScoreBuckets = []string{"full", "high", "mid", "low", "none"}
@@ -138,6 +162,10 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 	default:
 		return nil, 0, fmt.Errorf("%w: sort %q", ErrInvalidFilter, f.Sort)
 	}
+	views, err := e.Checks(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	limit := f.Limit
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -147,8 +175,9 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
 			COALESCE(t.season_number, -1), COALESCE(t.candidates, '[]'), h.score,
 			(SELECT COALESCE(group_concat(c.check_id || ':' || c.result), '') FROM item_checks c
-				WHERE c.rating_key = i.rating_key)`+
-		fromItems+` WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`,
+				WHERE c.rating_key = i.rating_key),
+			i.image_sizes, COALESCE(NULLIF(l.target_language, ''), l.language), `+lowResImages+
+		fromItems+` JOIN libraries l ON l.key = i.library_key WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`,
 		append(args, limit, max(0, f.Offset))...)
 	if err != nil {
 		return nil, 0, err
@@ -157,11 +186,12 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 	out := []Item{}
 	for rows.Next() {
 		var it Item
-		var cands, results string
+		var cands, results, sizes, lang, tmdbJSON, fanartJSON string
 		var score sql.NullFloat64
 		l := &it.Link
 		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.Type, &it.Title, &it.Year, &it.ParentTitle,
-			&it.SeasonIndex, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score, &results); err != nil {
+			&it.SeasonIndex, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score, &results,
+			&sizes, &lang, &tmdbJSON, &fanartJSON); err != nil {
 			return nil, 0, err
 		}
 		if l.Status == "" {
@@ -178,9 +208,28 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 			it.Score = &s
 		}
 		it.Results, it.Failing = parseResults(results)
+		it.Resolution = lowResolution(it, views, sizes, NormLang(lang), tmdbJSON, fanartJSON)
 		out = append(out, it)
 	}
 	return out, total, rows.Err()
+}
+
+// lowResolution describes the item's images that fail their resolution check.
+func lowResolution(it Item, views []CheckView, sizes, target, tmdbJSON, fanartJSON string) map[string]Resolution {
+	minSizes := map[string]plex.Size{}
+	for _, v := range views {
+		if v.ImageKind != "" && v.MinSize != nil && it.Results[v.ID] == Fail {
+			minSizes[v.ImageKind] = *v.MinSize
+		}
+	}
+	if len(minSizes) == 0 {
+		return nil
+	}
+	var tmdbImgs []tmdb.Image
+	var fanartImgs []fanart.Image
+	_ = json.Unmarshal([]byte(tmdbJSON), &tmdbImgs)
+	_ = json.Unmarshal([]byte(fanartJSON), &fanartImgs)
+	return resolutions(parseSizes(sizes), minSizes, tmdbImgs, fanartCandidates(fanartImgs), target, false)
 }
 
 // parseResults reads "id:result,..." into a result map and the failing check

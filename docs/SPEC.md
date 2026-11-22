@@ -172,6 +172,9 @@ enough data to decide). n/a checks don't count.
 | `has_poster` | all | on, 3 | `coverPoster` image or a `thumb` |
 | `has_background` | movie, show, collection | on, 2 | `background` image or `art` |
 | `has_logo` | movie, show, collection | on, 2 | `clearLogo` image |
+| `poster_resolution` | all | on, 1, warning | poster ≥ 1000×1500 (see below) |
+| `background_resolution` | movie, show, collection | on, 1, warning | background ≥ 1920×1080 |
+| `logo_resolution` | movie, show, collection | on, 1, warning | logo ≥ 800 px wide |
 | `has_summary` | movie, show, collection | on, 2 | non-empty summary |
 | `has_tagline` | movie | on, 1 | non-empty tagline |
 | `title_in_target_lang` | movie, show, collection | on, 2 | see below |
@@ -186,6 +189,25 @@ Plex text equals TMDB's text in **another** language. Comparisons ignore case,
 punctuation and spacing. A custom title or summary passes, and without TMDB
 data in the target language the check is n/a. TMDB often omits a translated
 title that would be identical to the original, which is why (a) is required.
+
+**Image resolution** (#59): a small image looks pixelated on a big screen.
+The scan measures each Plex poster, background and logo (see §9). A
+resolution check fails when the image is smaller than its **minimum size**
+(width × height, either side 0 = any; 0–10000) and is n/a when the item has
+no such image or it could not be measured. The minimum is set per check (so
+per image kind) in Settings, next to the weight
+(`PUT /api/checks` `{"poster_resolution": {"min_size": {"width": 680, "height": 1000}}}`).
+These checks have the **warning** severity: they count in the score like the
+others, but the UI shows a failure as ⚠ rather than ✗.
+- Library table: the ⚠ cell shows the Plex size, and "↑" when TMDB or
+  fanart.tv has a sharper image (one that meets the minimum). The API returns
+  it per item as `resolution` (`{"poster": {"width", "height", "min_width",
+  "min_height", "low", "sharper"}}`), for failing kinds only.
+- Item detail: each Plex image shows its size. A low-resolution one gets a
+  "may look pixelated" note with a **suggested** image: the best-ranked
+  candidate (target language, textless, others; for logos TMDB and fanart.tv
+  together) that meets the minimum, and "Use the suggestion". Candidates
+  under the minimum are marked "low-res".
 
 - Each check can be **enabled/disabled and weighted (0–10)** in Settings.
 - **Score** = Σ weights of passed checks ÷ Σ weights of applicable enabled
@@ -311,6 +333,13 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
     `background`, `clearLogo`), plus the `thumb` and `art` paths.
   - Audio and subtitle languages as their BCP 47 tag (`fr`), or the ISO 639-2
     code (`fra`) when Plex has no tag.
+  - The size of the poster, background and logo (`image_sizes`), read from
+    the image header only (JPEG, PNG, GIF, WebP) with a request to the Plex
+    image path (never to an absolute URL, so the token stays on the server).
+    The size is cached with the image's path, which changes when the image
+    does, so a rescan measures only new or changed images. An image that
+    can't be measured is skipped (its check is n/a) and retried next scan.
+    Applying artwork re-reads the item and measures the new image.
 - **Rescans** update rows in place. Items and libraries that disappeared from
   Plex are deleted, but only once the scan has completed successfully, so a
   failed scan never wipes data.

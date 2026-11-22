@@ -21,8 +21,9 @@ func (s *Server) handleListChecks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"checks": list})
 }
 
-// handleConfigureChecks accepts {"<check id>": {"enabled": bool, "weight": int}}
-// and recomputes every item.
+// handleConfigureChecks accepts {"<check id>": {"enabled": bool, "weight": int,
+// "min_size": {"width": int, "height": int}}} (min_size: resolution checks
+// only) and recomputes every item.
 func (s *Server) handleConfigureChecks(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	var changes map[string]checks.Update
@@ -31,7 +32,8 @@ func (s *Server) handleConfigureChecks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.checks.Configure(r.Context(), changes); err != nil {
-		if errors.Is(err, checks.ErrUnknownCheck) || errors.Is(err, checks.ErrInvalidWeight) {
+		if errors.Is(err, checks.ErrUnknownCheck) || errors.Is(err, checks.ErrInvalidWeight) ||
+			errors.Is(err, checks.ErrInvalidMinSize) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}

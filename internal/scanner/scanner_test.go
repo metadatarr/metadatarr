@@ -457,3 +457,64 @@ func TestImageURLsStored(t *testing.T) {
 		t.Errorf("item without images: %q, %v", raw, err)
 	}
 }
+
+func TestImageSizesMeasuredAndCached(t *testing.T) {
+	e := newEnv(t)
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films"})
+	img := func(m *plex.Metadata) {
+		m.Thumb = "/library/metadata/101/thumb/1"
+		m.Image = []plex.Image{
+			{Type: "coverPoster", URL: "/library/metadata/101/thumb/1"},
+			{Type: "background", URL: "/library/metadata/101/art/1"},
+			{Type: "clearLogo", URL: "/library/metadata/101/clearLogo/1"}, // not served: unknown size
+		}
+	}
+	e.pms.SetItems("1", movie("101", "The Matrix", img))
+	e.pms.SetImage("/library/metadata/101/thumb/1", 680, 1000)
+	e.pms.SetImage("/library/metadata/101/art/1", 3840, 2160)
+
+	sizes := func() map[string]plex.MeasuredImage {
+		t.Helper()
+		var raw string
+		if err := e.db.QueryRow(`SELECT image_sizes FROM items WHERE rating_key = '101'`).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]plex.MeasuredImage{}
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	if s := e.scanAndWait(t, ""); s.Status != StatusCompleted {
+		t.Fatalf("scan: %+v", s)
+	}
+	want := map[string]plex.MeasuredImage{
+		"poster":     {Path: "/library/metadata/101/thumb/1", Size: plex.Size{Width: 680, Height: 1000}},
+		"background": {Path: "/library/metadata/101/art/1", Size: plex.Size{Width: 3840, Height: 2160}},
+	}
+	if got := sizes(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("image_sizes = %+v, want %+v", got, want)
+	}
+	if n := e.pms.ImageRequests; n != 3 {
+		t.Errorf("first scan: %d image requests, want 3", n)
+	}
+
+	// Rescan: known sizes are reused, the unknown logo is tried again.
+	e.pms.ImageRequests = 0
+	e.scanAndWait(t, "")
+	if n := e.pms.ImageRequests; n != 1 {
+		t.Errorf("rescan: %d image requests, want 1 (the logo)", n)
+	}
+
+	// A new poster (new path) is measured again.
+	e.pms.SetItems("1", movie("101", "The Matrix", img, func(m *plex.Metadata) {
+		m.Thumb = "/library/metadata/101/thumb/2"
+		m.Image[0].URL = "/library/metadata/101/thumb/2"
+	}))
+	e.pms.SetImage("/library/metadata/101/thumb/2", 2000, 3000)
+	e.scanAndWait(t, "")
+	if got := sizes()["poster"]; got.Size != (plex.Size{Width: 2000, Height: 3000}) {
+		t.Errorf("new poster = %+v", got)
+	}
+}
