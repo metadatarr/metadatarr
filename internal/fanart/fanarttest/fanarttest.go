@@ -31,6 +31,7 @@ type Fake struct {
 
 	mu       sync.Mutex
 	entries  map[string][]Logo // "movies/550", "tv/81189"
+	imdb     map[string]string // entry key -> IMDb ID (movies only)
 	limit    int
 	requests map[string]int
 	// ClientKeys records the client-key header of each request.
@@ -40,7 +41,7 @@ type Fake struct {
 // New starts a fake fanart.tv accepting apiKey; it is closed when the test ends.
 func New(t *testing.T, apiKey string) *Fake {
 	t.Helper()
-	f := &Fake{APIKey: apiKey, entries: map[string][]Logo{}, requests: map[string]int{}}
+	f := &Fake{APIKey: apiKey, entries: map[string][]Logo{}, imdb: map[string]string{}, requests: map[string]int{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
 	return f
@@ -55,8 +56,18 @@ func (f *Fake) Client(apiKey, clientKey secret.String) *fanart.Client {
 	return c
 }
 
-// AddMovie registers a movie by TMDB or IMDb ID.
-func (f *Fake) AddMovie(id string, logos ...Logo) { f.add("movies/"+id, logos) }
+// AddMovie registers a movie by TMDB or IMDb ID. Like on fanart.tv, the
+// entry has an IMDb ID.
+func (f *Fake) AddMovie(id string, logos ...Logo) {
+	f.add("movies/"+id, logos)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.imdb["movies/"+id] = "tt" + id
+}
+
+// AddCollection registers a collection by TMDB collection ID (on the movie
+// endpoint, without an IMDb ID, like on fanart.tv).
+func (f *Fake) AddCollection(id string, logos ...Logo) { f.add("movies/"+id, logos) }
 
 // AddTV registers a show by TVDB ID.
 func (f *Fake) AddTV(tvdbID string, logos ...Logo) { f.add("tv/"+tvdbID, logos) }
@@ -115,6 +126,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		hd, sd = "hdtvlogo", "clearlogo"
 	}
 	out := map[string]any{"name": "Fake " + key, hd: []any{}, sd: []any{}}
+	if strings.HasPrefix(key, "movies/") {
+		out["imdb_id"] = f.imdb[key] // "" for collections
+	}
 	for _, l := range logos {
 		lang := l.Lang
 		if lang == "" {

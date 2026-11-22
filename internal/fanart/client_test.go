@@ -101,3 +101,36 @@ func TestURLs(t *testing.T) {
 		t.Errorf("movie page = %q", got)
 	}
 }
+
+func TestFetchCollection(t *testing.T) {
+	f := fanarttest.New(t, "key")
+	f.AddCollection("263", fanarttest.Logo{ID: "dk", Lang: "fr", HD: true})
+	f.AddMovie("550", fanarttest.Logo{ID: "fc", Lang: "en", HD: true}) // a movie: has an IMDb ID
+	c := f.Client("key", "")
+	ctx := context.Background()
+
+	tests := []struct {
+		name, kind, id string
+		wantLogos      int
+		wantErr        error
+	}{
+		{"collection", fanart.KindCollection, "263", 1, nil},
+		{"same ID is a movie: not the collection", fanart.KindCollection, "550", 0, fanart.ErrNotFound},
+		{"movie lookups are unchanged", fanart.KindMovie, "550", 1, nil},
+		{"unknown collection", fanart.KindCollection, "1", 0, fanart.ErrNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, err := c.Fetch(ctx, tt.kind, tt.id)
+			if !errors.Is(err, tt.wantErr) || len(e.Images) != tt.wantLogos {
+				t.Fatalf("Fetch = %+v, %v", e, err)
+			}
+			if err == nil && (e.Kind != tt.kind || e.Images[0].Width != 800) {
+				t.Errorf("entity = %+v", e)
+			}
+		})
+	}
+	if n := f.Count("/v3/movies/263"); n != 1 {
+		t.Errorf("collection requested %d times on the movie endpoint", n)
+	}
+}

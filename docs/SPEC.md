@@ -117,14 +117,18 @@ backoff (honouring `Retry-After`, 5 attempts).
 ## 6b. fanart.tv lookup
 
 The third phase of a scan ("Looking up logos on fanart.tv…"), after TMDB
-linking. Only **movies and shows without a Plex `clearLogo`** are looked up:
+linking. Only **movies, shows and collections without a Plex `clearLogo`**
+are looked up:
 
 - **Movies** by their TMDB ID (the TMDB link, else a `tmdb://` GUID), else an
   `imdb://` GUID.
 - **Shows** by their TVDB ID: a `tvdb://` GUID, else the TVDB ID TMDB has for
   the linked show (`/3/tv/{id}/external_ids`, remembered per item).
-- **Collections are not looked up**: fanart.tv serves them on its movie
-  endpoint by TMDB collection ID, which can collide with a movie ID.
+- **Collections** linked to TMDB, by their TMDB collection ID on fanart.tv's
+  movie endpoint (e.g. `/v3/movies/263`, The Dark Knight Collection). A TMDB
+  collection ID can also be a TMDB movie ID, so the entry is accepted only if
+  it has **no IMDb ID** (collections never have one, movies almost always do);
+  otherwise it counts as "not found" (#55). Unlinked collections are skipped.
 
 Kept: the logos only (`hdmovielogo`/`movielogo`, `hdtvlogo`/`clearlogo`),
 with their language (`00` = no text), likes and size (HD 800×310, SD 400×155).

@@ -153,3 +153,46 @@ func TestFanartKeyTest(t *testing.T) {
 		t.Errorf("unauthenticated test = %d", r.Code)
 	}
 }
+
+func TestFanartCollectionLogos(t *testing.T) {
+	e := configured(t)
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetCollections("1", plex.Metadata{RatingKey: "901", Type: "collection", Title: "The Dark Knight - Saga"})
+	e.tmdb.Add(tmdbtest.Entry{Kind: "collection", ID: 263, Title: "The Dark Knight Collection"})
+	e.fanart.AddCollection("263", fanarttest.Logo{ID: "dk", Lang: "fr", Likes: 4, HD: true})
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","fanart_api_key":"fanart-key"}`)
+	e.scanAll()
+	// Collections are matched by hand (as in the bug report), then rescanned.
+	if r := e.do(http.MethodPut, "/api/items/901/tmdb", `{"tmdb_id":263}`); r.Code != http.StatusOK {
+		t.Fatalf("link = %d %s", r.Code, r.Body)
+	}
+	if st := e.scanAll(); st.Scan.Status != "completed" || st.Scan.Message != "" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+
+	var d struct {
+		Item struct {
+			Fanart *struct {
+				Kind  string `json:"kind"`
+				URL   string `json:"url"`
+				Logos []struct {
+					Lang string `json:"lang"`
+				} `json:"logos"`
+			} `json:"fanart"`
+		} `json:"item"`
+	}
+	e.do(http.MethodGet, "/api/items/901", "").decode(t, &d)
+	if fa := d.Item.Fanart; fa == nil || fa.Kind != "collection" || fa.URL != "https://fanart.tv/movie/263" ||
+		len(fa.Logos) != 1 || fa.Logos[0].Lang != "fr" {
+		t.Fatalf("fanart = %+v", d.Item.Fanart)
+	}
+	var rep struct {
+		Items []struct {
+			Bucket string `json:"bucket"`
+		} `json:"items"`
+	}
+	e.do(http.MethodGet, "/api/logos?type=collection", "").decode(t, &rep)
+	if len(rep.Items) != 1 || rep.Items[0].Bucket != "in_language" {
+		t.Errorf("missing logos = %+v", rep.Items)
+	}
+}

@@ -46,7 +46,7 @@ type LogoCandidate struct {
 
 // FanartRef is the fanart.tv entity of an item.
 type FanartRef struct {
-	Kind string `json:"kind"` // movie | tv
+	Kind string `json:"kind"` // movie | tv | collection
 	ID   string `json:"id"`
 	URL  string `json:"url"`
 }

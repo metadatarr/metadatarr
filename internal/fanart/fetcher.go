@@ -84,9 +84,8 @@ func guid(guids []string, scheme string) string {
 	return ""
 }
 
-// Fetch looks up every movie and show without a Plex logo in the given
-// libraries. Collections are not looked up: fanart.tv keys them by TMDB
-// collection ID on its movie endpoint, which would collide with movie IDs.
+// Fetch looks up every movie, show and collection without a Plex logo in the
+// given libraries. Collections are looked up only when linked to TMDB.
 func (f *Fetcher) Fetch(ctx context.Context, libraryKeys []string, p Progress) error {
 	c, err := f.Client(ctx)
 	if err != nil {
@@ -123,7 +122,7 @@ func (f *Fetcher) load(ctx context.Context, libraryKeys []string) ([]item, error
 		FROM items i
 		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
 		LEFT JOIN fanart_links fl ON fl.rating_key = i.rating_key
-		WHERE i.type IN ('movie', 'show') AND i.library_key IN (?`+strings.Repeat(",?", len(args)-1)+`)
+		WHERE i.type IN ('movie', 'show', 'collection') AND i.library_key IN (?`+strings.Repeat(",?", len(args)-1)+`)
 			AND NOT EXISTS (SELECT 1 FROM json_each(i.images) WHERE value = 'clearLogo')
 		ORDER BY i.rating_key`, args...)
 	if err != nil {
@@ -158,6 +157,10 @@ func resolve(ctx context.Context, tvdb TVDBFunc, it item) (kind, id string, viaT
 		}
 		if v := guid(it.guids, "imdb"); v != "" {
 			return KindMovie, v, 0, nil
+		}
+	case "collection":
+		if linked && it.linkKind == "collection" && it.tmdbID > 0 {
+			return KindCollection, strconv.FormatInt(it.tmdbID, 10), 0, nil
 		}
 	case "show":
 		if v := guid(it.guids, "tvdb"); v != "" {

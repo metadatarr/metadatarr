@@ -168,7 +168,7 @@ export type LogoCandidate = {
 	likes: number; // fanart.tv
 };
 
-export type FanartRef = { kind: 'movie' | 'tv'; id: string; url: string };
+export type FanartRef = { kind: 'movie' | 'tv' | 'collection'; id: string; url: string };
 
 export const sourceLabel = { tmdb: 'TMDB', fanart: 'fanart.tv' } as const;
 

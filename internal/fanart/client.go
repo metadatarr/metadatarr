@@ -29,11 +29,12 @@ var (
 	ErrNotFound     = errors.New("not found on fanart.tv")
 )
 
-// Entity kinds: fanart.tv looks movies up by TMDB (or IMDb) ID and shows by
-// TVDB ID.
+// Entity kinds: fanart.tv looks movies up by TMDB (or IMDb) ID, shows by
+// TVDB ID, and collections by TMDB collection ID on its movie endpoint.
 const (
-	KindMovie = "movie"
-	KindTV    = "tv"
+	KindMovie      = "movie"
+	KindTV         = "tv"
+	KindCollection = "collection"
 )
 
 // Image is one fanart.tv artwork. Only logos are kept for now.
@@ -49,7 +50,7 @@ type Image struct {
 
 // Entity is the artwork fanart.tv has for one movie or show.
 type Entity struct {
-	Kind   string  `json:"kind"` // movie | tv
+	Kind   string  `json:"kind"` // movie | tv | collection
 	ID     string  `json:"id"`
 	Name   string  `json:"name"`
 	Images []Image `json:"images"`
@@ -193,8 +194,9 @@ var logoFields = map[string][]struct {
 	name          string
 	width, height int
 }{
-	KindMovie: {{"hdmovielogo", 800, 310}, {"movielogo", 400, 155}},
-	KindTV:    {{"hdtvlogo", 800, 310}, {"clearlogo", 400, 155}},
+	KindMovie:      {{"hdmovielogo", 800, 310}, {"movielogo", 400, 155}},
+	KindCollection: {{"hdmovielogo", 800, 310}, {"movielogo", 400, 155}},
+	KindTV:         {{"hdtvlogo", 800, 310}, {"clearlogo", 400, 155}},
 }
 
 // normLang maps fanart.tv's "no language" markers ("00", "") to "".
@@ -230,12 +232,17 @@ func parse(kind, id string, raw map[string]json.RawMessage) Entity {
 	return e
 }
 
-// Fetch returns the logos of a movie (id: TMDB or IMDb ID) or a show (id:
-// TVDB ID).
+// Fetch returns the logos of a movie (id: TMDB or IMDb ID), a show (id: TVDB
+// ID) or a collection (id: TMDB collection ID).
+//
+// Collections share the movie endpoint, and a TMDB collection ID can also be
+// a TMDB movie ID. A collection lookup is therefore accepted only when the
+// entry has no IMDb ID: collections never have one, movies almost always do.
+// Otherwise it returns ErrNotFound.
 func (c *Client) Fetch(ctx context.Context, kind, id string) (Entity, error) {
 	var seg string
 	switch kind {
-	case KindMovie:
+	case KindMovie, KindCollection:
 		seg = "movies"
 	case KindTV:
 		seg = "tv"
@@ -245,6 +252,13 @@ func (c *Client) Fetch(ctx context.Context, kind, id string) (Entity, error) {
 	var raw map[string]json.RawMessage
 	if err := c.get(ctx, "/v3/"+seg+"/"+url.PathEscape(id), &raw); err != nil {
 		return Entity{}, err
+	}
+	if kind == KindCollection {
+		var imdb string
+		_ = json.Unmarshal(raw["imdb_id"], &imdb)
+		if strings.TrimSpace(imdb) != "" {
+			return Entity{}, ErrNotFound // a movie with the same ID, not the collection
+		}
 	}
 	return parse(kind, id, raw), nil
 }

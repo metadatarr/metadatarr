@@ -99,10 +99,13 @@ func TestFetcherResolvesAndCaches(t *testing.T) {
 	e.item(t, "4", "1", "movie", nil, nil)                                     // no ID at all
 	e.item(t, "5", "2", "show", []string{"tvdb://81189", "tmdb://1396"}, nil)  // TVDB GUID
 	e.item(t, "6", "2", "show", []string{"tmdb://1399"}, nil)                  // TVDB through TMDB
-	e.item(t, "7", "1", "collection", []string{"tmdb://10"}, nil)              // collections skipped
+	e.item(t, "7", "1", "collection", nil, nil)                                // linked collection
+	e.item(t, "9", "1", "collection", nil, nil)                                // not linked: skipped
 	e.item(t, "8", "1", "movie", []string{"tmdb://404"}, nil)                  // unknown on fanart.tv
 	e.link(t, "1", "movie", 550)
 	e.link(t, "6", "tv", 1399)
+	e.link(t, "7", "collection", 263)
+	e.fake.AddCollection("263", fanarttest.Logo{ID: "dk", Lang: "fr", HD: true})
 	e.fake.AddMovie("550", fanarttest.Logo{ID: "a", Lang: "en", HD: true})
 	e.fake.AddMovie("tt0133093", fanarttest.Logo{ID: "b", Lang: "fr"})
 	e.fake.AddTV("81189", fanarttest.Logo{ID: "c"})
@@ -112,7 +115,7 @@ func TestFetcherResolvesAndCaches(t *testing.T) {
 	if err := e.f.Fetch(context.Background(), []string{"1", "2"}, &p); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"1": "movie/550", "2": "movie/tt0133093", "5": "tv/81189", "6": "tv/121361", "8": "movie/404"}
+	want := map[string]string{"1": "movie/550", "2": "movie/tt0133093", "5": "tv/81189", "6": "tv/121361", "7": "collection/263", "8": "movie/404"}
 	if got := e.links(t); len(got) != len(want) {
 		t.Errorf("links = %v, want %v", got, want)
 	} else {
@@ -122,7 +125,7 @@ func TestFetcherResolvesAndCaches(t *testing.T) {
 			}
 		}
 	}
-	if p.total.Load() != 6 || p.done.Load() != 6 { // items 1, 2, 4, 5, 6, 8
+	if p.total.Load() != 8 || p.done.Load() != 8 { // items 1, 2, 4, 5, 6, 7, 8, 9
 		t.Errorf("progress = %d/%d", p.done.Load(), p.total.Load())
 	}
 	var found int
