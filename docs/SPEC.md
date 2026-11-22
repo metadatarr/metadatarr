@@ -202,7 +202,9 @@ item falls in exactly one bucket:
   - **Table** (≥ 768 px): poster thumbnail, title (year), score, one column per
     enabled check that applies to the tab's type (✓ pass, ✗ fail, – n/a, told
     apart by icon and label, not only colour), and "Open in TMDB" (TMDB
-    wordmark) or the link status when not linked. Sticky header and title
+    wordmark) or the link status when not linked, and "Open in Plex" (Plex Web
+    on app.plex.tv, by the server's machine ID). The page uses the full window
+    width so the columns fit; only the page scrolls vertically. Sticky header and title
     column. Clicking the Title or Score header sorts, again to reverse.
   - **Cards** (< 768 px): the same data, with pass/fail chips (n/a hidden).
   - **Filters:** link status, completion bucket (100 %, 80–99 %, 50–79 %,

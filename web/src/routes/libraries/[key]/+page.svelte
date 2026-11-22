@@ -13,6 +13,7 @@
 		type ScoreBucket
 	} from '#lib/api.ts';
 	import ItemDrawer from '#lib/components/ItemDrawer.svelte';
+	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 
 	type Kind = 'movie' | 'show' | 'season' | 'collection';
@@ -256,12 +257,15 @@
 	</div>
 {/snippet}
 
-{#snippet tmdb(it: HealthItem)}
-	{#if it.link.url}
-		<TmdbLink href={it.link.url} />
-	{:else}
-		<span class="rounded-full px-2 py-0.5 text-xs whitespace-nowrap {badge[it.link.status]}">{statusLabel[it.link.status]}</span>
-	{/if}
+{#snippet links(it: HealthItem)}
+	<div class="flex items-center justify-end gap-1.5">
+		<PlexLink ratingKey={it.rating_key} type={it.type} />
+		{#if it.link.url}
+			<TmdbLink href={it.link.url} />
+		{:else}
+			<span class="rounded-full px-2 py-0.5 text-xs whitespace-nowrap {badge[it.link.status]}">{statusLabel[it.link.status]}</span>
+		{/if}
+	</div>
 {/snippet}
 
 <a href="/" class="text-sm text-muted hover:text-ink">← Libraries</a>
@@ -362,7 +366,8 @@
 	<p class="mt-6 text-muted">No items match.</p>
 {:else}
 	<!-- Table (md and up) -->
-	<div class="mt-4 hidden max-h-[75vh] overflow-auto card-sticker md:block">
+	<!-- Only the page scrolls vertically; below xl the table may scroll sideways. -->
+	<div class="mt-4 hidden overflow-x-auto card-sticker md:block xl:overflow-visible">
 		<table class="w-full border-separate border-spacing-0 text-sm">
 			<thead class="sticky top-0 z-20 bg-card text-xs">
 				<tr>
@@ -378,7 +383,7 @@
 							{short[c.id] ?? c.name}
 						</th>
 					{/each}
-					<th scope="col" class="border-b-2 border-line px-3 py-2"><span class="sr-only">TMDB</span></th>
+					<th scope="col" class="border-b-2 border-line px-3 py-2"><span class="sr-only">Links</span></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -407,7 +412,7 @@
 									title="{c.name}: {r.word}" aria-label="{c.name}: {r.word}">{r.icon}</span>
 							</td>
 						{/each}
-						<td class="border-b border-line/20 px-3 text-right">{@render tmdb(it)}</td>
+						<td class="border-b border-line/20 px-3">{@render links(it)}</td>
 					</tr>
 				{/each}
 			</tbody>
@@ -442,7 +447,7 @@
 								{/if}
 							{/each}
 						</div>
-						<div class="mt-2">{@render tmdb(it)}</div>
+						<div class="mt-2 flex">{@render links(it)}</div>
 					</div>
 				</div>
 			</li>

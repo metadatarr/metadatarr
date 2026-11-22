@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { scoreClass, tmdbImage, type ItemDetail, type ItemView, type TMDBImage } from '#lib/api.ts';
 	import MatchPanel from '#lib/components/MatchPanel.svelte';
+	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 
 	// The item's Plex metadata, TMDB counterpart and checks (item page and library drawer).
@@ -87,6 +88,7 @@
 	{:else}
 		<span class="text-ink">not linked yet</span>
 	{/if}
+	<PlexLink ratingKey={item.rating_key} type={item.type} />
 	{#if item.type !== 'season'}
 		<button class="ml-auto btn-sticker bg-card text-ink px-2.5 py-1"
 			onclick={() => (matching = !matching)}>

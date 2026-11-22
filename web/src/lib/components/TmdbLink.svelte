@@ -1,5 +1,5 @@
 <script lang="ts">
-	// "Open in TMDB" with a TMDB-style wordmark (brand gradient on TMDB navy).
+	// "Open in TMDB" as a TMDB-style wordmark (brand gradient on TMDB navy).
 	// Clicks don't bubble, so it can sit inside a clickable row.
 	let { href }: { href: string } = $props();
 	// Unique per instance: a gradient defined inside a hidden copy (table vs cards) would not render.
@@ -7,8 +7,8 @@
 	const gid = `tmdb-gradient-${uid}`;
 </script>
 
-<a {href} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()}
-	class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border-2 border-line bg-[#0d253f] px-2 py-0.5 text-xs font-semibold text-white hover:brightness-125">
+<a {href} target="_blank" rel="noopener" title="Open in TMDB" aria-label="Open in TMDB" onclick={(e) => e.stopPropagation()}
+	class="inline-flex h-6 shrink-0 items-center rounded-lg border-2 border-line bg-[#0d253f] px-2 hover:brightness-125">
 	<svg viewBox="0 0 70 20" class="h-3" aria-hidden="true">
 		<defs>
 			<linearGradient id={gid} x1="0" x2="1">
@@ -21,5 +21,4 @@
 			fill="url(#{gid})">TMDB</text>
 		<rect x="54" y="4" width="16" height="13" rx="6.5" fill="url(#{gid})" />
 	</svg>
-	Open in TMDB
 </a>
