@@ -2,7 +2,9 @@ package checks
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -251,12 +253,53 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 	return report, nil
 }
 
-// Poster returns an item's Plex poster path ("" if none).
-func (e *Engine) Poster(ctx context.Context, ratingKey string) (string, error) {
-	var thumb string
-	err := e.db.QueryRowContext(ctx, `SELECT thumb FROM items WHERE rating_key = ?`, ratingKey).Scan(&thumb)
+// Image kinds served by the image proxy.
+const (
+	ImagePoster     = "poster"
+	ImageBackground = "background"
+	ImageLogo       = "logo"
+)
+
+// ErrNoImage is returned when an item has no image of the requested kind.
+var ErrNoImage = errors.New("no image")
+
+// ImagePath returns the Plex path of an item's poster, background or logo.
+// It returns ErrItemNotFound, ErrNoImage, or ErrInvalidFilter for an
+// unknown kind.
+func (e *Engine) ImagePath(ctx context.Context, ratingKey, kind string) (string, error) {
+	var thumb, art, raw string
+	err := e.db.QueryRowContext(ctx, `SELECT thumb, art, image_urls FROM items WHERE rating_key = ?`, ratingKey).
+		Scan(&thumb, &art, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrItemNotFound
+	}
 	if err != nil {
 		return "", err
 	}
-	return thumb, nil
+	urls := map[string]string{}
+	_ = json.Unmarshal([]byte(raw), &urls)
+	var path string
+	switch kind {
+	case ImagePoster:
+		path = firstNonEmpty(urls["coverPoster"], thumb)
+	case ImageBackground:
+		path = firstNonEmpty(urls["background"], art)
+	case ImageLogo:
+		path = urls["clearLogo"]
+	default:
+		return "", fmt.Errorf("%w: image %q", ErrInvalidFilter, kind)
+	}
+	if path == "" {
+		return "", ErrNoImage
+	}
+	return path, nil
+}
+
+func firstNonEmpty(s ...string) string {
+	for _, v := range s {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

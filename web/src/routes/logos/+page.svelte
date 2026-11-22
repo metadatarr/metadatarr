@@ -149,14 +149,14 @@
 	{#each report?.items ?? [] as it (it.rating_key)}
 		<li class="flex gap-4 rounded-lg border border-slate-800 p-3">
 			{#if it.has_poster}
-				<img src="/api/items/{it.rating_key}/poster?w=120" alt="" loading="lazy" width="60" height="90"
+				<img src="/api/items/{it.rating_key}/image/poster?w=120" alt="" loading="lazy" width="60" height="90"
 					class="h-[90px] w-[60px] shrink-0 rounded bg-slate-800 object-cover" />
 			{:else}
 				<div class="h-[90px] w-[60px] shrink-0 rounded bg-slate-800"></div>
 			{/if}
 			<div class="min-w-0 flex-1">
 				<div class="flex flex-wrap items-center gap-2">
-					<span class="font-semibold">{it.title}</span>
+					<a href="/items/{it.rating_key}" class="font-semibold hover:text-amber-400">{it.title}</a>
 					{#if it.year}<span class="text-slate-400">({it.year})</span>{/if}
 					{#if it.type !== 'movie'}
 						<span class="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-400">{it.type}</span>

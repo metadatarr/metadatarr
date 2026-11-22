@@ -49,6 +49,7 @@ export type Library = {
 	language: string;
 	scanned_at: string | null;
 	counts: Record<string, number>;
+	health?: LibraryHealth;
 };
 
 export type Scan = {
@@ -172,4 +173,65 @@ export type LogoReport = {
 	total: number;
 	counts: Record<LogoBucket, number>;
 	libraries: { key: string; title: string; missing: number; fixable: number }[];
+};
+
+export type CheckResult = {
+	id: string;
+	name: string;
+	weight: number;
+	result: 'pass' | 'fail' | 'na';
+};
+
+export type Translation = { lang: string; region: string; title?: string; overview?: string; tagline?: string };
+
+export type ItemDetail = {
+	rating_key: string;
+	library_key: string;
+	library_title: string;
+	type: 'movie' | 'show' | 'season' | 'collection';
+	title: string;
+	original_title: string;
+	sort_title: string;
+	summary: string;
+	tagline: string;
+	year: number;
+	originally_available: string;
+	content_rating: string;
+	studio: string;
+	season_index: number;
+	genres: string[];
+	guids: string[];
+	images: string[];
+	has_poster: boolean;
+	has_background: boolean;
+	has_logo: boolean;
+	audio_languages: string[];
+	subtitle_languages: string[];
+	target_language: string;
+	scanned_at: string;
+	parent?: { rating_key: string; title: string };
+	link: ItemView['link'];
+	tmdb: {
+		kind: string;
+		id: number;
+		season_number: number;
+		url: string;
+		title: string;
+		original_title: string;
+		original_language: string;
+		year: number;
+		target: Translation | null;
+		languages: string[];
+		images: Record<'poster' | 'backdrop' | 'logo', TMDBImage[]>;
+		image_counts: Record<'poster' | 'backdrop' | 'logo', number>;
+		fetched_at: string;
+	} | null;
+	score: number | null;
+	checks: CheckResult[];
+	seasons?: HealthItem[];
+};
+
+export type LibraryHealth = {
+	average_score: number | null;
+	top_failing: { id: string; name: string; count: number }[];
 };

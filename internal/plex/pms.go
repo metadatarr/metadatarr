@@ -201,11 +201,15 @@ func (p *PMS) Children(ctx context.Context, ratingKey string) ([]Metadata, error
 }
 
 // Photo returns a resized image from the server's photo transcoder. path is
-// an item's thumb or art path (e.g. "/library/metadata/1/thumb/1700000000").
-// The caller must close the body.
-func (p *PMS) Photo(ctx context.Context, path string, width, height int) (io.ReadCloser, string, error) {
+// an item's image path (e.g. "/library/metadata/1/thumb/1700000000").
+// format is "" (server default, JPEG) or "png" (keeps transparency, for
+// logos). The caller must close the body.
+func (p *PMS) Photo(ctx context.Context, path string, width, height int, format string) (io.ReadCloser, string, error) {
 	q := url.Values{}
 	q.Set("url", path)
+	if format != "" {
+		q.Set("format", format)
+	}
 	q.Set("width", strconv.Itoa(width))
 	q.Set("height", strconv.Itoa(height))
 	q.Set("minSize", "1")

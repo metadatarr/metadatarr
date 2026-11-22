@@ -495,6 +495,7 @@ type row struct {
 	SeasonIndex                                              int
 	Thumb, Art                                               string
 	Genres, GUIDs, Images, AudioLanguages, SubtitleLanguages []string
+	ImageURLs                                                map[string]string // type -> Plex URL
 	AddedAt, UpdatedAt                                       int64
 }
 
@@ -529,8 +530,14 @@ func toRow(md plex.Metadata, libKey, parentKey string) row {
 	for _, g := range md.Guids {
 		guids = append(guids, g.ID)
 	}
+	r.ImageURLs = map[string]string{}
 	for _, im := range md.Image {
 		images = append(images, im.Type)
+		if im.URL != "" {
+			if _, seen := r.ImageURLs[im.Type]; !seen {
+				r.ImageURLs[im.Type] = im.URL
+			}
+		}
 	}
 	for _, media := range md.Media {
 		for _, part := range media.Part {
@@ -553,6 +560,14 @@ func toRow(md plex.Metadata, libKey, parentKey string) row {
 	return r
 }
 
+func toJSONMap(m map[string]string) string {
+	if m == nil {
+		return "{}"
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
 func toJSON(v []string) string {
 	b, _ := json.Marshal(v)
 	return string(b)
@@ -566,15 +581,15 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	defer func() { _ = tx.Rollback() }()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO items (rating_key, library_key, parent_key, type, guid, title,
 		original_title, sort_title, summary, tagline, year, originally_available, content_rating, studio,
-		season_index, thumb, art, genres, guids, images, audio_languages, subtitle_languages,
+		season_index, thumb, art, genres, guids, images, image_urls, audio_languages, subtitle_languages,
 		plex_added_at, plex_updated_at, scan_id, scanned_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(rating_key) DO UPDATE SET library_key = excluded.library_key, parent_key = excluded.parent_key,
 			type = excluded.type, guid = excluded.guid, title = excluded.title, original_title = excluded.original_title,
 			sort_title = excluded.sort_title, summary = excluded.summary, tagline = excluded.tagline, year = excluded.year,
 			originally_available = excluded.originally_available, content_rating = excluded.content_rating,
 			studio = excluded.studio, season_index = excluded.season_index, thumb = excluded.thumb, art = excluded.art,
-			genres = excluded.genres, guids = excluded.guids, images = excluded.images,
+			genres = excluded.genres, guids = excluded.guids, images = excluded.images, image_urls = excluded.image_urls,
 			audio_languages = excluded.audio_languages, subtitle_languages = excluded.subtitle_languages,
 			plex_added_at = excluded.plex_added_at, plex_updated_at = excluded.plex_updated_at,
 			scan_id = excluded.scan_id, scanned_at = excluded.scanned_at`)
@@ -586,7 +601,7 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	for _, r := range rows {
 		if _, err := stmt.ExecContext(ctx, r.RatingKey, r.LibraryKey, r.ParentKey, r.Type, r.GUID, r.Title,
 			r.OriginalTitle, r.SortTitle, r.Summary, r.Tagline, r.Year, r.OriginallyAvailable, r.ContentRating,
-			r.Studio, r.SeasonIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images),
+			r.Studio, r.SeasonIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images), toJSONMap(r.ImageURLs),
 			toJSON(r.AudioLanguages), toJSON(r.SubtitleLanguages), r.AddedAt, r.UpdatedAt, scanID, ts); err != nil {
 			return fmt.Errorf("save item %s: %w", r.RatingKey, err)
 		}

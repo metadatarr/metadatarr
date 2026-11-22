@@ -34,6 +34,7 @@ type Item struct {
 // fail. Sort is "title" (default) or "score" (worst first).
 type Filter struct {
 	Library string
+	Parent  string // a show's rating key: its seasons
 	Type    string
 	Link    string
 	Failing []string
@@ -46,6 +47,10 @@ type Filter struct {
 func (f Filter) where() (string, []any, error) {
 	conds := []string{}
 	args := []any{}
+	if f.Parent != "" {
+		conds = append(conds, `i.parent_key = ?`)
+		args = append(args, f.Parent)
+	}
 	if f.Library != "" {
 		conds = append(conds, `i.library_key = ?`)
 		args = append(args, f.Library)

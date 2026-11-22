@@ -66,10 +66,11 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/checks", s.requireSession(s.handleListChecks))
 	mux.HandleFunc("PUT /api/checks", s.requireSession(s.handleConfigureChecks))
 	mux.HandleFunc("GET /api/items", s.requireSession(s.handleItems))
+	mux.HandleFunc("GET /api/items/{key}", s.requireSession(s.handleItemDetail))
 	mux.HandleFunc("GET /api/libraries/{key}/summary", s.requireSession(s.handleLibrarySummary))
 	mux.HandleFunc("PUT /api/libraries/{key}/target-language", s.requireSession(s.handleTargetLanguage))
 	mux.HandleFunc("GET /api/logos", s.requireSession(s.handleMissingLogos))
-	mux.HandleFunc("GET /api/items/{key}/poster", s.requireSession(s.handlePoster))
+	mux.HandleFunc("GET /api/items/{key}/image/{kind}", s.requireSession(s.handleImage))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

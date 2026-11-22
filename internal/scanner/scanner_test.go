@@ -397,3 +397,21 @@ func TestChecksRecomputedAfterScan(t *testing.T) {
 		t.Errorf("scan with failing checker = %+v", s)
 	}
 }
+
+func TestImageURLsStored(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	e.scanAndWait(t, "")
+	var raw string
+	if err := e.db.QueryRow(`SELECT image_urls FROM items WHERE rating_key = '101'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var urls map[string]string
+	_ = json.Unmarshal([]byte(raw), &urls)
+	if urls["clearLogo"] != "/x/clearLogo" || urls["coverPoster"] != "/x/coverPoster" || len(urls) != 3 {
+		t.Errorf("image_urls = %s", raw)
+	}
+	if err := e.db.QueryRow(`SELECT image_urls FROM items WHERE rating_key = '103'`).Scan(&raw); err != nil || raw != "{}" {
+		t.Errorf("item without images: %q, %v", raw, err)
+	}
+}

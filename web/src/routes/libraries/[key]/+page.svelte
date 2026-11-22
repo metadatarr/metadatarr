@@ -24,7 +24,8 @@
 
 	// Filters.
 	let status = $state<'' | LinkStatus>('');
-	let failing = $state('');
+	// Deep link: /libraries/1?failing=has_logo
+	let failing = $state(page.url.searchParams.get('failing') ?? '');
 	let kind = $state<'' | 'season'>('');
 	let sort = $state<'title' | 'score'>('title');
 	let query = $state('');
@@ -254,7 +255,7 @@
 				</span>
 				<div class="min-w-0 flex-1">
 					<div>
-						<span class="font-medium">{itemTitle(it)}</span>
+						<a href="/items/{it.rating_key}" class="font-medium hover:text-amber-400">{itemTitle(it)}</a>
 						{#if it.year}<span class="text-slate-400"> ({it.year})</span>{/if}
 						{#if it.type === 'collection'}
 							<span class="ml-1 rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-400">collection</span>

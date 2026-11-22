@@ -1,7 +1,6 @@
 package server
 
 import (
-	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
@@ -31,29 +30,34 @@ func (s *Server) handleMissingLogos(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Poster sizes the proxy accepts (width; height is 1.5x).
+// Image proxy widths (heights follow each kind's aspect ratio).
 const (
-	minPosterWidth     = 60
-	maxPosterWidth     = 600
-	defaultPosterWidth = 160
+	minImageWidth     = 60
+	maxImageWidth     = 1280
+	defaultImageWidth = 300
 )
 
-// handlePoster streams an item's Plex poster through the server, so the
-// browser never sees the Plex token. Only stored poster paths are fetched.
-func (s *Server) handlePoster(w http.ResponseWriter, r *http.Request) {
+// handleImage streams an item's Plex poster, background or logo through the
+// server, so the browser never sees the Plex token. Only stored image paths
+// are fetched. Logos are requested as PNG to keep their transparency.
+func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 	width, err := strconv.Atoi(r.URL.Query().Get("w"))
 	if err != nil {
-		width = defaultPosterWidth
+		width = defaultImageWidth
 	}
-	width = min(max(width, minPosterWidth), maxPosterWidth)
+	width = min(max(width, minImageWidth), maxImageWidth)
 
-	thumb, err := s.checks.Poster(r.Context(), r.PathValue("key"))
+	kind := r.PathValue("kind")
+	path, err := s.checks.ImagePath(r.Context(), r.PathValue("key"), kind)
 	switch {
-	case errors.Is(err, sql.ErrNoRows) || err == nil && thumb == "":
-		writeError(w, http.StatusNotFound, "no poster")
+	case errors.Is(err, checks.ErrInvalidFilter):
+		writeError(w, http.StatusBadRequest, "image must be poster, background or logo")
+		return
+	case errors.Is(err, checks.ErrItemNotFound), errors.Is(err, checks.ErrNoImage):
+		writeError(w, http.StatusNotFound, "no such image")
 		return
 	case err != nil:
-		slog.Error("poster lookup", "err", err)
+		slog.Error("image lookup", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not read the item")
 		return
 	}
@@ -65,10 +69,17 @@ func (s *Server) handlePoster(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read the server configuration")
 		return
 	}
-	body, contentType, err := pms.Photo(r.Context(), thumb, width, width*3/2)
+	height, format := width*3/2, ""
+	switch kind {
+	case checks.ImageBackground:
+		height = width * 9 / 16
+	case checks.ImageLogo:
+		height, format = width/2, "png"
+	}
+	body, contentType, err := pms.Photo(r.Context(), path, width, height, format)
 	if err != nil {
-		slog.Warn("poster from plex", "item", r.PathValue("key"), "err", err)
-		writeError(w, http.StatusBadGateway, "could not fetch the poster from Plex")
+		slog.Warn("image from plex", "item", r.PathValue("key"), "kind", kind, "err", err)
+		writeError(w, http.StatusBadGateway, "could not fetch the image from Plex")
 		return
 	}
 	defer func() { _ = body.Close() }()
@@ -78,5 +89,5 @@ func (s *Server) handlePoster(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = io.Copy(w, io.LimitReader(body, 10<<20))
+	_, _ = io.Copy(w, io.LimitReader(body, 20<<20))
 }

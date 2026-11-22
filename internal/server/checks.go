@@ -115,3 +115,16 @@ func (s *Server) recomputeItem(r *http.Request, ratingKey string) {
 		slog.Error("recompute item checks", "item", ratingKey, "err", err)
 	}
 }
+
+func (s *Server) handleItemDetail(w http.ResponseWriter, r *http.Request) {
+	d, err := s.checks.Detail(r.Context(), r.PathValue("key"))
+	switch {
+	case errors.Is(err, checks.ErrItemNotFound):
+		writeError(w, http.StatusNotFound, "item not found")
+	case err != nil:
+		slog.Error("item detail", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the item")
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"item": d})
+	}
+}

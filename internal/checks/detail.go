@@ -1,0 +1,241 @@
+package checks
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/vince5678/metadatarr/internal/tmdb"
+)
+
+// MaxImagesPerType bounds the TMDB images returned per type in a detail.
+const MaxImagesPerType = 6
+
+// CheckResult is one check's outcome for an item.
+type CheckResult struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Weight int    `json:"weight"`
+	Result Result `json:"result"` // pass | fail | na
+}
+
+// TMDBSide is the TMDB half of the Plex-vs-TMDB comparison.
+type TMDBSide struct {
+	Kind             string                  `json:"kind"`
+	ID               int64                   `json:"id"`
+	SeasonNumber     int                     `json:"season_number"`
+	URL              string                  `json:"url"`
+	Title            string                  `json:"title"`
+	OriginalTitle    string                  `json:"original_title"`
+	OriginalLanguage string                  `json:"original_language"`
+	Year             int                     `json:"year"`
+	Target           *tmdb.Translation       `json:"target"` // translation in the target language, if any
+	Languages        []string                `json:"languages"`
+	Images           map[string][]tmdb.Image `json:"images"`       // poster, backdrop, logo: best first
+	ImageCounts      map[string]int          `json:"image_counts"` // all images per type
+	FetchedAt        string                  `json:"fetched_at"`
+}
+
+// Ref is a link to another item.
+type Ref struct {
+	RatingKey string `json:"rating_key"`
+	Title     string `json:"title"`
+}
+
+// ItemDetail is everything known about one item.
+type ItemDetail struct {
+	RatingKey           string        `json:"rating_key"`
+	LibraryKey          string        `json:"library_key"`
+	LibraryTitle        string        `json:"library_title"`
+	Type                string        `json:"type"`
+	Title               string        `json:"title"`
+	OriginalTitle       string        `json:"original_title"`
+	SortTitle           string        `json:"sort_title"`
+	Summary             string        `json:"summary"`
+	Tagline             string        `json:"tagline"`
+	Year                int           `json:"year"`
+	OriginallyAvailable string        `json:"originally_available"`
+	ContentRating       string        `json:"content_rating"`
+	Studio              string        `json:"studio"`
+	SeasonIndex         int           `json:"season_index"`
+	Genres              []string      `json:"genres"`
+	GUIDs               []string      `json:"guids"`
+	Images              []string      `json:"images"`
+	HasPoster           bool          `json:"has_poster"`
+	HasBackground       bool          `json:"has_background"`
+	HasLogo             bool          `json:"has_logo"`
+	AudioLanguages      []string      `json:"audio_languages"`
+	SubtitleLanguages   []string      `json:"subtitle_languages"`
+	TargetLanguage      string        `json:"target_language"`
+	ScannedAt           string        `json:"scanned_at"`
+	Parent              *Ref          `json:"parent,omitempty"`
+	Link                tmdb.LinkView `json:"link"`
+	TMDB                *TMDBSide     `json:"tmdb"`
+	Score               *float64      `json:"score"`
+	Checks              []CheckResult `json:"checks"`
+	Seasons             []Item        `json:"seasons,omitempty"`
+}
+
+func unmarshalList(raw string) []string {
+	out := []string{}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+// Detail returns one item with its Plex metadata, TMDB counterpart, check
+// results and (for shows) seasons.
+func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, error) {
+	var d ItemDetail
+	var genres, guids, images, imageURLs, audio, subs, libLang, target, cands string
+	var parentKey, parentTitle, thumb, art string
+	var score sql.NullFloat64
+	var eTitle, eOrigTitle, eLang, eImages, eTrans, eFetched sql.NullString
+	var eYear sql.NullInt64
+	l := &d.Link
+	err := e.db.QueryRowContext(ctx, `SELECT i.rating_key, i.library_key, lib.title, i.type, i.title, i.original_title,
+			i.sort_title, i.summary, i.tagline, i.year, i.originally_available, i.content_rating, i.studio,
+			i.season_index, i.genres, i.guids, i.images, i.image_urls, i.thumb, i.art, i.audio_languages,
+			i.subtitle_languages, i.scanned_at, lib.language, lib.target_language, i.parent_key, COALESCE(p.title, ''),
+			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
+			COALESCE(t.season_number, -1), COALESCE(t.candidates, '[]'), h.score,
+			en.title, en.original_title, en.original_language, en.year, en.images, en.translations, en.fetched_at
+		FROM items i
+		JOIN libraries lib ON lib.key = i.library_key
+		LEFT JOIN items p ON p.rating_key = i.parent_key
+		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
+		LEFT JOIN item_health h ON h.rating_key = i.rating_key
+		LEFT JOIN tmdb_entities en ON t.status = 'linked' AND en.kind = t.tmdb_kind
+			AND en.tmdb_id = t.tmdb_id AND en.season_number = t.season_number
+		WHERE i.rating_key = ?`, ratingKey).Scan(
+		&d.RatingKey, &d.LibraryKey, &d.LibraryTitle, &d.Type, &d.Title, &d.OriginalTitle, &d.SortTitle,
+		&d.Summary, &d.Tagline, &d.Year, &d.OriginallyAvailable, &d.ContentRating, &d.Studio, &d.SeasonIndex,
+		&genres, &guids, &images, &imageURLs, &thumb, &art, &audio, &subs, &d.ScannedAt, &libLang, &target,
+		&parentKey, &parentTitle, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score,
+		&eTitle, &eOrigTitle, &eLang, &eYear, &eImages, &eTrans, &eFetched)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ItemDetail{}, ErrItemNotFound
+	}
+	if err != nil {
+		return ItemDetail{}, err
+	}
+
+	d.Genres, d.GUIDs, d.Images = unmarshalList(genres), unmarshalList(guids), unmarshalList(images)
+	d.AudioLanguages, d.SubtitleLanguages = normLangs(audio), normLangs(subs)
+	urls := map[string]string{}
+	_ = json.Unmarshal([]byte(imageURLs), &urls)
+	d.HasPoster = slices.Contains(d.Images, "coverPoster") || thumb != ""
+	d.HasBackground = slices.Contains(d.Images, "background") || art != ""
+	d.HasLogo = urls["clearLogo"] != "" // the image proxy needs its URL
+	d.TargetLanguage = NormLang(target)
+	if d.TargetLanguage == "" {
+		d.TargetLanguage = NormLang(libLang)
+	}
+	if parentKey != "" {
+		d.Parent = &Ref{RatingKey: parentKey, Title: parentTitle}
+	}
+	if score.Valid {
+		s := score.Float64
+		d.Score = &s
+	}
+
+	if l.Status == "" {
+		l.Status = tmdb.StatusPending
+	}
+	if l.Status == tmdb.StatusSuggested {
+		_ = json.Unmarshal([]byte(cands), &l.Candidates)
+	}
+	if l.Status == tmdb.StatusLinked {
+		l.URL = tmdb.URL(l.Kind, l.ID, l.SeasonNumber)
+		if eFetched.Valid {
+			d.TMDB = tmdbSide(l, eTitle.String, eOrigTitle.String, eLang.String, int(eYear.Int64),
+				eImages.String, eTrans.String, eFetched.String, d.TargetLanguage)
+		}
+	}
+
+	if d.Checks, err = e.itemChecks(ctx, ratingKey); err != nil {
+		return ItemDetail{}, err
+	}
+	if d.Type == "show" {
+		if d.Seasons, _, err = e.Items(ctx, Filter{Parent: ratingKey, Type: "season", Limit: 500}); err != nil {
+			return ItemDetail{}, err
+		}
+	}
+	return d, nil
+}
+
+func tmdbSide(l *tmdb.LinkView, title, origTitle, origLang string, year int, imagesJSON, transJSON, fetched, target string) *TMDBSide {
+	side := &TMDBSide{Kind: l.Kind, ID: l.ID, SeasonNumber: l.SeasonNumber, URL: l.URL, Title: title,
+		OriginalTitle: origTitle, OriginalLanguage: origLang, Year: year, FetchedAt: fetched,
+		Images: map[string][]tmdb.Image{}, ImageCounts: map[string]int{}, Languages: []string{}}
+
+	var trs []tmdb.Translation
+	_ = json.Unmarshal([]byte(transJSON), &trs)
+	seen := map[string]bool{}
+	for i := range trs {
+		lang := NormLang(trs[i].Language)
+		if lang != "" && !seen[lang] {
+			seen[lang] = true
+			side.Languages = append(side.Languages, lang)
+		}
+		if lang == target && side.Target == nil {
+			side.Target = &trs[i]
+		}
+	}
+	slices.Sort(side.Languages)
+
+	var imgs []tmdb.Image
+	_ = json.Unmarshal([]byte(imagesJSON), &imgs)
+	byType := map[string][]tmdb.Image{}
+	for _, im := range imgs {
+		byType[im.Type] = append(byType[im.Type], im)
+	}
+	for _, typ := range []string{"poster", "backdrop", "logo"} {
+		list := byType[typ]
+		side.ImageCounts[typ] = len(list)
+		rankLogos(list, target) // same ranking for every type: target, textless, others
+		if len(list) > MaxImagesPerType {
+			list = list[:MaxImagesPerType]
+		}
+		side.Images[typ] = append([]tmdb.Image{}, list...)
+	}
+	return side
+}
+
+// itemChecks returns every enabled check with its result for the item (n/a
+// when it did not apply).
+func (e *Engine) itemChecks(ctx context.Context, ratingKey string) ([]CheckResult, error) {
+	views, err := e.Checks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := e.db.QueryContext(ctx, `SELECT check_id, result FROM item_checks WHERE rating_key = ?`, ratingKey)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	results := map[string]Result{}
+	for rows.Next() {
+		var id, r string
+		if err := rows.Scan(&id, &r); err != nil {
+			return nil, err
+		}
+		results[id] = Result(r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := []CheckResult{}
+	for _, v := range views {
+		if !v.Enabled {
+			continue
+		}
+		r, ok := results[v.ID]
+		if !ok {
+			r = NA
+		}
+		out = append(out, CheckResult{ID: v.ID, Name: v.Name, Weight: v.Weight, Result: r})
+	}
+	return out, nil
+}

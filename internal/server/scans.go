@@ -6,9 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 
 	"github.com/vince5678/metadatarr/internal/auth"
+	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/scanner"
 )
 
@@ -19,7 +21,43 @@ func (s *Server) handleLibraries(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read libraries")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"libraries": libs})
+	type failing struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Count int    `json:"count"`
+	}
+	type health struct {
+		AverageScore *float64  `json:"average_score"`
+		TopFailing   []failing `json:"top_failing"` // up to 3, most frequent first
+	}
+	type view struct {
+		scanner.Library
+		Health health `json:"health"`
+	}
+	out := make([]view, 0, len(libs))
+	for _, l := range libs {
+		v := view{Library: l, Health: health{TopFailing: []failing{}}}
+		sum, err := s.checks.LibrarySummary(r.Context(), l.Key)
+		if err != nil {
+			slog.Error("library summary", "library", l.Key, "err", err)
+		} else {
+			v.Health.AverageScore = sum.AverageScore
+			for id, n := range sum.Failing {
+				if c, ok := checks.ByID(id); ok {
+					v.Health.TopFailing = append(v.Health.TopFailing, failing{ID: id, Name: c.Name, Count: n})
+				}
+			}
+			sort.Slice(v.Health.TopFailing, func(i, j int) bool {
+				a, b := v.Health.TopFailing[i], v.Health.TopFailing[j]
+				return a.Count > b.Count || a.Count == b.Count && a.ID < b.ID
+			})
+			if len(v.Health.TopFailing) > 3 {
+				v.Health.TopFailing = v.Health.TopFailing[:3]
+			}
+		}
+		out = append(out, v)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"libraries": out})
 }
 
 // handleStartScan starts a scan of one library ({"library_key": "1"}) or of

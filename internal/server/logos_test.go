@@ -33,7 +33,7 @@ func TestMissingLogosOverHTTP(t *testing.T) {
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1",
 		plex.Metadata{RatingKey: "101", Type: "movie", Title: "With Logo", Guids: []plex.GUID{{ID: "tmdb://1"}},
-			Image: []plex.Image{{Type: "clearLogo"}}},
+			Image: []plex.Image{{Type: "clearLogo", URL: "/library/metadata/101/clearLogo/1"}}},
 		plex.Metadata{RatingKey: "102", Type: "movie", Title: "Fixable", Guids: []plex.GUID{{ID: "tmdb://2"}},
 			Thumb: "/library/metadata/102/thumb/1", Image: []plex.Image{{Type: "coverPoster"}}},
 		plex.Metadata{RatingKey: "103", Type: "movie", Title: "Nothing", Guids: []plex.GUID{{ID: "tmdb://3"}}})
@@ -71,28 +71,35 @@ func TestMissingLogosOverHTTP(t *testing.T) {
 		}
 	}
 
-	// Poster proxy: fetched from Plex with the server token, never exposed.
-	r = e.do(http.MethodGet, "/api/items/102/poster?w=100", "")
+	// Image proxy: fetched from Plex with the server token, never exposed.
+	r = e.do(http.MethodGet, "/api/items/102/image/poster?w=100", "")
 	if r.Code != http.StatusOK || r.Body != "fake-jpeg:/library/metadata/102/thumb/1:100" {
 		t.Fatalf("poster = %d %q", r.Code, r.Body)
 	}
 	if strings.Contains(r.Body, "server-token") {
-		t.Error("poster leaks the token")
+		t.Error("image leaks the token")
 	}
-	if r := e.do(http.MethodGet, "/api/items/102/poster?w=99999", ""); !strings.HasSuffix(r.Body, ":600") {
+	if r := e.do(http.MethodGet, "/api/items/102/image/poster?w=99999", ""); !strings.HasSuffix(r.Body, ":1280") {
 		t.Errorf("width not clamped: %q", r.Body)
 	}
-	if r := e.do(http.MethodGet, "/api/items/103/poster", ""); r.Code != http.StatusNotFound {
-		t.Errorf("no poster = %d", r.Code)
+	if r := e.do(http.MethodGet, "/api/items/101/image/logo?w=200", ""); r.Code != http.StatusOK ||
+		r.Body != "fake-png:/library/metadata/101/clearLogo/1:200" {
+		t.Errorf("logo = %d %q", r.Code, r.Body)
 	}
-	if r := e.do(http.MethodGet, "/api/items/999/poster", ""); r.Code != http.StatusNotFound {
-		t.Errorf("unknown item = %d", r.Code)
+	for path, want := range map[string]int{
+		"/api/items/103/image/poster": http.StatusNotFound, // no poster
+		"/api/items/999/image/poster": http.StatusNotFound, // unknown item
+		"/api/items/102/image/banner": http.StatusBadRequest,
+	} {
+		if r := e.do(http.MethodGet, path, ""); r.Code != want {
+			t.Errorf("%s = %d, want %d", path, r.Code, want)
+		}
 	}
 }
 
 func TestLogoRoutesRequireSession(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/api/logos", "/api/items/1/poster"} {
+	for _, p := range []string{"/api/logos", "/api/items/1/image/poster"} {
 		if r := e.do(http.MethodGet, p, ""); r.Code != http.StatusUnauthorized {
 			t.Errorf("GET %s = %d, want 401", p, r.Code)
 		}

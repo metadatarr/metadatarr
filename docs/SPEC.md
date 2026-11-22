@@ -187,6 +187,33 @@ item falls in exactly one bucket:
   light (many logos are white) and the choice is remembered in the browser.
 - Read-only: applying a logo to Plex is planned in #11.
 
+### Library overview and item detail
+- **Dashboard (home):** for each library, its average health, item counts, last
+  scan, "Scan", and its 3 most frequently failing checks. Each check links to
+  the library filtered on it (`/libraries/{key}?failing=<check>`). It also has
+  a missing-logo summary card.
+- **Library page:** the item list with link status, score, failing checks,
+  filters and sorting (§8). Titles open the item detail.
+- **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side:
+  - **artwork:** poster, background and logo (seasons: poster only). Plex images
+    come through the image proxy; TMDB shows its best image for the target
+    language and how many it has;
+  - **text:** title, original title, summary, tagline and year, against TMDB's
+    text in the target language. Plex values that differ are highlighted;
+  - **audio and subtitles** (movies): the target language and TMDB's original
+    language are marked;
+  - **every enabled check** with its result (✓ / ✗ / n/a) and weight;
+  - **link:** status, a TMDB link, and the match panel to confirm or change it;
+  - **seasons** of a show (each opens its own detail); a season links back to
+    its show;
+  - **details:** genres, studio, rating, release date, Plex IDs (linked to
+    TMDB, IMDb and TVDB), last scan and TMDB data date.
+- **Image proxy** `GET /api/items/{key}/image/{poster|background|logo}?w=`:
+  only stored Plex paths are served; logos are requested as PNG to keep their
+  transparency, and the Plex token never reaches the browser. The scanner
+  stores each Plex image type's URL (`image_urls`). Items scanned before this
+  change get their logo URL at the next scan.
+
 ## 9. Scanning
 
 - **Manual:** a "Scan now" button for each library and a "Scan all" button.

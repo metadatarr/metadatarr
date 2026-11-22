@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { api, type Library, type Scan } from '#lib/api.ts';
+	import { api, scoreClass, type Library, type Scan } from '#lib/api.ts';
+
+	// onscanned is called whenever the latest scan is known to be finished
+	// (on load and when a running scan completes).
+	let { onscanned }: { onscanned?: () => void } = $props();
 
 	let libraries = $state<Library[] | null>(null);
 	let scan = $state<Scan | null>(null);
@@ -23,6 +27,7 @@
 				timer = setTimeout(pollScan, 1000);
 			} else {
 				await loadLibraries();
+				onscanned?.();
 			}
 		} catch (e) {
 			error = (e as Error).message;
@@ -111,7 +116,11 @@
 		<ul class="mt-4 divide-y divide-slate-800 rounded-lg border border-slate-800">
 			{#each libraries as l (l.key)}
 				<li class="flex items-center justify-between gap-4 p-4">
-					<div class="min-w-0">
+					<span class="w-14 shrink-0 rounded px-1.5 py-1 text-center text-sm font-semibold {scoreClass(l.health?.average_score ?? null)}"
+						title="Average health">
+						{l.health?.average_score == null ? '—' : `${Math.round(l.health.average_score)}%`}
+					</span>
+					<div class="min-w-0 flex-1">
 						<div class="font-semibold">
 							<a href="/libraries/{l.key}" class="hover:text-amber-400">{l.title}</a>
 							<span class="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-xs font-normal text-slate-400">
@@ -119,6 +128,16 @@
 							</span>
 						</div>
 						<div class="mt-0.5 text-xs text-slate-400">{label(l)} · {when(l.scanned_at)}</div>
+						{#if l.health?.top_failing.length}
+							<div class="mt-1.5 flex flex-wrap gap-1">
+								{#each l.health.top_failing as f (f.id)}
+									<a href="/libraries/{l.key}?failing={f.id}"
+										class="rounded bg-rose-500/10 px-1.5 py-0.5 text-xs text-rose-300 hover:bg-rose-500/20">
+										{f.name}: {f.count}
+									</a>
+								{/each}
+							</div>
+						{/if}
 					</div>
 					<button
 						class="shrink-0 rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800 disabled:opacity-50"

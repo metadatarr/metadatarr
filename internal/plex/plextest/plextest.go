@@ -186,6 +186,11 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 			http.NotFound(w, r)
 			return
 		}
+		if r.URL.Query().Get("format") == "png" {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("fake-png:" + r.URL.Query().Get("url") + ":" + r.URL.Query().Get("width")))
+			return
+		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = w.Write([]byte("fake-jpeg:" + r.URL.Query().Get("url") + ":" + r.URL.Query().Get("width")))
 	}))

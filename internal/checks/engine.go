@@ -23,6 +23,7 @@ var (
 	ErrInvalidWeight   = fmt.Errorf("weight must be between 0 and %d", MaxWeight)
 	ErrInvalidLanguage = errors.New("language must be a 2-letter (ISO 639-1) or 3-letter (ISO 639-2) code")
 	ErrLibraryNotFound = errors.New("library not found")
+	ErrItemNotFound    = errors.New("item not found")
 )
 
 // Engine evaluates checks and stores results and scores.

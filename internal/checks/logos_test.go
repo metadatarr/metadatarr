@@ -154,13 +154,28 @@ func TestMissingLogosFollowTargetLanguage(t *testing.T) {
 	}
 }
 
-func TestPoster(t *testing.T) {
+func TestImagePath(t *testing.T) {
 	e := newEnv(t)
-	e.exec(t, `INSERT INTO items (rating_key, library_key, type, thumb, scan_id, scanned_at) VALUES ('9', '1', 'movie', '/library/metadata/9/thumb/1', 1, 'now')`)
-	if p, err := e.e.Poster(e.ctx, "9"); err != nil || p != "/library/metadata/9/thumb/1" {
-		t.Errorf("Poster = %q, %v", p, err)
+	e.exec(t, `INSERT INTO items (rating_key, library_key, type, thumb, art, image_urls, scan_id, scanned_at) VALUES
+		('9', '1', 'movie', '/thumb', '/art', '{"clearLogo":"/logo","coverPoster":"/poster"}', 1, 'now'),
+		('8', '1', 'movie', '/thumb8', '', '{}', 1, 'now')`)
+	tests := []struct {
+		key, kind, want string
+		err             error
+	}{
+		{"9", ImagePoster, "/poster", nil},
+		{"9", ImageBackground, "/art", nil},
+		{"9", ImageLogo, "/logo", nil},
+		{"8", ImagePoster, "/thumb8", nil}, // scanned before image URLs were stored
+		{"8", ImageBackground, "", ErrNoImage},
+		{"8", ImageLogo, "", ErrNoImage},
+		{"nope", ImagePoster, "", ErrItemNotFound},
+		{"9", "banner", "", ErrInvalidFilter},
 	}
-	if _, err := e.e.Poster(e.ctx, "nope"); err == nil {
-		t.Error("unknown item: expected error")
+	for _, tt := range tests {
+		got, err := e.e.ImagePath(e.ctx, tt.key, tt.kind)
+		if got != tt.want || !errors.Is(err, tt.err) {
+			t.Errorf("ImagePath(%s, %s) = %q, %v; want %q, %v", tt.key, tt.kind, got, err, tt.want, tt.err)
+		}
 	}
 }

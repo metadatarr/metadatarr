@@ -11,11 +11,11 @@
 	);
 	const fixable = $derived(logos ? logos.in_language + logos.other_language : 0);
 
-	$effect(() => {
+	function loadLogos() {
 		api<LogoReport>('GET', '/api/logos?limit=1')
 			.then((r) => (logos = r.counts))
 			.catch(() => (logos = null));
-	});
+	}
 </script>
 
 <h1 class="text-3xl font-bold">Plex metadata audit</h1>
@@ -41,4 +41,4 @@
 	</a>
 {/if}
 
-<Libraries />
+<Libraries onscanned={loadLogos} />
