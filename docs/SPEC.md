@@ -24,6 +24,8 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Preview TMDB artwork candidates | ✅ | |
 | fanart.tv as a second logo source (optional) | ✅ (#52) | posters, backgrounds, clearart |
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
+| AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
+| AI upscaling of low-resolution logos | ❌ | planned (#67) |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -74,6 +76,17 @@ Metadatarr writes to Plex **only** when the user applies a change on an item
 - Both keys are secrets: write-only through the API, sent only in the
   `api-key` / `client-key` request headers (never in a URL), never logged.
 - `POST /api/fanart/test` checks a key (the one in the body, or the saved one).
+
+### OpenRouter (optional, AI assist)
+- An **OpenRouter API key** in settings (or `METADATARR_OPENROUTER_API_KEY`).
+  Without a key, AI assist is hidden. The API root is a setting too
+  (`METADATARR_OPENROUTER_BASE_URL`, default `https://openrouter.ai/api/v1`),
+  so any OpenAI-compatible gateway works.
+- The key is a secret: write-only through the API, sent only in the
+  `Authorization: Bearer` header, never logged.
+- `POST /api/ai/test` checks a key (the one in the body, or the saved one)
+  with OpenRouter's `GET /key`; a gateway without that route is checked with
+  its model list.
 
 ## 5. Libraries & depth
 
@@ -320,6 +333,65 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
   stores each Plex image type's URL (`image_urls`). Items scanned before this
   change get their logo URL at the next scan.
 
+### AI assist (#67)
+
+Optional, through OpenRouter (§4). Every call follows a click: **nothing is
+sent during scans**. Requests are throttled (4 per second) and 429/5xx are
+retried with backoff.
+
+- **Models per case**, each a setting picked from a dropdown in Settings → AI
+  assist:
+
+  | Case | Setting / env var | Default |
+  |---|---|---|
+  | Translation of TMDB's text | `ai_model_translate` / `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-2.5-flash` |
+  | Description from a web search | `ai_model_web` / `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` |
+  | Draft from the metadata only | `ai_model_draft` / `METADATARR_AI_MODEL_DRAFT` | empty = same as translation |
+
+  The dropdowns list the endpoint's models (`GET {base}/models`, cached in
+  SQLite for 24 h, "Refresh list" reloads it) that fit the case: text cases
+  need `text` in `architecture.output_modalities` (a model without
+  modalities counts as text). They are searchable and show each model's
+  price. A saved model that is no longer listed stays selected with a
+  warning. An env var makes the dropdown read-only. Without a model list
+  (a gateway without `/models`), the dropdown is a text input.
+  `GET /api/ai/models?case=translate|web|draft[&refresh=1]` →
+  `{"models": [{id, name, context_length, pricing, architecture}], "fetched_at"}`
+  (`"models": null` without a list).
+- **Web search:** `ai_web_search` (`on`/`off`, default on) and
+  `ai_web_max_results` (1-10, default 5). OpenRouter's web plugin is used
+  (`"plugins": [{"id": "web", "max_results": N}]`); it is billed per request.
+- **Text drafts** (item page, edit mode): "✨ Draft with AI" under the title,
+  summary and tagline inputs. `POST /api/items/{key}/ai/text`
+  `{"field": "summary|tagline|title", "web": false, "regenerate": true}`
+  (`web` can only turn web search off for one request). The draft is made, in
+  this order of preference:
+  1. **translation** of TMDB's text of that field in another language (TMDB's
+     original language first, then English, then by language code), with the
+     translation model;
+  2. otherwise, with web search on, a **web** search: the prompt identifies the
+     item by title, year, type and its IMDb/TMDB/TVDB IDs; the model writes the
+     text in its own words (no verbatim copy) and answers `NOT_FOUND` when the
+     results don't clearly match the item;
+  3. otherwise a **metadata**-only draft (title, year, genres), labelled low
+     confidence; the model answers `NOT_FOUND` when it doesn't know the work.
+
+  The answer: `{"field", "lang", "text", "not_found", "basis":
+  "translation|web|metadata", "source_lang", "model", "citations": [{"title",
+  "url"}], "unverified", "cost", "cached", "created_at"}`. Citations are
+  OpenRouter's `url_citation` annotations (http/https only, deduplicated); a
+  web draft without any is `unverified`. `cost` is OpenRouter's reported cost
+  in USD (`usage.include`).
+- The draft **only fills the edit input**: the UI shows its basis, model,
+  cost and sources, with "Regenerate", "without web search" and "undo". It
+  reaches Plex only through "Save to Plex" (`PATCH /api/items/{key}`).
+- **Cache:** drafts are stored per item, field, target language and basis
+  (`ai_drafts`), so asking again doesn't pay twice; "Regenerate" makes a new
+  call with the model currently set.
+- **What is sent:** the item's type, title, original title, year, genres,
+  IMDb/TMDB/TVDB IDs, season number and show title, TMDB's original language
+  and TMDB's text in other languages. Never a token, a Plex URL or a file path.
+
 ## 9. Scanning
 
 - **Manual:** a "Scan now" button for each library and a "Scan all" button.
@@ -368,6 +440,7 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
         │                       │
    Plex Media Server        api.themoviedb.org
    (+ plex.tv auth)         webservice.fanart.tv (optional)
+                            openrouter.ai (optional, on click)
 ```
 
 - Backend: **Go** (stdlib `net/http`, no heavy framework).

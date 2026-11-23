@@ -1,0 +1,85 @@
+<script lang="ts">
+	import { modelPrice, type AIModel, type Setting } from '#lib/api.ts';
+
+	// A searchable dropdown of the AI endpoint's models for one setting.
+	// models: the list for this case; null = the endpoint has no model list
+	// (free text instead); undefined = still loading.
+	let {
+		setting,
+		label,
+		help,
+		models,
+		emptyLabel,
+		onsave
+	}: {
+		setting: Setting;
+		label: string;
+		help: string;
+		models: AIModel[] | null | undefined;
+		emptyLabel?: string; // an option for "" (e.g. "Same as Translation")
+		onsave: (value: string | null) => void;
+	} = $props();
+
+	const id = $derived(`model-${setting.key}`);
+	const current = $derived(setting.value ?? '');
+	let value = $state('');
+	let query = $state('');
+	$effect(() => {
+		value = current;
+	});
+
+	const listed = $derived(models?.find((m) => m.id === value));
+	// The saved model is no longer offered: keep it, and say so.
+	const missing = $derived(!!models && value !== '' && !listed);
+	const filtered = $derived.by(() => {
+		if (!models) return [];
+		const q = query.trim().toLowerCase();
+		const list = q ? models.filter((m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) : models;
+		return list.slice(0, 200);
+	});
+</script>
+
+<div class="mt-4">
+	<label class="block text-sm font-medium" for={id}>{label}</label>
+	<p class="text-xs text-muted">{help}</p>
+	{#if setting.read_only}
+		<p class="mt-1 text-sm">
+			<span class="font-mono">{current || emptyLabel || '—'}</span>
+			<span class="text-muted">(from {setting.env})</span>
+		</p>
+	{:else}
+		<div class="mt-1 flex flex-wrap gap-2">
+			{#if models === null}
+				<input {id} class="min-w-0 flex-1 input-sticker px-3 py-1.5 font-mono text-sm" bind:value
+					placeholder={setting.default || 'vendor/model'} />
+			{:else}
+				<input type="search" aria-label="Filter {label} models" placeholder="Filter…" bind:value={query}
+					class="w-32 input-sticker px-3 py-1.5 text-sm" disabled={!models} />
+				<select {id} bind:value class="min-w-0 flex-1 input-sticker px-3 py-1.5 text-sm" disabled={!models}>
+					{#if emptyLabel}<option value="">{emptyLabel}</option>{/if}
+					{#if missing || (!models && value)}<option value={value}>{value}{missing ? ' (no longer listed)' : ''}</option>{/if}
+					{#if listed && !filtered.includes(listed)}<option value={listed.id}>{listed.name}</option>{/if}
+					{#each filtered as m (m.id)}
+						<option value={m.id}>{m.name}{modelPrice(m) ? ` · ${modelPrice(m)}` : ''}</option>
+					{/each}
+				</select>
+			{/if}
+			<button class="btn-sticker px-3 py-1.5 text-sm" disabled={value === current}
+				onclick={() => onsave(value)}>Save</button>
+			{#if setting.source === 'db'}
+				<button class="rounded-xl px-3 py-1.5 text-sm text-muted hover:bg-paper" onclick={() => onsave(null)}
+					title="Back to {setting.default || emptyLabel || 'the default'}">Default</button>
+			{/if}
+		</div>
+		{#if models === undefined}
+			<p class="mt-1 text-xs text-muted">Loading the model list…</p>
+		{/if}
+	{/if}
+	{#if listed}
+		<p class="mt-1 text-xs text-muted">
+			<span class="font-mono">{listed.id}</span>{modelPrice(listed) ? ` · ${modelPrice(listed)}` : ''}{listed.context_length ? ` · ${Math.round(listed.context_length / 1000)}k context` : ''}{listed.pricing.web_search ? ` · web search $${listed.pricing.web_search}/request` : ''}
+		</p>
+	{:else if missing}
+		<p class="mt-1 text-xs text-warn">⚠ {value} is no longer in the model list: drafts with it will probably fail.</p>
+	{/if}
+</div>

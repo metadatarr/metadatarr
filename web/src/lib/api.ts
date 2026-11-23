@@ -74,7 +74,51 @@ export type Setting = {
 	source: 'default' | 'db' | 'env';
 	read_only: boolean;
 	env?: string;
+	default?: string;
+	options?: 'ai_models'; // picked from the AI endpoint's model list
 };
+
+// AI assist (OpenRouter).
+export type AICase = 'translate' | 'web' | 'draft';
+
+export type AIStatus = { configured: boolean; web_search: boolean; models?: Record<AICase, string> };
+
+export type AIModel = {
+	id: string;
+	name: string;
+	context_length: number;
+	pricing: { prompt?: string; completion?: string; image?: string; request?: string; web_search?: string };
+	architecture: { input_modalities: string[] | null; output_modalities: string[] | null };
+};
+
+export type AIDraft = {
+	field: 'summary' | 'tagline' | 'title';
+	lang: string;
+	text: string;
+	not_found: boolean;
+	basis: 'translation' | 'web' | 'metadata';
+	source_lang?: string;
+	model: string;
+	citations: { title: string; url: string }[];
+	unverified: boolean;
+	cost: number;
+	cached: boolean;
+	created_at: string;
+};
+
+// Input/output price per million tokens, from OpenRouter's per-token decimal strings.
+export function modelPrice(m: AIModel): string {
+	const per1M = (v?: string) => {
+		const n = Number(v);
+		if (!v || !Number.isFinite(n)) return '';
+		const x = n * 1e6;
+		return '$' + (x === 0 ? '0' : x.toFixed(x < 0.1 ? 3 : 2));
+	};
+	const p = per1M(m.pricing.prompt);
+	const c = per1M(m.pricing.completion);
+	if (p === '$0' && c === '$0') return 'free';
+	return p || c ? `${p || '?'}/${c || '?'} per M` : '';
+}
 
 export type Candidate = {
 	id: number;

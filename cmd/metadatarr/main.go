@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vince5678/metadatarr/internal/ai"
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/fanart"
@@ -104,8 +105,9 @@ func main() {
 	sm.Checker = engine
 
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine}),
+		Addr: addr,
+		Handler: server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine,
+			AI: ai.NewService(db, ai.SettingsConfig(st))}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

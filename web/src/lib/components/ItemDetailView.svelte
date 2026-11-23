@@ -7,6 +7,8 @@
 		sizeText,
 		sourceLabel,
 		tmdbImage,
+		type AIDraft,
+		type AIStatus,
 		type ItemDetail,
 		type ItemView,
 		type LogoCandidate,
@@ -73,8 +75,42 @@
 		return s && s.source === source && (s.file_path === key || s.url === key) ? 'suggested' : '';
 	};
 
+	// AI drafts (OpenRouter): fill the edit input only; saving is the usual "Save to Plex".
+	const aiFields = ['title', 'summary', 'tagline'];
+	let aiStatus = $state<AIStatus | null>(null);
+	let aiDrafts = $state<Record<string, AIDraft>>({});
+	let aiBusy = $state<string | null>(null);
+	let aiError = $state<Record<string, string>>({});
+	$effect(() => {
+		api<AIStatus>('GET', '/api/ai/status').then((st) => (aiStatus = st)).catch(() => (aiStatus = null));
+	});
+
+	async function aiDraft(field: string, opts: { web?: boolean; regenerate?: boolean } = {}) {
+		aiBusy = field;
+		aiError[field] = '';
+		try {
+			const d = await api<AIDraft>('POST', `/api/items/${item.rating_key}/ai/text`, { field, ...opts });
+			aiDrafts[field] = d;
+			if (!d.not_found) draft[field] = d.text;
+		} catch (e) {
+			aiError[field] = (e as Error).message;
+		} finally {
+			aiBusy = null;
+		}
+	}
+
+	const basisText = (d: AIDraft) =>
+		d.basis === 'translation'
+			? `Translated from TMDB (${d.source_lang})`
+			: d.basis === 'web'
+				? d.unverified ? 'From a web search, unverified: no source cited' : 'From a web search'
+				: 'From the metadata only, low confidence: check it';
+	const costText = (c: number) => (c > 0 ? ' · $' + (c < 0.01 ? c.toFixed(4) : c.toFixed(2)) : '');
+
 	function startEdit() {
 		draft = Object.fromEntries(textRows.map((r) => [r.key, r.plex]));
+		aiDrafts = {};
+		aiError = {};
 		editing = true;
 	}
 
@@ -318,6 +354,51 @@
 								{:else}
 									<input id="edit-{row.key}" class="input-sticker w-full" inputmode={row.key === 'year' ? 'numeric' : undefined}
 										bind:value={draft[row.key]} />
+								{/if}
+								{#if aiStatus?.configured && aiFields.includes(row.key)}
+									{@const d = aiDrafts[row.key]}
+									<div class="mt-1 flex flex-wrap items-center gap-1 text-xs">
+										{#if !d}
+											<button class="btn-sticker bg-card px-2 py-0.5 text-ink" disabled={aiBusy !== null}
+												onclick={() => aiDraft(row.key)}>{aiBusy === row.key ? 'Drafting…' : '✨ Draft with AI'}</button>
+											{#if aiStatus.web_search}
+												<button class="rounded-lg px-2 py-0.5 text-muted hover:bg-paper" disabled={aiBusy !== null}
+													onclick={() => aiDraft(row.key, { web: false })}>without web search</button>
+											{/if}
+										{:else}
+											<button class="btn-sticker bg-card px-2 py-0.5 text-ink" disabled={aiBusy !== null}
+												onclick={() => aiDraft(row.key, { regenerate: true, web: d.basis === 'metadata' ? false : undefined })}>
+												{aiBusy === row.key ? 'Drafting…' : '↻ Regenerate'}</button>
+											{#if d.basis === 'web'}
+												<button class="rounded-lg px-2 py-0.5 text-muted hover:bg-paper" disabled={aiBusy !== null}
+													onclick={() => aiDraft(row.key, { web: false })}>without web search</button>
+											{/if}
+											{#if row.plex !== draft[row.key] && !d.not_found}
+												<button class="rounded-lg px-2 py-0.5 text-muted hover:bg-paper"
+													onclick={() => (draft[row.key] = row.plex)}>undo</button>
+											{/if}
+										{/if}
+									</div>
+									{#if d}
+										<p class="mt-1 text-xs {d.not_found || d.unverified || d.basis === 'metadata' ? 'text-warn' : 'text-muted'}">
+											{#if d.not_found}
+												✨ Nothing reliable found{d.basis === 'web' ? ' on the web' : ''}: the field was left as it was.
+											{:else}
+												✨ {basisText(d)}. Review it before saving.
+											{/if}
+											<span class="text-muted">{d.model}{costText(d.cost)}{d.cached ? ' · saved draft' : ''}</span>
+										</p>
+										{#if d.citations.length}
+											<ul class="mt-1 space-y-0.5 text-xs">
+												{#each d.citations as c (c.url)}
+													<li><a class="text-link underline" href={c.url} target="_blank" rel="noopener noreferrer">{c.title}</a></li>
+												{/each}
+											</ul>
+										{/if}
+									{/if}
+									{#if aiError[row.key]}
+										<p class="mt-1 text-xs text-danger">{aiError[row.key]}</p>
+									{/if}
 								{/if}
 							</td>
 						{:else}

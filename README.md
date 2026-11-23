@@ -46,6 +46,13 @@ admin, and from then on only it can sign in.
 | `TMDB_TOKEN` | — | TMDB v4 read access token |
 | `METADATARR_FANART_API_KEY` | — | Optional fanart.tv project API key (second logo source) |
 | `METADATARR_FANART_CLIENT_KEY` | — | Optional fanart.tv personal key (newer artwork sooner) |
+| `METADATARR_OPENROUTER_API_KEY` | — | Optional OpenRouter key: AI drafts of missing text |
+| `METADATARR_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenAI-compatible API root |
+| `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-2.5-flash` | Model that translates TMDB's text |
+| `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` | Model that writes a description from a web search |
+| `METADATARR_AI_MODEL_DRAFT` | same as translation | Model for drafts from the metadata only |
+| `METADATARR_AI_WEB_SEARCH` | `on` | `on` or `off`: let AI drafts search the web |
+| `METADATARR_AI_WEB_MAX_RESULTS` | `5` | Web results per search (1-10) |
 
 Every variable except `METADATARR_ADDR` and `METADATARR_CONFIG_DIR` can also be set
 in the UI. When a variable is set in the environment, it wins and the UI shows that

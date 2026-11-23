@@ -14,8 +14,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
+	"strconv"
 
 	"github.com/vince5678/metadatarr/internal/secret"
 )
@@ -38,7 +40,13 @@ type Definition struct {
 	Default     string
 	Description string
 	Validate    func(string) error // optional; called on non-empty values
+	// Options names where the UI gets the setting's choices from, e.g.
+	// OptionsAIModels for a model dropdown ("" = free text).
+	Options string
 }
+
+// OptionsAIModels marks a setting picked from the AI provider's model list.
+const OptionsAIModels = "ai_models"
 
 // Key names, for use by other packages.
 const (
@@ -46,7 +54,18 @@ const (
 	KeyFanartAPIKey    = "fanart_api_key"
 	KeyFanartClientKey = "fanart_client_key"
 	KeyLogLevel        = "log_level"
+
+	KeyOpenRouterAPIKey  = "openrouter_api_key"
+	KeyOpenRouterBaseURL = "openrouter_base_url"
+	KeyAIModelTranslate  = "ai_model_translate"
+	KeyAIModelWeb        = "ai_model_web"
+	KeyAIModelDraft      = "ai_model_draft"
+	KeyAIWebSearch       = "ai_web_search"
+	KeyAIWebMaxResults   = "ai_web_max_results"
 )
+
+// DefaultOpenRouterBaseURL is the OpenRouter API root.
+const DefaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
 
 // Definitions is the registry of every setting the application knows about.
 var Definitions = []Definition{
@@ -75,6 +94,71 @@ var Definitions = []Definition{
 		Description: "Log verbosity: debug, info, warn or error.",
 		Validate:    oneOf("debug", "info", "warn", "error"),
 	},
+	{
+		Key:         KeyOpenRouterAPIKey,
+		Env:         "METADATARR_OPENROUTER_API_KEY",
+		Secret:      true,
+		Description: "OpenRouter API key, for AI drafts of missing text. Leave empty to turn AI assist off.",
+	},
+	{
+		Key:         KeyOpenRouterBaseURL,
+		Env:         "METADATARR_OPENROUTER_BASE_URL",
+		Default:     DefaultOpenRouterBaseURL,
+		Description: "OpenRouter-compatible API root (an OpenAI-compatible gateway also works).",
+		Validate:    httpURL,
+	},
+	{
+		Key:         KeyAIModelTranslate,
+		Env:         "METADATARR_AI_MODEL_TRANSLATE",
+		Default:     "google/gemini-2.5-flash",
+		Description: "Model that translates TMDB's text into the target language.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIModelWeb,
+		Env:         "METADATARR_AI_MODEL_WEB",
+		Default:     "openai/gpt-4.1-mini",
+		Description: "Model that writes a description from a web search.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIModelDraft,
+		Env:         "METADATARR_AI_MODEL_DRAFT",
+		Description: "Model that drafts text from the metadata only (web search off). Empty = same as the translation model.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIWebSearch,
+		Env:         "METADATARR_AI_WEB_SEARCH",
+		Default:     "on",
+		Description: "Let AI drafts search the web when TMDB has no text: on or off.",
+		Validate:    oneOf("on", "off"),
+	},
+	{
+		Key:         KeyAIWebMaxResults,
+		Env:         "METADATARR_AI_WEB_MAX_RESULTS",
+		Default:     "5",
+		Description: "Web results passed to the model (1-10); each one adds cost.",
+		Validate:    intBetween(1, 10),
+	},
+}
+
+func httpURL(v string) error {
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return errors.New("must be an http(s) URL")
+	}
+	return nil
+}
+
+func intBetween(lo, hi int) func(string) error {
+	return func(v string) error {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < lo || n > hi {
+			return fmt.Errorf("must be a number from %d to %d", lo, hi)
+		}
+		return nil
+	}
 }
 
 func oneOf(allowed ...string) func(string) error {
@@ -112,6 +196,8 @@ type View struct {
 	Source      Source  `json:"source"`
 	ReadOnly    bool    `json:"read_only"`
 	Env         string  `json:"env,omitempty"`
+	Default     string  `json:"default,omitempty"`
+	Options     string  `json:"options,omitempty"`
 }
 
 // Service reads and writes settings.
@@ -230,6 +316,8 @@ func (s *Service) List(ctx context.Context) ([]View, error) {
 			Source:      src,
 			ReadOnly:    src == SourceEnv,
 			Env:         d.Env,
+			Default:     d.Default,
+			Options:     d.Options,
 		}
 		if !d.Secret {
 			val := v

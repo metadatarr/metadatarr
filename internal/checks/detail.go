@@ -36,6 +36,8 @@ type TMDBSide struct {
 	Images           map[string][]tmdb.Image `json:"images"`       // poster, backdrop, logo: all, best first
 	ImageCounts      map[string]int          `json:"image_counts"` // all images per type
 	FetchedAt        string                  `json:"fetched_at"`
+	// Translations are every cached translation (for AI drafts).
+	Translations []tmdb.Translation `json:"-"`
 }
 
 // FanartSide is what fanart.tv has for the item (logos only for now).
@@ -208,6 +210,7 @@ func tmdbSide(l *tmdb.LinkView, title, origTitle, origLang string, year int, ima
 
 	var trs []tmdb.Translation
 	_ = json.Unmarshal([]byte(transJSON), &trs)
+	side.Translations = trs
 	seen := map[string]bool{}
 	for i := range trs {
 		lang := NormLang(trs[i].Language)

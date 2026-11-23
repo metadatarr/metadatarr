@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { api, type Setting } from '#lib/api.ts';
+	import { api, type AICase, type AIModel, type Setting } from '#lib/api.ts';
 	import ChecksSettings from '#lib/components/ChecksSettings.svelte';
+	import ModelPicker from '#lib/components/ModelPicker.svelte';
 
 	let settings = $state<Setting[] | null>(null);
 	let error = $state<string | null>(null);
@@ -38,6 +39,79 @@
 		clientKey = '';
 	}
 
+	// AI assist (OpenRouter).
+	const find = (key: string) => settings?.find((s) => s.key === key);
+	const aiKey = $derived(find('openrouter_api_key'));
+	const aiBaseURL = $derived(find('openrouter_base_url'));
+	const aiWeb = $derived(find('ai_web_search'));
+	const aiMax = $derived(find('ai_web_max_results'));
+	let orKey = $state('');
+	let baseURL = $state('');
+	let webSearch = $state('on');
+	let maxResults = $state('5');
+	let aiTesting = $state(false);
+	let aiResult = $state<{ ok: boolean; error?: string } | null>(null);
+	// Models per case: undefined = loading, null = no model list (free text).
+	let models = $state<Partial<Record<AICase, AIModel[] | null>>>({});
+	let modelsError = $state<string | null>(null);
+	let modelsAt = $state('');
+	let refreshing = $state(false);
+
+	const cases: { key: AICase; setting: string; label: string; help: string; empty?: string }[] = [
+		{ key: 'translate', setting: 'ai_model_translate', label: 'Translation',
+			help: "Translates TMDB's text from another language. Called most often: a cheap, fast model is enough." },
+		{ key: 'web', setting: 'ai_model_web', label: 'Description from the web',
+			help: 'Searches the web and writes a summary when TMDB has no text at all. A stronger model helps.' },
+		{ key: 'draft', setting: 'ai_model_draft', label: 'Draft without sources',
+			help: 'Writes from the title, year and genres only, when web search is off. Labelled low confidence.',
+			empty: 'Same as Translation' }
+	];
+
+	async function loadModels(refresh = false) {
+		modelsError = null;
+		refreshing = refresh;
+		try {
+			// The first request (re)loads the server's cache; the others read it.
+			const first = await api<{ models: AIModel[] | null; fetched_at: string }>(
+				'GET', `/api/ai/models?case=${cases[0].key}${refresh ? '&refresh=1' : ''}`);
+			const rest = await Promise.all(cases.slice(1).map((c) =>
+				api<{ models: AIModel[] | null }>('GET', `/api/ai/models?case=${c.key}`)));
+			models = Object.fromEntries(cases.map((c, i) => [c.key, i === 0 ? first.models : rest[i - 1].models]));
+			modelsAt = first.fetched_at;
+		} catch (e) {
+			modelsError = (e as Error).message;
+			models = Object.fromEntries(cases.map((c) => [c.key, null])); // free text
+		} finally {
+			refreshing = false;
+		}
+	}
+
+	async function testAI() {
+		aiTesting = true;
+		aiResult = null;
+		try {
+			aiResult = await api('POST', '/api/ai/test', orKey ? { api_key: orKey } : {});
+		} catch (e) {
+			aiResult = { ok: false, error: (e as Error).message };
+		} finally {
+			aiTesting = false;
+		}
+	}
+
+	async function saveAI(changes: Record<string, string | null>, label: string) {
+		const reload = 'openrouter_api_key' in changes || 'openrouter_base_url' in changes;
+		await save(changes, label);
+		orKey = '';
+		syncAI();
+		if (reload && find('openrouter_api_key')?.is_set) loadModels();
+	}
+
+	function syncAI() {
+		baseURL = find('openrouter_base_url')?.value ?? '';
+		webSearch = find('ai_web_search')?.value ?? 'on';
+		maxResults = find('ai_web_max_results')?.value ?? '5';
+	}
+
 	const status = (st: Setting | undefined) =>
 		!st?.is_set ? 'not configured' : st.source === 'env' ? `configured (from ${st.env})` : 'configured';
 	const logSetting = $derived(settings?.find((s) => s.key === 'log_level'));
@@ -46,6 +120,8 @@
 		try {
 			settings = (await api<{ settings: Setting[] }>('GET', '/api/settings')).settings;
 			logLevel = settings.find((s) => s.key === 'log_level')?.value ?? 'info';
+			syncAI();
+			if (find('openrouter_api_key')?.is_set) loadModels();
 		} catch (e) {
 			error = (e as Error).message;
 		}
@@ -185,6 +261,107 @@
 			<p class="mt-3 text-sm {fanartResult.ok ? 'text-ok' : 'text-danger'}">
 				{fanartResult.ok ? 'API key works.' : fanartResult.error}
 			</p>
+		{/if}
+	</section>
+
+
+	<section class="mt-6 max-w-2xl card-sticker p-5">
+		<h2 class="text-lg font-semibold">AI assist <span class="text-sm font-normal text-muted">(optional, OpenRouter)</span></h2>
+		<p class="mt-1 text-sm text-muted">
+			Drafts missing summaries, taglines and titles in the library's language from the item page: it translates
+			TMDB's text from another language, or searches the web when TMDB has nothing. Drafts fill the edit form
+			only; you review them and save to Plex yourself. Nothing is sent during scans: every call follows a click
+			and is billed to your
+			<a class="text-link underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener">OpenRouter</a>
+			account. Only the title, year, genres, IDs and TMDB text are sent. The key is stored on this server and never
+			shown again.
+		</p>
+
+		<div class="mt-4 text-sm">
+			<span class="font-medium">API key:</span>
+			<span class={aiKey?.is_set ? 'text-ok' : 'text-muted'}>{status(aiKey)}</span>
+		</div>
+		{#if !aiKey?.read_only}
+			<div class="mt-1 flex flex-wrap gap-2">
+				<input id="openrouter-key" type="password" autocomplete="off" aria-label="OpenRouter API key"
+					bind:value={orKey} placeholder={aiKey?.is_set ? 'Replace…' : 'sk-or-v1-…'}
+					class="min-w-0 flex-1 input-sticker px-3 py-1.5 font-mono text-sm" />
+				<button class="btn-sticker px-3 py-1.5 text-sm" disabled={!orKey}
+					onclick={() => saveAI({ openrouter_api_key: orKey }, 'OpenRouter key saved')}>Save</button>
+				{#if aiKey?.is_set && aiKey.source === 'db'}
+					<button class="rounded-xl px-3 py-1.5 text-sm text-danger hover:bg-paper"
+						onclick={() => saveAI({ openrouter_api_key: null }, 'OpenRouter key removed')}>Remove</button>
+				{/if}
+			</div>
+		{/if}
+		<button class="mt-3 btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
+			onclick={testAI} disabled={aiTesting || (!orKey && !aiKey?.is_set)}>
+			{aiTesting ? 'Testing…' : orKey ? 'Test this key' : 'Test saved key'}
+		</button>
+		{#if aiResult}
+			<p class="mt-3 text-sm {aiResult.ok ? 'text-ok' : 'text-danger'}">
+				{aiResult.ok ? 'Key works.' : aiResult.error}
+			</p>
+		{/if}
+
+		{#if aiKey?.is_set}
+			<h3 class="mt-6 font-semibold">Web search</h3>
+			<div class="mt-2 flex flex-wrap items-end gap-3 text-sm">
+				<label class="block">
+					<span class="block">When TMDB has no text</span>
+					<select bind:value={webSearch} disabled={aiWeb?.read_only} class="mt-1 input-sticker px-3 py-1.5 text-sm">
+						<option value="on">search the web</option>
+						<option value="off">don't search (metadata only)</option>
+					</select>
+				</label>
+				<label class="block">
+					<span class="block">Results per search</span>
+					<input type="number" min="1" max="10" bind:value={maxResults} disabled={aiMax?.read_only}
+						class="mt-1 w-20 input-sticker px-3 py-1.5 text-sm" />
+				</label>
+				{#if !aiWeb?.read_only || !aiMax?.read_only}
+					<button class="btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
+						disabled={webSearch === aiWeb?.value && String(maxResults) === aiMax?.value}
+						onclick={() => saveAI({
+							...(aiWeb?.read_only ? {} : { ai_web_search: webSearch }),
+							...(aiMax?.read_only ? {} : { ai_web_max_results: String(maxResults) })
+						}, 'Web search saved')}>Save</button>
+				{/if}
+			</div>
+			<p class="mt-1 text-xs text-muted">OpenRouter charges each web search on top of the model; more results cost more.</p>
+
+			<div class="mt-6 flex flex-wrap items-center gap-2">
+				<h3 class="font-semibold">AI models</h3>
+				<button class="ml-auto rounded-xl px-2 py-1 text-xs text-link hover:bg-paper" disabled={refreshing}
+					onclick={() => loadModels(true)}>{refreshing ? 'Refreshing…' : 'Refresh list'}</button>
+			</div>
+			<p class="text-xs text-muted">
+				Each case can use its own model. Only models that fit the case are listed, with their price.
+				{#if modelsAt}List from {new Date(modelsAt).toLocaleString()}.{/if}
+			</p>
+			{#if modelsError}
+				<p class="mt-2 text-sm text-danger">Could not load the model list: {modelsError}. Type a model ID instead.</p>
+			{/if}
+			{#each cases as c (c.key)}
+				{@const st = find(c.setting)}
+				{#if st}
+					<ModelPicker setting={st} label={c.label} help={c.help} models={models[c.key]} emptyLabel={c.empty}
+						onsave={(v) => saveAI({ [c.setting]: v }, `${c.label} model saved`)} />
+				{/if}
+			{/each}
+
+			<details class="mt-6 text-sm">
+				<summary class="cursor-pointer text-muted">Endpoint</summary>
+				<label class="mt-2 block" for="openrouter-url">API root (any OpenAI-compatible gateway works)</label>
+				<div class="mt-1 flex flex-wrap gap-2">
+					<input id="openrouter-url" bind:value={baseURL} disabled={aiBaseURL?.read_only}
+						class="min-w-0 flex-1 input-sticker px-3 py-1.5 font-mono text-sm" />
+					{#if !aiBaseURL?.read_only}
+						<button class="btn-sticker bg-card text-ink px-3 py-1.5 text-sm" disabled={baseURL === aiBaseURL?.value}
+							onclick={() => saveAI({ openrouter_base_url: baseURL || null }, 'Endpoint saved')}>Save</button>
+					{/if}
+				</div>
+			</details>
 		{/if}
 	</section>
 

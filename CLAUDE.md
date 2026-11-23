@@ -10,6 +10,9 @@ finding media that have no logo, and showing which ones TMDB can supply a logo f
 The full product spec is in [`docs/SPEC.md`](docs/SPEC.md). Read it before
 starting a feature, and update it when a decision changes.
 
+AI calls (`internal/ai`) also follow an explicit click and are never made during
+a scan; an AI draft only fills the edit form.
+
 Metadatarr writes to Plex only from the item edit routes
 (`internal/server/edit.go`, spec §8 "Editing in Plex"), on an explicit user
 action. Scans stay read-only. Do not add other writes unless an issue asks for it.
@@ -31,6 +34,8 @@ internal/tmdb/      TMDB client (throttle, retries), linker, entity cache, item 
 internal/tmdb/tmdbtest/  fake TMDB API for tests
 internal/fanart/    fanart.tv client (throttle, retries), logo fetcher + cache (scan phase 3)
 internal/fanart/fanarttest/  fake fanart.tv API for tests
+internal/ai/        OpenRouter client (throttle, retries), model list cache, text drafts (on demand only)
+internal/ai/aitest/ fake OpenRouter API (models, chat, web citations) for tests
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
 internal/version/   build info injected via -ldflags
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
@@ -96,7 +101,7 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
   `settings.Definitions`. An env var always wins and makes the setting read-only.
 - Schema changes go in a new `internal/store/migrations/NNNN_name.sql` file.
   Never edit a migration that has already been released.
-- **Secrets:** never log Plex, TMDB or fanart.tv keys and never return them from the
+- **Secrets:** never log Plex, TMDB, fanart.tv or OpenRouter keys and never return them from the
   API. Redact them in errors. Hold them as `secret.String` (it prints as
   `[REDACTED]` everywhere) and call `Reveal()` only where the token is sent.
 - Be gentle with external APIs: throttle TMDB requests, retry 429/5xx with

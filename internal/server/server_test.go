@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/vince5678/metadatarr/internal/ai"
+	"github.com/vince5678/metadatarr/internal/ai/aitest"
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/fanart"
@@ -44,7 +46,9 @@ type testEnv struct {
 	tmdb *tmdbtest.Fake
 	// fanart is a fake fanart.tv accepting the API key "fanart-key".
 	fanart *fanarttest.Fake
-	c      *http.Client
+	// ai is a fake OpenRouter accepting the key "sk-or-key".
+	ai *aitest.Fake
+	c  *http.Client
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -82,9 +86,12 @@ func newEnv(t *testing.T) *testEnv {
 	sm.Fanart = fetcher
 	engine := checks.NewEngine(db)
 	sm.Checker = engine
-	srv := httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine}))
+	fakeAI := aitest.New(t, "sk-or-key")
+	aiSvc := ai.NewService(db, ai.SettingsConfig(st))
+	aiSvc.NewClient = fakeAI.Client
+	srv := httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine, AI: aiSvc}))
 	t.Cleanup(srv.Close)
-	return &testEnv{t: t, srv: srv, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, c: newBrowser()}
+	return &testEnv{t: t, srv: srv, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, ai: fakeAI, c: newBrowser()}
 }
 
 func newBrowser() *http.Client {

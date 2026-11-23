@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/vince5678/metadatarr/internal/ai"
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/fanart"
@@ -26,6 +27,7 @@ type Deps struct {
 	TMDB     *tmdb.Linker
 	Fanart   *fanart.Fetcher
 	Checks   *checks.Engine
+	AI       *ai.Service // nil: AI assist unavailable
 }
 
 // Server holds the dependencies of the HTTP handlers.
@@ -36,12 +38,13 @@ type Server struct {
 	tmdb     *tmdb.Linker
 	fanart   *fanart.Fetcher
 	checks   *checks.Engine
+	ai       *ai.Service
 }
 
 // New returns the root HTTP handler. Every /api route except health, version
 // and the auth endpoints requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
-	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks}
+	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI}
 
 	mux := http.NewServeMux()
 	// Public.
@@ -77,6 +80,10 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/items/{key}/image/{kind}", s.requireSession(s.handleImage))
 	mux.HandleFunc("PUT /api/items/{key}/artwork", s.requireSession(s.handleSetArtwork))
 	mux.HandleFunc("PATCH /api/items/{key}", s.requireSession(s.handleEditFields))
+	mux.HandleFunc("GET /api/ai/status", s.requireSession(s.handleAIStatus))
+	mux.HandleFunc("POST /api/ai/test", s.requireSession(s.handleAITest))
+	mux.HandleFunc("GET /api/ai/models", s.requireSession(s.handleAIModels))
+	mux.HandleFunc("POST /api/items/{key}/ai/text", s.requireSession(s.handleAIText))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
