@@ -29,6 +29,8 @@ type Deps struct {
 	Fanart   *fanart.Fetcher
 	Checks   *checks.Engine
 	AI       *ai.Service // nil: AI assist unavailable
+	// FetchImage downloads a TMDB or fanart.tv image (default: over HTTPS).
+	FetchImage FetchImageFunc
 }
 
 // Server holds the dependencies of the HTTP handlers.
@@ -40,12 +42,18 @@ type Server struct {
 	fanart   *fanart.Fetcher
 	checks   *checks.Engine
 	ai       *ai.Service
+	// fetchImage downloads a provider image to redraw.
+	fetchImage FetchImageFunc
 }
 
 // New returns the root HTTP handler. Every /api route except health, version
 // and the auth endpoints requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
-	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI}
+	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
+		fetchImage: d.FetchImage}
+	if s.fetchImage == nil {
+		s.fetchImage = fetchProviderImage
+	}
 
 	mux := http.NewServeMux()
 	// Public.
@@ -85,6 +93,10 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/ai/test", s.requireSession(s.handleAITest))
 	mux.HandleFunc("GET /api/ai/models", s.requireSession(s.handleAIModels))
 	mux.HandleFunc("POST /api/items/{key}/ai/text", s.requireSession(s.handleAIText))
+	mux.HandleFunc("POST /api/items/{key}/ai/logo", s.requireSession(s.handleAILogo))
+	mux.HandleFunc("GET /api/items/{key}/ai/logos", s.requireSession(s.handleAILogos))
+	mux.HandleFunc("GET /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleAILogoImage))
+	mux.HandleFunc("DELETE /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleDeleteAILogo))
 	mux.HandleFunc("GET /api/release-notes", s.requireSession(handleReleaseNotes))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")

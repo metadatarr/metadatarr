@@ -60,6 +60,7 @@ const (
 	KeyAIModelTranslate  = "ai_model_translate"
 	KeyAIModelWeb        = "ai_model_web"
 	KeyAIModelDraft      = "ai_model_draft"
+	KeyAIModelLogo       = "ai_model_logo"
 	KeyAIWebSearch       = "ai_web_search"
 	KeyAIWebMaxResults   = "ai_web_max_results"
 )
@@ -98,7 +99,7 @@ var Definitions = []Definition{
 		Key:         KeyOpenRouterAPIKey,
 		Env:         "METADATARR_OPENROUTER_API_KEY",
 		Secret:      true,
-		Description: "OpenRouter API key, for AI drafts of missing text. Leave empty to turn AI assist off.",
+		Description: "OpenRouter API key, for AI drafts of missing text and sharper logos. Leave empty to turn AI assist off.",
 	},
 	{
 		Key:         KeyOpenRouterBaseURL,
@@ -125,6 +126,13 @@ var Definitions = []Definition{
 		Key:         KeyAIModelDraft,
 		Env:         "METADATARR_AI_MODEL_DRAFT",
 		Description: "Model that drafts text from the metadata only (web search off). Empty = same as the translation model.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIModelLogo,
+		Env:         "METADATARR_AI_MODEL_LOGO",
+		Default:     "google/gemini-2.5-flash-image",
+		Description: "Image model for AI logos: redraws a logo larger or in another language, or from the poster (takes and returns an image). off turns AI logos off.",
 		Options:     OptionsAIModels,
 	},
 	{

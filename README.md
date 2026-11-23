@@ -51,6 +51,7 @@ admin, and from then on only it can sign in.
 | `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-2.5-flash` | Model that translates TMDB's text |
 | `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` | Model that writes a description from a web search |
 | `METADATARR_AI_MODEL_DRAFT` | same as translation | Model for drafts from the metadata only |
+| `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image` | Image model for AI logos: upscaled, translated or from the poster (`off` to disable) |
 | `METADATARR_AI_WEB_SEARCH` | `on` | `on` or `off`: let AI drafts search the web |
 | `METADATARR_AI_WEB_MAX_RESULTS` | `5` | Web results per search (1-10) |
 

@@ -33,6 +33,9 @@ type Config struct {
 
 // Model returns the model for a case.
 func (c Config) Model(cs string) string {
+	if c.Models[cs] == ModelOff {
+		return ""
+	}
 	if m := c.Models[cs]; m != "" {
 		return m
 	}
@@ -41,6 +44,10 @@ func (c Config) Model(cs string) string {
 	}
 	return ""
 }
+
+// ModelOff as a model setting turns its case off (an empty setting means
+// its default).
+const ModelOff = "off"
 
 // ConfigFunc returns the current configuration.
 type ConfigFunc func(ctx context.Context) (Config, error)

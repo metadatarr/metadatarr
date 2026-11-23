@@ -11,7 +11,8 @@ The full product spec is in [`docs/SPEC.md`](docs/SPEC.md). Read it before
 starting a feature, and update it when a decision changes.
 
 AI calls (`internal/ai`) also follow an explicit click and are never made during
-a scan; an AI draft only fills the edit form.
+a scan; an AI draft only fills the edit form, and an AI logo is only stored until
+the user applies it.
 
 Metadatarr writes to Plex only from the item edit routes
 (`internal/server/edit.go`, spec §8 "Editing in Plex"), on an explicit user
@@ -34,7 +35,8 @@ internal/tmdb/      TMDB client (throttle, retries), linker, entity cache, item 
 internal/tmdb/tmdbtest/  fake TMDB API for tests
 internal/fanart/    fanart.tv client (throttle, retries), logo fetcher + cache (scan phase 3)
 internal/fanart/fanarttest/  fake fanart.tv API for tests
-internal/ai/        OpenRouter client (throttle, retries), model list cache, text drafts (on demand only)
+internal/ai/        OpenRouter client (throttle, retries), model list cache, text drafts and AI
+                    logos from a reference image, with background removal (on demand only)
 internal/ai/aitest/ fake OpenRouter API (models, chat, web citations) for tests
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
 internal/version/   build info injected via -ldflags

@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -48,7 +50,11 @@ type testEnv struct {
 	fanart *fanarttest.Fake
 	// ai is a fake OpenRouter accepting the key "sk-or-key".
 	ai *aitest.Fake
-	c  *http.Client
+	// images are the provider images (TMDB, fanart.tv) by URL; fetched lists
+	// the URLs downloaded.
+	images  map[string][]byte
+	fetched []string
+	c       *http.Client
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -89,9 +95,21 @@ func newEnv(t *testing.T) *testEnv {
 	fakeAI := aitest.New(t, "sk-or-key")
 	aiSvc := ai.NewService(db, ai.SettingsConfig(st))
 	aiSvc.NewClient = fakeAI.Client
-	srv := httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine, AI: aiSvc}))
-	t.Cleanup(srv.Close)
-	return &testEnv{t: t, srv: srv, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, ai: fakeAI, c: newBrowser()}
+	e := &testEnv{t: t, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, ai: fakeAI, c: newBrowser(), images: map[string][]byte{}}
+	var mu sync.Mutex
+	fetch := func(_ context.Context, u string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		e.fetched = append(e.fetched, u)
+		if b, ok := e.images[u]; ok {
+			return b, nil
+		}
+		return nil, errors.New("HTTP 404")
+	}
+	e.srv = httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
+		Checks: engine, AI: aiSvc, FetchImage: fetch}))
+	t.Cleanup(e.srv.Close)
+	return e
 }
 
 func newBrowser() *http.Client {

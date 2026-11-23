@@ -8,6 +8,7 @@
 		sourceLabel,
 		tmdbImage,
 		type AIDraft,
+		type AILogo,
 		type AIStatus,
 		type ItemDetail,
 		type ItemView,
@@ -98,6 +99,68 @@
 			aiBusy = null;
 		}
 	}
+
+	// AI logos: a low-resolution logo redrawn larger by the logo model. Applying
+	// one uploads it to Plex like any other artwork change.
+	let aiLogos = $state<AILogo[]>([]);
+	let logoBusy = $state<string | null>(null); // the source being redrawn
+	let logoError = $state<string | null>(null);
+	const aiLogoOn = $derived(!!aiStatus?.configured && !!aiStatus.models?.logo);
+	$effect(() => {
+		const key = item.rating_key;
+		if (!aiStatus?.configured || item.type === 'season') return;
+		api<{ logos: AILogo[] }>('GET', `/api/items/${key}/ai/logos`).then((r) => (aiLogos = r.logos)).catch(() => {});
+	});
+
+	// The text of translated and poster logos: the title in the library's language.
+	let logoText = $state('');
+	$effect(() => {
+		logoText = item.tmdb?.target?.title || item.title;
+	});
+	const lang = $derived(item.target_language || 'your language');
+	// Another language than the library's (a textless logo fits any language).
+	const otherLang = (l: string) => !!l && l !== item.target_language;
+	const hasPosterRef = $derived(item.has_poster || !!item.tmdb?.images.poster.length);
+
+	// genLogo asks for a logo: mode upscale (same logo, larger), translate (same
+	// style, logoText) or poster (in the poster's style, logoText).
+	async function genLogo(body: Record<string, string>, busyKey: string) {
+		if (body.mode !== 'upscale') body = { ...body, text: logoText };
+		logoBusy = busyKey;
+		logoError = null;
+		try {
+			const l = await api<AILogo>('POST', `/api/items/${item.rating_key}/ai/logo`, body);
+			aiLogos = [l, ...aiLogos];
+		} catch (e) {
+			logoError = (e as Error).message;
+		} finally {
+			logoBusy = null;
+		}
+	}
+
+	const applyAILogo = (l: AILogo) =>
+		write('PUT', `/api/items/${item.rating_key}/artwork`, { kind: 'logo', source: 'ai', id: l.id },
+			`Use this AI logo (${l.width}×${l.height}${l.text ? `, “${l.text}”` : ''}) in Plex?\n\nCheck it first: an image model can change letters or details.`);
+
+	async function deleteAILogo(l: AILogo) {
+		try {
+			await api('DELETE', `/api/items/${item.rating_key}/ai/logos/${l.id}`);
+			aiLogos = aiLogos.filter((x) => x.id !== l.id);
+		} catch (e) {
+			logoError = (e as Error).message;
+		}
+	}
+
+	const aiLogoURL = (l: AILogo) => `/api/items/${item.rating_key}/ai/logos/${l.id}`;
+	// A candidate worth redrawing: under the logo check's minimum (800 px wide by default).
+	const smallLogo = (res: Resolution | undefined, w: number, h: number) => (res ? tooSmall(res, w, h) : w < 800);
+	const sourceName = { plex: 'Plex', tmdb: 'TMDB', fanart: 'fanart.tv' } as const;
+	const logoOrigin = (l: AILogo) =>
+		l.mode === 'poster'
+			? `from the ${sourceName[l.source]} poster`
+			: l.mode === 'translate'
+				? `restyled from a ${sourceName[l.source]} logo`
+				: `upscaled from ${sourceName[l.source]} ${l.source_width}×${l.source_height}`;
 
 	const basisText = (d: AIDraft) =>
 		d.basis === 'translation'
@@ -239,6 +302,24 @@
 								missing in Plex
 							</div>
 						{/if}
+						{#if a.plexKind === 'logo' && aiLogoOn}
+							<div class="mt-1.5 text-xs">
+								<label class="block text-muted" for="logo-text">Text for new logos ({lang})</label>
+								<input id="logo-text" class="input-sticker mt-0.5 w-full px-2 py-0.5 text-xs" maxlength="80" bind:value={logoText} />
+								{#if !a.has && hasPosterRef}
+									<button class="mt-1 btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={logoBusy !== null || !logoText.trim()}
+										title="Designs a title logo in the style of the poster"
+										onclick={() => genLogo({ mode: 'poster', source: item.has_poster ? 'plex' : 'tmdb',
+											file_path: item.has_poster ? '' : (item.tmdb?.images.poster[0]?.file_path ?? '') }, 'poster')}>
+										{logoBusy === 'poster' ? 'Designing… (up to a minute)' : '✨ Create from the poster'}</button>
+								{:else if a.has && a.preview !== false}
+									<button class="mt-1 block rounded-lg px-1 py-0.5 text-link hover:bg-paper" disabled={logoBusy !== null || !logoText.trim()}
+										title="Same style as the Plex logo, with the text above"
+										onclick={() => genLogo({ mode: 'translate', source: 'plex' }, 'plex-tr')}>
+										{logoBusy === 'plex-tr' ? 'Restyling…' : `✨ Make a ${lang} version`}</button>
+								{/if}
+							</div>
+						{/if}
 						{#if a.has && res?.low}
 							<div class="mt-1.5 rounded-md border-2 border-sun bg-sun/30 p-2 text-xs text-warn" role="note">
 								<p><span aria-hidden="true">⚠</span> {sizeText(res)}, below {minText(res)}: may look pixelated.</p>
@@ -251,6 +332,11 @@
 										onclick={() => applySuggestion(a, sg)}>Use the suggestion</button>
 								{:else}
 									<p class="mt-1 text-ink">No sharper image on TMDB{a.plexKind === 'logo' ? ' or fanart.tv' : ''}.</p>
+								{/if}
+								{#if a.plexKind === 'logo' && aiLogoOn}
+									<button class="mt-1.5 btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={logoBusy !== null}
+										onclick={() => genLogo({ mode: 'upscale', source: 'plex' }, 'plex')}>
+										{logoBusy === 'plex' ? 'Redrawing… (up to a minute)' : '✨ Upscale with AI'}</button>
 								{/if}
 							</div>
 						{:else if a.has && size}
@@ -273,6 +359,16 @@
 										</div>
 										<button class="mt-1 btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={busy}
 											onclick={() => applyArt(a, im)}>Use in Plex</button>
+										{#if a.plexKind === 'logo' && aiLogoOn && smallLogo(res, im.width, im.height)}
+											<button class="mt-1 block rounded-lg px-1 py-0.5 text-xs text-link hover:bg-paper" disabled={logoBusy !== null}
+												onclick={() => genLogo({ mode: 'upscale', source: 'tmdb', file_path: im.file_path }, im.file_path)}>
+												{logoBusy === im.file_path ? 'Redrawing…' : '✨ Upscale'}</button>
+										{/if}
+										{#if a.plexKind === 'logo' && aiLogoOn && otherLang(im.lang)}
+											<button class="mt-1 block rounded-lg px-1 py-0.5 text-xs text-link hover:bg-paper" disabled={logoBusy !== null || !logoText.trim()}
+												onclick={() => genLogo({ mode: 'translate', source: 'tmdb', file_path: im.file_path }, 'tr' + im.file_path)}>
+												{logoBusy === 'tr' + im.file_path ? 'Restyling…' : `✨ In ${lang}`}</button>
+										{/if}
 									</li>
 								{/each}
 							</ul>
@@ -303,6 +399,16 @@
 											</div>
 											<button class="mt-1 btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={busy}
 												onclick={() => applyFanart(c)}>Use in Plex</button>
+											{#if aiLogoOn && smallLogo(res, c.width, c.height)}
+												<button class="mt-1 block rounded-lg px-1 py-0.5 text-xs text-link hover:bg-paper" disabled={logoBusy !== null}
+													onclick={() => genLogo({ mode: 'upscale', source: 'fanart', url: c.url }, c.url)}>
+													{logoBusy === c.url ? 'Redrawing…' : '✨ Upscale'}</button>
+											{/if}
+											{#if aiLogoOn && otherLang(c.lang)}
+												<button class="mt-1 block rounded-lg px-1 py-0.5 text-xs text-link hover:bg-paper" disabled={logoBusy !== null || !logoText.trim()}
+													onclick={() => genLogo({ mode: 'translate', source: 'fanart', url: c.url }, 'tr' + c.url)}>
+													{logoBusy === 'tr' + c.url ? 'Restyling…' : `✨ In ${lang}`}</button>
+											{/if}
 										</li>
 									{/each}
 								</ul>
@@ -312,6 +418,36 @@
 							{:else}
 								<p class="mt-2 text-xs text-muted">
 									None on <a href={fa.url} target="_blank" rel="noopener" class="text-link hover:underline">fanart.tv</a>.
+								</p>
+							{/if}
+						{/if}
+						{#if a.plexKind === 'logo' && (aiLogos.length || logoError)}
+							{#if logoError}<p class="mt-2 text-xs text-danger" role="alert">✨ {logoError}</p>{/if}
+							{#if aiLogos.length}
+								<ul class="mt-3 flex gap-3 overflow-x-auto pb-2" aria-label="AI-redrawn logos">
+									{#each aiLogos as l (l.id)}
+										<li class="{a.thumb} shrink-0">
+											<a href={aiLogoURL(l)} target="_blank" rel="noopener" class="block">
+												<img src={aiLogoURL(l)} alt="AI logo {logoOrigin(l)}" loading="lazy"
+													class="{a.box} w-full rounded border-2 border-dashed border-link bg-night object-contain" />
+											</a>
+											<div class="mt-1 text-xs text-muted">
+												<span class="badge-sticker bg-paper px-1 text-ink">✨ AI-generated</span>
+												{l.width}×{l.height} · {logoOrigin(l)}
+											</div>
+											{#if l.text}<div class="text-xs text-ink">“{l.text}”: check the spelling</div>{/if}
+											<div class="text-xs text-muted" title={l.model}>{l.model.split('/').pop()}{costText(l.cost)}</div>
+											<div class="mt-1 flex gap-1">
+												<button class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={busy}
+													onclick={() => applyAILogo(l)}>Use in Plex</button>
+												<button class="rounded-lg px-1.5 py-0.5 text-xs text-danger hover:bg-paper"
+													onclick={() => deleteAILogo(l)} aria-label="Delete this AI logo">Delete</button>
+											</div>
+										</li>
+									{/each}
+								</ul>
+								<p class="text-xs text-muted">
+									Made by AI: compare with the reference before using one, an image model can change letters or details.
 								</p>
 							{/if}
 						{/if}

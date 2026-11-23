@@ -18,6 +18,7 @@ import (
 type Answer struct {
 	Text      string
 	Citations []ai.Citation
+	Images    []string // data URLs
 	Cost      float64
 }
 
@@ -49,7 +50,8 @@ func New(t *testing.T, apiKey string) *Fake {
 	return f
 }
 
-// DefaultModels are two text models and an image model.
+// DefaultModels are two text models, an image editing model (logo case) and
+// a text-to-image model.
 func DefaultModels() []ai.Model {
 	text := ai.Architecture{InputModalities: []string{"text"}, OutputModalities: []string{"text"}}
 	return []ai.Model{
@@ -57,8 +59,10 @@ func DefaultModels() []ai.Model {
 			Pricing: ai.Pricing{Prompt: "0.0000003", Completion: "0.0000025"}},
 		{ID: "openai/gpt-4.1-mini", Name: "OpenAI: GPT-4.1 Mini", ContextLength: 1047576, Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.0000004", Completion: "0.0000016", WebSearch: "0.01"}},
-		{ID: "vendor/image-model", Name: "Vendor: Image", Pricing: ai.Pricing{Image: "0.04"},
-			Architecture: ai.Architecture{InputModalities: []string{"text", "image"}, OutputModalities: []string{"image"}}},
+		{ID: "google/gemini-2.5-flash-image", Name: "Google: Gemini 2.5 Flash Image", Pricing: ai.Pricing{Image: "0.03"},
+			Architecture: ai.Architecture{InputModalities: []string{"text", "image"}, OutputModalities: []string{"image", "text"}}},
+		{ID: "vendor/text-to-image", Name: "Vendor: Text to image", Pricing: ai.Pricing{Image: "0.04"},
+			Architecture: ai.Architecture{InputModalities: []string{"text"}, OutputModalities: []string{"image"}}},
 	}
 }
 
@@ -130,10 +134,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			annotations = append(annotations, map[string]any{"type": "url_citation",
 				"url_citation": map[string]any{"url": c.URL, "title": c.Title, "start_index": 0, "end_index": 1}})
 		}
+		var images []map[string]any
+		for _, u := range a.Images {
+			images = append(images, map[string]any{"type": "image_url", "image_url": map[string]any{"url": u}})
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": "gen-1", "model": req.Model,
 			"choices": []map[string]any{{"index": 0, "finish_reason": "stop",
-				"message": map[string]any{"role": "assistant", "content": a.Text, "annotations": annotations}}},
+				"message": map[string]any{"role": "assistant", "content": a.Text, "annotations": annotations, "images": images}}},
 			"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 20, "cost": a.Cost},
 		})
 	default:

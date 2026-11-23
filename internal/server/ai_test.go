@@ -17,6 +17,8 @@ func TestAIRoutesRequireSession(t *testing.T) {
 	for _, r := range []struct{ method, path string }{
 		{http.MethodGet, "/api/ai/status"}, {http.MethodPost, "/api/ai/test"},
 		{http.MethodGet, "/api/ai/models"}, {http.MethodPost, "/api/items/101/ai/text"},
+		{http.MethodPost, "/api/items/101/ai/logo"}, {http.MethodGet, "/api/items/101/ai/logos"},
+		{http.MethodGet, "/api/items/101/ai/logos/x"}, {http.MethodDelete, "/api/items/101/ai/logos/x"},
 	} {
 		if resp := e.do(r.method, r.path, `{}`); resp.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s = %d, want 401", r.method, r.path, resp.Code)
@@ -78,8 +80,8 @@ func TestAIKeyAndModels(t *testing.T) {
 		t.Errorf("text models = %+v", list)
 	}
 	e.do(http.MethodGet, "/api/ai/models", "").decode(t, &list)
-	if len(list.Models) != 3 {
-		t.Errorf("all models = %d, want 3", len(list.Models))
+	if len(list.Models) != 4 {
+		t.Errorf("all models = %d, want 4", len(list.Models))
 	}
 	if r := e.do(http.MethodGet, "/api/ai/models?case=nope", ""); r.Code != http.StatusBadRequest {
 		t.Errorf("bad case = %d", r.Code)

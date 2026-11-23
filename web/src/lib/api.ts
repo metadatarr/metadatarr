@@ -79,7 +79,7 @@ export type Setting = {
 };
 
 // AI assist (OpenRouter).
-export type AICase = 'translate' | 'web' | 'draft';
+export type AICase = 'translate' | 'web' | 'draft' | 'logo';
 
 export type AIStatus = { configured: boolean; web_search: boolean; models?: Record<AICase, string> };
 
@@ -89,6 +89,21 @@ export type AIModel = {
 	context_length: number;
 	pricing: { prompt?: string; completion?: string; image?: string; request?: string; web_search?: string };
 	architecture: { input_modalities: string[] | null; output_modalities: string[] | null };
+};
+
+// A logo made by the logo model from a reference (a logo or the poster), as a transparent PNG.
+export type AILogo = {
+	id: string;
+	mode: 'upscale' | 'translate' | 'poster';
+	text?: string; // translated and poster logos
+	source: 'plex' | 'tmdb' | 'fanart';
+	source_width: number;
+	source_height: number;
+	width: number;
+	height: number;
+	model: string;
+	cost: number;
+	created_at: string;
 };
 
 export type AIDraft = {

@@ -213,10 +213,11 @@ const (
 	CaseTranslate = "translate"
 	CaseWeb       = "web"
 	CaseDraft     = "draft"
+	CaseLogo      = "logo"
 )
 
 // Cases are the model cases, in Settings order.
-var Cases = []string{CaseTranslate, CaseWeb, CaseDraft}
+var Cases = []string{CaseTranslate, CaseWeb, CaseDraft, CaseLogo}
 
 // Fits reports whether the model can serve a case. A model whose list entry
 // has no modalities is assumed to be a text model.
@@ -224,7 +225,10 @@ func (m Model) Fits(c string) bool {
 	switch c {
 	case CaseTranslate, CaseWeb, CaseDraft:
 		out := m.Architecture.OutputModalities
-		return len(out) == 0 || slices.Contains(out, "text")
+		// Image generators that also answer in text stay out of the text lists.
+		return len(out) == 0 || (slices.Contains(out, "text") && !slices.Contains(out, "image"))
+	case CaseLogo: // redraws an image: takes one and returns one
+		return slices.Contains(m.Architecture.InputModalities, "image") && slices.Contains(m.Architecture.OutputModalities, "image")
 	}
 	return false
 }
@@ -269,10 +273,70 @@ func (c *Client) Validate(ctx context.Context) error {
 	return err
 }
 
-// Message is one chat message.
+// Message is one chat message. Images, when set, are sent with the text as
+// content parts (OpenAI format); otherwise the content is a plain string.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string
+	Content string
+	Images  []string // data URLs (data:image/png;base64,...)
+}
+
+type contentPart struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	ImageURL *struct {
+		URL string `json:"url"`
+	} `json:"image_url,omitempty"`
+}
+
+// MarshalJSON implements json.Marshaler.
+func (m Message) MarshalJSON() ([]byte, error) {
+	if len(m.Images) == 0 {
+		return json.Marshal(struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		}{m.Role, m.Content})
+	}
+	parts := []contentPart{{Type: "text", Text: m.Content}}
+	for _, u := range m.Images {
+		p := contentPart{Type: "image_url"}
+		p.ImageURL = &struct {
+			URL string `json:"url"`
+		}{u}
+		parts = append(parts, p)
+	}
+	return json.Marshal(struct {
+		Role    string        `json:"role"`
+		Content []contentPart `json:"content"`
+	}{m.Role, parts})
+}
+
+// UnmarshalJSON implements json.Unmarshaler (both content forms).
+func (m *Message) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*m = Message{Role: raw.Role}
+	if len(raw.Content) == 0 || raw.Content[0] != '[' {
+		return json.Unmarshal(raw.Content, &m.Content)
+	}
+	var parts []contentPart
+	if err := json.Unmarshal(raw.Content, &parts); err != nil {
+		return err
+	}
+	for _, p := range parts {
+		switch {
+		case p.Type == "text":
+			m.Content += p.Text
+		case p.Type == "image_url" && p.ImageURL != nil:
+			m.Images = append(m.Images, p.ImageURL.URL)
+		}
+	}
+	return nil
 }
 
 // Plugin enables an OpenRouter plugin (only "web" is used).
@@ -288,6 +352,11 @@ type ChatRequest struct {
 	Temperature *float64  `json:"temperature,omitempty"`
 	MaxTokens   int       `json:"max_tokens,omitempty"`
 	Plugins     []Plugin  `json:"plugins,omitempty"`
+	// Modalities asks for image output (["image", "text"]).
+	Modalities []string `json:"modalities,omitempty"`
+	// ImageConfig tunes image output (e.g. {"aspect_ratio": "16:9"}); models
+	// that don't support it ignore it.
+	ImageConfig map[string]string `json:"image_config,omitempty"`
 	// Usage asks OpenRouter to return the cost of the call.
 	Usage *struct {
 		Include bool `json:"include"`
@@ -305,14 +374,20 @@ type ChatResult struct {
 	Model     string
 	Text      string
 	Citations []Citation
-	Cost      float64 // USD, 0 if not reported
+	Images    []string // generated images, as data URLs
+	Cost      float64  // USD, 0 if not reported
 }
 
 type chatResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content     string `json:"content"`
+			Content string `json:"content"`
+			Images  []struct {
+				ImageURL struct {
+					URL string `json:"url"`
+				} `json:"image_url"`
+			} `json:"images"`
 			Annotations []struct {
 				Type        string `json:"type"`
 				URLCitation struct {
@@ -344,6 +419,11 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (ChatResult, error) 
 	out := ChatResult{Model: resp.Model, Text: msg.Content, Cost: resp.Usage.Cost, Citations: []Citation{}}
 	if out.Model == "" {
 		out.Model = req.Model
+	}
+	for _, im := range msg.Images {
+		if strings.HasPrefix(im.ImageURL.URL, "data:image/") {
+			out.Images = append(out.Images, im.ImageURL.URL)
+		}
 	}
 	seen := map[string]bool{}
 	for _, a := range msg.Annotations {

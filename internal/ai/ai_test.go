@@ -20,7 +20,7 @@ func TestClientModelsAndValidate(t *testing.T) {
 	f := aitest.New(t, key)
 	ctx := context.Background()
 	models, err := f.Client("", key).Models(ctx)
-	if err != nil || len(models) != 3 || models[0].ID != "google/gemini-2.5-flash" {
+	if err != nil || len(models) != 4 || models[0].ID != "google/gemini-2.5-flash" {
 		t.Fatalf("models = %+v, %v", models, err)
 	}
 	if err := f.Client("", key).Validate(ctx); err != nil {
@@ -116,12 +116,12 @@ func TestModelsCache(t *testing.T) {
 	e := newService(t)
 	ctx := context.Background()
 	m1, at1, err := e.svc.Models(ctx, false)
-	if err != nil || len(m1) != 3 || at1 == "" {
+	if err != nil || len(m1) != 4 || at1 == "" {
 		t.Fatalf("models = %d %q %v", len(m1), at1, err)
 	}
 	e.f.Models = e.f.Models[:1]
-	if m2, _, _ := e.svc.Models(ctx, false); len(m2) != 3 {
-		t.Errorf("cached list = %d models, want 3", len(m2))
+	if m2, _, _ := e.svc.Models(ctx, false); len(m2) != 4 {
+		t.Errorf("cached list = %d models, want 4", len(m2))
 	}
 	if m3, _, _ := e.svc.Models(ctx, true); len(m3) != 1 {
 		t.Errorf("refreshed list = %d models, want 1", len(m3))

@@ -57,14 +57,17 @@
 	let modelsAt = $state('');
 	let refreshing = $state(false);
 
-	const cases: { key: AICase; setting: string; label: string; help: string; empty?: string }[] = [
+	const cases: { key: AICase; setting: string; label: string; help: string; empty?: string; emptyValue?: string }[] = [
 		{ key: 'translate', setting: 'ai_model_translate', label: 'Translation',
 			help: "Translates TMDB's text from another language. Called most often: a cheap, fast model is enough." },
 		{ key: 'web', setting: 'ai_model_web', label: 'Description from the web',
 			help: 'Searches the web and writes a summary when TMDB has no text at all. A stronger model helps.' },
 		{ key: 'draft', setting: 'ai_model_draft', label: 'Draft without sources',
 			help: 'Writes from the title, year and genres only, when web search is off. Labelled low confidence.',
-			empty: 'Same as Translation' }
+			empty: 'Same as Translation' },
+		{ key: 'logo', setting: 'ai_model_logo', label: 'Logos',
+			help: 'Redraws a logo larger or in your language, or designs one from the poster, as a transparent PNG. Only models that take and return images are listed. About $0.04 per logo with Gemini 2.5 Flash Image.',
+			empty: 'Off', emptyValue: 'off' }
 	];
 
 	async function loadModels(refresh = false) {
@@ -269,11 +272,13 @@
 		<h2 class="text-lg font-semibold">AI assist <span class="text-sm font-normal text-muted">(optional, OpenRouter)</span></h2>
 		<p class="mt-1 text-sm text-muted">
 			Drafts missing summaries, taglines and titles in the library's language from the item page: it translates
-			TMDB's text from another language, or searches the web when TMDB has nothing. Drafts fill the edit form
-			only; you review them and save to Plex yourself. Nothing is sent during scans: every call follows a click
+			TMDB's text from another language, or searches the web when TMDB has nothing. It can also make
+			logos: a low-resolution one redrawn larger, one in your language from a logo in another, or one in the
+			poster's style when there is none. Drafts fill the edit form and redrawn logos are listed next to the others;
+			you review them and apply them to Plex yourself. Nothing is sent during scans: every call follows a click
 			and is billed to your
 			<a class="text-link underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener">OpenRouter</a>
-			account. Only the title, year, genres, IDs and TMDB text are sent. The key is stored on this server and never
+			account. Only the title, year, genres, IDs, TMDB text and the logo being redrawn are sent. The key is stored on this server and never
 			shown again.
 		</p>
 
@@ -345,7 +350,7 @@
 			{#each cases as c (c.key)}
 				{@const st = find(c.setting)}
 				{#if st}
-					<ModelPicker setting={st} label={c.label} help={c.help} models={models[c.key]} emptyLabel={c.empty}
+					<ModelPicker setting={st} label={c.label} help={c.help} models={models[c.key]} emptyLabel={c.empty} emptyValue={c.emptyValue}
 						onsave={(v) => saveAI({ [c.setting]: v }, `${c.label} model saved`)} />
 				{/if}
 			{/each}

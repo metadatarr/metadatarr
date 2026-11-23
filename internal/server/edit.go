@@ -7,11 +7,15 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/vince5678/metadatarr/internal/ai"
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
+
+// sourceAI is the artwork source of a logo redrawn by AI.
+const sourceAI = "ai"
 
 // API kind -> TMDB image type.
 var artworkTMDBType = map[string]string{"poster": "poster", "background": "backdrop", "logo": "logo"}
@@ -22,7 +26,9 @@ var editableFields = map[string]string{"title": "title", "original_title": "orig
 
 // handleSetArtwork applies one of the item's provider images to Plex.
 // Body: {"kind": "poster|background|logo", "file_path": "/abc.jpg"} for TMDB,
-// or {"kind": "logo", "source": "fanart", "url": "https://assets.fanart.tv/..."}.
+// {"kind": "logo", "source": "fanart", "url": "https://assets.fanart.tv/..."},
+// or {"kind": "logo", "source": "ai", "id": "..."} for a redrawn logo, which is
+// uploaded to Plex (it has no public URL).
 func (s *Server) handleSetArtwork(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	var body struct {
@@ -30,15 +36,34 @@ func (s *Server) handleSetArtwork(w http.ResponseWriter, r *http.Request) {
 		Source   string `json:"source"`
 		FilePath string `json:"file_path"`
 		URL      string `json:"url"`
+		ID       string `json:"id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || artworkTMDBType[body.Kind] == "" ||
-		(body.Source != "" && body.Source != checks.SourceTMDB && body.Source != checks.SourceFanart) {
+		(body.Source != "" && body.Source != checks.SourceTMDB && body.Source != checks.SourceFanart && body.Source != sourceAI) {
 		writeError(w, http.StatusBadRequest,
 			`body must be {"kind": "poster|background|logo", "file_path": "..."} or {"kind": "logo", "source": "fanart", "url": "..."}`)
 		return
 	}
 	d, ok := s.editableItem(w, r)
 	if !ok {
+		return
+	}
+	if body.Source == sourceAI {
+		var data []byte
+		var err error
+		if body.Kind == "logo" && s.ai != nil && body.ID != "" {
+			data, err = s.ai.LogoPNG(r.Context(), d.RatingKey, body.ID)
+		}
+		if data == nil || err != nil {
+			if err != nil && !errors.Is(err, ai.ErrLogoNotFound) {
+				slog.Error("ai logo", "err", err)
+			}
+			writeError(w, http.StatusBadRequest, "not one of this item's AI logos")
+			return
+		}
+		s.writeToPlex(w, r, func(pms *plex.PMS) error {
+			return pms.UploadArtwork(r.Context(), d.RatingKey, "logo", data, "image/png")
+		})
 		return
 	}
 	// Only images a provider listed for this item: Plex must not fetch arbitrary URLs.

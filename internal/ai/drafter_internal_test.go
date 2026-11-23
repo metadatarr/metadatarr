@@ -55,12 +55,16 @@ func TestModelFits(t *testing.T) {
 	text := Model{Architecture: Architecture{OutputModalities: []string{"text"}}}
 	image := Model{Architecture: Architecture{OutputModalities: []string{"image"}}}
 	unknown := Model{}
-	for _, c := range Cases {
+	for _, c := range []string{CaseTranslate, CaseWeb, CaseDraft} {
 		if !text.Fits(c) || image.Fits(c) || !unknown.Fits(c) {
 			t.Errorf("case %s: text %v image %v unknown %v", c, text.Fits(c), image.Fits(c), unknown.Fits(c))
 		}
 	}
-	if text.Fits("logo") {
+	imageEdit := Model{Architecture: Architecture{InputModalities: []string{"text", "image"}, OutputModalities: []string{"image", "text"}}}
+	if text.Fits(CaseLogo) || image.Fits(CaseLogo) || unknown.Fits(CaseLogo) || !imageEdit.Fits(CaseLogo) {
+		t.Error("logo: only image-in/image-out models fit")
+	}
+	if text.Fits("nope") {
 		t.Error("unknown case should fit nothing")
 	}
 }

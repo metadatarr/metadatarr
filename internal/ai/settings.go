@@ -27,6 +27,7 @@ func SettingsConfig(st *settings.Service) ConfigFunc {
 		cfg.Models[CaseTranslate] = get(settings.KeyAIModelTranslate)
 		cfg.Models[CaseWeb] = get(settings.KeyAIModelWeb)
 		cfg.Models[CaseDraft] = get(settings.KeyAIModelDraft)
+		cfg.Models[CaseLogo] = get(settings.KeyAIModelLogo)
 		cfg.WebSearch = get(settings.KeyAIWebSearch) != "off"
 		cfg.WebMaxResults, _ = strconv.Atoi(get(settings.KeyAIWebMaxResults))
 		return cfg, err

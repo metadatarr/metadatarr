@@ -25,7 +25,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | fanart.tv as a second logo source (optional) | ✅ (#52) | posters, backgrounds, clearart |
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
-| AI upscaling of low-resolution logos | ❌ | planned (#67) |
+| AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -321,6 +321,9 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
   - `PUT /api/items/{key}/artwork` `{"kind": "logo", "source": "fanart", "url": "https://assets.fanart.tv/..."}`:
     only a URL among the item's cached fanart.tv logos is accepted; Plex
     downloads it from `assets.fanart.tv`.
+  - `PUT /api/items/{key}/artwork` `{"kind": "logo", "source": "ai", "id": "..."}`:
+    only one of the item's stored AI logos; it has no public URL, so the PNG
+    is **uploaded** to Plex as the request body (`POST /library/metadata/{key}/clearLogos`).
   - `PATCH /api/items/{key}` `{"fields": {"title": "...", "year": "1999"}}`:
     `title`, `original_title`, `sort_title`, `summary`, `tagline`, `year`
     (`PUT /library/metadata/{key}?title.value=...`).
@@ -347,15 +350,17 @@ retried with backoff.
   | Translation of TMDB's text | `ai_model_translate` / `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-2.5-flash` |
   | Description from a web search | `ai_model_web` / `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` |
   | Draft from the metadata only | `ai_model_draft` / `METADATARR_AI_MODEL_DRAFT` | empty = same as translation |
+  | Logos (upscale, translate, from the poster) | `ai_model_logo` / `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image`; `off` disables it |
 
   The dropdowns list the endpoint's models (`GET {base}/models`, cached in
   SQLite for 24 h, "Refresh list" reloads it) that fit the case: text cases
-  need `text` in `architecture.output_modalities` (a model without
-  modalities counts as text). They are searchable and show each model's
+  need `text` and not `image` in `architecture.output_modalities` (a model
+  without modalities counts as text); the logo model needs `image` in both
+  `input_modalities` and `output_modalities`. They are searchable and show each model's
   price. A saved model that is no longer listed stays selected with a
   warning. An env var makes the dropdown read-only. Without a model list
   (a gateway without `/models`), the dropdown is a text input.
-  `GET /api/ai/models?case=translate|web|draft[&refresh=1]` →
+  `GET /api/ai/models?case=translate|web|draft|logo[&refresh=1]` →
   `{"models": [{id, name, context_length, pricing, architecture}], "fetched_at"}`
   (`"models": null` without a list).
 - **Web search:** `ai_web_search` (`on`/`off`, default on) and
@@ -391,6 +396,57 @@ retried with backoff.
 - **What is sent:** the item's type, title, original title, year, genres,
   IMDb/TMDB/TVDB IDs, season number and show title, TMDB's original language
   and TMDB's text in other languages. Never a token, a Plex URL or a file path.
+- **AI logos** (item page, logo row). Every logo is made from a **reference
+  image**, in one of three modes:
+
+  | Mode | Reference | Result | Offered |
+  |---|---|---|---|
+  | `upscale` | a low-resolution logo | the same logo, larger | "✨ Upscale with AI" in the Plex logo's low-resolution note; "✨ Upscale" under each TMDB / fanart.tv logo below the `logo_resolution` minimum (800 px wide when the item has no Plex logo to measure) |
+  | `translate` | a logo in another language | the same style (typeface, colours, effects, layout) with the logo text | "✨ Make a {lang} version" under the Plex logo (its language is unknown); "✨ In {lang}" under each TMDB / fanart.tv logo in another language than the library's |
+  | `poster` | the Plex poster, else the first TMDB poster | a title logo in the poster's style (its title lettering if it shows one, else its typefaces, colours and mood), text only | "✨ Create from the poster" when the item has no Plex logo |
+
+  The **logo text** (translate, poster) is an editable field next to the
+  buttons, prefilled with the title in the library's language (TMDB's
+  translation, else the Plex title), 1 to 80 characters; the prompt asks for it
+  letter for letter and the UI shows it with "check the spelling".
+  `POST /api/items/{key}/ai/logo` `{"mode": "upscale|translate|poster",
+  "source": "plex|tmdb|fanart", "file_path": "...", "url": "...", "text": "..."}`
+  (mode `upscale` and source `plex` by default; `text` defaults to the title
+  above). References are only the item's own images: its Plex logo (through
+  the photo transcoder as PNG at its measured size) or poster (JPEG, 780 px),
+  or its cached TMDB / fanart.tv logos and TMDB posters, never an arbitrary
+  URL. A TMDB poster is not accepted as a logo reference, or the reverse.
+  1. Image models rarely return transparency, so the model is asked for the
+     logo on a flat **key colour** absent from the reference (pure green,
+     magenta or blue: the one with the fewest reference pixels near it). A
+     reference logo is composited on that colour; a poster is sent as is. The
+     prompt depends on the mode: redraw identically (same words, letterforms,
+     colours, layout; nothing added); same style with the new text; or a
+     title logo in the poster's style without any picture. The request asks
+     for image output (`"modalities": ["image", "text"]`) and an aspect ratio
+     (`"image_config": {"aspect_ratio": "21:9"}`): the reference logo's, or
+     16:9 / 21:9 by text length for a poster logo.
+  2. The returned image (a data URL) gets its background removed: the border's
+     median colour is the background and must cover 90 % of the border. A
+     saturated background is keyed by how much each pixel leans towards it
+     (soft edges get partial alpha and the key's share of their colour is
+     removed, so no coloured fringe); any other flat background by colour
+     distance. An image that already has a transparent border is kept as is.
+     The result is cropped to the logo with a small margin.
+  3. It is **rejected** (HTTP 422, with the reason) when the model returned no
+     image, the background is not flat, or it is under the `logo_resolution`
+     minimum; in `upscale` mode also when the proportions moved by more than
+     30 % or it is not larger than the source; in the other modes when it is
+     taller than wide.
+  4. It is stored as a PNG in SQLite (`ai_logos`, the 6 newest per item) and
+     listed under the TMDB and fanart.tv logos with an "✨ AI-generated" badge,
+     its size, how it was made (mode, reference, text), model and cost, with
+     "Use in Plex" and "Delete".
+  5. **Cost:** one image per click. With Gemini 2.5 Flash Image, Google's
+     price is about $0.04 per generated image (output images are billed as
+     1,290 tokens at $30 per million); the reference image and prompt add a
+     fraction of a cent. The cost OpenRouter reports is shown under each logo.
+     `GET /api/items/{key}/ai/logos`, `GET|DELETE /api/items/{key}/ai/logos/{id}`.
 
 ## 9. Scanning
 

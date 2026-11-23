@@ -1,8 +1,10 @@
 package plex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -236,11 +238,27 @@ func (p *PMS) Photo(ctx context.Context, path string, width, height int, format 
 
 // send makes a write request; Plex answers with an empty body.
 func (p *PMS) send(ctx context.Context, method, path string, q url.Values) error {
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(p.BaseURL, "/")+path+"?"+q.Encode(), nil)
+	return p.sendBody(ctx, method, path, q, nil, "")
+}
+
+// sendBody is send with a request body (an uploaded image).
+func (p *PMS) sendBody(ctx context.Context, method, path string, q url.Values, body []byte, contentType string) error {
+	u := strings.TrimRight(p.BaseURL, "/") + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
 		return err
 	}
 	setPlexHeaders(req, p.ClientID, p.Token)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	resp, err := p.HTTP.Do(req)
 	if err != nil {
 		return fmt.Errorf("plex server request %s: %w", path, err)
@@ -272,6 +290,23 @@ func (p *PMS) SetArtwork(ctx context.Context, ratingKey, kind, imageURL string) 
 	}
 	base := "/library/metadata/" + url.PathEscape(ratingKey)
 	if err := p.send(ctx, http.MethodPost, base+"/"+a.endpoint, url.Values{"url": {imageURL}}); err != nil {
+		return err
+	}
+	return p.send(ctx, http.MethodPut, base, url.Values{a.field + ".locked": {"1"}})
+}
+
+// UploadArtwork uploads an image (the request body) as the item's poster,
+// background or logo, like Plex Web's upload, then locks the field.
+func (p *PMS) UploadArtwork(ctx context.Context, ratingKey, kind string, data []byte, contentType string) error {
+	a, ok := artwork[kind]
+	if !ok {
+		return fmt.Errorf("unknown artwork kind %q", kind)
+	}
+	if len(data) == 0 {
+		return errors.New("empty image")
+	}
+	base := "/library/metadata/" + url.PathEscape(ratingKey)
+	if err := p.sendBody(ctx, http.MethodPost, base+"/"+a.endpoint, nil, data, contentType); err != nil {
 		return err
 	}
 	return p.send(ctx, http.MethodPut, base, url.Values{a.field + ".locked": {"1"}})

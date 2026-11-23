@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"hash/crc32"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -164,11 +165,36 @@ type PMS struct {
 	byKey       map[string]plex.Metadata   // rating key -> full metadata (items and collections)
 	failItem    string
 	images      map[string]plex.Size // image path -> size served
+	photos      map[string][]byte    // image path -> bytes served by the photo transcoder
+	// Uploads are the images uploaded as a request body (posters, arts, clearLogos).
+	Uploads []Upload
 	// ImageRequests counts image requests (/library/metadata/{key}/{kind}/{id}).
 	ImageRequests int
 	// ItemRequests counts /library/metadata/{key} requests.
 	ItemRequests int
 	writes       []string
+}
+
+// Upload is an image uploaded to the server.
+type Upload struct {
+	Path        string // e.g. /library/metadata/101/clearLogos
+	ContentType string
+	Body        []byte
+}
+
+// UploadsSoFar returns the uploads so far.
+func (p *PMS) UploadsSoFar() []Upload {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]Upload{}, p.Uploads...)
+}
+
+// SetPhoto makes the photo transcoder answer data (a real image) for path,
+// whatever the size asked.
+func (p *PMS) SetPhoto(path string, data []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.photos[path] = data
 }
 
 // Writes returns each write request so far as "METHOD path?query".
@@ -183,7 +209,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	t.Helper()
 	p := &PMS{MachineID: machineID, Token: token,
 		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
-		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}}
+		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}, photos: map[string][]byte{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"MediaContainer": map[string]any{
@@ -201,6 +227,14 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("GET /photo/:/transcode", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Query().Get("url"), "/library/metadata/") {
 			http.NotFound(w, r)
+			return
+		}
+		p.mu.Lock()
+		data, ok := p.photos[r.URL.Query().Get("url")]
+		p.mu.Unlock()
+		if ok {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(data)
 			return
 		}
 		if r.URL.Query().Get("format") == "png" {
@@ -444,14 +478,19 @@ func (p *PMS) editItem(w http.ResponseWriter, r *http.Request) {
 }
 
 // uploadArtwork adds a poster (posters), background (arts) or logo (clearLogos).
+// With ?url= Plex downloads the image; without, the body is the image.
 func (p *PMS) uploadArtwork(w http.ResponseWriter, r *http.Request) {
 	typ, ok := map[string]string{"posters": "coverPoster", "arts": "background", "clearLogos": "clearLogo"}[r.PathValue("kind")]
-	if !ok || r.URL.Query().Get("url") == "" {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	if !ok || (r.URL.Query().Get("url") == "" && len(body) == 0) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if len(body) > 0 {
+		p.Uploads = append(p.Uploads, Upload{Path: r.URL.Path, ContentType: r.Header.Get("Content-Type"), Body: body})
+	}
 	p.edit(w, r, func(m *plex.Metadata) {
 		m.Image = append(m.Image, plex.Image{Type: typ, URL: "/library/metadata/" + m.RatingKey + "/" + typ + "/1"})
 	})

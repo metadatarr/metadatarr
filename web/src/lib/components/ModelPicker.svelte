@@ -10,13 +10,15 @@
 		help,
 		models,
 		emptyLabel,
+		emptyValue = '',
 		onsave
 	}: {
 		setting: Setting;
 		label: string;
 		help: string;
 		models: AIModel[] | null | undefined;
-		emptyLabel?: string; // an option for "" (e.g. "Same as Translation")
+		emptyLabel?: string; // an option for emptyValue (e.g. "Same as Translation")
+		emptyValue?: string; // "" (the default) or e.g. "off"
 		onsave: (value: string | null) => void;
 	} = $props();
 
@@ -30,7 +32,7 @@
 
 	const listed = $derived(models?.find((m) => m.id === value));
 	// The saved model is no longer offered: keep it, and say so.
-	const missing = $derived(!!models && value !== '' && !listed);
+	const missing = $derived(!!models && value !== '' && value !== emptyValue && !listed);
 	const filtered = $derived.by(() => {
 		if (!models) return [];
 		const q = query.trim().toLowerCase();
@@ -44,7 +46,7 @@
 	<p class="text-xs text-muted">{help}</p>
 	{#if setting.read_only}
 		<p class="mt-1 text-sm">
-			<span class="font-mono">{current || emptyLabel || '—'}</span>
+			<span class="font-mono">{current && current !== emptyValue ? current : emptyLabel || '—'}</span>
 			<span class="text-muted">(from {setting.env})</span>
 		</p>
 	{:else}
@@ -56,8 +58,8 @@
 				<input type="search" aria-label="Filter {label} models" placeholder="Filter…" bind:value={query}
 					class="w-32 input-sticker px-3 py-1.5 text-sm" disabled={!models} />
 				<select {id} bind:value class="min-w-0 flex-1 input-sticker px-3 py-1.5 text-sm" disabled={!models}>
-					{#if emptyLabel}<option value="">{emptyLabel}</option>{/if}
-					{#if missing || (!models && value)}<option value={value}>{value}{missing ? ' (no longer listed)' : ''}</option>{/if}
+					{#if emptyLabel}<option value={emptyValue}>{emptyLabel}</option>{/if}
+					{#if missing || (!models && value && value !== emptyValue)}<option value={value}>{value}{missing ? ' (no longer listed)' : ''}</option>{/if}
 					{#if listed && !filtered.includes(listed)}<option value={listed.id}>{listed.name}</option>{/if}
 					{#each filtered as m (m.id)}
 						<option value={m.id}>{m.name}{modelPrice(m) ? ` · ${modelPrice(m)}` : ''}</option>
