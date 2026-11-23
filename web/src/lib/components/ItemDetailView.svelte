@@ -1,6 +1,7 @@
 <script lang="ts">
 	import {
 		api,
+		ApiError,
 		logoBody,
 		minText,
 		scoreClass,
@@ -105,6 +106,7 @@
 	let aiLogos = $state<AILogo[]>([]);
 	let logoBusy = $state<string | null>(null); // the source being redrawn
 	let logoError = $state<string | null>(null);
+	let logoPreview = $state<string | null>(null); // what the model returned, when refused
 	const aiLogoOn = $derived(!!aiStatus?.configured && !!aiStatus.models?.logo);
 	$effect(() => {
 		const key = item.rating_key;
@@ -128,11 +130,14 @@
 		if (body.mode !== 'upscale') body = { ...body, text: logoText };
 		logoBusy = busyKey;
 		logoError = null;
+		logoPreview = null;
 		try {
 			const l = await api<AILogo>('POST', `/api/items/${item.rating_key}/ai/logo`, body);
 			aiLogos = [l, ...aiLogos];
 		} catch (e) {
 			logoError = (e as Error).message;
+			const pv = e instanceof ApiError ? e.body.preview : undefined;
+			logoPreview = typeof pv === 'string' && pv.startsWith('data:image/png;base64,') ? pv : null;
 		} finally {
 			logoBusy = null;
 		}
@@ -422,7 +427,15 @@
 							{/if}
 						{/if}
 						{#if a.plexKind === 'logo' && (aiLogos.length || logoError)}
-							{#if logoError}<p class="mt-2 text-xs text-danger" role="alert">✨ {logoError}</p>{/if}
+							{#if logoError}
+								<p class="mt-2 text-xs text-danger" role="alert">✨ {logoError}</p>
+								{#if logoPreview}
+									<figure class="mt-1">
+										<img src={logoPreview} alt="What the model returned" class="max-h-40 max-w-full rounded border-2 border-dashed border-danger" />
+										<figcaption class="text-xs text-muted">What the model returned (not saved).</figcaption>
+									</figure>
+								{/if}
+							{/if}
 							{#if aiLogos.length}
 								<ul class="mt-3 flex gap-3 overflow-x-auto pb-2" aria-label="AI-redrawn logos">
 									{#each aiLogos as l (l.id)}
@@ -433,7 +446,7 @@
 											</a>
 											<div class="mt-1 text-xs text-muted">
 												<span class="badge-sticker bg-paper px-1 text-ink">✨ AI-generated</span>
-												{l.width}×{l.height} · {logoOrigin(l)}
+												{l.width}×{l.height}{l.enlarged ? ` (enlarged ×${l.enlarged})` : ''} · {logoOrigin(l)}
 											</div>
 											{#if l.text}<div class="text-xs text-ink">“{l.text}”: check the spelling</div>{/if}
 											<div class="text-xs text-muted" title={l.model}>{l.model.split('/').pop()}{costText(l.cost)}</div>

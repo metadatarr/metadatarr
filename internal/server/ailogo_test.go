@@ -118,6 +118,19 @@ func TestAILogo(t *testing.T) {
 	if r := e.do(http.MethodPost, "/api/items/101/ai/logo", ``); r.Code != http.StatusUnprocessableEntity || !strings.Contains(r.Body, "no image") {
 		t.Errorf("no image = %d %s", r.Code, r.Body)
 	}
+	// An image without a removable background: refused, with a preview of it.
+	e.ai.Reply = func(ai.ChatRequest) aitest.Answer {
+		return aitest.Answer{Images: []string{aitest.DataURL(aitest.LogoPNG(1000, 400, color.NRGBA{255, 255, 255, 255}, color.NRGBA{255, 255, 255, 255}))}}
+	}
+	var rej struct {
+		Error   string `json:"error"`
+		Preview string `json:"preview"`
+	}
+	r = e.do(http.MethodPost, "/api/items/101/ai/logo", ``)
+	r.decode(t, &rej)
+	if r.Code != http.StatusUnprocessableEntity || !strings.HasPrefix(rej.Preview, "data:image/png;base64,") {
+		t.Errorf("rejected with preview = %d %.120s", r.Code, r.Body)
+	}
 	e.do(http.MethodPut, "/api/settings", `{"ai_model_logo":"off"}`)
 	if r := e.do(http.MethodPost, "/api/items/101/ai/logo", ``); r.Code != http.StatusConflict || !strings.Contains(r.Body, "AI logos are off") {
 		t.Errorf("off = %d %s", r.Code, r.Body)

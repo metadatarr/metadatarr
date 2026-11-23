@@ -142,14 +142,16 @@ func TestUpscaleRejects(t *testing.T) {
 		src   []byte
 		want  string
 	}{
-		{"no image", func(ai.ChatRequest) aitest.Answer { return aitest.Answer{Text: "I can't draw."} }, src, "returned no image: I can't draw."},
+		{"no image", func(ai.ChatRequest) aitest.Answer { return aitest.Answer{Text: "I can't draw."} }, src, "returned no image (asked 2 times) (finish reason: stop): I can't draw. Try again"},
 		{"no flat background", func(ai.ChatRequest) aitest.Answer {
 			return aitest.Answer{Images: []string{aitest.DataURL(noise(1000, 400))}}
 		}, src, "flat background"},
 		{"proportions changed", func(ai.ChatRequest) aitest.Answer {
 			return aitest.Answer{Images: []string{aitest.DataURL(aitest.LogoPNG(1000, 1000, white, color.NRGBA{0, 255, 0, 255}))}}
 		}, aitest.LogoPNG(200, 80, white, transparent), "changed proportions"},
-		{"too small", aitest.Upscaler(2, 0), src, "under the minimum"},
+		{"too small even enlarged 3×", func(ai.ChatRequest) aitest.Answer {
+			return aitest.Answer{Images: []string{aitest.DataURL(aitest.LogoPNG(300, 120, white, color.NRGBA{0, 255, 0, 255}))}}
+		}, src, "too small to enlarge"},
 		{"bad data URL", func(ai.ChatRequest) aitest.Answer {
 			return aitest.Answer{Images: []string{"data:image/png;base64,!!!"}}
 		}, src, "could not be read"},
@@ -163,7 +165,16 @@ func TestUpscaleRejects(t *testing.T) {
 			_, err := e.svc.GenerateLogo(context.Background(), source(tt.src))
 			var rej *ai.RejectedError
 			if !errors.As(err, &rej) || !strings.Contains(rej.Msg, tt.want) {
-				t.Errorf("err = %v, want a rejection with %q", err, tt.want)
+				t.Fatalf("err = %v, want a rejection with %q", err, tt.want)
+			}
+			// When the model returned a usable image, the rejection shows it.
+			wantPreview := tt.name == "no flat background" || tt.name == "proportions changed" || tt.name == "too small even enlarged 3×"
+			if wantPreview {
+				if p, err := png.Decode(bytes.NewReader(rej.Preview)); err != nil || p.Bounds().Dx() > 480 {
+					t.Errorf("preview = %v (%d bytes)", err, len(rej.Preview))
+				}
+			} else if len(rej.Preview) != 0 {
+				t.Errorf("unexpected preview (%d bytes)", len(rej.Preview))
 			}
 			if logos, _ := e.svc.Logos(context.Background(), "101"); len(logos) != 0 {
 				t.Errorf("stored %d logos", len(logos))
@@ -308,5 +319,32 @@ func TestLogoModes(t *testing.T) {
 				t.Errorf("stored = %+v", logos)
 			}
 		})
+	}
+}
+
+func TestEnlargeSmallLogo(t *testing.T) {
+	e := newService(t)
+	e.cfg.Models[ai.CaseLogo] = "google/gemini-2.5-flash-image"
+	// The model draws the logo 2× (326 px once cropped): under the 800 px minimum.
+	e.f.Reply = aitest.Upscaler(2, 0)
+	l, err := e.svc.GenerateLogo(context.Background(), source(aitest.LogoPNG(200, 80, white, transparent)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Width < 800 || l.Width > 805 || l.Enlarged < 2.4 || l.Enlarged > 2.5 {
+		t.Errorf("logo = %+v, want ~800 px wide, enlarged ~2.45×", l)
+	}
+	img := decodePNG(t, mustPNG(t, e, l.ID))
+	if b := img.Bounds(); b.Dx() != l.Width || b.Dy() != l.Height {
+		t.Errorf("stored %v, want %d×%d", b, l.Width, l.Height)
+	}
+	if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+		t.Errorf("corner alpha = %d, want transparent", a)
+	}
+	if r, g, b, a := img.At(l.Width/4, l.Height/2).RGBA(); r>>8 != 255 || g>>8 != 255 || b>>8 != 255 || a>>8 != 255 {
+		t.Errorf("logo pixel = %v, want opaque white", img.At(l.Width/4, l.Height/2))
+	}
+	if logos, _ := e.svc.Logos(context.Background(), "101"); len(logos) != 1 || logos[0].Enlarged != l.Enlarged {
+		t.Errorf("stored = %+v", logos)
 	}
 }

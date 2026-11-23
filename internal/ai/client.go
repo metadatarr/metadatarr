@@ -376,13 +376,41 @@ type ChatResult struct {
 	Citations []Citation
 	Images    []string // generated images, as data URLs
 	Cost      float64  // USD, 0 if not reported
+	// FinishReason is why the model stopped: the provider's own reason when
+	// given (e.g. IMAGE_SAFETY), else the normalised one (stop, length, ...).
+	FinishReason string
+	Refusal      string
+}
+
+// dataURLs finds base64 image data URLs in text (e.g. Markdown ![](data:...)).
+func dataURLs(text string) []string {
+	var out []string
+	for {
+		i := strings.Index(text, "data:image/")
+		if i < 0 {
+			return out
+		}
+		text = text[i:]
+		end := strings.IndexAny(text, ") \n\t\"'")
+		if end < 0 {
+			end = len(text)
+		}
+		if u := text[:end]; strings.Contains(u, ";base64,") {
+			out = append(out, u)
+		}
+		text = text[end:]
+	}
 }
 
 type chatResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
+		FinishReason       string `json:"finish_reason"`
+		NativeFinishReason string `json:"native_finish_reason"`
+		Message            struct {
+			// Content is a string, or (some providers) an array of parts.
+			Content json.RawMessage `json:"content"`
+			Refusal string          `json:"refusal"`
 			Images  []struct {
 				ImageURL struct {
 					URL string `json:"url"`
@@ -415,16 +443,39 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (ChatResult, error) 
 	if len(resp.Choices) == 0 {
 		return ChatResult{}, errors.New("the model returned no answer")
 	}
-	msg := resp.Choices[0].Message
-	out := ChatResult{Model: resp.Model, Text: msg.Content, Cost: resp.Usage.Cost, Citations: []Citation{}}
+	ch := resp.Choices[0]
+	msg := ch.Message
+	out := ChatResult{Model: resp.Model, Cost: resp.Usage.Cost, Citations: []Citation{},
+		FinishReason: ch.NativeFinishReason, Refusal: strings.TrimSpace(msg.Refusal)}
+	if out.FinishReason == "" {
+		out.FinishReason = ch.FinishReason
+	}
 	if out.Model == "" {
 		out.Model = req.Model
 	}
-	for _, im := range msg.Images {
-		if strings.HasPrefix(im.ImageURL.URL, "data:image/") {
-			out.Images = append(out.Images, im.ImageURL.URL)
+	// Content: a string, or parts (text and images) for some providers.
+	var parts []contentPart
+	if err := json.Unmarshal(msg.Content, &out.Text); err != nil && json.Unmarshal(msg.Content, &parts) == nil {
+		for _, p := range parts {
+			switch {
+			case p.Type == "text":
+				out.Text += p.Text
+			case p.Type == "image_url" && p.ImageURL != nil:
+				out.Images = append(out.Images, p.ImageURL.URL)
+			}
 		}
 	}
+	for _, im := range msg.Images {
+		out.Images = append(out.Images, im.ImageURL.URL)
+	}
+	out.Images = append(out.Images, dataURLs(out.Text)...) // an image written into the text
+	kept := out.Images[:0]
+	for _, u := range out.Images {
+		if strings.HasPrefix(u, "data:image/") {
+			kept = append(kept, u)
+		}
+	}
+	out.Images = kept
 	seen := map[string]bool{}
 	for _, a := range msg.Annotations {
 		u := a.URLCitation.URL

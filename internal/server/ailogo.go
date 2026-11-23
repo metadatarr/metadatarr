@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -226,7 +227,11 @@ func (s *Server) handleAILogo(w http.ResponseWriter, r *http.Request) {
 		Lang: d.TargetLanguage, MinWidth: minSize.Width, MinHeight: minSize.Height})
 	var rej *ai.RejectedError
 	if errors.As(err, &rej) {
-		writeError(w, http.StatusUnprocessableEntity, rej.Msg)
+		out := map[string]string{"error": rej.Msg}
+		if len(rej.Preview) > 0 { // what the model returned, so the user sees why
+			out["preview"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(rej.Preview)
+		}
+		writeJSON(w, http.StatusUnprocessableEntity, out)
 		return
 	}
 	if err != nil {

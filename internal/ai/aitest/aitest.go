@@ -20,6 +20,11 @@ type Answer struct {
 	Citations []ai.Citation
 	Images    []string // data URLs
 	Cost      float64
+	// NativeFinishReason is the provider's reason (e.g. IMAGE_SAFETY).
+	NativeFinishReason string
+	// ImagesInContent sends the images as content parts instead of in
+	// message.images (some providers do).
+	ImagesInContent bool
 }
 
 // Fake is a fake OpenRouter API.
@@ -138,10 +143,15 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		for _, u := range a.Images {
 			images = append(images, map[string]any{"type": "image_url", "image_url": map[string]any{"url": u}})
 		}
+		var content any = a.Text
+		if a.ImagesInContent {
+			parts := []map[string]any{{"type": "text", "text": a.Text}}
+			content, images = append(parts, images...), nil
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": "gen-1", "model": req.Model,
-			"choices": []map[string]any{{"index": 0, "finish_reason": "stop",
-				"message": map[string]any{"role": "assistant", "content": a.Text, "annotations": annotations, "images": images}}},
+			"choices": []map[string]any{{"index": 0, "finish_reason": "stop", "native_finish_reason": a.NativeFinishReason,
+				"message": map[string]any{"role": "assistant", "content": content, "annotations": annotations, "images": images}}},
 			"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 20, "cost": a.Cost},
 		})
 	default:

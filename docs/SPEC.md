@@ -426,16 +426,34 @@ retried with backoff.
      for image output (`"modalities": ["image", "text"]`) and an aspect ratio
      (`"image_config": {"aspect_ratio": "21:9"}`): the reference logo's, or
      16:9 / 21:9 by text length for a poster logo.
-  2. The returned image (a data URL) gets its background removed: the border's
-     median colour is the background and must cover 90 % of the border. A
-     saturated background is keyed by how much each pixel leans towards it
-     (soft edges get partial alpha and the key's share of their colour is
-     removed, so no coloured fringe); any other flat background by colour
-     distance. An image that already has a transparent border is kept as is.
-     The result is cropped to the logo with a small margin.
-  3. It is **rejected** (HTTP 422, with the reason) when the model returned no
-     image, the background is not flat, or it is under the `logo_resolution`
-     minimum; in `upscale` mode also when the proportions moved by more than
+  2. The image is read from `message.images`, from image parts of the
+     content, or from a data URL written in the text. When the answer has no
+     image (image models sometimes answer with a scrap of text), the request
+     is made **once more**; a text-only answer costs next to nothing. A
+     refusal (a `refusal`, or a finish reason such as Gemini's `IMAGE_SAFETY`)
+     is not retried. The error then names the finish reason. The costs of
+     both requests are added up.
+     The returned image (a data URL) gets its background removed. The
+     background is what a **flood fill** reaches from the border: seeds are
+     border pixels close to the border's median colour or a corner's colour
+     (at least 60 % of the border), and the fill moves through small colour
+     steps that stay close to their seed, so a gradient, a vignette or
+     padding bars of another flat colour (when the model extends its canvas)
+     are removed too (#73). Other pixels (holes of letters, edges) are keyed
+     against the background's median: a saturated background by how much
+     each pixel leans towards it (soft edges get partial alpha and the key's
+     share of their colour is removed, so no coloured fringe); any other one
+     by colour distance. An image that already has a transparent border is
+     kept as is. The result is cropped to the logo with a small margin.
+  3. Models often draw the logo smaller than asked within their canvas: when
+     the cropped logo is under the `logo_resolution` minimum, it is
+     **enlarged** to it (bicubic, on premultiplied alpha so edges stay clean),
+     up to 3×; the factor is stored and shown ("enlarged ×2.1"). The prompt
+     asks for the logo to span the full width with a thin margin (#73).
+     It is **rejected** (HTTP 422, with the reason, and a small `preview` of
+     what the model returned when it returned an image) when the model returned no
+     image, the background can't be removed, or it would need more than 3× to reach
+     the minimum; in `upscale` mode also when the proportions moved by more than
      30 % or it is not larger than the source; in the other modes when it is
      taller than wide.
   4. It is stored as a PNG in SQLite (`ai_logos`, the 6 newest per item) and

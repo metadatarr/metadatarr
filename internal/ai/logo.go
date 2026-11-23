@@ -60,22 +60,30 @@ type LogoSource struct {
 
 // Logo is a stored AI-redrawn logo (a transparent PNG).
 type Logo struct {
-	ID           string  `json:"id"`
-	Mode         string  `json:"mode"`
-	Text         string  `json:"text,omitempty"` // translated or poster logos
-	Source       string  `json:"source"`
-	SourceWidth  int     `json:"source_width"`
-	SourceHeight int     `json:"source_height"`
-	Width        int     `json:"width"`
-	Height       int     `json:"height"`
-	Model        string  `json:"model"`
-	Cost         float64 `json:"cost"`
-	CreatedAt    string  `json:"created_at"`
+	ID           string `json:"id"`
+	Mode         string `json:"mode"`
+	Text         string `json:"text,omitempty"` // translated or poster logos
+	Source       string `json:"source"`
+	SourceWidth  int    `json:"source_width"`
+	SourceHeight int    `json:"source_height"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	// Enlarged is the factor the model's logo was enlarged by to reach the
+	// minimum size (0 = as drawn).
+	Enlarged  float64 `json:"enlarged,omitempty"`
+	Model     string  `json:"model"`
+	Cost      float64 `json:"cost"`
+	CreatedAt string  `json:"created_at"`
 }
 
 // RejectedError is a logo the model returned that cannot be used. Its message
 // is meant for the user.
-type RejectedError struct{ Msg string }
+type RejectedError struct {
+	Msg string
+	// Preview is a small PNG of what the model returned, when it returned an
+	// image, so the user can see why it was refused.
+	Preview []byte
+}
 
 func (e *RejectedError) Error() string { return e.Msg }
 
@@ -89,6 +97,9 @@ const (
 	maxLogoPixels  = 4096 * 4096
 	// keptLogos is how many redrawn logos are kept per item (newest first).
 	keptLogos = 6
+	// maxEnlarge is how much a logo the model drew too small may be enlarged
+	// to reach the minimum size.
+	maxEnlarge = 3.0
 	// aspectTolerance is how far the result's proportions may drift from the
 	// source's before it counts as a redesign.
 	aspectTolerance = 0.3
@@ -139,7 +150,8 @@ func logoPrompt(src LogoSource, kc keyColor) string {
 	if src.Year > 0 {
 		about += fmt.Sprintf(" (%d)", src.Year)
 	}
-	render := " Make it sharp and clean, centred, filling about 90% of the image width. Keep the background a perfectly " +
+	render := " Make it sharp and clean, centred, as large as possible: it must span almost the full width of the " +
+		"image, with only a thin margin (about 5%) on each side and no large empty area. Keep the background a perfectly " +
 		"flat, uniform " + kc.name + ", with no gradient, texture, shadow or vignette. Output only the image."
 	switch src.Mode {
 	case ModeTranslate:
@@ -165,6 +177,52 @@ func logoPrompt(src LogoSource, kc keyColor) string {
 }
 
 func strconvQuote(s string) string { return fmt.Sprintf("%q", s) }
+
+// preview is a small PNG of an image (at most 480 px wide), for an error.
+func preview(img *image.NRGBA) []byte {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	if w > 480 {
+		w, h = 480, max(1, h*480/w)
+		img = enlarge(img, w, h) // the bicubic filter also shrinks well enough for a preview
+	}
+	b, _ := encodePNG(img)
+	return b
+}
+
+// logoAttempts is how many times the model is asked when it returns no image.
+const logoAttempts = 2
+
+// isSafetyStop reports a finish reason meaning the provider refused (e.g.
+// Gemini's IMAGE_SAFETY, PROHIBITED_CONTENT, content_filter).
+func isSafetyStop(reason string) bool {
+	r := strings.ToUpper(reason)
+	return strings.Contains(r, "SAFETY") || strings.Contains(r, "PROHIBITED") || strings.Contains(r, "BLOCK") ||
+		strings.Contains(r, "CONTENT_FILTER") || strings.Contains(r, "RECITATION")
+}
+
+// noImageMessage explains an answer without an image.
+func noImageMessage(res ChatResult) string {
+	msg := "the model returned no image"
+	if res.Refusal != "" || isSafetyStop(res.FinishReason) {
+		msg = "the model refused to draw this logo"
+	} else {
+		msg += fmt.Sprintf(" (asked %d times)", logoAttempts)
+	}
+	if res.FinishReason != "" {
+		msg += " (finish reason: " + res.FinishReason + ")"
+	}
+	text := res.Refusal
+	if text == "" {
+		text = strings.Trim(strings.TrimSpace(res.Text), "`")
+	}
+	if text = strings.TrimRight(strings.TrimSpace(text), ". "); text != "" {
+		if len(text) > 200 {
+			text = text[:200] + "…"
+		}
+		msg += ": " + text
+	}
+	return msg + ". Try again, or pick another image model in Settings."
+}
 
 func newID() string {
 	b := make([]byte, 12)
@@ -198,11 +256,11 @@ func (s *Service) GenerateLogo(ctx context.Context, src LogoSource) (Logo, error
 		src.Text = ""
 	}
 	if len(src.Image) == 0 || len(src.Image) > maxSourceBytes {
-		return Logo{}, &RejectedError{"the reference image is empty or too large"}
+		return Logo{}, &RejectedError{Msg: "the reference image is empty or too large"}
 	}
 	orig, err := decodeImage(src.Image)
 	if err != nil {
-		return Logo{}, &RejectedError{"the reference image could not be read: " + err.Error()}
+		return Logo{}, &RejectedError{Msg: "the reference image could not be read: " + err.Error()}
 	}
 	srcTrim, err := trim(orig)
 	if err != nil {
@@ -231,34 +289,37 @@ func (s *Service) GenerateLogo(ctx context.Context, src LogoSource) (Logo, error
 		Modalities:  []string{"image", "text"},
 		ImageConfig: map[string]string{"aspect_ratio": aspect},
 	}
-	res, err := c.Chat(ctx, req)
-	if err != nil {
-		return Logo{}, err
-	}
-	if len(res.Images) == 0 {
-		msg := "the model returned no image"
-		if t := strings.TrimSpace(res.Text); t != "" {
-			if len(t) > 200 {
-				t = t[:200] + "…"
-			}
-			msg += ": " + t
+	// Image models sometimes answer with a scrap of text and no image; a
+	// text-only answer costs next to nothing, so try once more.
+	var res ChatResult
+	var cost float64
+	for attempt := 1; attempt <= logoAttempts; attempt++ {
+		if res, err = c.Chat(ctx, req); err != nil {
+			return Logo{}, err
 		}
-		return Logo{}, &RejectedError{msg + " (is it an image model?)"}
+		cost += res.Cost
+		if len(res.Images) > 0 || res.Refusal != "" || isSafetyStop(res.FinishReason) {
+			break // an image, or a refusal another try won't change
+		}
+	}
+	res.Cost = cost
+	if len(res.Images) == 0 {
+		return Logo{}, &RejectedError{Msg: noImageMessage(res)}
 	}
 	raw, err := decodeDataURL(res.Images[0])
 	if err != nil {
-		return Logo{}, &RejectedError{"the model's image could not be read: " + err.Error()}
+		return Logo{}, &RejectedError{Msg: "the model's image could not be read: " + err.Error()}
 	}
 	gen, err := decodeImage(raw)
 	if err != nil {
-		return Logo{}, &RejectedError{"the model's image could not be read: " + err.Error()}
+		return Logo{}, &RejectedError{Msg: "the model's image could not be read: " + err.Error()}
 	}
 	cut, err := matte(gen)
 	if err == nil {
 		cut, err = trim(cut)
 	}
 	if err != nil {
-		return Logo{}, &RejectedError{"the model didn't keep a flat background (" + err.Error() + "); try again"}
+		return Logo{}, &RejectedError{Msg: "the model didn't keep a flat background (" + err.Error() + "); try again", Preview: preview(gen)}
 	}
 	w, h := cut.Rect.Dx(), cut.Rect.Dy()
 	got := float64(w) / float64(max(h, 1))
@@ -266,28 +327,45 @@ func (s *Service) GenerateLogo(ctx context.Context, src LogoSource) (Logo, error
 	case ModeUpscale: // the same logo: same proportions, and larger than the source
 		want := float64(srcTrim.Rect.Dx()) / float64(max(srcTrim.Rect.Dy(), 1))
 		if math.Abs(got-want)/want > aspectTolerance {
-			return Logo{}, &RejectedError{fmt.Sprintf("the redrawn logo changed proportions (%.2f:1 instead of %.2f:1); try again", got, want)}
+			return Logo{}, &RejectedError{Msg: fmt.Sprintf("the redrawn logo changed proportions (%.2f:1 instead of %.2f:1); try again", got, want), Preview: preview(gen)}
 		}
 		if w <= srcTrim.Rect.Dx() {
-			return Logo{}, &RejectedError{fmt.Sprintf("the redrawn logo (%d×%d) is not larger than the source", w, h)}
+			return Logo{}, &RejectedError{Msg: fmt.Sprintf("the redrawn logo (%d×%d) is not larger than the source", w, h), Preview: preview(gen)}
 		}
 	default: // new text: any proportions, but a logo is wider than tall
 		if got < 1 {
-			return Logo{}, &RejectedError{fmt.Sprintf("the result is taller than wide (%d×%d), not a title logo; try again", w, h)}
+			return Logo{}, &RejectedError{Msg: fmt.Sprintf("the result is taller than wide (%d×%d), not a title logo; try again", w, h), Preview: preview(gen)}
 		}
 	}
-	if w < src.MinWidth || h < src.MinHeight {
-		return Logo{}, &RejectedError{fmt.Sprintf("the logo is only %d×%d, under the minimum (%d×%d)", w, h, src.MinWidth, src.MinHeight)}
+	// Models often draw the logo smaller than asked within their canvas. Their
+	// output is clean and sharp, so a moderate enlargement to the minimum
+	// looks fine; beyond maxEnlarge it would look soft.
+	need := 1.0
+	if src.MinWidth > 0 {
+		need = max(need, float64(src.MinWidth)/float64(w))
+	}
+	if src.MinHeight > 0 {
+		need = max(need, float64(src.MinHeight)/float64(h))
+	}
+	enlarged := 0.0
+	if need > 1 {
+		if need > maxEnlarge {
+			return Logo{}, &RejectedError{Msg: fmt.Sprintf("the logo is only %d×%d, too small to enlarge to the minimum (%d×%d); try again",
+				w, h, src.MinWidth, src.MinHeight), Preview: preview(gen)}
+		}
+		nw, nh := int(math.Ceil(float64(w)*need)), int(math.Ceil(float64(h)*need))
+		cut, enlarged = enlarge(cut, nw, nh), math.Round(need*100)/100
+		w, h = nw, nh
 	}
 	data, err := encodePNG(cut)
 	if err != nil {
 		return Logo{}, err
 	}
 	if len(data) > maxLogoBytes {
-		return Logo{}, &RejectedError{"the redrawn logo is too large to store"}
+		return Logo{}, &RejectedError{Msg: "the redrawn logo is too large to store"}
 	}
 	l := Logo{ID: newID(), Mode: src.Mode, Text: src.Text, Source: src.Source, SourceWidth: orig.Rect.Dx(), SourceHeight: orig.Rect.Dy(),
-		Width: w, Height: h, Model: res.Model, Cost: res.Cost, CreatedAt: s.now().UTC().Format(time.RFC3339Nano)}
+		Width: w, Height: h, Enlarged: enlarged, Model: res.Model, Cost: res.Cost, CreatedAt: s.now().UTC().Format(time.RFC3339Nano)}
 	if err := s.saveLogo(ctx, src.RatingKey, l, data); err != nil {
 		return Logo{}, err
 	}
@@ -301,9 +379,9 @@ func (s *Service) saveLogo(ctx context.Context, ratingKey string, l Logo, data [
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ai_logos
-			(id, rating_key, mode, text, source, source_width, source_height, width, height, model, cost, png, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		l.ID, ratingKey, l.Mode, l.Text, l.Source, l.SourceWidth, l.SourceHeight, l.Width, l.Height, l.Model, l.Cost, data, l.CreatedAt); err != nil {
+			(id, rating_key, mode, text, source, source_width, source_height, width, height, enlarged, model, cost, png, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		l.ID, ratingKey, l.Mode, l.Text, l.Source, l.SourceWidth, l.SourceHeight, l.Width, l.Height, l.Enlarged, l.Model, l.Cost, data, l.CreatedAt); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM ai_logos WHERE rating_key = ? AND id NOT IN
@@ -315,7 +393,7 @@ func (s *Service) saveLogo(ctx context.Context, ratingKey string, l Logo, data [
 
 // Logos lists an item's redrawn logos, newest first.
 func (s *Service) Logos(ctx context.Context, ratingKey string) ([]Logo, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, mode, text, source, source_width, source_height, width, height, model, cost, created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id, mode, text, source, source_width, source_height, width, height, enlarged, model, cost, created_at
 		FROM ai_logos WHERE rating_key = ? ORDER BY created_at DESC`, ratingKey)
 	if err != nil {
 		return nil, err
@@ -324,7 +402,7 @@ func (s *Service) Logos(ctx context.Context, ratingKey string) ([]Logo, error) {
 	out := []Logo{}
 	for rows.Next() {
 		var l Logo
-		if err := rows.Scan(&l.ID, &l.Mode, &l.Text, &l.Source, &l.SourceWidth, &l.SourceHeight, &l.Width, &l.Height, &l.Model, &l.Cost, &l.CreatedAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.Mode, &l.Text, &l.Source, &l.SourceWidth, &l.SourceHeight, &l.Width, &l.Height, &l.Enlarged, &l.Model, &l.Cost, &l.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, l)

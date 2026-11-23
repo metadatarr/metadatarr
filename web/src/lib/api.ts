@@ -96,6 +96,7 @@ export type AILogo = {
 	id: string;
 	mode: 'upscale' | 'translate' | 'poster';
 	text?: string; // translated and poster logos
+	enlarged?: number; // factor the model's logo was enlarged by to reach the minimum size
 	source: 'plex' | 'tmdb' | 'fanart';
 	source_width: number;
 	source_height: number;
