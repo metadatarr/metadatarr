@@ -179,3 +179,17 @@ func TestSPAFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseNotesDevBuild(t *testing.T) {
+	r := signedIn(t).do(http.MethodGet, "/api/release-notes?since=0.1.0", "")
+	var body struct {
+		Current  string            `json:"current"`
+		RepoURL  string            `json:"repo_url"`
+		Releases []json.RawMessage `json:"releases"`
+	}
+	r.decode(t, &body)
+	// Tests run as a "dev" build: no notes, but a valid, non-null list.
+	if r.Code != http.StatusOK || body.Current != "dev" || body.RepoURL == "" || body.Releases == nil || len(body.Releases) != 0 {
+		t.Fatalf("release-notes = %d %s", r.Code, r.Body)
+	}
+}

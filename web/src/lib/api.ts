@@ -336,3 +336,15 @@ export type LibraryHealth = {
 	average_score: number | null;
 	top_failing: { id: string; name: string; count: number }[];
 };
+
+export type VersionInfo = { version: string; commit: string; date: string };
+
+export type ReleaseLink = { label: string; url: string; kind: 'pr' | 'issue' | 'commit' };
+export type ReleaseChange = { scope?: string; text: string; breaking?: boolean; links?: ReleaseLink[] };
+export type Release = {
+	version: string;
+	date: string;
+	url: string;
+	sections: { title: string; changes: ReleaseChange[] }[];
+};
+export type ReleaseNotes = { current: string; repo_url: string; releases: Release[] };

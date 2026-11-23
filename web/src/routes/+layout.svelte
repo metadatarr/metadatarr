@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import Login from '#lib/components/Login.svelte';
 	import Mascot from '#lib/components/Mascot.svelte';
+	import ReleaseNotes from '#lib/components/ReleaseNotes.svelte';
 	import ServerSelect from '#lib/components/ServerSelect.svelte';
 	import { logout, refreshSession, session } from '#lib/session.svelte.ts';
 
@@ -54,6 +55,7 @@
 			{/if}
 		</div>
 		<div class="flex items-center gap-3 text-sm whitespace-nowrap">
+			<ReleaseNotes />
 			<button class="btn-sticker bg-card px-2 py-0.5 text-ink" onclick={toggleTheme}
 				aria-label={dark ? 'Switch to light paper' : 'Switch to dark paper'} title={dark ? 'Light paper' : 'Dark paper'}>
 				{dark ? '☀' : '☾'}

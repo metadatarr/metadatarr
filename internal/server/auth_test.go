@@ -104,6 +104,7 @@ func TestProtectedRoutesRequireSession(t *testing.T) {
 		{http.MethodPut, "/api/plex/server"},
 		{http.MethodGet, "/api/settings"},
 		{http.MethodPut, "/api/settings"},
+		{http.MethodGet, "/api/release-notes"},
 	} {
 		if r := e.do(rt.method, rt.path, "{}"); r.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s = %d, want 401", rt.method, rt.path, r.Code)

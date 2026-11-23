@@ -456,4 +456,16 @@ retried with backoff.
 - **Semantic versioning** with **semantic-release**: each merge to `main` that
   contains `feat`/`fix`/breaking changes cuts a release (`vX.Y.Z`), publishes
   the GitHub Release notes, and pushes the multi-arch image to GHCR.
+- **In-app release notes ("What's new").** The release workflow saves the
+  GitHub Release notes (`gh api …/releases`) to
+  `internal/releasenotes/releases.jsonl` before the image is built. The file is
+  embedded in the binary, so the app never calls GitHub at runtime (local builds
+  embed an empty file). `GET /api/release-notes?since=X.Y.Z` (signed-in) returns
+  the parsed notes (sections, scoped changes, PR/issue/commit links) newer than
+  `since`, up to the running version.
+  The header shows the running version next to a GitHub logo that links to the
+  release on GitHub. The first time a signed-in user opens a version newer than
+  the last one this browser saw (`localStorage`), a modal lists every change
+  since that version (only the running release on a first visit). Clicking the
+  version reopens it with the full history. `dev` builds never show it.
 - CI (lint, tests, frontend check, multi-arch Docker build) must pass before merging.

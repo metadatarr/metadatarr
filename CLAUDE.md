@@ -38,6 +38,7 @@ internal/ai/        OpenRouter client (throttle, retries), model list cache, tex
 internal/ai/aitest/ fake OpenRouter API (models, chat, web citations) for tests
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
 internal/version/   build info injected via -ldflags
+internal/releasenotes/  GitHub release notes embedded at release time (releases.jsonl), parsed for the UI
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
 web/embed.go        go:embed of web/build into the binary
 docs/SPEC.md        product specification

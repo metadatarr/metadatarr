@@ -13,6 +13,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/fanart"
+	"github.com/vince5678/metadatarr/internal/releasenotes"
 	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/tmdb"
@@ -84,6 +85,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/ai/test", s.requireSession(s.handleAITest))
 	mux.HandleFunc("GET /api/ai/models", s.requireSession(s.handleAIModels))
 	mux.HandleFunc("POST /api/items/{key}/ai/text", s.requireSession(s.handleAIText))
+	mux.HandleFunc("GET /api/release-notes", s.requireSession(handleReleaseNotes))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
@@ -97,6 +99,17 @@ func handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func handleVersion(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, version.Get())
+}
+
+// handleReleaseNotes returns the embedded release notes newer than ?since=
+// and not newer than the running version (none for a dev build).
+func handleReleaseNotes(w http.ResponseWriter, r *http.Request) {
+	current := version.Get().Version
+	writeJSON(w, http.StatusOK, map[string]any{
+		"current":  current,
+		"repo_url": releasenotes.RepoURL,
+		"releases": releasenotes.Between(releasenotes.All(), r.URL.Query().Get("since"), current),
+	})
 }
 
 // spaHandler serves static files and falls back to index.html so that
