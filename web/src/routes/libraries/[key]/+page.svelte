@@ -30,8 +30,33 @@
 	let total = $state(0);
 
 	// Filters, sort, tab and page live in the URL (deep links, reload, Back
-	// from an item page lands on the same list).
-	const qp = page.url.searchParams;
+	// from an item page lands on the same list). The browser also remembers
+	// them per library, with the scroll position, so opening the library again
+	// without URL params lands on the same list.
+	type Saved = { qs: string; y: number };
+	const storeKey = () => `metadatarr.library.${key}`;
+	function readSaved(): Saved | null {
+		try {
+			const v = JSON.parse(localStorage.getItem(storeKey()) ?? 'null');
+			return typeof v?.qs === 'string' ? { qs: v.qs, y: Number(v.y) || 0 } : null;
+		} catch {
+			return null; // storage unavailable or corrupt: start fresh
+		}
+	}
+	function writeSaved(v: Saved) {
+		try {
+			localStorage.setItem(storeKey(), JSON.stringify(v));
+		} catch {
+			// storage unavailable: the list state lasts for this page only
+		}
+	}
+	const saved = readSaved();
+	const urlQs = page.url.searchParams.toString();
+	// A URL with params (deep link, reload) wins over the saved state.
+	const restored = !urlQs && !!saved?.qs;
+	const qp = restored ? new URLSearchParams(saved!.qs) : page.url.searchParams;
+	let listQs = restored ? saved!.qs : urlQs;
+	let savedY = saved && (restored || saved.qs === urlQs) ? saved.y : 0;
 	let kind = $state<Kind | ''>((qp.get('tab') as Kind) ?? '');
 	let status = $state<'' | LinkStatus>((qp.get('link') as LinkStatus) ?? '');
 	let bucket = $state<'' | ScoreBucket>((qp.get('score') as ScoreBucket) ?? '');
@@ -42,7 +67,8 @@
 
 	// Back from an item page: SvelteKit restores the scroll position before the
 	// list has loaded, so remember it and scroll once the first load is done.
-	let restoreY: number | null = null;
+	// The saved position is the fallback when there is no snapshot.
+	let restoreY: number | null = savedY || null;
 	snapshot<number>({
 		id: 'library-scroll',
 		capture: () => window.scrollY,
@@ -150,6 +176,19 @@
 		set('offset', offset ? String(offset) : '');
 		const qs = params.toString();
 		replaceState(qs ? `?${qs}` : page.url.pathname, {});
+		listQs = qs;
+		writeSaved({ qs, y: savedY });
+	}
+
+	// Remember the scroll position, but not while a load resizes the page.
+	let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+	function onScroll() {
+		if (loading || restoreY !== null) return;
+		clearTimeout(scrollTimer);
+		scrollTimer = setTimeout(() => {
+			savedY = window.scrollY;
+			writeSaved({ qs: listQs, y: savedY });
+		}, 150);
 	}
 
 	async function load() {
@@ -286,11 +325,15 @@
 				} catch (e) {
 					error = (e as Error).message;
 				}
+				// Show the restored list state in the URL.
+				if (restored) syncUrl();
 				load();
 			});
 		}
 	});
 </script>
+
+<svelte:window onscroll={onScroll} />
 
 {#snippet poster(it: HealthItem, cls: string)}
 	<div class="{cls} shrink-0 overflow-hidden rounded border-2 border-line bg-paper">

@@ -280,6 +280,9 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
   - Tab, filters, sort, search and page are kept in the URL
     (`?tab=&link=&score=&failing=&sort=&q=&offset=`). Old `?item=` links
     redirect to the item page.
+  - The browser also remembers that list state and the scroll position per
+    library (`localStorage`, `metadatarr.library.{key}`). Opening a library
+    without URL params (or reloading it) restores them; a URL with params wins.
 - **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side:
   - **artwork:** poster, background and logo (seasons: poster only). Plex images
     come through the image proxy; next to each, **every** TMDB image of that
