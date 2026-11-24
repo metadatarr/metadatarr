@@ -236,6 +236,43 @@
 			: []
 	);
 
+	// Language filter of the TMDB / fanart.tv artwork ('' = no text). null shows
+	// every language. Kept in the browser, so it applies to every item page.
+	const LANGS_KEY = 'metadatarr.artLangs';
+	function readLangs(): string[] | null {
+		try {
+			const v = JSON.parse(localStorage.getItem(LANGS_KEY) ?? 'null');
+			return Array.isArray(v) && v.length && v.every((l) => typeof l === 'string') ? v : null;
+		} catch {
+			return null; // storage unavailable or corrupt: show everything
+		}
+	}
+	let artLangs = $state<string[] | null>(readLangs());
+	function setLangs(v: string[] | null) {
+		artLangs = v && v.length ? v : null;
+		try {
+			if (artLangs) localStorage.setItem(LANGS_KEY, JSON.stringify(artLangs));
+			else localStorage.removeItem(LANGS_KEY);
+		} catch {
+			// storage unavailable: the filter lasts for this page only
+		}
+	}
+	const toggleLang = (l: string) =>
+		setLangs(artLangs?.includes(l) ? artLangs.filter((x) => x !== l) : [...(artLangs ?? []), l]);
+	const shownLang = (l: string | null | undefined) => !artLangs || artLangs.includes(l ?? '');
+	const langLabel = (l: string) => l || 'no text';
+	// Languages of the provider artwork on this page, with counts. Selected
+	// languages absent here stay listed, so they can be turned off.
+	const langCounts = $derived.by(() => {
+		const n = new Map<string, number>();
+		for (const a of artRows) for (const im of item.tmdb?.images[a.tmdbType] ?? []) n.set(im.lang ?? '', (n.get(im.lang ?? '') ?? 0) + 1);
+		if (item.type !== 'season') for (const c of item.fanart?.logos ?? []) n.set(c.lang ?? '', (n.get(c.lang ?? '') ?? 0) + 1);
+		for (const l of artLangs ?? []) if (!n.has(l)) n.set(l, 0);
+		const rank = (l: string) => (l === item.target_language ? 0 : l === '' ? 1 : 2);
+		return [...n].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+	});
+	const hiddenText = (shown: number, all: number) => (shown < all ? ` · ${all - shown} hidden by the language filter` : '');
+
 	const guidLink = (g: string) => {
 		const [scheme, id] = g.split('://');
 		switch (scheme) {
@@ -299,10 +336,24 @@
 	<p class="mt-1 text-xs text-muted">
 		Plex on the left. On the right, every TMDB image (and fanart.tv logo), the best match for {item.target_language || 'any language'} first.
 	</p>
+	{#if langCounts.length}
+		<div class="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Artwork languages">
+			<span class="text-xs text-muted">Languages:</span>
+			<button aria-pressed={!artLangs} class="tab-sticker px-2.5 py-0.5 text-xs" onclick={() => setLangs(null)}>All</button>
+			{#each langCounts as [l, n] (l)}
+				<button aria-pressed={!!artLangs?.includes(l)} class="tab-sticker px-2.5 py-0.5 text-xs"
+					title={l === item.target_language ? "The library's language" : undefined}
+					onclick={() => toggleLang(l)}>
+					{langLabel(l)}<span class="ml-1 opacity-70">{n}</span>
+				</button>
+			{/each}
+		</div>
+	{/if}
 	{#if writeError}<p class="mt-2 text-sm text-danger" role="alert">{writeError}</p>{/if}
 	<div class="mt-3 space-y-5">
 		{#each artRows as a (a.label)}
 			{@const all = item.tmdb?.images[a.tmdbType] ?? []}
+			{@const vis = all.filter((im) => shownLang(im.lang))}
 			{@const res = item.resolution?.[a.plexKind]}
 			{@const size = item.image_sizes?.[a.plexKind]}
 			<div>
@@ -364,10 +415,14 @@
 						{/if}
 					</div>
 					<div class="min-w-0 flex-1">
-						{#if all.length}
+						{#if all.length && !vis.length}
+							<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-line p-2 text-center text-xs text-muted">
+								none in the selected languages ({all.length} hidden)
+							</div>
+						{:else if all.length}
 							<ul class="flex gap-3 overflow-x-auto pb-2" aria-label="TMDB {a.label.toLowerCase()}s">
-								{#each all as im, i (im.file_path)}
-									{@const mark = highlighted(res, 'tmdb', im.file_path, i === 0)}
+								{#each vis as im, i (im.file_path)}
+									{@const mark = highlighted(res, 'tmdb', im.file_path, im === all[0])}
 									<li class="{a.thumb} shrink-0">
 										<a href={tmdbImage(im.file_path, 'original')} target="_blank" rel="noopener" class="block">
 											<img src={tmdbImage(im.file_path, a.tmdbType === 'backdrop' ? 'w300' : 'w185')} alt="TMDB {a.label.toLowerCase()} {i + 1}"
@@ -392,7 +447,7 @@
 									</li>
 								{/each}
 							</ul>
-							<p class="text-xs text-muted">{all.length} on TMDB</p>
+							<p class="text-xs text-muted">{all.length} on TMDB{hiddenText(vis.length, all.length)}</p>
 						{:else if item.tmdb}
 							<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-line text-xs text-muted">
 								none on TMDB
@@ -404,9 +459,14 @@
 						{/if}
 						{#if a.plexKind === 'logo' && item.fanart}
 							{@const fa = item.fanart}
-							{#if fa.logos.length}
+							{@const faVis = fa.logos.filter((c) => shownLang(c.lang))}
+							{#if fa.logos.length && !faVis.length}
+								<p class="mt-2 text-xs text-muted">
+									{fa.logos.length} on <a href={fa.url} target="_blank" rel="noopener" class="text-link hover:underline">fanart.tv ↗</a>, none in the selected languages.
+								</p>
+							{:else if fa.logos.length}
 								<ul class="mt-3 flex gap-3 overflow-x-auto pb-2" aria-label="fanart.tv logos">
-									{#each fa.logos as c, i (c.url)}
+									{#each faVis as c, i (c.url)}
 										{@const mark = highlighted(res, 'fanart', c.url, false)}
 										<li class="{a.thumb} shrink-0">
 											<a href={c.url} target="_blank" rel="noopener" class="block">
@@ -433,7 +493,7 @@
 									{/each}
 								</ul>
 								<p class="text-xs text-muted">
-									{fa.logos.length} on <a href={fa.url} target="_blank" rel="noopener" class="text-link hover:underline">fanart.tv ↗</a>
+									{fa.logos.length} on <a href={fa.url} target="_blank" rel="noopener" class="text-link hover:underline">fanart.tv ↗</a>{hiddenText(faVis.length, fa.logos.length)}
 								</p>
 							{:else}
 								<p class="mt-2 text-xs text-muted">

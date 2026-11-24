@@ -301,7 +301,14 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
     come through the image proxy; next to each, **every** TMDB image of that
     type in a scrollable strip, the best for the target language first, each
     with its language, size and a "Use in Plex" button. Under the TMDB logos,
-    the item's fanart.tv logos (when it was looked up) with the same button;
+    the item's fanart.tv logos (when it was looked up) with the same button.
+    A **language filter** (#79) above the artwork narrows the TMDB and
+    fanart.tv strips: one toggle per language found on the item, "no text"
+    included, each with its count, and "All" to reset. The selection is kept in
+    the browser (`localStorage`, `metadatarr.artLangs`) and applies to every
+    item page; a selected language the item lacks stays listed (count 0) so it
+    can be turned off. Each strip says how many images the filter hides, and
+    the "best" mark still means the best image overall;
   - **text:** title, original title, summary, tagline and year, against TMDB's
     text in the target language. Plex values that differ are highlighted.
     "Edit" turns the Plex column into inputs, each with "← Use TMDB";
