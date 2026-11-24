@@ -51,7 +51,7 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 	path, err := s.checks.ImagePath(r.Context(), r.PathValue("key"), kind)
 	switch {
 	case errors.Is(err, checks.ErrInvalidFilter):
-		writeError(w, http.StatusBadRequest, "image must be poster, background or logo")
+		writeError(w, http.StatusBadRequest, "image must be poster, background, logo or square")
 		return
 	case errors.Is(err, checks.ErrItemNotFound), errors.Is(err, checks.ErrNoImage):
 		writeError(w, http.StatusNotFound, "no such image")
@@ -75,6 +75,8 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 		height = width * 9 / 16
 	case checks.ImageLogo:
 		height, format = width/2, "png"
+	case checks.ImageSquare:
+		height = width
 	}
 	body, contentType, err := pms.Photo(r.Context(), path, width, height, format)
 	if err != nil {

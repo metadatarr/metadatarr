@@ -76,11 +76,15 @@
 		write('PUT', `/api/items/${item.rating_key}/artwork`, logoBody(c),
 			`Use this fanart.tv logo (${c.lang || 'no text'}, ${c.width}×${c.height}) in Plex?`);
 
+	const applySquare = (c: LogoCandidate) =>
+		write('PUT', `/api/items/${item.rating_key}/artwork`, { kind: 'square', source: 'fanart', url: c.url },
+			`Use this fanart.tv square art (${c.lang || 'no text'}, ${c.width}×${c.height}) in Plex?`);
+
 	// The suggested sharper image of a low-resolution Plex image (TMDB or fanart.tv).
 	const applySuggestion = (a: Art, c: LogoCandidate) =>
 		c.source === 'fanart'
 			? applyFanart(c)
-			: applyArt(a, { type: a.tmdbType, file_path: c.file_path ?? '', lang: c.lang, width: c.width, height: c.height, vote: c.vote });
+			: applyArt(a, { type: a.tmdbType!, file_path: c.file_path ?? '', lang: c.lang, width: c.width, height: c.height, vote: c.vote });
 
 	// Smaller than the resolution check's minimum: would look pixelated too.
 	const tooSmall = (res: Resolution | undefined, w: number, h: number) =>
@@ -225,13 +229,15 @@
 			: []
 	);
 
-	type Art = { label: string; plexKind: 'poster' | 'background' | 'logo'; has: boolean; preview?: boolean; tmdbType: 'poster' | 'backdrop' | 'logo'; box: string; thumb: string };
+	// tmdbType is absent for square art: TMDB has no square image.
+	type Art = { label: string; plexKind: 'poster' | 'background' | 'logo' | 'square'; has: boolean; preview?: boolean; tmdbType?: 'poster' | 'backdrop' | 'logo'; box: string; thumb: string };
 	const artRows = $derived<Art[]>(
 		item
 			? ([
 					{ label: 'Poster', plexKind: 'poster', has: item.has_poster, tmdbType: 'poster', box: 'aspect-[2/3] max-w-40', thumb: 'w-24' },
 					{ label: 'Background', plexKind: 'background', has: item.has_background, tmdbType: 'backdrop', box: 'aspect-video max-w-72', thumb: 'w-48' },
-					{ label: 'Logo', plexKind: 'logo', has: item.has_logo, preview: item.logo_preview, tmdbType: 'logo', box: 'aspect-[5/2] max-w-72', thumb: 'w-40' }
+					{ label: 'Logo', plexKind: 'logo', has: item.has_logo, preview: item.logo_preview, tmdbType: 'logo', box: 'aspect-[5/2] max-w-72', thumb: 'w-40' },
+					{ label: 'Square background', plexKind: 'square', has: item.has_square_art, box: 'aspect-square max-w-40', thumb: 'w-24' }
 				] as Art[]).filter((a) => item?.type !== 'season' || a.plexKind === 'poster')
 			: []
 	);
@@ -265,7 +271,7 @@
 	// languages absent here stay listed, so they can be turned off.
 	const langCounts = $derived.by(() => {
 		const n = new Map<string, number>();
-		for (const a of artRows) for (const im of item.tmdb?.images[a.tmdbType] ?? []) n.set(im.lang ?? '', (n.get(im.lang ?? '') ?? 0) + 1);
+		for (const a of artRows) for (const im of a.tmdbType ? (item.tmdb?.images[a.tmdbType] ?? []) : []) n.set(im.lang ?? '', (n.get(im.lang ?? '') ?? 0) + 1);
 		if (item.type !== 'season') for (const c of item.fanart?.logos ?? []) n.set(c.lang ?? '', (n.get(c.lang ?? '') ?? 0) + 1);
 		for (const l of artLangs ?? []) if (!n.has(l)) n.set(l, 0);
 		const rank = (l: string) => (l === item.target_language ? 0 : l === '' ? 1 : 2);
@@ -352,10 +358,10 @@
 	{#if writeError}<p class="mt-2 text-sm text-danger" role="alert">{writeError}</p>{/if}
 	<div class="mt-3 space-y-5">
 		{#each artRows as a (a.label)}
-			{@const all = item.tmdb?.images[a.tmdbType] ?? []}
+			{@const all = a.tmdbType ? (item.tmdb?.images[a.tmdbType] ?? []) : []}
 			{@const vis = all.filter((im) => shownLang(im.lang))}
-			{@const res = item.resolution?.[a.plexKind]}
-			{@const size = item.image_sizes?.[a.plexKind]}
+			{@const res = a.plexKind === 'square' ? undefined : item.resolution?.[a.plexKind]}
+			{@const size = a.plexKind === 'square' ? undefined : item.image_sizes?.[a.plexKind]}
 			<div>
 				<h3 class="text-sm text-muted">{a.label}</h3>
 				<div class="mt-1.5 flex gap-3 sm:gap-6">
@@ -415,7 +421,33 @@
 						{/if}
 					</div>
 					<div class="min-w-0 flex-1">
-						{#if all.length && !vis.length}
+						{#if !a.tmdbType}
+							{@const sq = item.fanart?.squares ?? []}
+							{#if sq.length}
+								<ul class="flex gap-3 overflow-x-auto pb-2" aria-label="fanart.tv square art">
+									{#each sq as c, i (c.url)}
+										<li class="{a.thumb} shrink-0">
+											<a href={c.url} target="_blank" rel="noopener" class="block">
+												<img src={c.preview_url} alt="fanart.tv square art {i + 1}" loading="lazy"
+													class="{a.box} w-full rounded border-2 border-line bg-night object-contain" />
+											</a>
+											<div class="mt-1 text-xs text-muted">{c.lang || 'no text'} · {c.width}×{c.height} · ♥ {c.likes}</div>
+											<button class="mt-1 btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={busy}
+												onclick={() => applySquare(c)}>Use in Plex</button>
+										</li>
+									{/each}
+								</ul>
+								<p class="text-xs text-muted">
+									{sq.length} on <a href={item.fanart?.url} target="_blank" rel="noopener" class="text-link hover:underline">fanart.tv ↗</a>
+								</p>
+							{:else}
+								<p class="text-xs text-muted">
+									Used by the Plex mobile apps. TMDB has no square image{item.fanart
+										? ', and fanart.tv has none for this item'
+										: '; fanart.tv is looked up when an item lacks a logo or square art'}.
+								</p>
+							{/if}
+						{:else if all.length && !vis.length}
 							<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-line p-2 text-center text-xs text-muted">
 								none in the selected languages ({all.length} hidden)
 							</div>

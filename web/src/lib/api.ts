@@ -321,6 +321,7 @@ export type ItemDetail = {
 	has_background: boolean;
 	has_logo: boolean;
 	logo_preview: boolean;
+	has_square_art: boolean;
 	image_sizes: Partial<Record<ArtKind, Size>>;
 	resolution: Partial<Record<ArtKind, Resolution>>;
 	audio_languages: string[];
@@ -344,7 +345,7 @@ export type ItemDetail = {
 		image_counts: Record<'poster' | 'backdrop' | 'logo', number>;
 		fetched_at: string;
 	} | null;
-	fanart: (FanartRef & { found: boolean; logos: LogoCandidate[]; fetched_at: string }) | null;
+	fanart: (FanartRef & { found: boolean; logos: LogoCandidate[]; squares: LogoCandidate[]; fetched_at: string }) | null;
 	score: number | null;
 	checks: CheckResult[];
 	seasons?: HealthItem[];

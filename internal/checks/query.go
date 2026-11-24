@@ -230,7 +230,7 @@ func lowResolution(it Item, views []CheckView, sizes, target, tmdbJSON, fanartJS
 	var fanartImgs []fanart.Image
 	_ = json.Unmarshal([]byte(tmdbJSON), &tmdbImgs)
 	_ = json.Unmarshal([]byte(fanartJSON), &fanartImgs)
-	return resolutions(parseSizes(sizes), minSizes, tmdbImgs, fanartCandidates(fanartImgs), target, false)
+	return resolutions(parseSizes(sizes), minSizes, tmdbImgs, fanartCandidates(fanartImgs, "logo"), target, false)
 }
 
 // parseResults reads "id:result,..." into a result map and the failing check

@@ -114,6 +114,15 @@ func TestHasLogo(t *testing.T) {
 	})
 }
 
+func TestHasSquareArt(t *testing.T) {
+	run(t, "has_square_art", cases{
+		{"square art", Input{Type: "movie", Images: []string{"background", "backgroundSquare"}}, Pass},
+		{"background only", Input{Type: "show", Images: []string{"background"}}, Fail},
+		{"collection without square art", Input{Type: "collection"}, Fail},
+		{"season n/a", Input{Type: "season"}, NA},
+	})
+}
+
 func TestResolution(t *testing.T) {
 	sized := func(typ, kind string, w, h int) Input {
 		return Input{Type: typ, ImageSizes: map[string]plex.Size{kind: {Width: w, Height: h}}}

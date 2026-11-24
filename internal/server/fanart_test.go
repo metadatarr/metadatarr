@@ -23,7 +23,8 @@ func seedFanart(e *testEnv) {
 		plex.Metadata{RatingKey: "201", Type: "show", Title: "Kaamelott", Guids: []plex.GUID{{ID: "tvdb://79175"}}})
 	e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: 603, Title: "Matrix",
 		Images: []tmdb.Image{{Type: "logo", FilePath: "/en.png", Language: "en"}}})
-	e.fanart.AddMovie("603", fanarttest.Logo{ID: "fr1", Lang: "fr", Likes: 3, HD: true})
+	e.fanart.AddMovie("603", fanarttest.Logo{ID: "fr1", Lang: "fr", Likes: 3, HD: true},
+		fanarttest.Logo{ID: "sq1", Lang: "en", Likes: 2, Square: true})
 	e.fanart.AddTV("79175", fanarttest.Logo{ID: "k1", Lang: "", Likes: 1, HD: true})
 }
 
@@ -93,6 +94,54 @@ func TestFanartLogos(t *testing.T) {
 	}
 	writes := strings.Join(e.pms.Writes(), "\n")
 	if !strings.Contains(writes, "POST /library/metadata/101/clearLogos?url=https%3A%2F%2Fassets.fanart.tv%2Ffanart%2Fmovies%2F603%2Flogo-fr1.png") {
+		t.Errorf("writes = %s", writes)
+	}
+}
+
+// Square art comes from fanart.tv only and is applied through Plex's squareArts.
+func TestFanartSquareArt(t *testing.T) {
+	e := configured(t)
+	seedFanart(e)
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","fanart_api_key":"fanart-key"}`)
+	e.scanAll()
+
+	type detail struct {
+		Item struct {
+			HasSquareArt bool `json:"has_square_art"`
+			Fanart       *struct {
+				Logos   []struct{ URL string } `json:"logos"`
+				Squares []struct {
+					URL   string `json:"url"`
+					Width int    `json:"width"`
+				} `json:"squares"`
+			} `json:"fanart"`
+		} `json:"item"`
+	}
+	var d detail
+	e.do(http.MethodGet, "/api/items/101", "").decode(t, &d)
+	if d.Item.HasSquareArt || d.Item.Fanart == nil || len(d.Item.Fanart.Logos) != 1 ||
+		len(d.Item.Fanart.Squares) != 1 || d.Item.Fanart.Squares[0].Width != 1000 {
+		t.Fatalf("detail = %+v", d.Item)
+	}
+	sq := d.Item.Fanart.Squares[0].URL
+	for _, body := range []string{
+		`{"kind":"square","source":"fanart","url":"` + d.Item.Fanart.Logos[0].URL + `"}`, // a logo is not square art
+		`{"kind":"square","file_path":"/en.png"}`,                                        // TMDB has no square art
+	} {
+		if r := e.do(http.MethodPut, "/api/items/101/artwork", body); r.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", body, r.Code)
+		}
+	}
+	r := e.do(http.MethodPut, "/api/items/101/artwork", `{"kind":"square","source":"fanart","url":"`+sq+`"}`)
+	if r.Code != http.StatusOK {
+		t.Fatalf("apply = %d %s", r.Code, r.Body)
+	}
+	r.decode(t, &d)
+	if !d.Item.HasSquareArt {
+		t.Errorf("has_square_art after apply = false")
+	}
+	writes := strings.Join(e.pms.Writes(), "\n")
+	if !strings.Contains(writes, "POST /library/metadata/101/squareArts?url=") || !strings.Contains(writes, "squareArt.locked=1") {
 		t.Errorf("writes = %s", writes)
 	}
 }

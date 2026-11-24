@@ -117,6 +117,7 @@
 		has_poster: 'Poster',
 		has_background: 'Backdrop',
 		has_logo: 'Logo',
+		has_square_art: 'Square',
 		poster_resolution: 'Poster res',
 		background_resolution: 'Backdrop res',
 		logo_resolution: 'Logo res',

@@ -477,10 +477,10 @@ func (p *PMS) editItem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// uploadArtwork adds a poster (posters), background (arts) or logo (clearLogos).
+// uploadArtwork adds a poster (posters), background (arts), logo (clearLogos) or square art (squareArts).
 // With ?url= Plex downloads the image; without, the body is the image.
 func (p *PMS) uploadArtwork(w http.ResponseWriter, r *http.Request) {
-	typ, ok := map[string]string{"posters": "coverPoster", "arts": "background", "clearLogos": "clearLogo"}[r.PathValue("kind")]
+	typ, ok := map[string]string{"posters": "coverPoster", "arts": "background", "clearLogos": "clearLogo", "squareArts": "backgroundSquare"}[r.PathValue("kind")]
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<20))
 	if !ok || (r.URL.Query().Get("url") == "" && len(body) == 0) {
 		http.Error(w, "bad request", http.StatusBadRequest)

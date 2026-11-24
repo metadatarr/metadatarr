@@ -22,6 +22,8 @@ type Logo struct {
 	Lang  string
 	Likes int
 	HD    bool
+	// Square makes it square art (moviesquare, tvsquare) instead of a logo.
+	Square bool
 }
 
 // Fake is a fake fanart.tv API.
@@ -121,11 +123,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "error", "error message": "Not found"})
 		return
 	}
-	hd, sd := "hdmovielogo", "movielogo"
+	hd, sd, sq := "hdmovielogo", "movielogo", "moviesquare"
 	if strings.HasPrefix(key, "tv/") {
-		hd, sd = "hdtvlogo", "clearlogo"
+		hd, sd, sq = "hdtvlogo", "clearlogo", "tvsquare"
 	}
-	out := map[string]any{"name": "Fake " + key, hd: []any{}, sd: []any{}}
+	out := map[string]any{"name": "Fake " + key, hd: []any{}, sd: []any{}, sq: []any{}}
 	if strings.HasPrefix(key, "movies/") {
 		out["imdb_id"] = f.imdb[key] // "" for collections
 	}
@@ -135,7 +137,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			lang = "00"
 		}
 		field := sd
-		if l.HD {
+		if l.Square {
+			field = sq
+		} else if l.HD {
 			field = hd
 		}
 		out[field] = append(out[field].([]any), map[string]string{"id": l.ID, "url": LogoURL(key, l.ID),

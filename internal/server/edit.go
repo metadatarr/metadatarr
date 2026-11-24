@@ -17,8 +17,8 @@ import (
 // sourceAI is the artwork source of a logo redrawn by AI.
 const sourceAI = "ai"
 
-// API kind -> TMDB image type.
-var artworkTMDBType = map[string]string{"poster": "poster", "background": "backdrop", "logo": "logo"}
+// API kind -> TMDB image type ("" for square art: only fanart.tv has it).
+var artworkTMDBType = map[string]string{"poster": "poster", "background": "backdrop", "logo": "logo", "square": ""}
 
 // API field -> Plex field.
 var editableFields = map[string]string{"title": "title", "original_title": "originalTitle",
@@ -26,7 +26,7 @@ var editableFields = map[string]string{"title": "title", "original_title": "orig
 
 // handleSetArtwork applies one of the item's provider images to Plex.
 // Body: {"kind": "poster|background|logo", "file_path": "/abc.jpg"} for TMDB,
-// {"kind": "logo", "source": "fanart", "url": "https://assets.fanart.tv/..."},
+// {"kind": "logo|square", "source": "fanart", "url": "https://assets.fanart.tv/..."},
 // or {"kind": "logo", "source": "ai", "id": "..."} for a redrawn logo, which is
 // uploaded to Plex (it has no public URL).
 func (s *Server) handleSetArtwork(w http.ResponseWriter, r *http.Request) {
@@ -38,10 +38,11 @@ func (s *Server) handleSetArtwork(w http.ResponseWriter, r *http.Request) {
 		URL      string `json:"url"`
 		ID       string `json:"id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || artworkTMDBType[body.Kind] == "" ||
+	err := json.NewDecoder(r.Body).Decode(&body)
+	if _, known := artworkTMDBType[body.Kind]; err != nil || !known ||
 		(body.Source != "" && body.Source != checks.SourceTMDB && body.Source != checks.SourceFanart && body.Source != sourceAI) {
 		writeError(w, http.StatusBadRequest,
-			`body must be {"kind": "poster|background|logo", "file_path": "..."} or {"kind": "logo", "source": "fanart", "url": "..."}`)
+			`body must be {"kind": "poster|background|logo", "file_path": "..."} or {"kind": "logo|square", "source": "fanart", "url": "..."}`)
 		return
 	}
 	d, ok := s.editableItem(w, r)
@@ -69,15 +70,15 @@ func (s *Server) handleSetArtwork(w http.ResponseWriter, r *http.Request) {
 	// Only images a provider listed for this item: Plex must not fetch arbitrary URLs.
 	imageURL := ""
 	if body.Source == checks.SourceFanart {
-		if body.Kind == "logo" && d.Fanart != nil {
-			for _, c := range d.Fanart.Logos {
+		if d.Fanart != nil {
+			for _, c := range map[string][]checks.LogoCandidate{"logo": d.Fanart.Logos, "square": d.Fanart.Squares}[body.Kind] {
 				if c.URL == body.URL {
 					imageURL = c.URL
 				}
 			}
 		}
 		if imageURL == "" {
-			writeError(w, http.StatusBadRequest, "not one of this item's fanart.tv logos")
+			writeError(w, http.StatusBadRequest, "not one of this item's fanart.tv images")
 			return
 		}
 	} else {

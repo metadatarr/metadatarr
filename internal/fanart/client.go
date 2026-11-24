@@ -39,7 +39,7 @@ const (
 
 // Image is one fanart.tv artwork. Only logos are kept for now.
 type Image struct {
-	Type     string `json:"type"` // logo
+	Type     string `json:"type"` // logo | square
 	ID       string `json:"id"`
 	URL      string `json:"url"`
 	Language string `json:"lang"` // ISO 639-1, "" = no text
@@ -189,14 +189,15 @@ type rawImage struct {
 	Likes string `json:"likes"`
 }
 
-// Logo fields per kind: HD (800x310) first, then the older SD (400x155) ones.
-var logoFields = map[string][]struct {
-	name          string
+// Image fields per kind: HD logos (800x310) first, then the older SD
+// (400x155) ones, then square art (1000x1000).
+var imageFields = map[string][]struct {
+	typ, name     string
 	width, height int
 }{
-	KindMovie:      {{"hdmovielogo", 800, 310}, {"movielogo", 400, 155}},
-	KindCollection: {{"hdmovielogo", 800, 310}, {"movielogo", 400, 155}},
-	KindTV:         {{"hdtvlogo", 800, 310}, {"clearlogo", 400, 155}},
+	KindMovie:      {{"logo", "hdmovielogo", 800, 310}, {"logo", "movielogo", 400, 155}, {"square", "moviesquare", 1000, 1000}},
+	KindCollection: {{"logo", "hdmovielogo", 800, 310}, {"logo", "movielogo", 400, 155}, {"square", "moviesquare", 1000, 1000}},
+	KindTV:         {{"logo", "hdtvlogo", 800, 310}, {"logo", "clearlogo", 400, 155}, {"square", "tvsquare", 1000, 1000}},
 }
 
 // normLang maps fanart.tv's "no language" markers ("00", "") to "".
@@ -213,7 +214,7 @@ func parse(kind, id string, raw map[string]json.RawMessage) Entity {
 	if n, ok := raw["name"]; ok {
 		_ = json.Unmarshal(n, &e.Name)
 	}
-	for _, f := range logoFields[kind] {
+	for _, f := range imageFields[kind] {
 		var list []rawImage
 		if err := json.Unmarshal(raw[f.name], &list); err != nil {
 			continue
@@ -223,7 +224,7 @@ func parse(kind, id string, raw map[string]json.RawMessage) Entity {
 				continue
 			}
 			likes, _ := strconv.Atoi(im.Likes)
-			e.Images = append(e.Images, Image{Type: "logo", ID: im.ID, URL: im.URL, Language: normLang(im.Lang),
+			e.Images = append(e.Images, Image{Type: f.typ, ID: im.ID, URL: im.URL, Language: normLang(im.Lang),
 				Likes: likes, Width: f.width, Height: f.height})
 		}
 	}
@@ -232,7 +233,7 @@ func parse(kind, id string, raw map[string]json.RawMessage) Entity {
 	return e
 }
 
-// Fetch returns the logos of a movie (id: TMDB or IMDb ID), a show (id: TVDB
+// Fetch returns the logos and square art of a movie (id: TMDB or IMDb ID), a show (id: TVDB
 // ID) or a collection (id: TMDB collection ID).
 //
 // Collections share the movie endpoint, and a TMDB collection ID can also be

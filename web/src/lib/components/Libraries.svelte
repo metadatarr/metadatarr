@@ -86,7 +86,7 @@
 						{scan.phase === 'tmdb'
 							? 'Linking with TMDB…'
 							: scan.phase === 'fanart'
-								? 'Looking up logos on fanart.tv…'
+								? 'Looking up logos and square art on fanart.tv…'
 								: `Reading ${scan.library_key ? 'library' : 'all libraries'} from Plex…`}
 					</span>
 					<span>{scan.done} / {scan.total || '?'}</span>

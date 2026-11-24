@@ -40,11 +40,12 @@ type TMDBSide struct {
 	Translations []tmdb.Translation `json:"-"`
 }
 
-// FanartSide is what fanart.tv has for the item (logos only for now).
+// FanartSide is what fanart.tv has for the item (logos and square art).
 type FanartSide struct {
 	FanartRef
 	Found     bool            `json:"found"`
-	Logos     []LogoCandidate `json:"logos"` // best first
+	Logos     []LogoCandidate `json:"logos"`   // best first
+	Squares   []LogoCandidate `json:"squares"` // best first
 	FetchedAt string          `json:"fetched_at"`
 }
 
@@ -77,6 +78,7 @@ type ItemDetail struct {
 	HasBackground       bool     `json:"has_background"`
 	HasLogo             bool     `json:"has_logo"`
 	LogoPreview         bool     `json:"logo_preview"` // the image proxy can serve the logo
+	HasSquareArt        bool     `json:"has_square_art"`
 	// ImageSizes are the measured Plex image sizes (poster, background, logo).
 	ImageSizes map[string]plex.Size `json:"image_sizes"`
 	// Resolution compares them with the enabled resolution checks, with a
@@ -147,6 +149,7 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 	d.HasLogo = slices.Contains(d.Images, "clearLogo") // same rule as the has_logo check
 	// Items scanned before image URLs were stored have a logo but no URL until the next scan.
 	d.LogoPreview = urls["clearLogo"] != ""
+	d.HasSquareArt = urls["backgroundSquare"] != ""
 	d.ImageSizes = parseSizes(sizes)
 	d.TargetLanguage = NormLang(target)
 	if d.TargetLanguage == "" {
@@ -255,8 +258,9 @@ func (e *Engine) fanartSide(ctx context.Context, ratingKey, target string) (*Fan
 	side.URL = fanart.PageURL(side.Kind, side.ID)
 	var imgs []fanart.Image
 	_ = json.Unmarshal([]byte(images), &imgs)
-	side.Logos = fanartCandidates(imgs)
+	side.Logos, side.Squares = fanartCandidates(imgs, "logo"), fanartCandidates(imgs, "square")
 	rankLogos(side.Logos, target)
+	rankLogos(side.Squares, target)
 	return &side, nil
 }
 

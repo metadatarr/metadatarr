@@ -61,10 +61,11 @@ func tmdbCandidates(imgs []tmdb.Image) []LogoCandidate {
 	return out
 }
 
-func fanartCandidates(imgs []fanart.Image) []LogoCandidate {
+// fanartCandidates returns the fanart.tv images of one type (logo or square).
+func fanartCandidates(imgs []fanart.Image, typ string) []LogoCandidate {
 	out := make([]LogoCandidate, 0, len(imgs))
 	for _, im := range imgs {
-		if im.Type != "logo" {
+		if im.Type != typ {
 			continue
 		}
 		out = append(out, LogoCandidate{Source: SourceFanart, URL: im.URL, PreviewURL: fanart.PreviewURL(im.URL),
@@ -290,7 +291,7 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 		if fanartFound {
 			var fa []fanart.Image
 			_ = json.Unmarshal([]byte(fanartJSON), &fa)
-			logos = append(logos, fanartCandidates(fa)...)
+			logos = append(logos, fanartCandidates(fa, "logo")...)
 		}
 		it.TargetLanguage = targets[it.LibraryKey]
 		linked := l.Status == tmdb.StatusLinked
@@ -357,6 +358,7 @@ const (
 	ImagePoster     = "poster"
 	ImageBackground = "background"
 	ImageLogo       = "logo"
+	ImageSquare     = "square"
 )
 
 // ErrNoImage is returned when an item has no image of the requested kind.
@@ -385,6 +387,8 @@ func (e *Engine) ImagePath(ctx context.Context, ratingKey, kind string) (string,
 		path = firstNonEmpty(urls["background"], art)
 	case ImageLogo:
 		path = urls["clearLogo"]
+	case ImageSquare:
+		path = urls["backgroundSquare"]
 	default:
 		return "", fmt.Errorf("%w: image %q", ErrInvalidFilter, kind)
 	}

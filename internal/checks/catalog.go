@@ -106,6 +106,12 @@ var Catalog = []Check{
 		eval: func(in Input) Result { return passIf(slices.Contains(in.Images, "clearLogo")) },
 	},
 	{
+		ID: "has_square_art", Name: "Has square art",
+		Description: "Plex has a square background for the item, used by the mobile apps (Plex Media Server 1.43.0 or later).",
+		AppliesTo:   topLevel, DefaultEnabled: false, DefaultWeight: 1,
+		eval: func(in Input) Result { return passIf(slices.Contains(in.Images, "backgroundSquare")) },
+	},
+	{
 		ID: "poster_resolution", Name: "Sharp poster",
 		Description: "The Plex poster is at least the minimum size, so it does not look pixelated. " +
 			"N/a until a scan has measured it.",

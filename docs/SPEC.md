@@ -129,9 +129,9 @@ backoff (honouring `Retry-After`, 5 attempts).
 
 ## 6b. fanart.tv lookup
 
-The third phase of a scan ("Looking up logos on fanart.tv…"), after TMDB
-linking. Only **movies, shows and collections without a Plex `clearLogo`**
-are looked up:
+The third phase of a scan ("Looking up logos and square art on fanart.tv…"), after TMDB
+linking. Only **movies, shows and collections without a Plex `clearLogo` or
+`backgroundSquare`** are looked up:
 
 - **Movies** by their TMDB ID (the TMDB link, else a `tmdb://` GUID), else an
   `imdb://` GUID.
@@ -143,8 +143,10 @@ are looked up:
   it has **no IMDb ID** (collections never have one, movies almost always do);
   otherwise it counts as "not found" (#55). Unlinked collections are skipped.
 
-Kept: the logos only (`hdmovielogo`/`movielogo`, `hdtvlogo`/`clearlogo`),
-with their language (`00` = no text), likes and size (HD 800×310, SD 400×155).
+Kept: the logos (`hdmovielogo`/`movielogo`, `hdtvlogo`/`clearlogo`) and the
+square art (`moviesquare`, `tvsquare`), with their language (`00` = no text),
+likes and size (HD logos 800×310, SD 400×155, square art 1000×1000).
+Entities cached before square art was kept are fetched again at the next scan.
 Responses, including "not found", are cached in SQLite for 7 days. Requests
 are throttled to 10 per second and 429/5xx are retried with backoff.
 
@@ -156,8 +158,16 @@ scan message ("fanart.tv skipped: …"), and the TMDB data stays.
 For each item (and season, for shows):
 
 - **Artwork:** poster (`thumb`), background (`art`), **logo** (`clearLogo`),
-  **mobile/square artwork** (exact Plex field to confirm, see the research issue),
-  theme music (shows).
+  **square art** (`backgroundSquare`, see below), theme music (shows).
+- **Square art** (#10): the 1:1 background that the Plex mobile apps (iOS,
+  Android) show instead of the 16:9 background, which TV apps and Plex Web
+  keep using. Plex Media Server **1.43.0** added it: an `Image` entry of type
+  `backgroundSquare` in `/library/metadata/{id}` (no top-level attribute like
+  `thumb`/`art`), uploaded at `/library/metadata/{id}/squareArts`, for movies,
+  shows and collections. Older servers never return it. **TMDB has no square image type**
+  (posters, backdrops, logos, stills). **fanart.tv has one**: `moviesquare`
+  and `tvsquare`, 1000×1000 JPEG with a language, not available for every
+  title. They are listed on the item detail (see §6b and §8).
 - **Text fields:** title, original title, sort title, summary, tagline,
   year/originally available, content rating, studio, genres, ...
 - **Languages:**
@@ -185,6 +195,7 @@ enough data to decide). n/a checks don't count.
 | `has_poster` | all | on, 3 | `coverPoster` image or a `thumb` |
 | `has_background` | movie, show, collection | on, 2 | `background` image or `art` |
 | `has_logo` | movie, show, collection | on, 2 | `clearLogo` image |
+| `has_square_art` | movie, show, collection | off, 1 | `backgroundSquare` image (PMS ≥ 1.43.0) |
 | `poster_resolution` | all | on, 1, warning | poster ≥ 1000×1500 (see below) |
 | `background_resolution` | movie, show, collection | on, 1, warning | background ≥ 1920×1080 |
 | `logo_resolution` | movie, show, collection | on, 1, warning | logo ≥ 800 px wide |
@@ -234,8 +245,8 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   either direction (`sort=title|-title|score|-score`). Each item carries its
   per-check results (`results`: pass or fail; absent = n/a), and the library
   summary counts items per type, link status and score bucket.
-- Mobile/square artwork (`has_square_art`) will be added after the research
-  in #10.
+- `has_square_art` is off by default: only the mobile apps use square art,
+  and on a server older than 1.43.0 it would fail for every item.
 
 ### Missing-logo view (first use case)
 The **Missing logos** page (also linked from the home page) lists every movie,
@@ -297,7 +308,9 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
     library (`localStorage`, `metadatarr.library.{key}`). Opening a library
     without URL params (or reloading it) restores them; a URL with params wins.
 - **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side:
-  - **artwork:** poster, background and logo (seasons: poster only). Plex images
+  - **artwork:** poster, background, logo and square background (seasons:
+    poster only). The square background has no TMDB candidates, only the
+    item's fanart.tv square art, each with "Use in Plex". Plex images
     come through the image proxy; next to each, **every** TMDB image of that
     type in a scrollable strip, the best for the target language first, each
     with its language, size and a "Use in Plex" button. Under the TMDB logos,
@@ -325,9 +338,11 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
     only a `file_path` among the item's cached TMDB images of that type is
     accepted. Plex downloads it from `image.tmdb.org/t/p/original`
     (`POST /library/metadata/{key}/posters|arts|clearLogos?url=`).
-  - `PUT /api/items/{key}/artwork` `{"kind": "logo", "source": "fanart", "url": "https://assets.fanart.tv/..."}`:
-    only a URL among the item's cached fanart.tv logos is accepted; Plex
-    downloads it from `assets.fanart.tv`.
+  - `PUT /api/items/{key}/artwork` `{"kind": "logo|square", "source": "fanart", "url": "https://assets.fanart.tv/..."}`:
+    only a URL among the item's cached fanart.tv logos (or square art) is
+    accepted; Plex downloads it from `assets.fanart.tv`
+    (`POST /library/metadata/{key}/clearLogos|squareArts?url=`, then
+    `clearLogo.locked=1` or `squareArt.locked=1`).
   - `PUT /api/items/{key}/artwork` `{"kind": "logo", "source": "ai", "id": "..."}`:
     only one of the item's stored AI logos; it has no public URL, so the PNG
     is **uploaded** to Plex as the request body (`POST /library/metadata/{key}/clearLogos`).
@@ -337,7 +352,7 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
   - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
     metadata refresh keeps it. The item is then re-read from Plex, its checks
     recomputed, and the updated detail returned.
-- **Image proxy** `GET /api/items/{key}/image/{poster|background|logo}?w=`:
+- **Image proxy** `GET /api/items/{key}/image/{poster|background|logo|square}?w=`:
   only stored Plex paths are served; logos are requested as PNG to keep their
   transparency, and the Plex token never reaches the browser. The scanner
   stores each Plex image type's URL (`image_urls`). Items scanned before this

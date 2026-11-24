@@ -279,6 +279,7 @@ var artwork = map[string]struct{ endpoint, field string }{
 	"poster":     {"posters", "thumb"},
 	"background": {"arts", "art"},
 	"logo":       {"clearLogos", "clearLogo"},
+	"square":     {"squareArts", "squareArt"},
 }
 
 // SetArtwork makes Plex download imageURL as the item's poster, background or

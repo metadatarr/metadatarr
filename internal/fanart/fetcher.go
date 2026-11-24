@@ -29,8 +29,8 @@ type Progress interface {
 	Add(n int64)
 }
 
-// Fetcher finds the fanart.tv entity of every item that has no Plex logo and
-// caches its logos in SQLite.
+// Fetcher finds the fanart.tv entity of every item that has no Plex logo or
+// square art and caches its images in SQLite.
 type Fetcher struct {
 	db        *sql.DB
 	keys      KeysFunc
@@ -84,7 +84,7 @@ func guid(guids []string, scheme string) string {
 	return ""
 }
 
-// Fetch looks up every movie, show and collection without a Plex logo in the
+// Fetch looks up every movie, show and collection without a Plex logo or square art in the
 // given libraries. Collections are looked up only when linked to TMDB.
 func (f *Fetcher) Fetch(ctx context.Context, libraryKeys []string, p Progress) error {
 	c, err := f.Client(ctx)
@@ -123,7 +123,7 @@ func (f *Fetcher) load(ctx context.Context, libraryKeys []string) ([]item, error
 		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
 		LEFT JOIN fanart_links fl ON fl.rating_key = i.rating_key
 		WHERE i.type IN ('movie', 'show', 'collection') AND i.library_key IN (?`+strings.Repeat(",?", len(args)-1)+`)
-			AND NOT EXISTS (SELECT 1 FROM json_each(i.images) WHERE value = 'clearLogo')
+			AND (SELECT COUNT(*) FROM json_each(i.images) WHERE value IN ('clearLogo', 'backgroundSquare')) < 2
 		ORDER BY i.rating_key`, args...)
 	if err != nil {
 		return nil, err
