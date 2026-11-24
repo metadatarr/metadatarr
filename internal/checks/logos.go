@@ -81,6 +81,7 @@ type LogoItem struct {
 	Type           string          `json:"type"`
 	Title          string          `json:"title"`
 	Year           int             `json:"year"`
+	ScannedAt      string          `json:"scanned_at"` // busts the cached thumbnail after an edit
 	HasPoster      bool            `json:"has_poster"`
 	TargetLanguage string          `json:"target_language"`
 	Bucket         string          `json:"bucket"`
@@ -242,7 +243,7 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 	// Candidates: every top-level item without a clearLogo, all libraries
 	// (needed for the per-library counts); TMDB logos extracted in SQL, plus
 	// the cached fanart.tv logos.
-	rows, err = e.db.QueryContext(ctx, `SELECT i.rating_key, i.library_key, i.type, i.title, i.original_title, i.year,
+	rows, err = e.db.QueryContext(ctx, `SELECT i.rating_key, i.library_key, i.type, i.title, i.original_title, i.year, i.scanned_at,
 			i.thumb != '' OR EXISTS (SELECT 1 FROM json_each(i.images) WHERE value = 'coverPoster'),
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
 			en.tmdb_id IS NOT NULL,
@@ -278,7 +279,7 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 		var originalTitle, logosJSON, fanartKind, fanartID, fanartJSON string
 		var hasEntity, fanartFound bool
 		l := &it.Link
-		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.Type, &it.Title, &originalTitle, &it.Year,
+		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.Type, &it.Title, &originalTitle, &it.Year, &it.ScannedAt,
 			&it.HasPoster, &l.Status, &l.Source, &l.Kind, &l.ID, &hasEntity, &logosJSON,
 			&fanartKind, &fanartID, &fanartFound, &fanartJSON); err != nil {
 			return LogoReport{}, err

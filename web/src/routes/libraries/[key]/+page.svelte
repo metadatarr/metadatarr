@@ -337,7 +337,7 @@
 
 {#snippet poster(it: HealthItem, cls: string)}
 	<div class="{cls} shrink-0 overflow-hidden rounded border-2 border-line bg-paper">
-		<img src="/api/items/{it.rating_key}/image/poster?w=80" alt="" loading="lazy" onerror={hideBroken}
+		<img src="/api/items/{it.rating_key}/image/poster?w=80&v={encodeURIComponent(it.scanned_at)}" alt="" loading="lazy" onerror={hideBroken}
 			class="h-full w-full object-cover" />
 	</div>
 {/snippet}

@@ -25,6 +25,7 @@ type Item struct {
 	Type        string            `json:"type"`
 	Title       string            `json:"title"`
 	Year        int               `json:"year"`
+	ScannedAt   string            `json:"scanned_at"`             // busts the cached thumbnail after an edit
 	ParentTitle string            `json:"parent_title,omitempty"` // show title, for seasons
 	SeasonIndex int               `json:"season_index,omitempty"`
 	Link        tmdb.LinkView     `json:"link"`
@@ -170,7 +171,7 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := e.db.QueryContext(ctx, `SELECT i.rating_key, i.library_key, i.type, i.title, i.year,
+	rows, err := e.db.QueryContext(ctx, `SELECT i.rating_key, i.library_key, i.type, i.title, i.year, i.scanned_at,
 			COALESCE(p.title, ''), i.season_index,
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
 			COALESCE(t.season_number, -1), COALESCE(t.candidates, '[]'), h.score,
@@ -189,7 +190,7 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 		var cands, results, sizes, lang, tmdbJSON, fanartJSON string
 		var score sql.NullFloat64
 		l := &it.Link
-		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.Type, &it.Title, &it.Year, &it.ParentTitle,
+		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.Type, &it.Title, &it.Year, &it.ScannedAt, &it.ParentTitle,
 			&it.SeasonIndex, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score, &results,
 			&sizes, &lang, &tmdbJSON, &fanartJSON); err != nil {
 			return nil, 0, err

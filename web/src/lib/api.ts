@@ -204,6 +204,7 @@ export const minText = (r: Resolution) =>
 
 export type HealthItem = ItemView & {
 	library_key: string;
+	scanned_at: string;
 	parent_title?: string;
 	season_index?: number;
 	score: number | null;
@@ -268,6 +269,7 @@ export type LogoBucket = 'in_language' | 'other_language' | 'none_on_tmdb' | 'no
 export type LogoItem = {
 	rating_key: string;
 	library_key: string;
+	scanned_at: string;
 	type: 'movie' | 'show' | 'collection';
 	title: string;
 	year: number;

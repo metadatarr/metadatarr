@@ -180,7 +180,7 @@
 	{#each report?.items ?? [] as it (it.rating_key)}
 		<li class="flex gap-4 card-sticker p-3">
 			{#if it.has_poster}
-				<img src="/api/items/{it.rating_key}/image/poster?w=120" alt="" loading="lazy" width="60" height="90"
+				<img src="/api/items/{it.rating_key}/image/poster?w=120&v={encodeURIComponent(it.scanned_at)}" alt="" loading="lazy" width="60" height="90"
 					class="h-[90px] w-[60px] shrink-0 rounded-lg border-2 border-line bg-paper object-cover" />
 			{:else}
 				<div class="h-[90px] w-[60px] shrink-0 rounded-lg border-2 border-line bg-paper"></div>

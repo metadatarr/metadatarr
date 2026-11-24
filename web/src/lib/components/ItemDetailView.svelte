@@ -27,6 +27,21 @@
 
 	let matching = $state(false);
 	let busy = $state(false);
+
+	// In-page confirmation: the browser can silence window.confirm() until a reload (#75).
+	let ask = $state<{ question: string; resolve: (ok: boolean) => void } | null>(null);
+	let askDialog: HTMLDialogElement;
+	function confirmWrite(question: string) {
+		return new Promise<boolean>((resolve) => {
+			ask = { question, resolve };
+			askDialog.showModal();
+		});
+	}
+	function answer(ok: boolean) {
+		ask?.resolve(ok);
+		ask = null;
+		askDialog.close();
+	}
 	let writeError = $state<string | null>(null);
 	let editing = $state(false);
 	let draft = $state<Record<string, string>>({});
@@ -38,7 +53,7 @@
 
 	// write sends one change to Plex after a confirmation; true when it was saved.
 	async function write(method: string, path: string, body: unknown, question: string) {
-		if (!confirm(`${question}\n\nThis changes the item in Plex and locks the field, so a Plex metadata refresh keeps it.`)) return false;
+		if (!(await confirmWrite(question))) return false;
 		busy = true;
 		writeError = null;
 		try {
@@ -666,3 +681,19 @@
 		{#if item.tmdb}<dt class="text-muted">TMDB data from</dt><dd>{new Date(item.tmdb.fetched_at).toLocaleString()}</dd>{/if}
 	</dl>
 </section>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<dialog bind:this={askDialog} aria-labelledby="ask-title" onclose={() => answer(false)}
+	onclick={(e) => e.target === askDialog && answer(false)}
+	class="m-auto w-[min(28rem,calc(100vw-2rem))] card-sticker bg-paper p-0 text-ink backdrop:bg-night/60">
+	{#if ask}
+		<div class="p-4">
+			<h2 id="ask-title" class="font-semibold">{ask.question}</h2>
+			<p class="mt-2 text-sm text-muted">This changes the item in Plex and locks the field, so a Plex metadata refresh keeps it.</p>
+			<div class="mt-4 flex justify-end gap-2">
+				<button class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => answer(false)}>Cancel</button>
+				<button class="btn-sticker bg-grass px-3 py-1" onclick={() => answer(true)}>Save to Plex</button>
+			</div>
+		</div>
+	{/if}
+</dialog>

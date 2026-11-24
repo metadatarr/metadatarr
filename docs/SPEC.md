@@ -313,7 +313,7 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
     its show;
   - **details:** genres, studio, rating, release date, Plex IDs (linked to
     TMDB, IMDb and TVDB), last scan and TMDB data date.
-- **Editing in Plex** (#11), after a confirmation in the browser:
+- **Editing in Plex** (#11), after an in-page confirmation dialog (not `window.confirm()`, which browsers can silence, #75):
   - `PUT /api/items/{key}/artwork` `{"kind": "poster|background|logo", "file_path": "/x.jpg"}`:
     only a `file_path` among the item's cached TMDB images of that type is
     accepted. Plex downloads it from `image.tmdb.org/t/p/original`
