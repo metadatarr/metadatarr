@@ -16,8 +16,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/vince5678/metadatarr/internal/secret"
 )
@@ -63,6 +65,11 @@ const (
 	KeyAIModelLogo       = "ai_model_logo"
 	KeyAIWebSearch       = "ai_web_search"
 	KeyAIWebMaxResults   = "ai_web_max_results"
+
+	KeyArtLangsPoster     = "art_langs_poster"
+	KeyArtLangsBackground = "art_langs_background"
+	KeyArtLangsLogo       = "art_langs_logo"
+	KeyArtLangsSquare     = "art_langs_square"
 )
 
 // DefaultOpenRouterBaseURL is the OpenRouter API root.
@@ -149,6 +156,32 @@ var Definitions = []Definition{
 		Description: "Web results passed to the model (1-10); each one adds cost.",
 		Validate:    intBetween(1, 10),
 	},
+	artLangs(KeyArtLangsPoster, "METADATARR_ART_LANGS_POSTER", "posters"),
+	artLangs(KeyArtLangsBackground, "METADATARR_ART_LANGS_BACKGROUND", "backgrounds"),
+	artLangs(KeyArtLangsLogo, "METADATARR_ART_LANGS_LOGO", "logos"),
+	artLangs(KeyArtLangsSquare, "METADATARR_ART_LANGS_SQUARE", "square art"),
+}
+
+// artLangs is the item page's language filter for one kind of provider artwork.
+func artLangs(key, env, what string) Definition {
+	return Definition{
+		Key:         key,
+		Env:         env,
+		Description: "Languages of the TMDB / fanart.tv " + what + " shown on the item page, e.g. fr,en,none (none = no text). Empty = all.",
+		Validate:    langList,
+	}
+}
+
+var langCode = regexp.MustCompile(`^[a-z]{2,3}$`)
+
+// langList accepts a comma-separated list of language codes and "none".
+func langList(v string) error {
+	for _, l := range strings.Split(v, ",") {
+		if l != "none" && !langCode.MatchString(l) {
+			return errors.New("must be comma-separated language codes (e.g. fr,en) or none")
+		}
+	}
+	return nil
 }
 
 func httpURL(v string) error {

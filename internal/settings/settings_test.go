@@ -200,3 +200,23 @@ func TestSecretsAreNeverExposed(t *testing.T) {
 		t.Error("Get on a secret setting should fail")
 	}
 }
+
+func TestLangList(t *testing.T) {
+	tests := []struct {
+		v  string
+		ok bool
+	}{
+		{"fr", true},
+		{"fr,en,none", true},
+		{"none", true},
+		{"fr, en", false},
+		{"FR", false},
+		{"fr,", false},
+		{"french", false},
+	}
+	for _, tt := range tests {
+		if err := langList(tt.v); (err == nil) != tt.ok {
+			t.Errorf("langList(%q) = %v, want ok=%v", tt.v, err, tt.ok)
+		}
+	}
+}

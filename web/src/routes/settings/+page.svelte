@@ -119,10 +119,27 @@
 		!st?.is_set ? 'not configured' : st.source === 'env' ? `configured (from ${st.env})` : 'configured';
 	const logSetting = $derived(settings?.find((s) => s.key === 'log_level'));
 
+	// Item page language filter, one per kind of provider artwork.
+	const artKinds = [
+		{ key: 'art_langs_poster', label: 'Posters' },
+		{ key: 'art_langs_background', label: 'Backgrounds' },
+		{ key: 'art_langs_logo', label: 'Logos' },
+		{ key: 'art_langs_square', label: 'Square art' }
+	];
+	let artLangs = $state<Record<string, string>>({});
+	// "FR, en ,none" -> "fr,en,none"
+	const normLangs = (v: string) => v.split(',').map((l) => l.trim().toLowerCase()).filter(Boolean).join(',');
+	function saveArtLangs() {
+		const changes = Object.fromEntries(artKinds.filter((k) => !find(k.key)?.read_only)
+			.map((k) => [k.key, normLangs(artLangs[k.key] ?? '') || null]));
+		save(changes, 'Artwork languages saved');
+	}
+
 	async function load() {
 		try {
 			settings = (await api<{ settings: Setting[] }>('GET', '/api/settings')).settings;
 			logLevel = settings.find((s) => s.key === 'log_level')?.value ?? 'info';
+			artLangs = Object.fromEntries(artKinds.map((k) => [k.key, find(k.key)?.value ?? '']));
 			syncAI();
 			if (find('openrouter_api_key')?.is_set) loadModels();
 		} catch (e) {
@@ -368,6 +385,22 @@
 				</div>
 			</details>
 		{/if}
+	</section>
+
+	<section class="mt-6 max-w-2xl card-sticker p-5">
+		<h2 class="text-lg font-semibold">Artwork languages</h2>
+		<p class="mt-1 text-sm text-muted">
+			The TMDB and fanart.tv images the item page offers, per kind: language codes separated by commas,
+			<code>none</code> for images without text. Empty shows every language.
+		</p>
+		<div class="mt-3 grid grid-cols-[8rem_1fr] items-center gap-2 text-sm">
+			{#each artKinds as k (k.key)}
+				<label for={k.key}>{k.label}</label>
+				<input id={k.key} class="input-sticker px-3 py-1.5" placeholder="all languages"
+					disabled={find(k.key)?.read_only} bind:value={artLangs[k.key]} />
+			{/each}
+		</div>
+		<button class="mt-3 btn-sticker bg-card text-ink px-3 py-1.5 text-sm" onclick={saveArtLangs}>Save</button>
 	</section>
 
 	<section class="mt-6 max-w-2xl card-sticker p-5">

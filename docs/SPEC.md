@@ -309,22 +309,45 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
     without URL params (or reloading it) restores them; a URL with params wins.
 - **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side:
   - **artwork:** poster, background, logo and square background (seasons:
-    poster only). The square background has no TMDB candidates, only the
-    item's fanart.tv square art, each with "Use in Plex". Plex images
-    come through the image proxy; next to each, **every** TMDB image of that
-    type in a scrollable strip, the best for the target language first, each
-    with its language, size and a "Use in Plex" button. Under the TMDB logos,
-    the item's fanart.tv logos (when it was looked up) with the same button.
-    A **language filter** (#79) above the artwork narrows the TMDB and
-    fanart.tv strips: one toggle per language found on the item, "no text"
-    included, each with its count, and "All" to reset. The selection is kept in
-    the browser (`localStorage`, `metadatarr.artLangs`) and applies to every
-    item page; a selected language the item lacks stays listed (count 0) so it
-    can be turned off. Each strip says how many images the filter hides, and
-    the "best" mark still means the best image overall;
-  - **text:** title, original title, summary, tagline and year, against TMDB's
-    text in the target language. Plex values that differ are highlighted.
-    "Edit" turns the Plex column into inputs, each with "← Use TMDB";
+    poster only), as Plex has them (through the image proxy), with their size
+    and the low-resolution warning and its "Use the suggestion". Nothing else:
+    clicking an image opens the **artwork dialog** (#82):
+    - the selected image large (Plex's by default), with its source,
+      language, size and "Use in Plex"; below, **one tab per provider**: Plex,
+      TMDB (**every** image of that type, the best for the target language
+      first), fanart.tv (the item's logos or square art, when it was looked up;
+      the square background has no TMDB tab) and, for logos with AI on, ✨ AI
+      (the AI logos, each with its size and what it cost, and the tools to make one). Each tab shows its count
+      (shown/total when the language filter hides some) and one horizontal
+      carousel, so the dialog does not scroll. It opens on the first provider
+      with candidates. Hovering an image shows a magnifier on its
+      corner. Clicking a thumbnail selects it and opens it full size, as does
+      clicking the large image; the image opens full size (the original for TMDB
+      and fanart.tv) over a dark see-through layer; a click or Esc closes it,
+      ← / → (keys, or the on-screen ‹ › for touch) go to the previous / next
+      image of the same provider (wrapping), selecting it.
+      A logo keeps the backdrop chosen in the dialog (black, white,
+      transparency, or over the background / square art). Thumbnails load only
+      when they scroll into their carousel, so providers are not asked for
+      images nobody sees;
+    - a **language filter** (#79) narrows the TMDB and fanart.tv carousels. It
+      is a setting per artwork kind (Settings → Artwork languages:
+      `art_langs_poster`, `art_langs_background`, `art_langs_logo`,
+      `art_langs_square`, env `METADATARR_ART_LANGS_{POSTER|BACKGROUND|LOGO|SQUARE}`):
+      comma-separated language codes, `none` for images without text, empty
+      for all (default), e.g. `none` for backgrounds and `fr,en` for logos. The
+      dialog shows the active languages in one line with "show all" (for that
+      dialog only) and a link to Settings. Each carousel says how many images
+      the filter hides, and the "best" mark still means the best image overall;
+    - **logos:** a backdrop toggle, black by default (white, transparency
+      checkerboard), and "Over the background" / "Over the square art" to see
+      the logo on the item's own background (Plex, else TMDB's first) or square
+      art (Plex, else fanart.tv's first). The AI logo tools live here only:
+      "✨ Upscale" / "✨ Make a {lang} version" on the selected logo, the rest
+      in the ✨ AI tab;
+  - **text:** title, original title, summary, tagline and year as Plex has
+    them (empty ones marked). "Edit" opens a dialog with one input per field next to TMDB's text in the
+    target language, each with "← Use TMDB";
   - **audio and subtitles** (movies): the target language and TMDB's original
     language are marked;
   - **every enabled check** with its result (✓ / ✗ / n/a) and weight;
@@ -388,7 +411,7 @@ retried with backoff.
 - **Web search:** `ai_web_search` (`on`/`off`, default on) and
   `ai_web_max_results` (1-10, default 5). OpenRouter's web plugin is used
   (`"plugins": [{"id": "web", "max_results": N}]`); it is billed per request.
-- **Text drafts** (item page, edit mode): "✨ Draft with AI" under the title,
+- **Text drafts** (item page, edit dialog): "✨ Draft with AI" under the title,
   summary and tagline inputs. `POST /api/items/{key}/ai/text`
   `{"field": "summary|tagline|title", "web": false, "regenerate": true}`
   (`web` can only turn web search off for one request). The draft is made, in
@@ -418,17 +441,16 @@ retried with backoff.
 - **What is sent:** the item's type, title, original title, year, genres,
   IMDb/TMDB/TVDB IDs, season number and show title, TMDB's original language
   and TMDB's text in other languages. Never a token, a Plex URL or a file path.
-- **AI logos** (item page, logo row). Every logo is made from a **reference
+- **AI logos** (item page, logo dialog). Every logo is made from a **reference
   image**, in one of three modes:
 
   | Mode | Reference | Result | Offered |
   |---|---|---|---|
-  | `upscale` | a low-resolution logo | the same logo, larger | "✨ Upscale with AI" in the Plex logo's low-resolution note; "✨ Upscale" under each TMDB / fanart.tv logo below the `logo_resolution` minimum (800 px wide when the item has no Plex logo to measure) |
-  | `translate` | a logo in another language | the same style (typeface, colours, effects, layout) with the logo text | "✨ Make a {lang} version" under the Plex logo (its language is unknown); "✨ In {lang}" under each TMDB / fanart.tv logo in another language than the library's |
-  | `poster` | the Plex poster, else the first TMDB poster | a title logo in the poster's style (its title lettering if it shows one, else its typefaces, colours and mood), text only | "✨ Create from the poster" when the item has no Plex logo |
+  | `upscale` | a low-resolution logo | the same logo, larger | "✨ Upscale" on the selected Plex, TMDB or fanart.tv logo when it is below the `logo_resolution` minimum (800 px wide when the item has no Plex logo to measure) |
+  | `translate` | a logo in another language | the same style (typeface, colours, effects, layout) with the logo text | "✨ Make a {lang} version" on the selected TMDB / fanart.tv logo in another language than the library's (not on the Plex logo: its language is unknown) |
+  | `poster` | the Plex poster, else the first TMDB poster | a title logo in the poster's style (its title lettering if it shows one, else its typefaces, colours and mood), text only | "✨ Create from the poster" in the logo dialog's ✨ AI tab, when the item has a poster |
 
-  The **logo text** (translate, poster) is an editable field next to the
-  buttons, prefilled with the title in the library's language (TMDB's
+  The **logo text** (translate, poster) is an editable field in the ✨ AI tab, prefilled with the title in the library's language (TMDB's
   translation, else the Plex title), 1 to 80 characters; the prompt asks for it
   letter for letter and the UI shows it with "check the spelling".
   `POST /api/items/{key}/ai/logo` `{"mode": "upscale|translate|poster",
