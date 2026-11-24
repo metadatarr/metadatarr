@@ -498,23 +498,24 @@
 		{/if}
 	</div>
 	<div class="mt-3 overflow-x-auto">
-		<table class="w-full text-sm">
-			<thead class="text-left text-xs text-muted">
+		<table class="block w-full text-sm sm:table">
+			<thead class="hidden text-left text-xs text-muted sm:table-header-group">
 				<tr>
 					<th class="w-28 pb-2 font-normal"></th>
 					<th class="pb-2 font-normal">Plex</th>
 					<th class="pb-2 font-normal">TMDB{target ? ` (${target.lang})` : ''}</th>
 				</tr>
 			</thead>
-			<tbody class="divide-y-2 divide-line align-top">
+			<tbody class="block divide-y-2 divide-line align-top sm:table-row-group">
 				{#each textRows as row (row.label)}
 					{@const differs = row.tmdb !== '' && norm(row.plex) !== norm(row.tmdb)}
-					<tr>
-						<td class="py-2 pr-3 text-muted"><label for="edit-{row.key}">{row.label}</label></td>
+					<tr class="block py-2 sm:table-row sm:py-0">
+						<td class="block font-medium text-muted sm:table-cell sm:py-2 sm:pr-3 sm:font-normal"><label for="edit-{row.key}">{row.label}</label></td>
 						{#if editing}
-							<td class="py-2 pr-4">
+							<td class="block py-1 sm:table-cell sm:w-1/2 sm:py-2 sm:pr-4">
+								<span class="text-xs text-muted sm:hidden">Plex</span>
 								{#if row.key === 'summary'}
-									<textarea id="edit-{row.key}" rows="5" class="input-sticker w-full" bind:value={draft[row.key]}></textarea>
+									<textarea id="edit-{row.key}" rows="8" class="input-sticker w-full" bind:value={draft[row.key]}></textarea>
 								{:else}
 									<input id="edit-{row.key}" class="input-sticker w-full" inputmode={row.key === 'year' ? 'numeric' : undefined}
 										bind:value={draft[row.key]} />
@@ -566,12 +567,14 @@
 								{/if}
 							</td>
 						{:else}
-							<td class="py-2 pr-4 {row.plex ? '' : 'text-danger'} {differs ? 'border-l-2 border-sun bg-sun/30 pl-2 text-warn' : ''}"
+							<td class="block py-1 sm:table-cell sm:py-2 sm:pr-4 {row.plex ? '' : 'text-danger'} {differs ? 'border-l-2 border-sun bg-sun/30 pl-2 text-warn' : ''}"
 								title={differs ? 'Differs from TMDB' : undefined}>
+								<span class="block text-xs text-muted sm:hidden">Plex</span>
 								{row.plex || 'empty'}
 							</td>
 						{/if}
-						<td class="py-2 {row.tmdb ? 'text-ink' : 'text-muted'}">
+						<td class="block py-1 sm:table-cell sm:py-2 {row.tmdb ? 'text-ink' : 'text-muted'}">
+							<span class="block text-xs text-muted sm:hidden">TMDB{target ? ` (${target.lang})` : ''}</span>
 							{row.tmdb || (item.tmdb ? '—' : 'not linked')}
 							{#if editing && row.tmdb && draft[row.key] !== row.tmdb}
 								<button class="mt-1 block btn-sticker bg-card px-2 py-0.5 text-xs text-ink"
