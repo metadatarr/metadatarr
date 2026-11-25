@@ -2,15 +2,17 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  # main is tested by the release workflow, which calls this one first and only
+  # releases when it passes (#90).
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded PR runs only; a release must never lose its CI run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   go:

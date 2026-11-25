@@ -81,7 +81,9 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
 
 - **Semantic Versioning**, fully automated by **semantic-release**
   (`.releaserc.json`, `.github/workflows/release.yml`).
-- On every push to `main`, the squashed commit decides the bump:
+- On every push to `main`, the release workflow first runs CI (`ci.yml`, called as a
+  reusable workflow) on that commit and releases only if it passes. The squashed
+  commit decides the bump:
   - `fix:` / `perf:` → patch
   - `feat:` → minor
   - `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer → major

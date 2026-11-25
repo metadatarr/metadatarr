@@ -662,4 +662,6 @@ retried with backoff.
   the last one this browser saw (`localStorage`), a modal lists every change
   since that version (only the running release on a first visit). Clicking the
   version reopens it with the full history. `dev` builds never show it.
-- CI (lint, tests, frontend check, multi-arch Docker build) must pass before merging.
+- CI (lint, tests, frontend check, multi-arch Docker build) must pass before merging,
+  and again on `main`: the release workflow runs it on the merged commit and
+  releases nothing if it fails.
