@@ -92,9 +92,12 @@ type ItemDetail struct {
 	Link              tmdb.LinkView         `json:"link"`
 	TMDB              *TMDBSide             `json:"tmdb"`
 	Fanart            *FanartSide           `json:"fanart"` // nil until a scan looked the item up on fanart.tv
-	Score             *float64              `json:"score"`
-	Checks            []CheckResult         `json:"checks"`
-	Seasons           []Item                `json:"seasons,omitempty"`
+	// PlexLogos are the logos Plex's agents offer (listed by the scan for
+	// items without a logo), language and size unknown.
+	PlexLogos []LogoCandidate `json:"plex_logos"`
+	Score     *float64        `json:"score"`
+	Checks    []CheckResult   `json:"checks"`
+	Seasons   []Item          `json:"seasons,omitempty"`
 }
 
 func unmarshalList(raw string) []string {
@@ -108,7 +111,7 @@ func unmarshalList(raw string) []string {
 func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, error) {
 	var d ItemDetail
 	var genres, guids, images, imageURLs, audio, subs, libLang, target, cands string
-	var parentKey, parentTitle, thumb, art, sizes string
+	var parentKey, parentTitle, thumb, art, sizes, plexLogos string
 	var score sql.NullFloat64
 	var eTitle, eOrigTitle, eLang, eImages, eTrans, eFetched sql.NullString
 	var eYear sql.NullInt64
@@ -119,7 +122,8 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 			i.subtitle_languages, i.scanned_at, lib.language, lib.target_language, i.parent_key, COALESCE(p.title, ''),
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
 			COALESCE(t.season_number, -1), COALESCE(t.candidates, '[]'), h.score,
-			en.title, en.original_title, en.original_language, en.year, en.images, en.translations, en.fetched_at
+			en.title, en.original_title, en.original_language, en.year, en.images, en.translations, en.fetched_at,
+			i.plex_logos
 		FROM items i
 		JOIN libraries lib ON lib.key = i.library_key
 		LEFT JOIN items p ON p.rating_key = i.parent_key
@@ -132,7 +136,7 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 		&d.Summary, &d.Tagline, &d.Year, &d.OriginallyAvailable, &d.ContentRating, &d.Studio, &d.SeasonIndex,
 		&genres, &guids, &images, &imageURLs, &sizes, &thumb, &art, &audio, &subs, &d.ScannedAt, &libLang, &target,
 		&parentKey, &parentTitle, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score,
-		&eTitle, &eOrigTitle, &eLang, &eYear, &eImages, &eTrans, &eFetched)
+		&eTitle, &eOrigTitle, &eLang, &eYear, &eImages, &eTrans, &eFetched, &plexLogos)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ItemDetail{}, ErrItemNotFound
 	}
@@ -151,6 +155,7 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 	d.LogoPreview = urls["clearLogo"] != ""
 	d.HasSquareArt = urls["backgroundSquare"] != ""
 	d.ImageSizes = parseSizes(sizes)
+	d.PlexLogos = plexCandidates(d.RatingKey, plexLogos)
 	d.TargetLanguage = NormLang(target)
 	if d.TargetLanguage == "" {
 		d.TargetLanguage = NormLang(libLang)

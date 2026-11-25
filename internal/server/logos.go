@@ -61,14 +61,6 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read the item")
 		return
 	}
-	pms, err := s.auth.ServerClient(r.Context())
-	if errors.Is(err, auth.ErrNoServer) {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not read the server configuration")
-		return
-	}
 	height, format := width*3/2, ""
 	switch kind {
 	case checks.ImageBackground:
@@ -78,9 +70,49 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 	case checks.ImageSquare:
 		height = width
 	}
+	s.proxyPlexImage(w, r, path, width, height, format)
+}
+
+// handlePlexLogoImage streams one of the logos Plex offers for an item
+// (?id=<its ratingKey>&w=) through the photo transcoder, as PNG. Only options
+// the last scan stored for the item are fetched.
+func (s *Server) handlePlexLogoImage(w http.ResponseWriter, r *http.Request) {
+	width, err := strconv.Atoi(r.URL.Query().Get("w"))
+	if err != nil {
+		width = defaultImageWidth
+	}
+	width = min(max(width, minImageWidth), maxImageWidth)
+	opt, err := s.checks.PlexLogo(r.Context(), r.PathValue("key"), r.URL.Query().Get("id"))
+	switch {
+	case errors.Is(err, checks.ErrItemNotFound), errors.Is(err, checks.ErrNoImage):
+		writeError(w, http.StatusNotFound, "no such image")
+		return
+	case err != nil:
+		slog.Error("plex logo lookup", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the item")
+		return
+	}
+	path := opt.Key // the full image; the thumb is too small for the preview
+	if path == "" {
+		path = opt.Thumb
+	}
+	s.proxyPlexImage(w, r, path, width, width/2, "png")
+}
+
+// proxyPlexImage streams an image through the Plex photo transcoder, so the
+// browser never sees the Plex token.
+func (s *Server) proxyPlexImage(w http.ResponseWriter, r *http.Request, path string, width, height int, format string) {
+	pms, err := s.auth.ServerClient(r.Context())
+	if errors.Is(err, auth.ErrNoServer) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read the server configuration")
+		return
+	}
 	body, contentType, err := pms.Photo(r.Context(), path, width, height, format)
 	if err != nil {
-		slog.Warn("image from plex", "item", r.PathValue("key"), "kind", kind, "err", err)
+		slog.Warn("image from plex", "item", r.PathValue("key"), "err", err)
 		writeError(w, http.StatusBadGateway, "could not fetch the image from Plex")
 		return
 	}

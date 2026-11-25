@@ -27,8 +27,9 @@ var editableFields = map[string]string{"title": "title", "original_title": "orig
 // handleSetArtwork applies one of the item's provider images to Plex.
 // Body: {"kind": "poster|background|logo", "file_path": "/abc.jpg"} for TMDB,
 // {"kind": "logo|square", "source": "fanart", "url": "https://assets.fanart.tv/..."},
-// or {"kind": "logo", "source": "ai", "id": "..."} for a redrawn logo, which is
-// uploaded to Plex (it has no public URL).
+// {"kind": "logo", "source": "ai", "id": "..."} for a redrawn logo, which is
+// uploaded to Plex (it has no public URL), or {"kind": "logo", "source":
+// "plex", "id": "<ratingKey>"} to select one of the logos Plex offers.
 func (s *Server) handleSetArtwork(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	var body struct {
@@ -40,9 +41,10 @@ func (s *Server) handleSetArtwork(w http.ResponseWriter, r *http.Request) {
 	}
 	err := json.NewDecoder(r.Body).Decode(&body)
 	if _, known := artworkTMDBType[body.Kind]; err != nil || !known ||
-		(body.Source != "" && body.Source != checks.SourceTMDB && body.Source != checks.SourceFanart && body.Source != sourceAI) {
+		(body.Source != "" && body.Source != checks.SourceTMDB && body.Source != checks.SourceFanart &&
+			body.Source != checks.SourcePlex && body.Source != sourceAI) {
 		writeError(w, http.StatusBadRequest,
-			`body must be {"kind": "poster|background|logo", "file_path": "..."} or {"kind": "logo|square", "source": "fanart", "url": "..."}`)
+			`body must be {"kind": "poster|background|logo", "file_path": "..."}, {"kind": "logo|square", "source": "fanart", "url": "..."} or {"kind": "logo", "source": "plex|ai", "id": "..."}`)
 		return
 	}
 	d, ok := s.editableItem(w, r)
@@ -64,6 +66,25 @@ func (s *Server) handleSetArtwork(w http.ResponseWriter, r *http.Request) {
 		}
 		s.writeToPlex(w, r, func(pms *plex.PMS) error {
 			return pms.UploadArtwork(r.Context(), d.RatingKey, "logo", data, "image/png")
+		})
+		return
+	}
+	if body.Source == checks.SourcePlex {
+		// Only an option Plex listed for this item (and not the current logo).
+		id := ""
+		if body.Kind == "logo" {
+			for _, c := range d.PlexLogos {
+				if c.ID == body.ID {
+					id = c.ID
+				}
+			}
+		}
+		if id == "" {
+			writeError(w, http.StatusBadRequest, "not one of the logos Plex offers for this item")
+			return
+		}
+		s.writeToPlex(w, r, func(pms *plex.PMS) error {
+			return pms.SelectArtwork(r.Context(), d.RatingKey, "logo", id)
 		})
 		return
 	}

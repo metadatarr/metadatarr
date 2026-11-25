@@ -114,32 +114,40 @@ type mediaContainer struct {
 }
 
 func (p *PMS) get(ctx context.Context, path string, q url.Values) (*mediaContainer, error) {
+	var mc mediaContainer
+	if err := p.getInto(ctx, path, q, &mc); err != nil {
+		return nil, err
+	}
+	return &mc, nil
+}
+
+// getInto decodes a JSON answer into v.
+func (p *PMS) getInto(ctx context.Context, path string, q url.Values, v any) error {
 	u := strings.TrimRight(p.BaseURL, "/") + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	setPlexHeaders(req, p.ClientID, p.Token)
 	resp, err := p.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("plex server request %s: %w", path, err)
+		return fmt.Errorf("plex server request %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, ErrUnauthorized
+		return ErrUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-		return nil, fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+		return fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
 	}
-	var mc mediaContainer
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&mc); err != nil {
-		return nil, fmt.Errorf("decode %s: %w", path, err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(v); err != nil {
+		return fmt.Errorf("decode %s: %w", path, err)
 	}
-	return &mc, nil
+	return nil
 }
 
 // Sections lists the server's libraries.
@@ -274,12 +282,79 @@ func (p *PMS) sendBody(ctx context.Context, method, path string, q url.Values, b
 	return nil
 }
 
-// Artwork kinds: the upload endpoint and the field to lock for each.
-var artwork = map[string]struct{ endpoint, field string }{
-	"poster":     {"posters", "thumb"},
-	"background": {"arts", "art"},
-	"logo":       {"clearLogos", "clearLogo"},
-	"square":     {"squareArts", "squareArt"},
+// Artwork kinds: the list/upload endpoint, the selection endpoint and the
+// field to lock for each.
+var artwork = map[string]struct{ endpoint, selectEndpoint, field string }{
+	"poster":     {"posters", "poster", "thumb"},
+	"background": {"arts", "art", "art"},
+	"logo":       {"clearLogos", "clearLogo", "clearLogo"},
+	"square":     {"squareArts", "squareArt", "squareArt"},
+}
+
+// ArtworkOption is an image Plex can use for an item, as listed by
+// GET /library/metadata/{key}/posters|arts|clearLogos|squareArts: one its
+// metadata agents found, an uploaded one, or a local asset. Plex gives no
+// language and no size.
+type ArtworkOption struct {
+	// Key is where Plex serves the image: an absolute provider URL, or a
+	// server path ("/library/metadata/1/file?url=upload://...").
+	Key string `json:"key"`
+	// RatingKey identifies the option; it is what selecting it takes
+	// (e.g. "metadata://clearLogos/tv.plex.agents.movie_abc", "upload://...",
+	// or the provider URL itself).
+	RatingKey string `json:"ratingKey"`
+	// Thumb is a smaller copy (absolute URL or server path), may be empty.
+	Thumb string `json:"thumb"`
+	// Provider is "local" for a local asset (next to the media); python-plexapi
+	// documents it as empty for uploaded and agent-supplied images, though
+	// servers may name the agent.
+	Provider string `json:"provider"`
+	// Selected marks the image the item uses.
+	Selected bool `json:"selected"`
+}
+
+// ArtworkOptions lists the images of one kind (poster, background, logo,
+// square) Plex can use for an item. It only reads.
+func (p *PMS) ArtworkOptions(ctx context.Context, ratingKey, kind string) ([]ArtworkOption, error) {
+	a, ok := artwork[kind]
+	if !ok {
+		return nil, fmt.Errorf("unknown artwork kind %q", kind)
+	}
+	var mc struct {
+		MediaContainer struct {
+			Metadata []ArtworkOption `json:"Metadata"`
+		} `json:"MediaContainer"`
+	}
+	if err := p.getInto(ctx, "/library/metadata/"+url.PathEscape(ratingKey)+"/"+a.endpoint, nil, &mc); err != nil {
+		return nil, err
+	}
+	out := make([]ArtworkOption, 0, len(mc.MediaContainer.Metadata))
+	for _, o := range mc.MediaContainer.Metadata {
+		if o.RatingKey == "" {
+			o.RatingKey = o.Key
+		}
+		if o.RatingKey != "" {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+// SelectArtwork makes the item use one of its listed options (its RatingKey),
+// like choosing an image in Plex Web, then locks the field.
+func (p *PMS) SelectArtwork(ctx context.Context, ratingKey, kind, option string) error {
+	a, ok := artwork[kind]
+	if !ok {
+		return fmt.Errorf("unknown artwork kind %q", kind)
+	}
+	if option == "" {
+		return errors.New("no artwork option")
+	}
+	base := "/library/metadata/" + url.PathEscape(ratingKey)
+	if err := p.send(ctx, http.MethodPut, base+"/"+a.selectEndpoint, url.Values{"url": {option}}); err != nil {
+		return err
+	}
+	return p.send(ctx, http.MethodPut, base, url.Values{a.field + ".locked": {"1"}})
 }
 
 // SetArtwork makes Plex download imageURL as the item's poster, background or

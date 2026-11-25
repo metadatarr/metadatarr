@@ -245,12 +245,15 @@ export type TMDBImage = {
 
 // A logo a provider offers for an item (Missing logos view, item detail).
 export type LogoCandidate = {
-	source: 'tmdb' | 'fanart';
+	source: 'tmdb' | 'fanart' | 'plex';
 	file_path?: string; // TMDB only
-	url: string; // full size
+	id?: string; // Plex only: the option's ratingKey
+	provider?: string; // Plex only: the agent that offered it, if Plex says
+	url: string; // full size (Plex: through the image proxy)
 	preview_url: string;
 	lang: string;
-	width: number;
+	lang_unknown?: boolean; // Plex never says which language a logo is in
+	width: number; // 0 = unknown (Plex)
 	height: number;
 	vote: number; // TMDB
 	likes: number; // fanart.tv
@@ -258,11 +261,22 @@ export type LogoCandidate = {
 
 export type FanartRef = { kind: 'movie' | 'tv' | 'collection'; id: string; url: string };
 
-export const sourceLabel = { tmdb: 'TMDB', fanart: 'fanart.tv' } as const;
+export const sourceLabel = { tmdb: 'TMDB', fanart: 'fanart.tv', plex: 'Plex' } as const;
 
 // The apply-route body for a logo candidate.
 export const logoBody = (c: LogoCandidate) =>
-	c.source === 'fanart' ? { kind: 'logo', source: 'fanart', url: c.url } : { kind: 'logo', file_path: c.file_path };
+	c.source === 'fanart'
+		? { kind: 'logo', source: 'fanart', url: c.url }
+		: c.source === 'plex'
+			? { kind: 'logo', source: 'plex', id: c.id }
+			: { kind: 'logo', file_path: c.file_path };
+
+// A candidate's language for display: "no text", "language unknown" (Plex) or the code.
+export const candLang = (c: Pick<LogoCandidate, 'lang' | 'lang_unknown'>) =>
+	c.lang_unknown ? 'language unknown' : c.lang || 'no text';
+// A candidate's size, when the provider gives one.
+export const candSize = (c: { width?: number; height?: number }) =>
+	c.width && c.height ? `${c.width}×${c.height}` : 'size unknown';
 
 export type LogoBucket = 'in_language' | 'other_language' | 'none_on_tmdb' | 'not_linked';
 
@@ -346,6 +360,7 @@ export type ItemDetail = {
 		fetched_at: string;
 	} | null;
 	fanart: (FanartRef & { found: boolean; logos: LogoCandidate[]; squares: LogoCandidate[]; fetched_at: string }) | null;
+	plex_logos: LogoCandidate[]; // logos Plex's agents offer (items without a logo)
 	score: number | null;
 	checks: CheckResult[];
 	seasons?: HealthItem[];

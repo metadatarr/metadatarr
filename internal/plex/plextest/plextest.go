@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -164,8 +165,9 @@ type PMS struct {
 	children    map[string][]plex.Metadata // show rating key -> seasons
 	byKey       map[string]plex.Metadata   // rating key -> full metadata (items and collections)
 	failItem    string
-	images      map[string]plex.Size // image path -> size served
-	photos      map[string][]byte    // image path -> bytes served by the photo transcoder
+	images      map[string]plex.Size            // image path -> size served
+	photos      map[string][]byte               // image path -> bytes served by the photo transcoder
+	options     map[string][]plex.ArtworkOption // "ratingKey/endpoint" -> listed artwork options
 	// Uploads are the images uploaded as a request body (posters, arts, clearLogos).
 	Uploads []Upload
 	// ImageRequests counts image requests (/library/metadata/{key}/{kind}/{id}).
@@ -209,7 +211,8 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	t.Helper()
 	p := &PMS{MachineID: machineID, Token: token,
 		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
-		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}, photos: map[string][]byte{}}
+		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}, photos: map[string][]byte{},
+		options: map[string][]plex.ArtworkOption{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"MediaContainer": map[string]any{
@@ -223,9 +226,11 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("GET /library/metadata/{key}/children", p.auth(p.listChildren))
 	mux.HandleFunc("PUT /library/metadata/{key}", p.auth(p.editItem))
 	mux.HandleFunc("POST /library/metadata/{key}/{kind}", p.auth(p.uploadArtwork))
+	mux.HandleFunc("GET /library/metadata/{key}/{kind}", p.auth(p.listArtworkOptions))
+	mux.HandleFunc("PUT /library/metadata/{key}/{kind}", p.auth(p.selectArtwork))
 	mux.HandleFunc("GET /library/metadata/{key}/{kind}/{id}", p.auth(p.serveImage))
 	mux.HandleFunc("GET /photo/:/transcode", p.auth(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Query().Get("url"), "/library/metadata/") {
+		if u := r.URL.Query().Get("url"); !strings.HasPrefix(u, "/library/metadata/") && !strings.HasPrefix(u, "https://") {
 			http.NotFound(w, r)
 			return
 		}
@@ -493,5 +498,69 @@ func (p *PMS) uploadArtwork(w http.ResponseWriter, r *http.Request) {
 	}
 	p.edit(w, r, func(m *plex.Metadata) {
 		m.Image = append(m.Image, plex.Image{Type: typ, URL: "/library/metadata/" + m.RatingKey + "/" + typ + "/1"})
+	})
+}
+
+// Artwork endpoints: list (GET) and upload (POST) / select (PUT), with the
+// Plex image type each one sets.
+var (
+	listEndpoints   = map[string]string{"posters": "coverPoster", "arts": "background", "clearLogos": "clearLogo", "squareArts": "backgroundSquare"}
+	selectEndpoints = map[string]string{"poster": "posters", "art": "arts", "clearLogo": "clearLogos", "squareArt": "squareArts"}
+)
+
+// SetArtworkOptions sets what GET /library/metadata/{key}/{endpoint} lists
+// (endpoint: posters, arts, clearLogos, squareArts).
+func (p *PMS) SetArtworkOptions(ratingKey, endpoint string, opts ...plex.ArtworkOption) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.options[ratingKey+"/"+endpoint] = opts
+}
+
+// listArtworkOptions answers like PMS: a MediaContainer of Metadata entries
+// with key, ratingKey, thumb, provider and selected (no language, no size).
+func (p *PMS) listArtworkOptions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := listEndpoints[r.PathValue("kind")]; !ok {
+		http.NotFound(w, r)
+		return
+	}
+	p.mu.Lock()
+	_, known := p.byKey[r.PathValue("key")]
+	opts := append([]plex.ArtworkOption{}, p.options[r.PathValue("key")+"/"+r.PathValue("kind")]...)
+	p.mu.Unlock()
+	if !known {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, map[string]any{"MediaContainer": map[string]any{
+		"size": len(opts), "identifier": "com.plexapp.plugins.library", "Metadata": opts,
+	}})
+}
+
+// selectArtwork makes the item use one of its listed options
+// (PUT /library/metadata/{key}/poster|art|clearLogo|squareArt?url=<ratingKey>).
+func (p *PMS) selectArtwork(w http.ResponseWriter, r *http.Request) {
+	endpoint, ok := selectEndpoints[r.PathValue("kind")]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key, want := r.PathValue("key"), r.URL.Query().Get("url")
+	opts := p.options[key+"/"+endpoint]
+	found := false
+	for i := range opts {
+		opts[i].Selected = opts[i].RatingKey == want
+		found = found || opts[i].Selected
+	}
+	if !found {
+		p.writes = append(p.writes, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+		http.Error(w, "no such option", http.StatusNotFound)
+		return
+	}
+	typ := listEndpoints[endpoint]
+	p.edit(w, r, func(m *plex.Metadata) {
+		m.Image = slices.DeleteFunc(m.Image, func(im plex.Image) bool { return im.Type == typ })
+		m.Image = append(m.Image, plex.Image{Type: typ, URL: "/library/metadata/" + m.RatingKey + "/" + typ + "/2"})
 	})
 }

@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
 	"github.com/vince5678/metadatarr/internal/fanart"
+	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
@@ -29,19 +31,24 @@ const MaxLogosPerItem = 12
 const (
 	SourceTMDB   = "tmdb"
 	SourceFanart = "fanart"
+	SourcePlex   = "plex" // offered by Plex's own agents (GET .../clearLogos)
 )
 
 // LogoCandidate is a logo a provider offers for an item.
 type LogoCandidate struct {
-	Source     string  `json:"source"`              // tmdb | fanart
-	FilePath   string  `json:"file_path,omitempty"` // TMDB only: what the apply route takes
-	URL        string  `json:"url"`                 // full size (what Plex downloads)
-	PreviewURL string  `json:"preview_url"`         // small, for lists
-	Language   string  `json:"lang"`                // ISO 639-1, "" = no text
-	Width      int     `json:"width"`
-	Height     int     `json:"height"`
-	Vote       float64 `json:"vote"`  // TMDB vote average
-	Likes      int     `json:"likes"` // fanart.tv likes
+	Source     string `json:"source"`              // tmdb | fanart | plex
+	FilePath   string `json:"file_path,omitempty"` // TMDB only: what the apply route takes
+	ID         string `json:"id,omitempty"`        // Plex only: the option's ratingKey, what the apply route takes
+	Provider   string `json:"provider,omitempty"`  // Plex only: the agent that offered it, if Plex says
+	URL        string `json:"url"`                 // full size (what Plex downloads; for Plex, the image proxy)
+	PreviewURL string `json:"preview_url"`         // small, for lists
+	Language   string `json:"lang"`                // ISO 639-1, "" = no text (or unknown, see LangUnknown)
+	// LangUnknown: the provider does not say (Plex never does).
+	LangUnknown bool    `json:"lang_unknown,omitempty"`
+	Width       int     `json:"width"` // 0 = unknown (Plex)
+	Height      int     `json:"height"`
+	Vote        float64 `json:"vote"`  // TMDB vote average
+	Likes       int     `json:"likes"` // fanart.tv likes
 }
 
 // FanartRef is the fanart.tv entity of an item.
@@ -70,6 +77,29 @@ func fanartCandidates(imgs []fanart.Image, typ string) []LogoCandidate {
 		}
 		out = append(out, LogoCandidate{Source: SourceFanart, URL: im.URL, PreviewURL: fanart.PreviewURL(im.URL),
 			Language: im.Language, Width: im.Width, Height: im.Height, Likes: im.Likes})
+	}
+	return out
+}
+
+// PlexLogoURL is the image-proxy URL of one of the logos Plex offers for an
+// item, at width w.
+func PlexLogoURL(ratingKey, id string, w int) string {
+	return fmt.Sprintf("/api/items/%s/plex-logos/image?id=%s&w=%d", url.PathEscape(ratingKey), url.QueryEscape(id), w)
+}
+
+// plexCandidates turns the stored Plex options into candidates. The selected
+// one is the item's current logo, so it is left out.
+func plexCandidates(ratingKey, raw string) []LogoCandidate {
+	var opts []plex.ArtworkOption
+	_ = json.Unmarshal([]byte(raw), &opts)
+	out := make([]LogoCandidate, 0, len(opts))
+	for _, o := range opts {
+		if o.Selected || o.RatingKey == "" {
+			continue
+		}
+		out = append(out, LogoCandidate{Source: SourcePlex, ID: o.RatingKey, Provider: o.Provider,
+			URL: PlexLogoURL(ratingKey, o.RatingKey, 1280), PreviewURL: PlexLogoURL(ratingKey, o.RatingKey, 300),
+			LangUnknown: true})
 	}
 	return out
 }
@@ -146,22 +176,29 @@ func rankImages(imgs []tmdb.Image, target string) {
 	})
 }
 
-// rankLogos orders logo candidates by language (target, textless, others),
-// then TMDB before fanart.tv (their scores are not comparable), then by votes
-// or likes and width.
-func rankLogos(logos []LogoCandidate, target string) {
-	src := func(c LogoCandidate) int {
-		if c.Source == SourceTMDB {
-			return 0
-		}
-		return 1
+// candRank orders a candidate's language: target, textless, unknown (Plex),
+// then the others.
+func candRank(c LogoCandidate, target string) int {
+	if c.LangUnknown {
+		return 2
 	}
+	if r := langRank(c.Language, target); r < 2 {
+		return r
+	}
+	return 3
+}
+
+// rankLogos orders logo candidates by language (target, textless, unknown,
+// others), then TMDB before fanart.tv before Plex (their scores are not
+// comparable), then by votes or likes and width.
+func rankLogos(logos []LogoCandidate, target string) {
+	src := map[string]int{SourceTMDB: 0, SourceFanart: 1, SourcePlex: 2}
 	sort.SliceStable(logos, func(i, j int) bool {
 		a, b := logos[i], logos[j]
-		if ra, rb := langRank(a.Language, target), langRank(b.Language, target); ra != rb {
+		if ra, rb := candRank(a, target), candRank(b, target); ra != rb {
 			return ra < rb
 		}
-		if sa, sb := src(a), src(b); sa != sb {
+		if sa, sb := src[a.Source], src[b.Source]; sa != sb {
 			return sa < sb
 		}
 		if a.Vote != b.Vote {
@@ -176,10 +213,11 @@ func rankLogos(logos []LogoCandidate, target string) {
 
 // bucketOf sorts an item by what the providers can offer. Any logo makes it
 // fixable, even when the item is not linked to TMDB (fanart.tv finds shows by
-// their TVDB ID).
+// their TVDB ID, Plex offers its agents' logos). A logo of unknown language
+// (Plex) counts as "other languages".
 func bucketOf(linked, hasEntity bool, logos []LogoCandidate, target string) string {
 	for _, c := range logos {
-		if langRank(c.Language, target) < 2 {
+		if candRank(c, target) < 2 {
 			return BucketInLanguage
 		}
 	}
@@ -250,7 +288,8 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 			en.tmdb_id IS NOT NULL,
 			COALESCE((SELECT json_group_array(json(j.value)) FROM json_each(en.images) j
 				WHERE json_extract(j.value, '$.type') = 'logo'), '[]'),
-			COALESCE(fl.kind, ''), COALESCE(fl.fanart_id, ''), COALESCE(fe.found, 0), COALESCE(fe.images, '[]')
+			COALESCE(fl.kind, ''), COALESCE(fl.fanart_id, ''), COALESCE(fe.found, 0), COALESCE(fe.images, '[]'),
+			i.plex_logos
 		FROM items i
 		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
 		LEFT JOIN tmdb_entities en ON t.status = 'linked' AND en.kind = t.tmdb_kind
@@ -277,12 +316,12 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 	matched := 0
 	for rows.Next() {
 		var it LogoItem
-		var originalTitle, logosJSON, fanartKind, fanartID, fanartJSON string
+		var originalTitle, logosJSON, fanartKind, fanartID, fanartJSON, plexJSON string
 		var hasEntity, fanartFound bool
 		l := &it.Link
 		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.Type, &it.Title, &originalTitle, &it.Year, &it.ScannedAt,
 			&it.HasPoster, &l.Status, &l.Source, &l.Kind, &l.ID, &hasEntity, &logosJSON,
-			&fanartKind, &fanartID, &fanartFound, &fanartJSON); err != nil {
+			&fanartKind, &fanartID, &fanartFound, &fanartJSON, &plexJSON); err != nil {
 			return LogoReport{}, err
 		}
 		var tmdbLogos []tmdb.Image
@@ -293,6 +332,7 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 			_ = json.Unmarshal([]byte(fanartJSON), &fa)
 			logos = append(logos, fanartCandidates(fa, "logo")...)
 		}
+		logos = append(logos, plexCandidates(it.RatingKey, plexJSON)...)
 		it.TargetLanguage = targets[it.LibraryKey]
 		linked := l.Status == tmdb.StatusLinked
 		it.Bucket = bucketOf(linked, hasEntity, logos, it.TargetLanguage)
@@ -396,6 +436,27 @@ func (e *Engine) ImagePath(ctx context.Context, ratingKey, kind string) (string,
 		return "", ErrNoImage
 	}
 	return path, nil
+}
+
+// PlexLogo returns one of the logos Plex offers for an item (as stored by the
+// last scan), by its ratingKey. It returns ErrItemNotFound or ErrNoImage.
+func (e *Engine) PlexLogo(ctx context.Context, ratingKey, id string) (plex.ArtworkOption, error) {
+	var raw string
+	err := e.db.QueryRowContext(ctx, `SELECT plex_logos FROM items WHERE rating_key = ?`, ratingKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return plex.ArtworkOption{}, ErrItemNotFound
+	}
+	if err != nil {
+		return plex.ArtworkOption{}, err
+	}
+	var opts []plex.ArtworkOption
+	_ = json.Unmarshal([]byte(raw), &opts)
+	for _, o := range opts {
+		if id != "" && o.RatingKey == id {
+			return o, nil
+		}
+	}
+	return plex.ArtworkOption{}, ErrNoImage
 }
 
 func firstNonEmpty(s ...string) string {

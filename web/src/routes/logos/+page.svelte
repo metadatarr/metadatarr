@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import Mascot from '#lib/components/Mascot.svelte';
-	import { api, logoBody, sourceLabel, type LogoBucket, type LogoCandidate, type LogoItem, type LogoReport } from '#lib/api.ts';
+	import { api, candLang, candSize, logoBody, sourceLabel, type LogoBucket, type LogoCandidate, type LogoItem, type LogoReport } from '#lib/api.ts';
 
 	const PAGE = 50;
 
@@ -38,10 +38,10 @@
 		(counts?.in_language ?? 0) + (counts?.other_language ?? 0) + (counts?.none_on_tmdb ?? 0) + (counts?.not_linked ?? 0)
 	);
 	const tabs = $derived<{ value: '' | 'fixable' | LogoBucket; label: string; n: number; hint: string }[]>([
-		{ value: 'fixable', label: 'Fixable', n: fixable, hint: 'TMDB or fanart.tv has at least one logo' },
+		{ value: 'fixable', label: 'Fixable', n: fixable, hint: 'TMDB, fanart.tv or Plex has at least one logo' },
 		{ value: 'in_language', label: 'In your language', n: counts?.in_language ?? 0, hint: 'TMDB or fanart.tv has a logo in the target language, or one without text' },
-		{ value: 'other_language', label: 'Other languages only', n: counts?.other_language ?? 0, hint: 'Logos exist, none in the target language' },
-		{ value: 'none_on_tmdb', label: 'No logo anywhere', n: counts?.none_on_tmdb ?? 0, hint: 'Linked, but neither TMDB nor fanart.tv has a logo' },
+		{ value: 'other_language', label: 'Other languages only', n: counts?.other_language ?? 0, hint: 'Logos exist, none known to be in the target language (Plex does not say which language its logos are in)' },
+		{ value: 'none_on_tmdb', label: 'No logo anywhere', n: counts?.none_on_tmdb ?? 0, hint: 'Linked, but neither TMDB, fanart.tv nor Plex has a logo' },
 		{ value: 'not_linked', label: 'Not linked', n: counts?.not_linked ?? 0, hint: 'No logo found, and not linked: match the item to TMDB to know' },
 		{ value: '', label: 'All', n: all, hint: 'Every item without a logo' }
 	]);
@@ -88,11 +88,16 @@
 		window.scrollTo({ top: 0 });
 	}
 
-	const langLabel = (lang: string) => (lang === '' ? 'no text' : lang);
-	const isTarget = (it: LogoItem, lang: string) => lang !== '' && lang === it.target_language;
+	const isTarget = (it: LogoItem, c: LogoCandidate) => !c.lang_unknown && c.lang !== '' && c.lang === it.target_language;
 	// TMDB votes (0-10) and fanart.tv likes are not comparable: show each as is.
+	// Plex gives no score: show the agent that offered the logo, when it says.
 	const score = (c: LogoCandidate): [string, string] =>
-		c.source === 'fanart' ? [`♥ ${c.likes}`, 'fanart.tv likes'] : [`★ ${c.vote.toFixed(1)}`, 'TMDB vote average'];
+		c.source === 'fanart'
+			? [`♥ ${c.likes}`, 'fanart.tv likes']
+			: c.source === 'plex'
+				? ['', c.provider ? `Offered by ${c.provider}` : 'Offered by Plex']
+				: [`★ ${c.vote.toFixed(1)}`, 'TMDB vote average'];
+	const sourceBadge = { tmdb: 'bg-sky', fanart: 'bg-sun', plex: 'bg-grass' } as const;
 
 	$effect(() => {
 		untrack(load);
@@ -128,8 +133,9 @@
 
 <h1 class="text-3xl font-bold">Missing logos</h1>
 <p class="mt-2 max-w-2xl text-muted">
-	Movies, shows and collections without a logo in Plex, and the logos TMDB and fanart.tv have for
-	them. Logos in your library's language (or without text) are shown first.
+	Movies, shows and collections without a logo in Plex, and the logos TMDB, fanart.tv and Plex's own
+	agents have for them. Logos in your library's language (or without text) are shown first; Plex does
+	not say which language its logos are in.
 </p>
 
 <div class="mt-6 flex flex-wrap items-center gap-2 text-sm">
@@ -208,19 +214,19 @@
 					<div class="mt-2 flex gap-2 overflow-x-auto pb-1">
 						{#each it.logos as logo (logo.url)}
 							<button type="button" onclick={() => open(it, logo)}
-								class="group shrink-0 rounded-xl border-2 p-1.5 text-left {isTarget(it, logo.lang)
+								class="group shrink-0 rounded-xl border-2 p-1.5 text-left {isTarget(it, logo)
 									? 'border-ok'
 									: 'border-line'}" title="Preview and apply">
 								<div class="flex h-14 w-40 items-center justify-center rounded {lightBg ? 'bg-white' : 'bg-night'}">
-									<img src={logo.preview_url} alt="Logo ({langLabel(logo.lang)}, {sourceLabel[logo.source]})" loading="lazy"
+									<img src={logo.preview_url} alt="Logo ({candLang(logo)}, {sourceLabel[logo.source]})" loading="lazy"
 										class="max-h-12 max-w-36 object-contain" />
 								</div>
 								<div class="mt-1 flex justify-between gap-2 text-[11px] text-muted">
-									<span class={isTarget(it, logo.lang) ? 'font-semibold text-ok' : ''}>
-										{langLabel(logo.lang)}
+									<span class={isTarget(it, logo) ? 'font-semibold text-ok' : ''}>
+										{candLang(logo)}
 									</span>
-									<span class="font-medium text-ink">{sourceLabel[logo.source]}</span>
-									<span title={score(logo)[1]}>{score(logo)[0]}</span>
+									<span class="badge-sticker px-1 font-medium {sourceBadge[logo.source]}" title={score(logo)[1]}>{sourceLabel[logo.source]}</span>
+									{#if score(logo)[0]}<span title={score(logo)[1]}>{score(logo)[0]}</span>{/if}
 								</div>
 							</button>
 						{/each}
@@ -232,7 +238,7 @@
 						{/if}
 					</div>
 				{:else if it.bucket === 'none_on_tmdb'}
-					<p class="mt-2 text-sm text-muted">Neither TMDB nor fanart.tv has a logo for this item yet.</p>
+					<p class="mt-2 text-sm text-muted">Neither TMDB, fanart.tv nor Plex has a logo for this item yet.</p>
 				{:else if it.bucket === 'not_linked'}
 					<p class="mt-2 text-sm text-muted">Link this item to TMDB to see its logos.</p>
 				{/if}
@@ -264,11 +270,12 @@
 				<button class="ml-auto btn-sticker bg-card px-2.5 py-0.5 text-ink" aria-label="Close" onclick={() => dialog?.close()}>✕</button>
 			</div>
 			<div class="mt-3 flex min-h-48 items-center justify-center rounded-xl p-6 {lightBg ? 'bg-white' : 'bg-night'}">
-				<img src={logo.url} alt="Logo ({langLabel(logo.lang)}, {sourceLabel[logo.source]})" class="max-h-56 max-w-full object-contain" />
+				<img src={logo.url} alt="Logo ({candLang(logo)}, {sourceLabel[logo.source]})" class="max-h-56 max-w-full object-contain" />
 			</div>
 			<p class="mt-2 text-sm text-muted">
-				<span class={isTarget(it, logo.lang) ? 'font-semibold text-ok' : ''}>{langLabel(logo.lang)}</span>
-				· {sourceLabel[logo.source]} · {logo.width}×{logo.height} · <span title={score(logo)[1]}>{score(logo)[0]}</span> ·
+				<span class={isTarget(it, logo) ? 'font-semibold text-ok' : ''}>{candLang(logo)}</span>
+				· <span class="badge-sticker px-1 {sourceBadge[logo.source]}">{sourceLabel[logo.source]}</span> · {candSize(logo)} ·
+				{#if score(logo)[0]}<span title={score(logo)[1]}>{score(logo)[0]}</span> ·{:else if logo.provider}<span>{logo.provider}</span> ·{/if}
 				<a href={logo.url} target="_blank" rel="noopener" class="text-link hover:underline">full size ↗</a>
 			</p>
 			{#if applyError}<p class="mt-2 text-sm text-danger" role="alert">{applyError}</p>{/if}

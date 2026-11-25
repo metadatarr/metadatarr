@@ -14,6 +14,7 @@
 	import {
 		api,
 		ApiError,
+		candSize,
 		logoBody,
 		sizeText,
 		tmdbImage,
@@ -66,6 +67,7 @@
 		body?: unknown; // PUT /artwork body; absent for the current Plex image
 		gen?: Record<string, string>; // AI logo reference
 		ai?: AILogo;
+		offered?: string; // a logo Plex offers (not the current one): its agent, or ''
 	};
 	const sourceName = { plex: 'Plex', tmdb: 'TMDB', fanart: 'fanart.tv', ai: 'AI' } as const;
 
@@ -125,6 +127,19 @@
 				id: 'plex', source: 'plex', thumb: plexURL(art.plexKind, 400), src: plexURL(art.plexKind, 1600),
 				width: sz?.width, height: sz?.height, gen: { source: 'plex' }
 			}] });
+		}
+		// Logos Plex's agents offer (language and size unknown), in the same tab.
+		const offered = isLogo ? (item.plex_logos ?? []) : [];
+		if (offered.length) {
+			const items: Cand[] = offered.map((c) => ({
+				id: 'plex:' + c.id, source: 'plex', thumb: c.preview_url, src: c.url, full: c.url,
+				offered: c.provider ?? '', body: logoBody(c)
+			}));
+			const cur = g.find((x) => x.id === 'plex');
+			if (cur) {
+				cur.items.push(...items);
+				cur.total += items.length;
+			} else g.push({ id: 'plex', name: 'Plex', total: items.length, items });
 		}
 		if (art.tmdbType && item.tmdb) {
 			const big = art.tmdbType === 'logo' ? 'original' : 'w1280';
@@ -197,10 +212,12 @@
 	const thumbBg = $derived(isLogo ? plainBg(logoBg === 'white' || logoBg === 'checker' ? logoBg : 'black') : 'bg-night');
 
 	async function apply(c: Cand) {
-		const what = c.ai ? 'AI logo' : `${sourceName[c.source]} ${label}`;
+		const what = c.ai ? 'AI logo' : c.offered !== undefined ? 'logo Plex offers' : `${sourceName[c.source]} ${label}`;
 		const extra = c.ai ? '\n\nCheck it first: an image model can change letters or details.' : '';
+		const desc = c.offered !== undefined ? 'language and size unknown'
+			: `${c.ai ? '' : langLabel(c.lang ?? '') + ', '}${c.width}×${c.height}`;
 		if (await write('PUT', `/api/items/${item.rating_key}/artwork`, c.body,
-			`Use this ${what} (${c.ai ? '' : langLabel(c.lang ?? '') + ', '}${c.width}×${c.height}) in Plex?${extra}`)) dialog?.close();
+			`Use this ${what} (${desc}) in Plex?${extra}`)) dialog?.close();
 	}
 
 	// genLogo asks for a logo: mode upscale (same logo, larger), translate (same
@@ -320,8 +337,9 @@
 			{/if}
 
 			<div class="flex flex-wrap items-center gap-2 text-sm">
-				<span class="font-medium">{selected.source === 'plex' ? 'In Plex' : sourceName[selected.source]}</span>
+				<span class="font-medium">{selected.offered !== undefined ? 'Offered by Plex' : selected.source === 'plex' ? 'In Plex' : sourceName[selected.source]}</span>
 				<span class="text-muted">
+					{#if selected.offered !== undefined}language unknown · size unknown{#if selected.offered} · {selected.offered}{/if}{/if}
 					{#if selected.source !== 'plex' && !selected.ai}{langLabel(selected.lang ?? '')} ·{/if}
 					{#if selected.width && selected.height}{sizeText({ width: selected.width, height: selected.height })}{/if}{#if selected.ai}{costText(selected.ai.cost)}{/if}
 					{#if selected.likes !== undefined} · ♥ {selected.likes}{/if}
@@ -372,7 +390,7 @@
 				{#each groups as g (g.id)}
 					<button role="tab" aria-selected={g.id === tab?.id}
 						class="tab-sticker px-3 py-0.5 text-sm" onclick={() => (tabId = g.id)}>
-						{g.name}{#if g.id !== 'plex'}<span class="ml-1 opacity-70">{g.items.length < g.total ? `${g.items.length}/${g.total}` : g.total}</span>{/if}
+						{g.name}{#if g.id !== 'plex' || g.items.some((c) => c.offered !== undefined)}<span class="ml-1 opacity-70">{g.items.length < g.total ? `${g.items.length}/${g.total}` : g.total}</span>{/if}
 					</button>
 				{/each}
 				{#if tab?.link}<a href={tab.link} target="_blank" rel="noopener" class="text-xs text-link hover:underline">{tab.name} ↗</a>{/if}
@@ -399,7 +417,7 @@
 										{c.id === selected?.id ? 'border-sun' : c.mark ? 'border-ok' : c.ai ? 'border-dashed border-link' : 'border-line'}" />
 							</button>
 							<div class="mt-1 text-xs text-muted">
-								{#if c.ai}{c.width}×{c.height}{costText(c.ai.cost)}{:else if c.source === 'plex'}{c.width ? `${c.width}×${c.height}` : ''}{:else}{langLabel(c.lang ?? '')} · {c.width}×{c.height}{/if}{c.mark ? ` · ${c.mark}` : ''}
+								{#if c.ai}{c.width}×{c.height}{costText(c.ai.cost)}{:else if c.offered !== undefined}<span title={c.offered || undefined}>offered · {candSize(c)}</span>{:else if c.source === 'plex'}{c.width ? `in Plex · ${c.width}×${c.height}` : 'in Plex'}{:else}{langLabel(c.lang ?? '')} · {c.width}×{c.height}{/if}{c.mark ? ` · ${c.mark}` : ''}
 								{#if tooSmall(c.width, c.height)}<span class="text-warn"> · low-res</span>{/if}
 							</div>
 						</li>

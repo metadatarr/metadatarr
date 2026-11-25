@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/vince5678/metadatarr/internal/fanart"
+	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 )
 
@@ -260,5 +261,91 @@ func TestDetailFanartSide(t *testing.T) {
 	}
 	if d, _ := e.e.Detail(e.ctx, "2"); d.Fanart != nil {
 		t.Errorf("unlooked-up item has fanart side: %+v", d.Fanart)
+	}
+}
+
+func plexOpts(t *testing.T, e *env, key string, opts ...plex.ArtworkOption) {
+	t.Helper()
+	e.exec(t, `UPDATE items SET plex_logos = ? WHERE rating_key = ?`, js(opts), key)
+}
+
+func TestMissingLogosWithPlex(t *testing.T) {
+	agent := plex.ArtworkOption{Key: "/k/a", RatingKey: "metadata://clearLogos/a", Provider: "tv.plex.agents.movie"}
+	tests := []struct {
+		name       string
+		linked     bool
+		tmdb       []tmdb.Image
+		plex       []plex.ArtworkOption
+		wantBucket string
+		wantOrder  []string // source:lang, "?" = unknown
+	}{
+		{"plex only, not linked: fixable, language unknown", false, nil, []plex.ArtworkOption{agent},
+			BucketOtherLanguage, []string{"plex:?"}},
+		{"plex after target and textless, before other languages", true,
+			[]tmdb.Image{lg("en", 9), lg("", 1), lg("fr", 1)}, []plex.ArtworkOption{agent},
+			BucketInLanguage, []string{"tmdb:fr", "tmdb:", "plex:?", "tmdb:en"}},
+		{"the selected option is the current logo: left out", true, nil,
+			[]plex.ArtworkOption{{RatingKey: "upload://x", Selected: true}}, BucketNoneOnTMDB, nil},
+		{"nothing from plex", false, nil, nil, BucketNotLinked, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.item(t, row{key: "1", lib: "1", typ: "movie", title: "Film"})
+			if tt.linked {
+				e.link(t, "1", "movie", 7, -1, nil)
+				e.entityImages(t, "movie", 7, tt.tmdb)
+			}
+			plexOpts(t, e, "1", tt.plex...)
+			r, err := e.e.MissingLogos(e.ctx, LogoFilter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			it := r.Items[0]
+			if it.Bucket != tt.wantBucket {
+				t.Errorf("bucket = %q, want %q", it.Bucket, tt.wantBucket)
+			}
+			var order []string
+			for _, c := range it.Logos {
+				lang := c.Language
+				if c.LangUnknown {
+					lang = "?"
+				}
+				order = append(order, c.Source+":"+lang)
+				if c.Source == SourcePlex && (c.ID != agent.RatingKey || c.Provider != agent.Provider ||
+					c.PreviewURL != "/api/items/1/plex-logos/image?id=metadata%3A%2F%2FclearLogos%2Fa&w=300") {
+					t.Errorf("plex candidate = %+v", c)
+				}
+			}
+			if !reflect.DeepEqual(order, tt.wantOrder) {
+				t.Errorf("order = %v, want %v", order, tt.wantOrder)
+			}
+		})
+	}
+}
+
+func TestPlexLogo(t *testing.T) {
+	e := newEnv(t)
+	e.item(t, row{key: "1", lib: "1", typ: "movie", title: "Film"})
+	opt := plex.ArtworkOption{Key: "/k/a", RatingKey: "metadata://clearLogos/a", Thumb: "/t/a"}
+	plexOpts(t, e, "1", opt)
+	tests := []struct {
+		key, id string
+		want    error
+	}{
+		{"1", opt.RatingKey, nil},
+		{"1", "metadata://clearLogos/other", ErrNoImage},
+		{"1", "", ErrNoImage},
+		{"9", opt.RatingKey, ErrItemNotFound},
+	}
+	for _, tt := range tests {
+		got, err := e.e.PlexLogo(e.ctx, tt.key, tt.id)
+		if !errors.Is(err, tt.want) || (err == nil && got != opt) {
+			t.Errorf("PlexLogo(%q, %q) = %+v, %v; want %v", tt.key, tt.id, got, err, tt.want)
+		}
+	}
+	d, err := e.e.Detail(e.ctx, "1")
+	if err != nil || len(d.PlexLogos) != 1 || d.PlexLogos[0].ID != opt.RatingKey || !d.PlexLogos[0].LangUnknown {
+		t.Errorf("detail plex logos = %+v, %v", d.PlexLogos, err)
 	}
 }

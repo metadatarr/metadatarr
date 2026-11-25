@@ -518,3 +518,45 @@ func TestImageSizesMeasuredAndCached(t *testing.T) {
 		t.Errorf("new poster = %+v", got)
 	}
 }
+
+func TestPlexLogosStored(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	opt := func(id string) plex.ArtworkOption {
+		return plex.ArtworkOption{Key: "/library/metadata/x/file?url=" + id, RatingKey: "metadata://clearLogos/" + id}
+	}
+	e.pms.SetArtworkOptions("101", "clearLogos", opt("a")) // has a logo: not listed
+	e.pms.SetArtworkOptions("102", "clearLogos", opt("b"), opt("c"))
+	e.pms.SetArtworkOptions("900", "clearLogos", opt("d"))
+	e.pms.SetArtworkOptions("2011", "clearLogos", opt("e")) // season: not listed
+	e.scanAndWait(t, "")
+
+	tests := []struct {
+		key  string
+		want []string
+	}{
+		{"101", nil},
+		{"102", []string{"metadata://clearLogos/b", "metadata://clearLogos/c"}},
+		{"103", nil}, // no logo, nothing offered
+		{"900", []string{"metadata://clearLogos/d"}},
+		{"2011", nil},
+	}
+	for _, tc := range tests {
+		var raw string
+		if err := e.db.QueryRow(`SELECT plex_logos FROM items WHERE rating_key = ?`, tc.key).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var opts []plex.ArtworkOption
+		_ = json.Unmarshal([]byte(raw), &opts)
+		var got []string
+		for _, o := range opts {
+			got = append(got, o.RatingKey)
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: plex_logos = %s, want %q", tc.key, raw, tc.want)
+		}
+	}
+	for _, w := range e.pms.Writes() {
+		t.Errorf("the scan wrote to Plex: %s", w)
+	}
+}

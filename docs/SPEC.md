@@ -23,6 +23,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Health checks and scoring | ✅ | |
 | Preview TMDB artwork candidates | ✅ | |
 | fanart.tv as a second logo source (optional) | ✅ (#52) | posters, backgrounds, clearart |
+| Logos Plex's own agents offer | ✅ (#51) | posters, backgrounds |
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
@@ -168,6 +169,29 @@ For each item (and season, for shows):
   (posters, backdrops, logos, stills). **fanart.tv has one**: `moviesquare`
   and `tvsquare`, 1000×1000 JPEG with a language, not available for every
   title. They are listed on the item detail (see §6b and §8).
+- **Logos Plex offers** (#51): `GET /library/metadata/{id}/clearLogos` (like
+  `/posters`, `/arts`, `/squareArts`) lists the logos Plex can use for an item:
+  the ones its metadata agents found, uploaded ones and local assets. The
+  answer is a `MediaContainer` of `Metadata` entries (in XML, `Photo`
+  elements) with only these attributes:
+
+  | Attribute | Meaning |
+  |---|---|
+  | `key` | where Plex serves the image: a server path (`/library/metadata/{id}/file?url=…`) or the provider's absolute URL |
+  | `ratingKey` | the option's identifier (`metadata://clearLogos/…`, `upload://…`, or the URL itself); selecting takes it |
+  | `thumb` | a smaller copy (path or URL) |
+  | `provider` | `local` for a local asset; may be empty for uploaded and agent images |
+  | `selected` | the image the item uses now |
+
+  There is **no language and no size**. Selecting an option is
+  `PUT /library/metadata/{id}/clearLogo?url=<ratingKey>` (singular endpoint),
+  as python-plexapi's `setLogo` / `Logo.select()` does (4.18.3:
+  `BaseResource` in `media.py`, `LogoMixin` in `mixins/resources.py`). When
+  the list is not empty for an item without a logo (e.g. a logo removed with
+  `DELETE …/clearLogo`, or an agent that found logos without selecting one),
+  the item can be fixed with nothing but the Plex token. This shape comes from python-plexapi and was
+  **not checked on a real server** for this change: check it there and update
+  this section if a server answers differently.
 - **Text fields:** title, original title, sort title, summary, tagline,
   year/originally available, content rating, studio, genres, ...
 - **Languages:**
@@ -177,7 +201,8 @@ For each item (and season, for shows):
   - *Audio tracks* and *subtitles:* languages present in the media streams
     (movies; episodes are not scanned in v1).
   - *Artwork language:* **Plex does not expose which language its poster or
-    logo is in**, only whether one exists. So no Plex-side check is possible.
+    logo is in**, only whether one exists, neither for the current image nor
+    for the ones it offers (`/clearLogos`, below). So no Plex-side check is possible.
     TMDB's artwork languages (`iso_639_1`) are cached and used by the
     missing-logo view (#7): "TMDB has a logo in your language".
 - **Target language:** the primary subtag of the Plex library's language
@@ -256,23 +281,26 @@ item falls in exactly one bucket:
 | Bucket | Meaning |
 |---|---|
 | **In your language** | TMDB or fanart.tv has a logo in the library's target language, or a logo without text, which fits any language |
-| **Other languages only** | logos exist, none of them usable in the target language |
-| **No logo anywhere** | linked to TMDB, and neither TMDB nor fanart.tv has a logo (API value `none_on_tmdb`) |
+| **Other languages only** | logos exist, none of them known to be usable in the target language (a Plex logo, language unknown, counts here) |
+| **No logo anywhere** | linked to TMDB, and neither TMDB, fanart.tv nor Plex has a logo (API value `none_on_tmdb`) |
 | **Not linked** | no logo found, and not linked to TMDB (or no TMDB data yet): match it first |
 
 An item not linked to TMDB can still be fixable: fanart.tv finds shows by
-their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
+their TVDB ID, and Plex offers its agents' logos. "Fixable" = the first two
+buckets, and it is the default tab.
 
 - Filters: library (with missing/fixable counts per library), type, title.
   Bucket tabs show counts for the current filters.
 - Each item shows its **Plex poster** (through a session-protected proxy,
   `GET /api/items/{key}/poster`, so the Plex token never reaches the browser;
   only stored poster paths can be fetched) and links to TMDB and fanart.tv.
-- **Logo candidates** from both providers (up to 12; a link to the item detail
-  for the rest): the target language first, then textless logos, then other
-  languages. Within a language, TMDB logos come before fanart.tv ones (TMDB
-  votes and fanart.tv likes are not comparable), then by votes or likes, then
-  width. Each shows its language, source, size and its vote (★) or likes (♥); clicking it opens the
+- **Logo candidates** from every provider (up to 12; a link to the item detail
+  for the rest): the target language first, then textless logos, then Plex
+  logos (language unknown), then other languages. Within a language, TMDB
+  logos come before fanart.tv ones (TMDB votes and fanart.tv likes are not
+  comparable), then by votes or likes, then width. Each shows its language
+  ("language unknown" for Plex), a source badge (TMDB, fanart.tv, Plex), its
+  size ("size unknown" for Plex) and its vote (★) or likes (♥); clicking it opens the
   preview dialog below. The preview background can be switched between dark and
   light (many logos are white) and the choice is remembered in the browser.
 - Clicking a candidate opens a preview dialog (large logo on the chosen
@@ -313,7 +341,9 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
     and the low-resolution warning and its "Use the suggestion". Nothing else:
     clicking an image opens the **artwork dialog** (#82):
     - the selected image large (Plex's by default), with its source,
-      language, size and "Use in Plex"; below, **one tab per provider**: Plex,
+      language, size and "Use in Plex"; below, **one tab per provider**: Plex
+      (the current image and, for a missing logo, the logos Plex offers,
+      marked "offered", with "Use in Plex"),
       TMDB (**every** image of that type, the best for the target language
       first), fanart.tv (the item's logos or square art, when it was looked up;
       the square background has no TMDB tab) and, for logos with AI on, ✨ AI
@@ -366,6 +396,10 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
     accepted; Plex downloads it from `assets.fanart.tv`
     (`POST /library/metadata/{key}/clearLogos|squareArts?url=`, then
     `clearLogo.locked=1` or `squareArt.locked=1`).
+  - `PUT /api/items/{key}/artwork` `{"kind": "logo", "source": "plex", "id": "metadata://clearLogos/..."}`:
+    only the `ratingKey` of a logo Plex listed for the item at the last scan
+    (and not the selected one); Plex selects it
+    (`PUT /library/metadata/{key}/clearLogo?url=<ratingKey>`, then `clearLogo.locked=1`).
   - `PUT /api/items/{key}/artwork` `{"kind": "logo", "source": "ai", "id": "..."}`:
     only one of the item's stored AI logos; it has no public URL, so the PNG
     is **uploaded** to Plex as the request body (`POST /library/metadata/{key}/clearLogos`).
@@ -380,6 +414,11 @@ their TVDB ID. "Fixable" = the first two buckets, and it is the default tab.
   transparency, and the Plex token never reaches the browser. The scanner
   stores each Plex image type's URL (`image_urls`). Items scanned before this
   change get their logo URL at the next scan.
+- **Plex logo proxy** `GET /api/items/{key}/plex-logos/image?id=<ratingKey>&w=`:
+  one of the logos Plex offers for the item (only options stored by the last
+  scan), through the photo transcoder as PNG (its `key`; `thumb` if it has no
+  `key`). The item detail lists them as `plex_logos` (candidates with
+  `source: "plex"`, `id`, `provider`, `lang_unknown: true`, width and height 0).
 
 ### AI assist (#67)
 
@@ -521,6 +560,13 @@ retried with backoff.
     record is the only place with the artwork types (`Image`), the GUIDs and the
     audio and subtitle streams.
   - Shows: their seasons (`/children`). Episodes are not read in v1.
+  - Movies, shows and collections **without a logo**: the logos Plex offers
+    (`/clearLogos`, read-only, #51), stored as `plex_logos`. Fetching them
+    during the scan, rather than on demand, lets the missing-logo view sort
+    them into buckets without asking Plex once per listed item; it costs one
+    request per item missing a logo. An error (e.g. an old server without the
+    route) stores an empty list and does not fail the scan. Applying any logo
+    re-reads the item, so the list empties once it has one.
   - Collections are scanned for each library.
 - **Stored:**
   - Artwork as the list of Plex image types present (e.g. `coverPoster`,

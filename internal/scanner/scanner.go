@@ -428,6 +428,7 @@ func (m *Manager) scanLibrary(ctx context.Context, r *run, lib plex.Section, pms
 	toMeasuredRow := func(ctx context.Context, md plex.Metadata, parentKey string) row {
 		rw := toRow(md, lib.Key, parentKey)
 		rw.ImageSizes = measure(ctx, pms, rw, prev[rw.RatingKey])
+		rw.PlexLogos = plexLogos(ctx, pms, rw)
 		return rw
 	}
 	items := func(ctx context.Context, start, size int) ([]plex.Metadata, int, error) {
@@ -513,6 +514,22 @@ func measure(ctx context.Context, pms *plex.PMS, r row, prev map[string]plex.Mea
 		out[kind] = plex.MeasuredImage{Path: path, Size: size}
 	}
 	return out
+}
+
+// plexLogos lists the logos Plex offers for a movie, show or collection that
+// has none (GET .../clearLogos, read-only). Items with a logo, seasons and
+// errors (e.g. an old server without the route) give an empty list.
+func plexLogos(ctx context.Context, pms *plex.PMS, r row) []plex.ArtworkOption {
+	if r.ParentKey != "" || slices.Contains(r.Images, "clearLogo") ||
+		(r.Type != "movie" && r.Type != "show" && r.Type != "collection") || ctx.Err() != nil {
+		return nil
+	}
+	opts, err := pms.ArtworkOptions(ctx, r.RatingKey, "logo")
+	if err != nil {
+		slog.Debug("list plex logos", "item", r.RatingKey, "err", err)
+		return nil
+	}
+	return opts
 }
 
 // paged walks every page, fetches details with bounded concurrency and stores
@@ -606,6 +623,7 @@ type row struct {
 	Genres, GUIDs, Images, AudioLanguages, SubtitleLanguages []string
 	ImageURLs                                                map[string]string             // type -> Plex URL
 	ImageSizes                                               map[string]plex.MeasuredImage // poster|background|logo
+	PlexLogos                                                []plex.ArtworkOption          // logos Plex offers (items without one)
 	AddedAt, UpdatedAt                                       int64
 }
 
@@ -686,6 +704,14 @@ func sizesJSON(m map[string]plex.MeasuredImage) string {
 	return string(b)
 }
 
+func optionsJSON(v []plex.ArtworkOption) string {
+	if v == nil {
+		return "[]"
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
 func toJSON(v []string) string {
 	b, _ := json.Marshal(v)
 	return string(b)
@@ -699,16 +725,16 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	defer func() { _ = tx.Rollback() }()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO items (rating_key, library_key, parent_key, type, guid, title,
 		original_title, sort_title, summary, tagline, year, originally_available, content_rating, studio,
-		season_index, thumb, art, genres, guids, images, image_urls, image_sizes, audio_languages, subtitle_languages,
+		season_index, thumb, art, genres, guids, images, image_urls, image_sizes, plex_logos, audio_languages, subtitle_languages,
 		plex_added_at, plex_updated_at, scan_id, scanned_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(rating_key) DO UPDATE SET library_key = excluded.library_key, parent_key = excluded.parent_key,
 			type = excluded.type, guid = excluded.guid, title = excluded.title, original_title = excluded.original_title,
 			sort_title = excluded.sort_title, summary = excluded.summary, tagline = excluded.tagline, year = excluded.year,
 			originally_available = excluded.originally_available, content_rating = excluded.content_rating,
 			studio = excluded.studio, season_index = excluded.season_index, thumb = excluded.thumb, art = excluded.art,
 			genres = excluded.genres, guids = excluded.guids, images = excluded.images, image_urls = excluded.image_urls,
-			image_sizes = excluded.image_sizes,
+			image_sizes = excluded.image_sizes, plex_logos = excluded.plex_logos,
 			audio_languages = excluded.audio_languages, subtitle_languages = excluded.subtitle_languages,
 			plex_added_at = excluded.plex_added_at, plex_updated_at = excluded.plex_updated_at,
 			scan_id = excluded.scan_id, scanned_at = excluded.scanned_at`)
@@ -720,7 +746,7 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	for _, r := range rows {
 		if _, err := stmt.ExecContext(ctx, r.RatingKey, r.LibraryKey, r.ParentKey, r.Type, r.GUID, r.Title,
 			r.OriginalTitle, r.SortTitle, r.Summary, r.Tagline, r.Year, r.OriginallyAvailable, r.ContentRating,
-			r.Studio, r.SeasonIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images), toJSONMap(r.ImageURLs), sizesJSON(r.ImageSizes),
+			r.Studio, r.SeasonIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images), toJSONMap(r.ImageURLs), sizesJSON(r.ImageSizes), optionsJSON(r.PlexLogos),
 			toJSON(r.AudioLanguages), toJSON(r.SubtitleLanguages), r.AddedAt, r.UpdatedAt, scanID, ts); err != nil {
 			return fmt.Errorf("save item %s: %w", r.RatingKey, err)
 		}
@@ -806,5 +832,6 @@ func (m *Manager) RefreshItem(ctx context.Context, ratingKey string) error {
 	}
 	rw := toRow(full, libKey, parentKey)
 	rw.ImageSizes = measure(ctx, pms, rw, prev[ratingKey])
+	rw.PlexLogos = plexLogos(ctx, pms, rw)
 	return m.saveRows(ctx, scanID, []row{rw})
 }

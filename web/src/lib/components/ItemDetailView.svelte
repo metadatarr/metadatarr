@@ -210,7 +210,7 @@
 <!-- Artwork: Plex only; a click opens the candidates in a dialog -->
 <section class="mt-6">
 	<h2 class="text-lg font-semibold">Artwork</h2>
-	<p class="mt-1 text-xs text-muted">Click an image to compare it with TMDB{item.fanart ? ', fanart.tv' : ''}{aiStatus?.configured ? ' and AI' : ''} artwork.</p>
+	<p class="mt-1 text-xs text-muted">Click an image to compare it with TMDB{item.fanart ? ', fanart.tv' : ''}{item.plex_logos?.length ? ', Plex' : ''}{aiStatus?.configured ? ' and AI' : ''} artwork.</p>
 	{#if writeError && !openArt}<p class="mt-2 text-sm text-danger" role="alert">{writeError}</p>{/if}
 	<div class="mt-3 flex flex-wrap items-start gap-6">
 		{#each artRows as a (a.label)}
@@ -233,6 +233,11 @@
 						<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-danger text-xs text-danger">
 							missing in Plex · choose one
 						</div>
+						{#if a.plexKind === 'logo' && item.plex_logos?.length}
+							<span class="mt-1 block text-left text-xs text-ok">
+								<span class="badge-sticker bg-grass px-1">Plex</span> offers {item.plex_logos.length} logo{item.plex_logos.length > 1 ? 's' : ''}
+							</span>
+						{/if}
 					{/if}
 				</button>
 				{#if a.has && res?.low}
