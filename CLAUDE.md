@@ -30,7 +30,8 @@ internal/plex/      plex.tv client (PIN sign-in, resources), Plex Media Server c
                     (sections, paged items, details, children, collections)
 internal/plex/plextest/  fake plex.tv and fake Plex Media Server (with library data) for tests
 internal/auth/      sign-in flow, sessions, admin rule, server selection
-internal/scanner/   background library scans (Plex -> SQLite snapshot, then TMDB phase)
+internal/scanner/   background library scans (Plex -> SQLite snapshot, then TMDB phase), debounced
+                    incremental rescans of single items (Plex webhooks)
 internal/tmdb/      TMDB client (throttle, retries), linker, entity cache, item queries
 internal/tmdb/tmdbtest/  fake TMDB API for tests
 internal/fanart/    fanart.tv client (throttle, retries), logo fetcher + cache (scan phase 3)
@@ -38,6 +39,8 @@ internal/fanart/fanarttest/  fake fanart.tv API for tests
 internal/ai/        OpenRouter client (throttle, retries), model list cache, text drafts and AI
                     logos from a reference image, with background removal (on demand only)
 internal/ai/aitest/ fake OpenRouter API (models, chat, web citations) for tests
+internal/webhook/   Plex webhooks: URL secret, multipart payload parsing, event -> item, rate limiter
+internal/webhook/webhooktest/  recorded-shape Plex payloads (testdata) encoded as Plex sends them
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
 internal/version/   build info injected via -ldflags
 internal/releasenotes/  GitHub release notes embedded at release time (releases.jsonl), parsed for the UI
@@ -121,4 +124,5 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
   with a table-driven test in `internal/checks/catalog_test.go`. Document it
   in the spec §8 table.
 - New API routes are protected by default: wrap them in `s.requireSession(...)`.
-  Only `health`, `version` and `auth/*` are public.
+  Only `health`, `version`, `auth/*` and the Plex webhook (`POST /api/webhooks/plex/{secret}`,
+  authenticated by its secret and rate-limited) are public.

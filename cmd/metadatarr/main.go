@@ -25,6 +25,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/store"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 	"github.com/vince5678/metadatarr/internal/version"
+	"github.com/vince5678/metadatarr/internal/webhook"
 	"github.com/vince5678/metadatarr/web"
 )
 
@@ -107,7 +108,7 @@ func main() {
 	srv := &http.Server{
 		Addr: addr,
 		Handler: server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine,
-			AI: ai.NewService(db, ai.SettingsConfig(st))}),
+			AI: ai.NewService(db, ai.SettingsConfig(st)), Webhooks: webhook.NewStore(db)}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -340,6 +340,11 @@ func (s *stubLinker) Link(_ context.Context, keys []string, p tmdb.Progress) err
 	return nil
 }
 
+func (s *stubLinker) LinkItems(_ context.Context, keys []string) error {
+	s.keys = keys
+	return s.err
+}
+
 func TestTMDBPhase(t *testing.T) {
 	tests := []struct {
 		name                  string
@@ -386,6 +391,8 @@ func (s *stubFanart) Fetch(_ context.Context, _ []string, p fanart.Progress) err
 	return nil
 }
 
+func (s *stubFanart) FetchItems(context.Context, []string) error { return s.err }
+
 func TestFanartPhase(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -419,6 +426,11 @@ type stubChecker struct {
 }
 
 func (s *stubChecker) Recompute(_ context.Context, keys []string) error {
+	s.keys = append(s.keys, keys)
+	return s.err
+}
+
+func (s *stubChecker) RecomputeItems(_ context.Context, keys []string) error {
 	s.keys = append(s.keys, keys)
 	return s.err
 }

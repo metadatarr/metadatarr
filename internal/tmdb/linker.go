@@ -112,7 +112,8 @@ func (l *Linker) Link(ctx context.Context, libraryKeys []string, p Progress) err
 	if err != nil {
 		return err
 	}
-	items, err := l.loadItems(ctx, libraryKeys)
+	where := `i.library_key IN (` + placeholders(len(libraryKeys)) + `)`
+	items, err := l.loadItems(ctx, where, anys(libraryKeys))
 	if err != nil {
 		return err
 	}
@@ -131,8 +132,34 @@ func (l *Linker) Link(ctx context.Context, libraryKeys []string, p Progress) err
 	}); err != nil {
 		return err
 	}
-	return l.linkSeasons(ctx, c, libraryKeys, p)
+	return l.linkSeasons(ctx, c, `s.library_key IN (`+ph+`)`, anys(libraryKeys), p)
 }
+
+// LinkItems links the given movies, shows (and their seasons) and
+// collections, as Link does for whole libraries (after a Plex webhook).
+func (l *Linker) LinkItems(ctx context.Context, ratingKeys []string) error {
+	if len(ratingKeys) == 0 {
+		return nil
+	}
+	c, err := l.Client(ctx)
+	if err != nil {
+		return err
+	}
+	ph := placeholders(len(ratingKeys))
+	items, err := l.loadItems(ctx, `i.rating_key IN (`+ph+`)`, anys(ratingKeys))
+	if err != nil {
+		return err
+	}
+	if err := l.parallel(ctx, len(items), func(i int) error { return l.linkItem(ctx, c, items[i]) }); err != nil {
+		return err
+	}
+	return l.linkSeasons(ctx, c, `s.parent_key IN (`+ph+`)`, anys(ratingKeys), noProgress{})
+}
+
+type noProgress struct{}
+
+func (noProgress) SetTotal(int64) {}
+func (noProgress) Add(int64)      {}
 
 func placeholders(n int) string {
 	if n == 0 {
@@ -184,12 +211,13 @@ feed:
 	return ctx.Err()
 }
 
-func (l *Linker) loadItems(ctx context.Context, libraryKeys []string) ([]item, error) {
+// loadItems returns the movies, shows and collections matching where (on items i).
+func (l *Linker) loadItems(ctx context.Context, where string, args []any) ([]item, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT i.rating_key, i.type, i.title, i.original_title, i.year, i.guids,
 			COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0)
 		FROM items i LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
-		WHERE i.type IN ('movie', 'show', 'collection') AND i.library_key IN (`+placeholders(len(libraryKeys))+`)
-		ORDER BY i.rating_key`, anys(libraryKeys)...)
+		WHERE i.type IN ('movie', 'show', 'collection') AND `+where+`
+		ORDER BY i.rating_key`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -307,13 +335,13 @@ func (l *Linker) resolve(ctx context.Context, c *Client, kind string, it item) (
 	return Link{Status: StatusUnmatched, Source: SourceSearch, SeasonNumber: -1}, nil
 }
 
-// linkSeasons links each season to its show's TMDB season.
-func (l *Linker) linkSeasons(ctx context.Context, c *Client, libraryKeys []string, p Progress) error {
+// linkSeasons links each season matching where (on items s) to its show's TMDB season.
+func (l *Linker) linkSeasons(ctx context.Context, c *Client, where string, args []any, p Progress) error {
 	rows, err := l.db.QueryContext(ctx, `SELECT s.rating_key, s.season_index,
 			COALESCE(t.status, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0)
 		FROM items s LEFT JOIN tmdb_links t ON t.rating_key = s.parent_key
-		WHERE s.type = 'season' AND s.library_key IN (`+placeholders(len(libraryKeys))+`)
-		ORDER BY s.rating_key`, anys(libraryKeys)...)
+		WHERE s.type = 'season' AND `+where+`
+		ORDER BY s.rating_key`, args...)
 	if err != nil {
 		return err
 	}

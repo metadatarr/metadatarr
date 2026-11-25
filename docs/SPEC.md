@@ -586,10 +586,40 @@ retried with backoff.
 - **Jobs:** one scan at a time, run in the background. Progress (items done /
   total) is saved to SQLite every second. A scan interrupted by a restart is
   marked `failed`.
-- **Plex webhooks** (planned, #9; requires Plex Pass and Plex being able to
-  reach Metadatarr): `library.new` and similar events trigger an incremental
-  rescan of the item. Plex doesn't send a webhook when someone edits artwork
-  by hand, so a manual rescan is still needed for those changes.
+- **Plex webhooks** (#9): incremental rescans without a full scan.
+  - **Endpoint:** `POST /api/webhooks/plex/{secret}`, public (Plex cannot sign
+    in) and authenticated by the secret in the URL: 128 random bits, created on
+    first use, compared in constant time, stored in SQLite (`webhook_config`).
+    The settings page shows the full URL to paste into Plex (Settings →
+    Webhooks), the last event received, and replaces the secret on demand
+    (`POST /api/webhooks/plex/rotate`; the old URL stops working). Reading
+    the URL (`GET /api/webhooks/plex`) needs a session.
+  - **Payload:** Plex's `multipart/form-data`, read as a stream: the JSON
+    `payload` field (≤ 1 MB) is parsed, the attached thumbnail is discarded
+    (never written to disk). Body ≤ 16 MB.
+  - **Rate limits:** requests with the right secret, 10/s with bursts of 100;
+    with a wrong secret, a separate bucket of 1/s (bursts of 10), so guesses
+    can't block Plex. Over the limit: `429`.
+  - **Events:** only `library.new` changes what Metadatarr audits. It names
+    the top-level item to rescan: a movie or show itself, a season's show, an
+    episode's show. Other events (playback, rating, admin) and other library
+    types are acknowledged (`200`, `"ignored"`), as are events from a Plex
+    server other than the selected one.
+  - **Debounce:** an item is rescanned once no new event came for 30 s, and
+    at most 5 min after the first one (Plex sends one `library.new` per episode
+    of a season pack: they make one rescan of the show). At most 1,000 items
+    wait at once (beyond that: `503`, run a full scan). The queue is in memory:
+    a restart loses it.
+  - **Incremental rescan:** one item at a time, never during a full scan
+    (queued items wait for it to end, and a full scan waits for a running item
+    rescan). The item and a show's seasons are read and measured like in a
+    full scan and saved under the library's last completed scan, then linked
+    to TMDB, looked up on fanart.tv (errors are logged, not fatal) and their
+    checks recomputed. A library that was never scanned is skipped.
+  - **Limits:** requires Plex Pass and a network path from Plex to
+    Metadatarr. Plex doesn't send a webhook when someone edits artwork or text
+    by hand, and none when an item is removed, so manual scans are still
+    needed for those changes.
 
 ## 10. Architecture
 

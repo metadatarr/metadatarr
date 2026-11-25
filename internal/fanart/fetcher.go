@@ -91,7 +91,10 @@ func (f *Fetcher) Fetch(ctx context.Context, libraryKeys []string, p Progress) e
 	if err != nil {
 		return err
 	}
-	items, err := f.load(ctx, libraryKeys)
+	if len(libraryKeys) == 0 {
+		return nil
+	}
+	items, err := f.load(ctx, `i.library_key IN (?`+strings.Repeat(",?", len(libraryKeys)-1)+`)`, toAny(libraryKeys))
 	if err != nil {
 		return err
 	}
@@ -108,21 +111,48 @@ func (f *Fetcher) Fetch(ctx context.Context, libraryKeys []string, p Progress) e
 	})
 }
 
-func (f *Fetcher) load(ctx context.Context, libraryKeys []string) ([]item, error) {
-	if len(libraryKeys) == 0 {
-		return nil, nil
+// FetchItems looks up the given items, as Fetch does for whole libraries
+// (after a Plex webhook).
+func (f *Fetcher) FetchItems(ctx context.Context, ratingKeys []string) error {
+	if len(ratingKeys) == 0 {
+		return nil
 	}
-	args := make([]any, len(libraryKeys))
-	for i, k := range libraryKeys {
-		args[i] = k
+	c, err := f.Client(ctx)
+	if err != nil {
+		return err
 	}
+	items, err := f.load(ctx, `i.rating_key IN (?`+strings.Repeat(",?", len(ratingKeys)-1)+`)`, toAny(ratingKeys))
+	if err != nil || len(items) == 0 {
+		return err
+	}
+	var tvdb TVDBFunc
+	if f.TVDB != nil {
+		if tvdb, err = f.TVDB(ctx); err != nil {
+			return err
+		}
+	}
+	return parallel(ctx, f.Workers, len(items), func(i int) error {
+		return f.fetchItem(ctx, c, tvdb, items[i])
+	})
+}
+
+func toAny(s []string) []any {
+	out := make([]any, len(s))
+	for i, v := range s {
+		out[i] = v
+	}
+	return out
+}
+
+// load returns the items matching where (on items i) that miss a logo or square art.
+func (f *Fetcher) load(ctx context.Context, where string, args []any) ([]item, error) {
 	rows, err := f.db.QueryContext(ctx, `SELECT i.rating_key, i.type, i.guids,
 			COALESCE(t.status, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
 			COALESCE(fl.kind, ''), COALESCE(fl.fanart_id, ''), COALESCE(fl.via_tmdb_id, 0)
 		FROM items i
 		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
 		LEFT JOIN fanart_links fl ON fl.rating_key = i.rating_key
-		WHERE i.type IN ('movie', 'show', 'collection') AND i.library_key IN (?`+strings.Repeat(",?", len(args)-1)+`)
+		WHERE i.type IN ('movie', 'show', 'collection') AND `+where+`
 			AND (SELECT COUNT(*) FROM json_each(i.images) WHERE value IN ('clearLogo', 'backgroundSquare')) < 2
 		ORDER BY i.rating_key`, args...)
 	if err != nil {

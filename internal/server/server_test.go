@@ -28,6 +28,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/store"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 	"github.com/vince5678/metadatarr/internal/tmdb/tmdbtest"
+	"github.com/vince5678/metadatarr/internal/webhook"
 )
 
 func testUI() fstest.MapFS {
@@ -55,6 +56,7 @@ type testEnv struct {
 	images  map[string][]byte
 	fetched []string
 	c       *http.Client
+	sm      *scanner.Manager
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -95,7 +97,7 @@ func newEnv(t *testing.T) *testEnv {
 	fakeAI := aitest.New(t, "sk-or-key")
 	aiSvc := ai.NewService(db, ai.SettingsConfig(st))
 	aiSvc.NewClient = fakeAI.Client
-	e := &testEnv{t: t, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, ai: fakeAI, c: newBrowser(), images: map[string][]byte{}}
+	e := &testEnv{t: t, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, ai: fakeAI, c: newBrowser(), images: map[string][]byte{}, sm: sm}
 	var mu sync.Mutex
 	fetch := func(_ context.Context, u string) ([]byte, error) {
 		mu.Lock()
@@ -107,7 +109,7 @@ func newEnv(t *testing.T) *testEnv {
 		return nil, errors.New("HTTP 404")
 	}
 	e.srv = httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
-		Checks: engine, AI: aiSvc, FetchImage: fetch}))
+		Checks: engine, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db)}))
 	t.Cleanup(e.srv.Close)
 	return e
 }

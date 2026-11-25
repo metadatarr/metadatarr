@@ -1,0 +1,18 @@
+{
+  "event": "media.play",
+  "user": true,
+  "owner": true,
+  "Account": {"id": 1, "title": "alice"},
+  "Server": {"title": "Home", "uuid": "machine-1"},
+  "Player": {"local": true, "publicAddress": "203.0.113.7", "title": "Living Room", "uuid": "player-1"},
+  "Metadata": {
+    "librarySectionType": "show",
+    "ratingKey": "2031",
+    "parentRatingKey": "2013",
+    "grandparentRatingKey": "201",
+    "type": "episode",
+    "title": "Deja-vu",
+    "librarySectionID": 2,
+    "viewOffset": 0
+  }
+}

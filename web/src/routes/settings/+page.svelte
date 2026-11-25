@@ -2,6 +2,7 @@
 	import { api, type AICase, type AIModel, type Setting } from '#lib/api.ts';
 	import ChecksSettings from '#lib/components/ChecksSettings.svelte';
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
+	import PlexWebhook from '#lib/components/PlexWebhook.svelte';
 
 	let settings = $state<Setting[] | null>(null);
 	let error = $state<string | null>(null);
@@ -402,6 +403,8 @@
 		</div>
 		<button class="mt-3 btn-sticker bg-card text-ink px-3 py-1.5 text-sm" onclick={saveArtLangs}>Save</button>
 	</section>
+
+	<PlexWebhook />
 
 	<section class="mt-6 max-w-2xl card-sticker p-5">
 		<h2 class="text-lg font-semibold">Logging</h2>

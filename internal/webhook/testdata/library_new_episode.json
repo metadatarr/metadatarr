@@ -1,0 +1,33 @@
+{
+  "event": "library.new",
+  "user": true,
+  "owner": true,
+  "Account": {"id": 1, "thumb": "https://plex.tv/users/0123456789abcdef/avatar?c=1700000000", "title": "alice"},
+  "Server": {"title": "Home", "uuid": "machine-1"},
+  "Metadata": {
+    "librarySectionType": "show",
+    "ratingKey": "2031",
+    "key": "/library/metadata/2031",
+    "parentRatingKey": "2013",
+    "grandparentRatingKey": "201",
+    "guid": "plex://episode/5d9c11d1e9d5a1001f4d2f6f",
+    "parentGuid": "plex://season/602e67e766dfdb002c0a9e5d",
+    "grandparentGuid": "plex://show/5d9c086fe9d5a1001f4d1e9b",
+    "type": "episode",
+    "title": "Deja-vu",
+    "grandparentKey": "/library/metadata/201",
+    "parentKey": "/library/metadata/2013",
+    "librarySectionTitle": "Séries",
+    "librarySectionID": "2",
+    "librarySectionKey": "/library/sections/2",
+    "grandparentTitle": "Dark",
+    "parentTitle": "Season 3",
+    "index": 1,
+    "parentIndex": 3,
+    "year": 2020,
+    "thumb": "/library/metadata/2031/thumb/1700000000",
+    "grandparentThumb": "/library/metadata/201/thumb/1700000000",
+    "addedAt": 1700000000,
+    "updatedAt": 1700000000
+  }
+}

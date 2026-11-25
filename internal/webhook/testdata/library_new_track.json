@@ -1,0 +1,16 @@
+{
+  "event": "library.new",
+  "user": true,
+  "owner": true,
+  "Account": {"id": 1, "title": "alice"},
+  "Server": {"title": "Home", "uuid": "machine-1"},
+  "Metadata": {
+    "librarySectionType": "artist",
+    "ratingKey": "3001",
+    "parentRatingKey": "3000",
+    "grandparentRatingKey": "2999",
+    "type": "track",
+    "title": "Song",
+    "librarySectionID": 3
+  }
+}

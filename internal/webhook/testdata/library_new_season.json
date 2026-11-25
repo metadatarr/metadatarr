@@ -1,0 +1,21 @@
+{
+  "event": "library.new",
+  "user": true,
+  "owner": true,
+  "Account": {"id": 1, "title": "alice"},
+  "Server": {"title": "Home", "uuid": "machine-1"},
+  "Metadata": {
+    "librarySectionType": "show",
+    "ratingKey": "2013",
+    "key": "/library/metadata/2013/children",
+    "parentRatingKey": "201",
+    "type": "season",
+    "title": "Season 3",
+    "parentTitle": "Dark",
+    "librarySectionTitle": "Séries",
+    "librarySectionID": 2,
+    "index": 3,
+    "addedAt": 1700000000,
+    "updatedAt": 1700000000
+  }
+}

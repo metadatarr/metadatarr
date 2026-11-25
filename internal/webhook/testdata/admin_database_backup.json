@@ -1,0 +1,7 @@
+{
+  "event": "admin.database.backup",
+  "user": true,
+  "owner": true,
+  "Account": {"id": 1, "title": "alice"},
+  "Server": {"title": "Home", "uuid": "machine-1"}
+}

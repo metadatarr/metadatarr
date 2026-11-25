@@ -1,0 +1,29 @@
+{
+  "event": "library.new",
+  "user": true,
+  "owner": true,
+  "Account": {"id": 1, "thumb": "https://plex.tv/users/0123456789abcdef/avatar?c=1700000000", "title": "alice"},
+  "Server": {"title": "Home", "uuid": "machine-1"},
+  "Metadata": {
+    "librarySectionType": "movie",
+    "ratingKey": "104",
+    "key": "/library/metadata/104",
+    "guid": "plex://movie/5d776825880197001ec967c8",
+    "studio": "Warner Bros.",
+    "type": "movie",
+    "title": "Inception",
+    "librarySectionTitle": "Films",
+    "librarySectionID": 1,
+    "librarySectionKey": "/library/sections/1",
+    "contentRating": "PG-13",
+    "summary": "Cobb, a skilled thief who commits corporate espionage by infiltrating the subconscious of his targets...",
+    "year": 2010,
+    "thumb": "/library/metadata/104/thumb/1700000000",
+    "art": "/library/metadata/104/art/1700000000",
+    "duration": 8880000,
+    "originallyAvailableAt": "2010-07-15",
+    "addedAt": 1700000000,
+    "updatedAt": 1700000000,
+    "Guid": [{"id": "imdb://tt1375666"}, {"id": "tmdb://27205"}, {"id": "tvdb://525"}]
+  }
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 	"github.com/vince5678/metadatarr/internal/version"
+	"github.com/vince5678/metadatarr/internal/webhook"
 )
 
 // Deps are the services the HTTP handlers use.
@@ -29,6 +30,10 @@ type Deps struct {
 	Fanart   *fanart.Fetcher
 	Checks   *checks.Engine
 	AI       *ai.Service // nil: AI assist unavailable
+	Webhooks *webhook.Store
+	// WebhookLimit and BadWebhookLimit rate-limit the Plex webhook endpoint
+	// (requests with the right and a wrong secret; default: 10/s and 1/s).
+	WebhookLimit, BadWebhookLimit *webhook.Limiter
 	// FetchImage downloads a TMDB or fanart.tv image (default: over HTTPS).
 	FetchImage FetchImageFunc
 }
@@ -42,17 +47,28 @@ type Server struct {
 	fanart   *fanart.Fetcher
 	checks   *checks.Engine
 	ai       *ai.Service
+	webhooks *webhook.Store
+	// hookLimit and badHookLimit rate-limit the Plex webhook endpoint.
+	hookLimit, badHookLimit *webhook.Limiter
 	// fetchImage downloads a provider image to redraw.
 	fetchImage FetchImageFunc
 }
 
-// New returns the root HTTP handler. Every /api route except health, version
-// and the auth endpoints requires a Plex session.
+// New returns the root HTTP handler. Every /api route except health, version,
+// the auth endpoints and the Plex webhook (authenticated by the secret in its
+// URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
-		fetchImage: d.FetchImage}
+		fetchImage: d.FetchImage, webhooks: d.Webhooks, hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit}
 	if s.fetchImage == nil {
 		s.fetchImage = fetchProviderImage
+	}
+	okLimit, badLimit := defaultWebhookLimits()
+	if s.hookLimit == nil {
+		s.hookLimit = okLimit
+	}
+	if s.badHookLimit == nil {
+		s.badHookLimit = badLimit
 	}
 
 	mux := http.NewServeMux()
@@ -63,6 +79,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/auth/plex/start", s.handleLoginStart)
 	mux.HandleFunc("POST /api/auth/plex/poll", s.handleLoginPoll)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
+	mux.HandleFunc("POST "+webhookPathPrefix+"{secret}", s.handlePlexWebhook)
 
 	// Signed-in only.
 	mux.HandleFunc("GET /api/plex/servers", s.requireSession(s.handleListServers))
@@ -98,6 +115,8 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/items/{key}/ai/logos", s.requireSession(s.handleAILogos))
 	mux.HandleFunc("GET /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleAILogoImage))
 	mux.HandleFunc("DELETE /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleDeleteAILogo))
+	mux.HandleFunc("GET /api/webhooks/plex", s.requireSession(s.handleWebhookInfo))
+	mux.HandleFunc("POST /api/webhooks/plex/rotate", s.requireSession(s.handleRotateWebhook))
 	mux.HandleFunc("GET /api/release-notes", s.requireSession(handleReleaseNotes))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")

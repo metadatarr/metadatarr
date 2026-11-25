@@ -382,3 +382,6 @@ export type Release = {
 	sections: { title: string; changes: ReleaseChange[] }[];
 };
 export type ReleaseNotes = { current: string; repo_url: string; releases: Release[] };
+
+// Plex webhook (#9): path holds the secret; last_event is the last event received.
+export type WebhookInfo = { path: string; last_event?: string; last_event_at?: string; queued: number };

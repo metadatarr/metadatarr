@@ -95,6 +95,8 @@ const (
 // tmdb.ErrNoToken error skips linking without failing the scan.
 type Linker interface {
 	Link(ctx context.Context, libraryKeys []string, p tmdb.Progress) error
+	// LinkItems links the given items (and a show's seasons), for incremental rescans.
+	LinkItems(ctx context.Context, ratingKeys []string) error
 }
 
 // ArtFetcher fetches logos from a second provider (implemented by
@@ -102,12 +104,16 @@ type Linker interface {
 // reported in the scan message without failing the scan.
 type ArtFetcher interface {
 	Fetch(ctx context.Context, libraryKeys []string, p fanart.Progress) error
+	// FetchItems looks up the given items, for incremental rescans.
+	FetchItems(ctx context.Context, ratingKeys []string) error
 }
 
 // Checker recomputes the health checks of scanned libraries (implemented by
 // checks.Engine).
 type Checker interface {
 	Recompute(ctx context.Context, libraryKeys []string) error
+	// RecomputeItems evaluates the given items and their children.
+	RecomputeItems(ctx context.Context, ratingKeys []string) error
 }
 
 // Manager starts scans and reports on them.
@@ -125,6 +131,10 @@ type Manager struct {
 	Fanart ArtFetcher
 	// Checker, if set, recomputes the checks at the end of every successful scan.
 	Checker Checker
+	// Debounce is how long an incremental rescan waits for more events on the
+	// same item; MaxDebounce caps that wait. MaxQueued bounds the queue.
+	Debounce, MaxDebounce time.Duration
+	MaxQueued             int
 
 	baseCtx context.Context
 	stop    context.CancelFunc
@@ -132,6 +142,11 @@ type Manager struct {
 
 	mu      sync.Mutex
 	current *run
+	queue   queue // incremental rescans
+
+	// itemMu is held by an incremental rescan and by a running full scan, so
+	// the two never overlap.
+	itemMu sync.Mutex
 }
 
 // NewManager returns a Manager. Scans left "running" by a previous process
@@ -142,7 +157,8 @@ func NewManager(ctx context.Context, db *sql.DB, server ServerFunc) (*Manager, e
 		return nil, fmt.Errorf("reset interrupted scans: %w", err)
 	}
 	base, stop := context.WithCancel(context.Background())
-	return &Manager{db: db, server: server, Workers: 4, PageSize: 200, baseCtx: base, stop: stop}, nil
+	return &Manager{db: db, server: server, Workers: 4, PageSize: 200, Debounce: DefaultDebounce,
+		MaxDebounce: DefaultMaxDebounce, MaxQueued: DefaultMaxQueued, baseCtx: base, stop: stop}, nil
 }
 
 // Close cancels a running scan and waits for it to stop.
@@ -232,6 +248,9 @@ func (m *Manager) Latest(ctx context.Context) (Scan, error) {
 }
 
 func (m *Manager) execute(ctx context.Context, r *run, libraryKey string, pms *plex.PMS) {
+	// Let an incremental rescan in progress finish first (a few requests).
+	m.itemMu.Lock()
+	defer m.itemMu.Unlock()
 	// Persist progress every second so it survives restarts and shows in Latest.
 	flushDone := make(chan struct{})
 	go func() {

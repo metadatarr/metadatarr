@@ -265,6 +265,13 @@ func (p *PMS) auth(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// ItemRequestsSoFar returns ItemRequests, safe to call while the server runs.
+func (p *PMS) ItemRequestsSoFar() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ItemRequests
+}
+
 // AddSection adds a library.
 func (p *PMS) AddSection(s plex.Section) {
 	p.mu.Lock()
