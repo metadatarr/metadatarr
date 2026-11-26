@@ -25,11 +25,15 @@
 	const nav = [
 		{ href: '/', label: 'Libraries' },
 		{ href: '/logos', label: 'Missing logos' },
+		{ href: '/subtitles', label: 'Subtitle studio' },
 		{ href: '/settings', label: 'Settings' }
 	];
-	// Library and item pages live under "Libraries".
+	// Library and item pages live under "Libraries"; an item's studio under "Subtitle studio".
+	const studio = $derived(/^\/items\/[^/]+\/subtitles\//.test(page.url.pathname));
 	const active = (href: string) =>
-		href === '/' ? !['/logos', '/settings'].some((p) => page.url.pathname.startsWith(p)) : page.url.pathname.startsWith(href);
+		href === '/'
+			? !studio && !['/logos', '/subtitles', '/settings'].some((p) => page.url.pathname.startsWith(p))
+			: page.url.pathname.startsWith(href) || (href === '/subtitles' && studio);
 
 	$effect(() => {
 		refreshSession();

@@ -15,8 +15,10 @@ a scan; an AI draft only fills the edit form, and an AI logo is only stored unti
 the user applies it.
 
 Metadatarr writes to Plex only from the item edit routes
-(`internal/server/edit.go`, spec §8 "Editing in Plex"), on an explicit user
-action. Scans stay read-only. Do not add other writes unless an issue asks for it.
+(`internal/server/edit.go`, spec §8 "Editing in Plex") and the subtitle studio's
+save route (`internal/server/subtitles.go`: the subtitle upload, then restoring
+the subtitle selection Plex changes), on an explicit user action. Scans stay
+read-only. Do not add other writes unless an issue asks for it.
 
 ## Layout
 
@@ -42,6 +44,8 @@ internal/ai/aitest/ fake OpenRouter API (models, chat, web citations) for tests
 internal/webhook/   Plex webhooks: URL secret, multipart payload parsing, event -> item, rate limiter
 internal/webhook/webhooktest/  recorded-shape Plex payloads (testdata) encoded as Plex sends them
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
+internal/subtitles/ subtitle studio: SRT/VTT/ASS parsing and encoding detection, alignment
+                    (FFT offset, frame-rate ratio, split fit), quality score and issues, drafts
 internal/version/   build info injected via -ldflags
 internal/releasenotes/  GitHub release notes embedded at release time (releases.jsonl), parsed for the UI
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)

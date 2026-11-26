@@ -168,6 +168,8 @@ type PMS struct {
 	images      map[string]plex.Size            // image path -> size served
 	photos      map[string][]byte               // image path -> bytes served by the photo transcoder
 	options     map[string][]plex.ArtworkOption // "ratingKey/endpoint" -> listed artwork options
+	subtitles   map[int][]byte                  // stream id -> text served by /library/streams/{id}.srt
+	nextStream  int
 	// Uploads are the images uploaded as a request body (posters, arts, clearLogos).
 	Uploads []Upload
 	// ImageRequests counts image requests (/library/metadata/{key}/{kind}/{id}).
@@ -212,7 +214,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	p := &PMS{MachineID: machineID, Token: token,
 		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
 		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}, photos: map[string][]byte{},
-		options: map[string][]plex.ArtworkOption{}}
+		options: map[string][]plex.ArtworkOption{}, subtitles: map[int][]byte{}, nextStream: 9000}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"MediaContainer": map[string]any{
@@ -226,6 +228,9 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("GET /library/metadata/{key}/children", p.auth(p.listChildren))
 	mux.HandleFunc("PUT /library/metadata/{key}", p.auth(p.editItem))
 	mux.HandleFunc("POST /library/metadata/{key}/{kind}", p.auth(p.uploadArtwork))
+	mux.HandleFunc("POST /library/metadata/{key}/subtitles", p.auth(p.uploadSubtitle))
+	mux.HandleFunc("GET /library/streams/{file}", p.auth(p.streamText))
+	mux.HandleFunc("PUT /library/parts/{id}", p.auth(p.selectSubtitle))
 	mux.HandleFunc("GET /library/metadata/{key}/{kind}", p.auth(p.listArtworkOptions))
 	mux.HandleFunc("PUT /library/metadata/{key}/{kind}", p.auth(p.selectArtwork))
 	mux.HandleFunc("GET /library/metadata/{key}/{kind}/{id}", p.auth(p.serveImage))
@@ -570,4 +575,121 @@ func (p *PMS) selectArtwork(w http.ResponseWriter, r *http.Request) {
 		m.Image = slices.DeleteFunc(m.Image, func(im plex.Image) bool { return im.Type == typ })
 		m.Image = append(m.Image, plex.Image{Type: typ, URL: "/library/metadata/" + m.RatingKey + "/" + typ + "/2"})
 	})
+}
+
+// SetSubtitleText makes GET /library/streams/{id}.srt serve text for a
+// stream that has a key (sidecar); embedded streams (no key) answer 501 as
+// PMS 1.43 does.
+func (p *PMS) SetSubtitleText(streamID int, text string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.subtitles[streamID] = []byte(text)
+}
+
+// SubtitleText returns what a stream serves (an uploaded subtitle's body).
+func (p *PMS) SubtitleText(streamID int) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return string(p.subtitles[streamID])
+}
+
+// streams calls fn on every stream of every item.
+func (p *PMS) eachStream(fn func(m *plex.Metadata, part *plex.Part, st *plex.Stream)) {
+	for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+		for _, list := range group {
+			for i := range list {
+				for mi := range list[i].Media {
+					for pi := range list[i].Media[mi].Part {
+						part := &list[i].Media[mi].Part[pi]
+						for si := range part.Stream {
+							fn(&list[i], part, &part.Stream[si])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func (p *PMS) streamText(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(strings.TrimSuffix(r.PathValue("file"), ".srt"))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	sidecar := false
+	p.eachStream(func(_ *plex.Metadata, _ *plex.Part, st *plex.Stream) {
+		sidecar = sidecar || (st.ID == id && st.Key != "")
+	})
+	text, ok := p.subtitles[id]
+	switch {
+	case err != nil || r.URL.Query().Get("format") != "srt":
+		http.Error(w, "bad request", http.StatusBadRequest)
+	case !sidecar:
+		http.Error(w, "not implemented", http.StatusNotImplemented)
+	case !ok:
+		http.NotFound(w, r)
+	default:
+		w.Header().Set("Content-Type", "text/html") // as PMS 1.43 does
+		_, _ = w.Write(text)
+	}
+}
+
+// uploadSubtitle accepts only python-plexapi's parameters (title, format), as
+// PMS 1.43 does, guesses the language from ".xx." in the title, adds the
+// stream to the item's first part and selects it.
+func (p *PMS) uploadSubtitle(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	if q.Has("language") || q.Has("forced") || q.Has("hearingImpaired") || q.Has("mediaItemID") {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if q.Get("title") == "" || q.Get("format") != "srt" || len(body) == 0 {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	lang := ""
+	if parts := strings.Split(q.Get("title"), "."); len(parts) >= 3 {
+		lang = parts[len(parts)-2]
+		for _, f := range []string{"forced", "sdh"} {
+			if lang == f && len(parts) >= 4 {
+				lang = parts[len(parts)-3]
+			}
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.nextStream++
+	id := p.nextStream
+	p.subtitles[id] = body
+	p.edit(w, r, func(m *plex.Metadata) {
+		if len(m.Media) == 0 || len(m.Media[0].Part) == 0 {
+			return
+		}
+		part := &m.Media[0].Part[0]
+		for i := range part.Stream {
+			if part.Stream[i].StreamType == plex.StreamSubtitle {
+				part.Stream[i].Selected = false
+			}
+		}
+		part.Stream = append(part.Stream, plex.Stream{ID: id, StreamType: plex.StreamSubtitle, Codec: "srt",
+			LanguageTag: lang, Title: q.Get("title"), Key: "/library/streams/" + strconv.Itoa(id), Selected: true})
+	})
+}
+
+func (p *PMS) selectSubtitle(w http.ResponseWriter, r *http.Request) {
+	partID, err1 := strconv.Atoi(r.PathValue("id"))
+	streamID, err2 := strconv.Atoi(r.URL.Query().Get("subtitleStreamID"))
+	if err1 != nil || err2 != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.writes = append(p.writes, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+	p.eachStream(func(_ *plex.Metadata, part *plex.Part, st *plex.Stream) {
+		if part.ID == partID && st.StreamType == plex.StreamSubtitle {
+			st.Selected = st.ID == streamID
+		}
+	})
+	p.reindexLocked()
 }

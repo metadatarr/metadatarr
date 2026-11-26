@@ -1,0 +1,138 @@
+package subtitles
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// ErrDraftNotFound is returned for an unknown draft (or one of another item).
+var ErrDraftNotFound = errors.New("subtitle draft not found")
+
+// Draft is a subtitle being aligned and edited in the studio.
+type Draft struct {
+	ID           string `json:"id"`
+	RatingKey    string `json:"rating_key"`
+	Lang         string `json:"lang"`
+	Source       string `json:"source"`
+	ReferenceID  int    `json:"reference_id"`
+	Reference    []Cue  `json:"reference"`
+	Raw          []Cue  `json:"raw"`
+	Cues         []Cue  `json:"cues"`
+	Fit          Fit    `json:"fit"`
+	PlexStreamID int    `json:"plex_stream_id"`
+	SavedAt      string `json:"saved_at"`
+	CreatedAt    string `json:"created_at"`
+	UpdatedAt    string `json:"updated_at"`
+}
+
+// Store keeps drafts in SQLite.
+type Store struct {
+	db  *sql.DB
+	now func() time.Time
+}
+
+// NewStore returns a draft store on db (migrated by internal/store).
+func NewStore(db *sql.DB) *Store { return &Store{db: db, now: time.Now} }
+
+func (s *Store) stamp() string { return s.now().UTC().Format(time.RFC3339) }
+
+// Create stores a new draft and fills its ID and timestamps.
+func (s *Store) Create(ctx context.Context, d *Draft) error {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	d.ID, d.CreatedAt, d.UpdatedAt = hex.EncodeToString(b), s.stamp(), s.stamp()
+	ref, raw, cues, fit := mustJSON(d.Reference), mustJSON(d.Raw), mustJSON(d.Cues), mustJSON(d.Fit)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO subtitle_drafts
+		(id, rating_key, lang, source, reference_id, reference, raw, cues, fit, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.RatingKey, d.Lang, d.Source, d.ReferenceID, ref, raw, cues, fit, d.CreatedAt, d.UpdatedAt)
+	return err
+}
+
+const draftCols = `id, rating_key, lang, source, reference_id, reference, raw, cues, fit, plex_stream_id, saved_at, created_at, updated_at`
+
+func scanDraft(row interface{ Scan(...any) error }, withCues bool) (Draft, error) {
+	var d Draft
+	var ref, raw, cues, fit string
+	if err := row.Scan(&d.ID, &d.RatingKey, &d.Lang, &d.Source, &d.ReferenceID, &ref, &raw, &cues, &fit,
+		&d.PlexStreamID, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		return d, err
+	}
+	err := json.Unmarshal([]byte(fit), &d.Fit)
+	if withCues {
+		err = errors.Join(err, json.Unmarshal([]byte(ref), &d.Reference), json.Unmarshal([]byte(raw), &d.Raw),
+			json.Unmarshal([]byte(cues), &d.Cues))
+	}
+	return d, err
+}
+
+// Get returns one of an item's drafts.
+func (s *Store) Get(ctx context.Context, ratingKey, id string) (Draft, error) {
+	d, err := scanDraft(s.db.QueryRowContext(ctx,
+		`SELECT `+draftCols+` FROM subtitle_drafts WHERE id = ? AND rating_key = ?`, id, ratingKey), true)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, ErrDraftNotFound
+	}
+	return d, err
+}
+
+// List returns an item's drafts for a language, newest first, without cues.
+func (s *Store) List(ctx context.Context, ratingKey, lang string) ([]Draft, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+draftCols+` FROM subtitle_drafts
+		WHERE rating_key = ? AND lang = ? ORDER BY updated_at DESC, id`, ratingKey, lang)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []Draft{}
+	for rows.Next() {
+		d, err := scanDraft(rows, false)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// Update saves a draft's reference, cues and fit.
+func (s *Store) Update(ctx context.Context, d *Draft) error {
+	d.UpdatedAt = s.stamp()
+	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET reference_id = ?, reference = ?, cues = ?, fit = ?, updated_at = ?
+		WHERE id = ? AND rating_key = ?`, d.ReferenceID, mustJSON(d.Reference), mustJSON(d.Cues), mustJSON(d.Fit), d.UpdatedAt, d.ID, d.RatingKey)
+	return affected(res, err)
+}
+
+// MarkSaved records the Plex stream a draft was uploaded as.
+func (s *Store) MarkSaved(ctx context.Context, d *Draft, streamID int) error {
+	d.PlexStreamID, d.SavedAt = streamID, s.stamp()
+	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET plex_stream_id = ?, saved_at = ? WHERE id = ? AND rating_key = ?`,
+		streamID, d.SavedAt, d.ID, d.RatingKey)
+	return affected(res, err)
+}
+
+// Delete discards a draft.
+func (s *Store) Delete(ctx context.Context, ratingKey, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM subtitle_drafts WHERE id = ? AND rating_key = ?`, id, ratingKey)
+	return affected(res, err)
+}
+
+func affected(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrDraftNotFound
+	}
+	return nil
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v) // cues and fits always marshal
+	return string(b)
+}

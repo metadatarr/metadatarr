@@ -382,6 +382,14 @@
 					<span class="rounded-full px-1.5 py-0.5 text-xs {l === item.target_language ? 'badge-sticker bg-grass' : 'badge-sticker bg-paper text-ink'}">{l}</span>
 				{:else}<span class="text-muted">none</span>{/each}
 			</dd>
+			{#if item.target_language}
+				<dt class="text-muted">Subtitle studio</dt>
+				<dd>
+					<a href="/items/{item.rating_key}/subtitles/{item.target_language}" class="text-link hover:underline">
+						{item.subtitle_languages.includes(item.target_language) ? 'Make another' : 'Add'} “{item.target_language}” subtitle →
+					</a>
+				</dd>
+			{/if}
 			{#if item.tmdb?.original_language}
 				<dt class="text-muted">Original language</dt>
 				<dd>{item.tmdb.original_language}</dd>

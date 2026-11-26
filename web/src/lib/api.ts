@@ -385,3 +385,80 @@ export type ReleaseNotes = { current: string; repo_url: string; releases: Releas
 
 // Plex webhook (#9): path holds the secret; last_event is the last event received.
 export type WebhookInfo = { path: string; last_event?: string; last_event_at?: string; queued: number };
+
+// Subtitle studio (#105). Times are in milliseconds.
+export type Cue = { start: number; end: number; text: string };
+export type SubtitleStream = {
+	id: number;
+	part_id: number;
+	language: string;
+	title: string;
+	codec: string;
+	forced: boolean;
+	hearing_impaired: boolean;
+	selected: boolean;
+	kind: 'external' | 'embedded' | 'image'; // only external tracks can be read
+	readable: boolean;
+};
+export type SubtitleFit = { ratio: number; fps: string; segments: { from: number; at: number; offset: number }[] };
+export type SubtitleDraft = {
+	id: string;
+	lang: string;
+	source: string;
+	reference_id: number;
+	reference?: Cue[];
+	raw?: Cue[];
+	cues?: Cue[];
+	fit: SubtitleFit;
+	plex_stream_id: number;
+	saved_at: string;
+	created_at: string;
+	updated_at: string;
+};
+export type SubtitleReport = {
+	score: number;
+	coverage: number;
+	matched: number;
+	cues: { match: number; issues: string[] }[];
+	ref_matched: boolean[];
+	issues: Record<string, number>;
+};
+export type SubtitleDraftView = {
+	draft: SubtitleDraft & { reference: Cue[]; raw: Cue[]; cues: Cue[] };
+	analysis: SubtitleReport;
+	fit_label: string;
+	threshold: number;
+	poor: boolean;
+};
+export type SubtitleInfo = {
+	lang: string;
+	target_language: string;
+	streams: SubtitleStream[];
+	reference_id: number;
+	has_lang: boolean;
+	drafts: SubtitleDraft[];
+	threshold: number;
+};
+
+export type SyncCheck = {
+	lang: string;
+	status: 'checked' | 'missing' | 'not_external' | 'no_reference' | 'error';
+	stream_id: number;
+	stream_title: string;
+	reference_id: number;
+	score: number; // as is
+	aligned_score: number; // after auto-alignment
+	fit: string;
+	checked_at: string;
+};
+export type SubtitleOverviewRow = {
+	rating_key: string;
+	title: string;
+	year: number;
+	library_key: string;
+	library_title: string;
+	lang: string;
+	has_lang: boolean; // the last scan saw a subtitle in lang
+	scanned_at: string;
+	check: SyncCheck | null;
+};

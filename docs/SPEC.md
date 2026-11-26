@@ -27,11 +27,18 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
+| Subtitle studio: align, edit and upload a target-language subtitle (movies) | ✅ (#105, user file) | provider search, AI translation, embedded references, episodes |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
 Metadatarr writes to Plex **only** when the user applies a change on an item
-(artwork or text, see "Editing in Plex" in §8). Scans never write.
+(artwork or text, see "Editing in Plex" in §8, or a subtitle from the
+subtitle studio). Scans never write.
+
+**Subtitles go through the Plex API, with no media mount** (#105): Plex
+accepts uploads, serves sidecar subtitles as SRT, and answers `Range`
+requests on media parts (§7). The mount + path-mapping fallback the issue
+considered is not needed.
 
 ## 3. Deployment model
 
@@ -205,6 +212,21 @@ For each item (and season, for shows):
     for the ones it offers (`/clearLogos`, below). So no Plex-side check is possible.
     TMDB's artwork languages (`iso_639_1`) are cached and used by the
     missing-logo view (#7): "TMDB has a logo in your language".
+- **Subtitles through the Plex API** (#105), verified on PMS 1.43.5 (full
+  notes and probe: [`docs/research/plex-subtitles.md`](research/plex-subtitles.md)):
+
+  | Need | Route | Result |
+  |---|---|---|
+  | Read a sidecar/downloaded/uploaded track | `GET /library/streams/{id}.srt?format=srt&encoding=utf-8` | ✅ SRT (Plex converts ASS/VTT and the encoding; sent as `text/html`) |
+  | Read an embedded track | same route; subtitle-only transcoder | ❌ `501`; ❌ `400`. Needs a pure-Go demux through `Range` (later) |
+  | Upload | `POST /library/metadata/{key}/subtitles?title=<name>.<lang>.srt&format=srt`, file as body | ✅ language guessed from `.<lang>.` in the title; adding `language`, `forced`, … gives `500`. Plex **selects** the new stream |
+  | Selection | `PUT /library/parts/{id}?subtitleStreamID={id}&allParts=1` (0 = none) | ✅ |
+  | Delete | `DELETE /library/streams/{id}` | `403` unless "Allow media deletion" is on |
+  | File bytes (release hash) | the Part key with `Range` | ✅ `206` |
+  | Plex's own subtitle search | `GET /library/metadata/{key}/subtitles?language=` | ✅ candidates with `score` |
+
+  A stream with a `key` is external (readable); without one it is embedded.
+  Image codecs (PGS, VobSub) are never usable as a reference (no OCR).
 - **Target language:** the primary subtag of the Plex library's language
   (`fr-FR` → `fr`), overridable per library. Plex ISO 639-2 stream codes
   (`fra`, `fre`) and BCP 47 tags (`fr`, `pt-BR`) are normalised to ISO 639-1.
@@ -406,6 +428,13 @@ buckets, and it is the default tab.
   - `PATCH /api/items/{key}` `{"fields": {"title": "...", "year": "1999"}}`:
     `title`, `original_title`, `sort_title`, `summary`, `tagline`, `year`
     (`PUT /library/metadata/{key}?title.value=...`).
+  - `POST /api/items/{key}/subtitles/drafts/{id}/save` (subtitle studio,
+    below): uploads the draft as SRT
+    (`POST /library/metadata/{key}/subtitles?title=<title>.<lang>[.forced][.sdh].srt&format=srt`),
+    then restores the item's previous subtitle selection
+    (`PUT /library/parts/{id}?subtitleStreamID=`) unless the user asked to
+    select the new track. The new stream id is recorded on the draft, so a
+    later delete only ever targets streams Metadatarr uploaded.
   - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
     metadata refresh keeps it. The item is then re-read from Plex, its checks
     recomputed, and the updated detail returned.
@@ -419,6 +448,75 @@ buckets, and it is the default tab.
   scan), through the photo transcoder as PNG (its `key`; `thumb` if it has no
   `key`). The item detail lists them as `plex_logos` (candidates with
   `source: "plex"`, `id`, `provider`, `lang_unknown: true`, width and height 0).
+
+### Subtitle studio (#105)
+
+A full page per item and language, `/items/{key}/subtitles/{lang}`, linked
+from the item's "Audio & subtitles" section. A target-language subtitle is
+**timed against a subtitle already in Plex** (the reference), checked line by
+line, then uploaded on an explicit click. First slice: **movies**, a
+**user-uploaded file** as the source, external (sidecar/downloaded) text
+tracks as the reference. Provider search (OpenSubtitles, Plex's own search),
+AI translation, embedded references (demux through `Range`) and episodes
+come later.
+
+- **Overview** (nav "Subtitle studio", `/subtitles`): every movie of the
+  movie libraries, with its subtitle status in the library's language:
+  *Missing* (the scan saw no subtitle in that language), *Unchecked*,
+  *Out of sync* (sync quality below `subtitle_sync_threshold`), *In sync*,
+  *Not evaluated* (only embedded, image or forced tracks, or no external
+  reference track) or *Check failed*. "Needs attention" (missing, out of sync,
+  unchecked, failed) is the default tab; "worst first" sorts missing, then by
+  score. **Only external tracks are scored**; forced tracks are skipped (they
+  cover little speech by design) and the selected track is preferred.
+  Checks only read, and only on a click ("Check sync of N unchecked", two at
+  a time, or one row): each reads the subtitle and its reference from Plex
+  and stores the score as is, the score after auto-alignment and the fit
+  (`subtitle_sync`, one row per item). Saving a subtitle from the studio
+  drops the item's check; a check that found no subtitle is ignored once a
+  scan sees one. "Fix in studio" opens the studio, where the existing track
+  can be re-timed ("Align this track": a draft from the Plex track).
+- **Reference:** the item's external text tracks, read live from Plex. The
+  default follows `subtitle_reference_langs` (default `en`): earlier languages
+  first, full before forced, then SDH; tracks in the target language are
+  skipped. The user can switch and re-align. Embedded and image tracks are
+  listed with the reason they can't be used.
+- **Upload:** `.srt`, `.ass`/`.ssa`, `.vtt`, at most 2 MB; UTF-8, UTF-16 (BOM)
+  or Windows-1252/ISO-8859-1, converted to UTF-8. ASS italics/bold become
+  `<i>`/`<b>`; other overrides are dropped.
+- **Alignment** (`internal/subtitles`, pure Go): speech activity of both
+  tracks in 100 ms bins, FFT cross-correlation for each frame-rate ratio
+  (1, 25/23.976, 24/23.976, 25/24 and their inverses), refined to 10 ms, then
+  a **split fit**: dynamic programming over the strongest offsets, each
+  change of offset costing 4 s of overlap, for releases with extra or missing
+  scenes. The fit is shown as e.g. `×1.043 (25 → 23.976 fps), -2.5 s, cut at 41:12 (+30.0 s)`.
+- **Quality score** (0–100): the mean of the share of reference speech time
+  covered and the share of proposed lines that overlap a reference line.
+  Below `subtitle_sync_threshold` (default 80) it is "Poor sync" and saving
+  needs an explicit override.
+- **Per-line issues:** empty, overlaps the previous line, < 0.8 s or > 7 s on
+  screen, more than 2 lines, a line over 42 characters, more than 21
+  characters per second, no reference line at that time.
+- **Screen:** header (poster, reference picker, sync quality, saved state);
+  upload zone and drafts; timeline with a reference lane and a proposed lane
+  on a shared axis, an after/before toggle (aligned vs original timing), the
+  fit's offsets and cuts drawn on it, matched / missing / extra lines told
+  apart by colour *and* dashed borders, zoom, pan and a mini-map; a
+  side-by-side line list (time, reference text, proposed text, issues).
+  Editing: text, start/end timecodes, split, merge, add, delete, drag a block
+  (or its edges) on the timeline, arrow keys on a focused block, "shift this
+  and every later line", "snap to reference", undo/redo. Edits are saved to
+  the draft (SQLite) after a short pause; the score and issues come back
+  with each save. "Download .srt" works at any time.
+- **API** (all behind the session):
+  - `GET /api/subtitles`: the overview rows (movies, target language, whether the scan saw it, last check) and the threshold.
+  - `POST /api/items/{key}/subtitles/sync`: check one movie (read only), store and return the result.
+  - `GET /api/items/{key}/subtitles?lang=`: tracks, default reference, whether the language exists, drafts.
+  - `POST /api/items/{key}/subtitles/drafts` (multipart `file` or `stream` = an external track's id, `lang`, optional `reference`): parse, read the reference, align, store.
+  - `GET|PATCH|DELETE /api/items/{key}/subtitles/drafts/{id}`: read (with analysis), replace the cues (`{"cues": [...]}`), discard.
+  - `POST …/drafts/{id}/align` `{"reference_id"}`: re-align the original file (replaces edits).
+  - `POST …/drafts/{id}/save` `{"forced", "hearing_impaired", "select", "override"}`: upload to Plex (see "Editing in Plex").
+  - `GET …/drafts/{id}/file`: the draft as SRT.
 
 ### AI assist (#67)
 

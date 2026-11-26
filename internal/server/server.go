@@ -16,6 +16,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/releasenotes"
 	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/settings"
+	"github.com/vince5678/metadatarr/internal/subtitles"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 	"github.com/vince5678/metadatarr/internal/version"
 	"github.com/vince5678/metadatarr/internal/webhook"
@@ -31,6 +32,8 @@ type Deps struct {
 	Checks   *checks.Engine
 	AI       *ai.Service // nil: AI assist unavailable
 	Webhooks *webhook.Store
+	// Subtitles keeps the subtitle studio's drafts.
+	Subtitles *subtitles.Store
 	// WebhookLimit and BadWebhookLimit rate-limit the Plex webhook endpoint
 	// (requests with the right and a wrong secret; default: 10/s and 1/s).
 	WebhookLimit, BadWebhookLimit *webhook.Limiter
@@ -40,14 +43,15 @@ type Deps struct {
 
 // Server holds the dependencies of the HTTP handlers.
 type Server struct {
-	settings *settings.Service
-	auth     *auth.Manager
-	scanner  *scanner.Manager
-	tmdb     *tmdb.Linker
-	fanart   *fanart.Fetcher
-	checks   *checks.Engine
-	ai       *ai.Service
-	webhooks *webhook.Store
+	settings  *settings.Service
+	auth      *auth.Manager
+	scanner   *scanner.Manager
+	tmdb      *tmdb.Linker
+	fanart    *fanart.Fetcher
+	checks    *checks.Engine
+	ai        *ai.Service
+	webhooks  *webhook.Store
+	subtitles *subtitles.Store
 	// hookLimit and badHookLimit rate-limit the Plex webhook endpoint.
 	hookLimit, badHookLimit *webhook.Limiter
 	// fetchImage downloads a provider image to redraw.
@@ -59,7 +63,7 @@ type Server struct {
 // URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
-		fetchImage: d.FetchImage, webhooks: d.Webhooks, hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit}
+		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit}
 	if s.fetchImage == nil {
 		s.fetchImage = fetchProviderImage
 	}
@@ -115,6 +119,16 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/items/{key}/ai/logos", s.requireSession(s.handleAILogos))
 	mux.HandleFunc("GET /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleAILogoImage))
 	mux.HandleFunc("DELETE /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleDeleteAILogo))
+	mux.HandleFunc("GET /api/subtitles", s.requireSession(s.handleSubtitleOverview))
+	mux.HandleFunc("POST /api/items/{key}/subtitles/sync", s.requireSession(s.handleCheckSubtitleSync))
+	mux.HandleFunc("GET /api/items/{key}/subtitles", s.requireSession(s.handleSubtitles))
+	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts", s.requireSession(s.handleCreateSubtitleDraft))
+	mux.HandleFunc("GET /api/items/{key}/subtitles/drafts/{id}", s.requireSession(s.handleGetSubtitleDraft))
+	mux.HandleFunc("PATCH /api/items/{key}/subtitles/drafts/{id}", s.requireSession(s.handleEditSubtitleDraft))
+	mux.HandleFunc("DELETE /api/items/{key}/subtitles/drafts/{id}", s.requireSession(s.handleDeleteSubtitleDraft))
+	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/align", s.requireSession(s.handleAlignSubtitleDraft))
+	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/save", s.requireSession(s.handleSaveSubtitle))
+	mux.HandleFunc("GET /api/items/{key}/subtitles/drafts/{id}/file", s.requireSession(s.handleSubtitleFile))
 	mux.HandleFunc("GET /api/webhooks/plex", s.requireSession(s.handleWebhookInfo))
 	mux.HandleFunc("POST /api/webhooks/plex/rotate", s.requireSession(s.handleRotateWebhook))
 	mux.HandleFunc("GET /api/release-notes", s.requireSession(handleReleaseNotes))

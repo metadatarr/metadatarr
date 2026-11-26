@@ -32,7 +32,7 @@ type PMS struct {
 
 // NewPMS returns a client for the server at baseURL.
 func NewPMS(baseURL string, token secret.String, clientID string) *PMS {
-	return &PMS{BaseURL: baseURL, Token: token, ClientID: clientID, HTTP: &http.Client{Timeout: 60 * time.Second}}
+	return &PMS{BaseURL: baseURL, Token: token, ClientID: clientID, HTTP: &http.Client{Timeout: 60 * time.Second, Transport: Transport}}
 }
 
 // Section is a library.
@@ -63,18 +63,33 @@ type Image struct {
 
 // Stream is an audio (2) or subtitle (3) track; video is 1.
 type Stream struct {
-	StreamType   int    `json:"streamType"`
-	LanguageCode string `json:"languageCode"` // ISO 639-2, e.g. "fra"
-	LanguageTag  string `json:"languageTag"`  // BCP 47, e.g. "fr"
+	ID              int    `json:"id"`
+	StreamType      int    `json:"streamType"`
+	Codec           string `json:"codec"`        // srt, ass, pgs, ...
+	LanguageCode    string `json:"languageCode"` // ISO 639-2, e.g. "fra"
+	LanguageTag     string `json:"languageTag"`  // BCP 47, e.g. "fr"
+	Title           string `json:"title"`
+	DisplayTitle    string `json:"displayTitle"`
+	Forced          bool   `json:"forced"`
+	HearingImpaired bool   `json:"hearingImpaired"`
+	Selected        bool   `json:"selected"`
+	// Key is set for sidecar and downloaded subtitles ("/library/streams/12"),
+	// empty for tracks embedded in the media file.
+	Key string `json:"key"`
 }
+
+// StreamSubtitle is the streamType of subtitle tracks.
+const StreamSubtitle = 3
 
 // Part is a media file.
 type Part struct {
+	ID     int      `json:"id"`
 	Stream []Stream `json:"Stream"`
 }
 
 // Media is one version of an item.
 type Media struct {
+	ID   int    `json:"id"`
 	Part []Part `json:"Part"`
 }
 
@@ -397,4 +412,49 @@ func (p *PMS) EditFields(ctx context.Context, ratingKey string, fields map[strin
 		q.Set(k+".locked", "1")
 	}
 	return p.send(ctx, http.MethodPut, "/library/metadata/"+url.PathEscape(ratingKey), q)
+}
+
+// SubtitleText reads a sidecar or downloaded subtitle stream as UTF-8 SRT
+// (Plex converts ASS/VTT and the encoding). Embedded tracks are refused by
+// Plex (501). It only reads.
+func (p *PMS) SubtitleText(ctx context.Context, streamID int) ([]byte, error) {
+	path := "/library/streams/" + strconv.Itoa(streamID) + ".srt"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		strings.TrimRight(p.BaseURL, "/")+path+"?format=srt&encoding=utf-8", nil)
+	if err != nil {
+		return nil, err
+	}
+	setPlexHeaders(req, p.ClientID, p.Token)
+	req.Header.Set("Accept", "text/plain, */*") // Plex sends it as text/html anyway
+	resp, err := p.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("plex server request %s: %w", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return nil, ErrUnauthorized
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+}
+
+// UploadSubtitle uploads an SRT file (the request body) to an item, the way
+// python-plexapi does: Plex guesses the language from a ".fr" in name (e.g.
+// "Movie.fr.srt") and keeps name as the stream title. Sending the other
+// documented parameters makes PMS 1.43 answer 500. Plex then selects the new
+// stream; see SelectSubtitle.
+func (p *PMS) UploadSubtitle(ctx context.Context, ratingKey, name string, srt []byte) error {
+	if len(srt) == 0 {
+		return errors.New("empty subtitle")
+	}
+	return p.sendBody(ctx, http.MethodPost, "/library/metadata/"+url.PathEscape(ratingKey)+"/subtitles",
+		url.Values{"title": {name}, "format": {"srt"}}, srt, "text/plain")
+}
+
+// SelectSubtitle sets the selected subtitle of a media part (streamID 0: none).
+func (p *PMS) SelectSubtitle(ctx context.Context, partID, streamID int) error {
+	return p.send(ctx, http.MethodPut, "/library/parts/"+strconv.Itoa(partID),
+		url.Values{"subtitleStreamID": {strconv.Itoa(streamID)}, "allParts": {"1"}})
 }

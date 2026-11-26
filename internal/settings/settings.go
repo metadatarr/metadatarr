@@ -66,6 +66,9 @@ const (
 	KeyAIWebSearch       = "ai_web_search"
 	KeyAIWebMaxResults   = "ai_web_max_results"
 
+	KeySubtitleReferenceLangs = "subtitle_reference_langs"
+	KeySubtitleSyncThreshold  = "subtitle_sync_threshold"
+
 	KeyArtLangsPoster     = "art_langs_poster"
 	KeyArtLangsBackground = "art_langs_background"
 	KeyArtLangsLogo       = "art_langs_logo"
@@ -155,6 +158,20 @@ var Definitions = []Definition{
 		Default:     "5",
 		Description: "Web results passed to the model (1-10); each one adds cost.",
 		Validate:    intBetween(1, 10),
+	},
+	{
+		Key:         KeySubtitleReferenceLangs,
+		Env:         "METADATARR_SUBTITLE_REFERENCE_LANGS",
+		Default:     "en",
+		Description: "Subtitle studio: languages of the subtitle track used as the timing reference, in order of preference, e.g. en,es.",
+		Validate:    langList,
+	},
+	{
+		Key:         KeySubtitleSyncThreshold,
+		Env:         "METADATARR_SUBTITLE_SYNC_THRESHOLD",
+		Default:     "80",
+		Description: "Subtitle studio: sync quality (0–100) below which a subtitle is shown as poor and needs an explicit override to be saved to Plex.",
+		Validate:    intBetween(0, 100),
 	},
 	artLangs(KeyArtLangsPoster, "METADATARR_ART_LANGS_POSTER", "posters"),
 	artLangs(KeyArtLangsBackground, "METADATARR_ART_LANGS_BACKGROUND", "backgrounds"),

@@ -26,6 +26,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/secret"
 	"github.com/vince5678/metadatarr/internal/settings"
 	"github.com/vince5678/metadatarr/internal/store"
+	"github.com/vince5678/metadatarr/internal/subtitles"
 	"github.com/vince5678/metadatarr/internal/tmdb"
 	"github.com/vince5678/metadatarr/internal/tmdb/tmdbtest"
 	"github.com/vince5678/metadatarr/internal/webhook"
@@ -109,7 +110,7 @@ func newEnv(t *testing.T) *testEnv {
 		return nil, errors.New("HTTP 404")
 	}
 	e.srv = httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
-		Checks: engine, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db)}))
+		Checks: engine, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db)}))
 	t.Cleanup(e.srv.Close)
 	return e
 }

@@ -1,0 +1,502 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import { api, ApiError, type Cue, type ItemDetail, type SubtitleDraftView, type SubtitleInfo } from '#lib/api.ts';
+	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
+
+	// Subtitle studio (#105): a target-language subtitle aligned against a
+	// reference track already in Plex, checked and edited line by line, then
+	// uploaded to Plex on an explicit click.
+	const key = $derived(page.params.key ?? '');
+	const lang = $derived(page.params.lang ?? '');
+	const base = $derived(`/api/items/${key}/subtitles`);
+
+	let item = $state<ItemDetail | null>(null);
+	let info = $state<SubtitleInfo | null>(null);
+	let view = $state<SubtitleDraftView | null>(null);
+	let cues = $state<Cue[]>([]);
+	let error = $state<string | null>(null);
+	let busy = $state(false);
+	let refChoice = $state(0);
+
+	async function load() {
+		error = null;
+		try {
+			[item, info] = await Promise.all([
+				api<{ item: ItemDetail }>('GET', `/api/items/${key}`).then((r) => r.item),
+				api<SubtitleInfo>('GET', `${base}?lang=${lang}`)
+			]);
+			refChoice = info.reference_id;
+			if (info.drafts.length && !view) await open(info.drafts[0].id);
+		} catch (e) {
+			error = (e as Error).message;
+		}
+	}
+	$effect(() => {
+		if (key && lang) load();
+	});
+
+	function show(v: SubtitleDraftView) {
+		view = v;
+		cues = v.draft.cues.map((c) => ({ ...c }));
+		refChoice = v.draft.reference_id;
+		undo = [];
+		redo = [];
+	}
+	async function open(id: string) {
+		show(await api<SubtitleDraftView>('GET', `${base}/drafts/${id}`));
+	}
+
+	// --- Sources -----------------------------------------------------------
+	let dragOver = $state(false);
+	// upload starts a draft from a file, or from a track already in Plex (its id).
+	async function upload(file: File | number | undefined) {
+		if (!file) return;
+		busy = true;
+		error = null;
+		const form = new FormData();
+		if (typeof file === 'number') form.set('stream', String(file));
+		else form.set('file', file);
+		form.set('lang', lang);
+		if (refChoice) form.set('reference', String(refChoice));
+		try {
+			const res = await fetch(`${base}/drafts`, { method: 'POST', body: form, credentials: 'same-origin' });
+			const data = await res.json();
+			if (!res.ok) throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`, data);
+			show(data);
+			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+	async function realign() {
+		if (!view) return;
+		busy = true;
+		await flush();
+		try {
+			show(await api<SubtitleDraftView>('POST', `${base}/drafts/${view.draft.id}/align`, { reference_id: refChoice }));
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+	async function discard(id: string) {
+		await api('DELETE', `${base}/drafts/${id}`);
+		if (view?.draft.id === id) view = null;
+		info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
+	}
+
+	// --- Editing: local, with undo/redo; saved to the draft after a pause ---
+	let undo = $state<Cue[][]>([]);
+	let redo = $state<Cue[][]>([]);
+	let dirty = $state(false);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let saving = $state<Promise<void> | null>(null);
+
+	function commit(next: Cue[]) {
+		undo = [...undo.slice(-199), cues];
+		redo = [];
+		set(next);
+	}
+	function set(next: Cue[]) {
+		cues = next.toSorted((a, b) => a.start - b.start);
+		dirty = true;
+		clearTimeout(timer);
+		timer = setTimeout(flush, 700);
+	}
+	function doUndo() {
+		const prev = undo.at(-1);
+		if (!prev) return;
+		redo = [...redo, cues];
+		undo = undo.slice(0, -1);
+		set(prev);
+	}
+	function doRedo() {
+		const next = redo.at(-1);
+		if (!next) return;
+		undo = [...undo, cues];
+		redo = redo.slice(0, -1);
+		set(next);
+	}
+	async function flush() {
+		clearTimeout(timer);
+		if (saving) await saving;
+		if (!dirty || !view) return;
+		dirty = false;
+		const sent = cues;
+		saving = api<SubtitleDraftView>('PATCH', `${base}/drafts/${view.draft.id}`, { cues: sent })
+			.then((v) => {
+				// Keep local edits made meanwhile; take the server's analysis.
+				if (view) view = { ...v, draft: { ...v.draft, cues: sent } };
+			})
+			.catch((e) => {
+				error = `Could not save the draft: ${(e as Error).message}`;
+				dirty = true;
+			})
+			.finally(() => (saving = null));
+		await saving;
+	}
+	function keys(e: KeyboardEvent) {
+		const t = e.target as HTMLElement;
+		if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return; // native undo there
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+			e.preventDefault();
+			if (e.shiftKey) doRedo();
+			else doUndo();
+		} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+			e.preventDefault();
+			doRedo();
+		}
+	}
+
+	const at = (i: number, c: Partial<Cue>) => commit(cues.map((x, j) => (j === i ? { ...x, ...c } : x)));
+	function split(i: number) {
+		const c = cues[i];
+		const mid = Math.round((c.start + c.end) / 2);
+		const lines = c.text.split('\n');
+		let a: string, b: string;
+		if (lines.length > 1) {
+			a = lines.slice(0, Math.ceil(lines.length / 2)).join('\n');
+			b = lines.slice(Math.ceil(lines.length / 2)).join('\n');
+		} else {
+			const w = c.text.split(' ');
+			a = w.slice(0, Math.ceil(w.length / 2)).join(' ');
+			b = w.slice(Math.ceil(w.length / 2)).join(' ');
+		}
+		commit([...cues.slice(0, i), { start: c.start, end: mid, text: a }, { start: mid, end: c.end, text: b }, ...cues.slice(i + 1)]);
+	}
+	function merge(i: number) {
+		const [a, b] = [cues[i], cues[i + 1]];
+		if (!b) return;
+		commit([...cues.slice(0, i), { start: a.start, end: Math.max(a.end, b.end), text: `${a.text}\n${b.text}` }, ...cues.slice(i + 2)]);
+	}
+	function add(i: number) {
+		const s = (cues[i]?.end ?? 0) + 100;
+		commit([...cues.slice(0, i + 1), { start: s, end: s + 1500, text: '' }, ...cues.slice(i + 1)]);
+		selected = i + 1;
+	}
+	const remove = (i: number) => commit(cues.filter((_, j) => j !== i));
+
+	let selected = $state<number | null>(null);
+	let shiftBy = $state('');
+	function shiftAfter() {
+		const d = Math.round(parseFloat(shiftBy.replace(',', '.')) * 1000);
+		if (selected === null || !Number.isFinite(d)) return;
+		const from = selected;
+		commit(cues.map((c, j) => (j >= from ? { ...c, start: Math.max(0, c.start + d), end: Math.max(0, c.end + d) } : c)));
+		shiftBy = '';
+	}
+	function snap(i: number) {
+		const m = view?.analysis.cues[i]?.match ?? -1;
+		const r = view?.draft.reference[m];
+		if (r) at(i, { start: r.start, end: r.end });
+	}
+	function selectCue(i: number) {
+		selected = i;
+		document.getElementById(`cue-${i}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+	}
+
+	function stamp(ms: number) {
+		const p = (n: number, w = 2) => String(n).padStart(w, '0');
+		return `${Math.floor(ms / 3_600_000)}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+	}
+	// Accepts h:mm:ss,mmm, mm:ss.mmm or seconds; null when unreadable.
+	function parseStamp(s: string): number | null {
+		const m = s.trim().match(/^(?:(\d+):)?(?:(\d+):)?(\d+(?:[.,]\d{1,3})?)$/);
+		if (!m) return null;
+		const [h, mi] = m[2] === undefined ? [0, Number(m[1] ?? 0)] : [Number(m[1]), Number(m[2])];
+		return Math.round(((h * 60 + mi) * 60 + parseFloat(m[3].replace(',', '.'))) * 1000);
+	}
+	function setTime(i: number, field: 'start' | 'end', value: string, input: HTMLInputElement) {
+		const t = parseStamp(value);
+		if (t === null) {
+			input.value = stamp(cues[i][field]);
+			return;
+		}
+		at(i, { [field]: t });
+	}
+
+	// --- Analysis (from the server, refreshed after each save of the draft) ---
+	const issueText: Record<string, string> = {
+		empty: 'Empty',
+		overlap: 'Overlaps the previous line',
+		short: 'Too short on screen (< 0.8 s)',
+		long: 'Too long on screen (> 7 s)',
+		lines: 'More than 2 lines',
+		chars: 'A line over 42 characters',
+		speed: 'Too fast to read (> 21 characters/s)',
+		unmatched: 'No reference line at this time'
+	};
+	const report = $derived(view?.analysis);
+	const fresh = $derived(!!report && report.cues.length === cues.length);
+	const cueMatched = $derived(cues.map((_, i) => (fresh ? report!.cues[i].match >= 0 : true)));
+	const cueIssues = $derived(cues.map((_, i) => (fresh ? report!.cues[i].issues.filter((x) => x !== 'unmatched').length : 0)));
+	const quality = $derived(
+		!report ? null : report.score >= (view?.threshold ?? 80) ? (report.score >= 90 ? 'Good' : 'Fair') : 'Poor sync'
+	);
+	const readable = $derived(info?.streams.filter((s) => s.readable && s.language !== lang) ?? []);
+	const existing = $derived(info?.streams.filter((s) => s.readable && s.language === lang) ?? []);
+	const refText = (i: number) => {
+		const m = fresh ? report!.cues[i].match : -1;
+		return m >= 0 ? view!.draft.reference[m].text : '';
+	};
+	let before = $state(false);
+
+	// --- Save to Plex ------------------------------------------------------
+	let saveDialog: HTMLDialogElement;
+	let opts = $state({ forced: false, hearing_impaired: false, select: false, override: false });
+	let saveError = $state<string | null>(null);
+	let saved = $state(false);
+	const fileName = $derived(
+		`${(item?.title ?? 'Subtitle').replace(/[^\p{L}\p{N} _'()&,!-]+/gu, ' ').trim() || 'Subtitle'}.${lang}${opts.forced ? '.forced' : ''}${opts.hearing_impaired ? '.sdh' : ''}.srt`
+	);
+	async function openSave() {
+		await flush();
+		saveError = null;
+		opts.override = false;
+		saveDialog.showModal();
+	}
+	async function save() {
+		if (!view) return;
+		busy = true;
+		saveError = null;
+		try {
+			await api('POST', `${base}/drafts/${view.draft.id}/save`, opts);
+			saveDialog.close();
+			saved = true;
+			await open(view.draft.id);
+			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
+		} catch (e) {
+			saveError = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+	async function download(e: MouseEvent) {
+		if (!dirty && !saving) return;
+		e.preventDefault();
+		await flush();
+		location.href = (e.currentTarget as HTMLAnchorElement).href;
+	}
+</script>
+
+<svelte:window onkeydown={keys} onbeforeunload={(e) => (dirty ? (flush(), e.preventDefault()) : undefined)} />
+
+<svelte:head><title>Subtitle studio{item ? ` · ${item.title}` : ''}</title></svelte:head>
+
+<nav class="flex flex-wrap items-center gap-x-3 text-sm text-muted" aria-label="Breadcrumb">
+	<a href="/items/{key}" class="btn-sticker bg-card text-ink px-2.5 py-0.5 text-ink">← {item?.title ?? 'Item'}</a>
+	<span>Subtitle studio</span>
+</nav>
+
+{#if error}<p class="mt-3 text-danger" role="alert">{error}</p>{/if}
+
+{#if item && info}
+	<!-- Header -->
+	<header class="mt-4 flex flex-wrap items-start gap-4 card-sticker p-4">
+		<img src="/api/items/{key}/image/poster?w=160&v={encodeURIComponent(item.scanned_at)}" alt="" class="hidden w-20 rounded border-2 border-line sm:block" />
+		<div class="min-w-0 flex-1">
+			<h1 class="text-xl font-bold">{item.title} <span class="font-normal text-muted">{item.year || ''}</span></h1>
+			<p class="mt-1 text-sm">
+				New subtitle in <b>{lang}</b>{info.has_lang ? ' (the item already has one)' : ''}, timed against:
+			</p>
+			<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
+				<label class="sr-only" for="ref">Reference track</label>
+				<select id="ref" bind:value={refChoice} class="rounded border-2 border-line bg-card px-2 py-1" disabled={!readable.length}>
+					{#each readable as s (s.id)}
+						<option value={s.id}>{s.language || '??'} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}</option>
+					{:else}<option value={0}>No readable reference track</option>{/each}
+				</select>
+				{#if view && refChoice !== view.draft.reference_id}
+					<button type="button" class="btn-sticker px-2 py-0.5" onclick={realign} disabled={busy}>Re-align against this track (replaces edits)</button>
+				{/if}
+			</div>
+			{#if info.streams.some((s) => !s.readable)}
+				<p class="mt-1 text-xs text-muted">
+					Not usable as a reference:
+					{info.streams.filter((s) => !s.readable).map((s) => `${s.language || '??'} ${s.codec} (${s.kind === 'image' ? 'image subtitle, no OCR' : 'embedded in the file, not readable yet'})`).join(', ')}
+				</p>
+			{/if}
+		</div>
+		{#if view && report}
+			<div class="text-right" aria-live="polite">
+				<p class="rounded-lg px-3 py-1 text-lg font-bold badge-sticker {view.poor ? 'bg-cherry' : 'bg-grass'}">
+					{view.poor ? '⚠' : '✓'} Sync quality {report.score} %, {quality}
+				</p>
+				<p class="mt-1 text-xs text-muted">
+					{Math.round(report.coverage * 100)} % of reference speech covered · {Math.round(report.matched * 100)} % of lines matched
+				</p>
+				<p class="mt-1 text-sm">
+					{#if view.draft.saved_at}✓ Saved to Plex {new Date(view.draft.saved_at).toLocaleString()}{dirty || undo.length ? ' · edited since' : ''}
+					{:else}Not saved yet{/if}
+				</p>
+			</div>
+		{/if}
+	</header>
+
+	{#if !readable.length}
+		<p class="mt-4 card-sticker p-4 text-sm">
+			This item has no external text subtitle to time against. Embedded tracks can't be read through Plex yet, and image subtitles (PGS, VobSub) need OCR.
+			Add a sidecar subtitle (e.g. English) in Plex first.
+		</p>
+	{/if}
+
+	<!-- Sources and drafts -->
+	<section class="mt-4 grid gap-4 md:grid-cols-[1fr_1fr]">
+		<label
+			class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-3 border-dashed border-line p-5 text-center text-sm {dragOver ? 'bg-sun/30' : 'bg-card'}"
+			ondragover={(e) => (e.preventDefault(), (dragOver = true))}
+			ondragleave={() => (dragOver = false)}
+			ondrop={(e) => (e.preventDefault(), (dragOver = false), upload(e.dataTransfer?.files[0]))}
+		>
+			<span class="font-semibold">{busy ? 'Aligning…' : 'Upload your own file'}</span>
+			<span class="text-muted">Drop or pick a .srt, .ass, .ssa or .vtt (2 MB max). Any encoding; it is aligned to the reference automatically.</span>
+			<input type="file" accept=".srt,.ass,.ssa,.vtt,text/plain" class="sr-only" disabled={busy || !readable.length}
+				onchange={(e) => upload((e.currentTarget as HTMLInputElement).files?.[0])} />
+		</label>
+		<div class="card-sticker p-3 text-sm">
+			{#if existing.length}
+				<h2 class="font-semibold">Re-time a subtitle already in Plex</h2>
+				<ul class="mt-1 mb-3 space-y-1">
+					{#each existing as s (s.id)}
+						<li class="flex flex-wrap items-center gap-2">
+							<span>{s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.selected ? ' · selected' : ''}</span>
+							<button type="button" class="btn-sticker ml-auto px-2 py-0.5 text-xs" disabled={busy || !readable.length} onclick={() => upload(s.id)}>
+								Align this track
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<h2 class="font-semibold">Drafts</h2>
+			{#if !info.drafts.length}<p class="mt-1 text-muted">None yet. Provider search and AI translation will come later (#105).</p>{/if}
+			<ul class="mt-1 space-y-1">
+				{#each info.drafts as d (d.id)}
+					<li class="flex flex-wrap items-center gap-2">
+						<button type="button" class="text-link hover:underline {view?.draft.id === d.id ? 'font-bold' : ''}" onclick={() => open(d.id)}>{d.source}</button>
+						<span class="text-xs text-muted">{new Date(d.updated_at).toLocaleString()}{d.saved_at ? ' · saved to Plex' : ''}</span>
+						<button type="button" class="ml-auto text-xs text-danger hover:underline" onclick={() => discard(d.id)}>Discard</button>
+					</li>
+				{/each}
+			</ul>
+		</div>
+	</section>
+
+	{#if view}
+		<!-- Fit and toolbar -->
+		<section class="mt-4 flex flex-wrap items-center gap-2 text-sm">
+			<span class="badge-sticker bg-paper px-2 py-0.5 text-ink">Auto-alignment: {view.fit_label}</span>
+			<div class="flex overflow-hidden rounded-lg border-2 border-line" role="group" aria-label="Timing shown">
+				<button type="button" class="px-2 py-0.5 {before ? 'bg-card' : 'bg-sun text-on-fill'}" aria-pressed={!before} onclick={() => (before = false)}>After</button>
+				<button type="button" class="px-2 py-0.5 {before ? 'bg-sun text-on-fill' : 'bg-card'}" aria-pressed={before} onclick={() => (before = true)}>Before</button>
+			</div>
+			<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={doUndo} disabled={!undo.length}>↶ Undo</button>
+			<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={doRedo} disabled={!redo.length}>↷ Redo</button>
+			<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={realign} disabled={busy}>Reset to auto-alignment</button>
+			<span class="text-xs text-muted">{dirty || saving ? 'Saving draft…' : 'Draft saved'}</span>
+			<span class="ml-auto flex gap-2">
+				<a class="btn-sticker bg-card text-ink px-3 py-1" href="{base}/drafts/{view.draft.id}/file" download onclick={download}>Download .srt</a>
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={openSave} disabled={busy}>Save to Plex…</button>
+			</span>
+		</section>
+		{#if saved}<p class="mt-2 text-sm text-ok" role="status">Uploaded to Plex. The item was re-read and its checks updated.</p>{/if}
+
+		<div class="mt-3">
+			<SubtitleTimeline reference={view.draft.reference} {cues} raw={view.draft.raw} {before} fit={view.draft.fit}
+				refMatched={view.analysis.ref_matched} {cueMatched} {cueIssues} {selected} onselect={selectCue}
+				onretime={(i, start, end) => at(i, { start, end })} />
+		</div>
+
+		{#if selected !== null && cues[selected]}
+			<div class="sticky top-0 z-10 mt-3 flex flex-wrap items-center gap-2 card-sticker p-2 text-sm">
+				<span class="font-semibold">Line {selected + 1}</span>
+				<label class="flex items-center gap-1">Shift this and every later line by
+					<input class="w-20 rounded border-2 border-line bg-card px-1" inputmode="decimal" placeholder="+1.5" bind:value={shiftBy}
+						onkeydown={(e) => e.key === 'Enter' && shiftAfter()} /> s</label>
+				<button type="button" class="btn-sticker px-2 py-0.5" onclick={shiftAfter} disabled={!shiftBy}>Shift</button>
+				<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={() => snap(selected!)} disabled={!fresh || report!.cues[selected].match < 0}>Snap to reference</button>
+			</div>
+		{/if}
+
+		<!-- Side-by-side line list -->
+		<section class="mt-3" aria-label="Lines">
+			<div class="hidden grid-cols-[3rem_9rem_1fr_1fr_8rem] gap-2 px-2 text-xs font-semibold text-muted md:grid">
+				<span>#</span><span>Time</span><span>Reference</span><span>Proposed</span><span></span>
+			</div>
+			<ol class="space-y-1">
+				{#each cues as c, i (i)}
+					{@const issues = fresh ? report!.cues[i].issues : []}
+					<li id="cue-{i}" style="content-visibility:auto;contain-intrinsic-size:auto 5rem"
+						class="grid grid-cols-1 gap-2 rounded-lg border-2 p-2 text-sm md:grid-cols-[3rem_9rem_1fr_1fr_8rem] {selected === i ? 'border-ink bg-sun/15' : 'border-line/20 bg-card'}">
+						<button type="button" class="text-left font-mono text-muted" onclick={() => (selected = i)} aria-label="Select line {i + 1}">{i + 1}</button>
+						<div class="flex gap-1 md:flex-col">
+							<input aria-label="Line {i + 1} start" class="w-full rounded border border-line/40 bg-paper px-1 font-mono text-xs" value={stamp(c.start)}
+								onchange={(e) => setTime(i, 'start', e.currentTarget.value, e.currentTarget)} onfocus={() => (selected = i)} />
+							<input aria-label="Line {i + 1} end" class="w-full rounded border border-line/40 bg-paper px-1 font-mono text-xs" value={stamp(c.end)}
+								onchange={(e) => setTime(i, 'end', e.currentTarget.value, e.currentTarget)} onfocus={() => (selected = i)} />
+						</div>
+						<p class="whitespace-pre-line text-muted"><span class="text-xs md:hidden">Reference: </span>{refText(i).replace(/<[^>]+>/g, '') || '—'}</p>
+						<div>
+							<textarea aria-label="Line {i + 1} text" rows={Math.max(2, c.text.split('\n').length)} class="w-full rounded border border-line/40 bg-paper px-1"
+								value={c.text} onchange={(e) => at(i, { text: e.currentTarget.value })} onfocus={() => (selected = i)}></textarea>
+							{#if issues.length}
+								<ul class="mt-1 flex flex-wrap gap-1">
+									{#each issues as is (is)}
+										<li class="badge-sticker rounded-full px-1.5 text-xs {is === 'unmatched' ? 'bg-sun' : 'bg-cherry'}">⚠ {issueText[is] ?? is}</li>
+									{/each}
+								</ul>
+							{/if}
+						</div>
+						<div class="flex flex-wrap content-start gap-1 text-xs">
+							<button type="button" class="rounded border border-line px-1.5" onclick={() => split(i)} title="Split in two">Split</button>
+							<button type="button" class="rounded border border-line px-1.5" onclick={() => merge(i)} disabled={i === cues.length - 1} title="Merge with the next line">Merge ↓</button>
+							<button type="button" class="rounded border border-line px-1.5" onclick={() => add(i)} title="Add a line after">Add</button>
+							<button type="button" class="rounded border border-line px-1.5 text-danger" onclick={() => remove(i)} title="Delete">Delete</button>
+						</div>
+					</li>
+				{/each}
+			</ol>
+		</section>
+		{#if report}
+			<p class="mt-3 text-sm text-muted">
+				Issues: {Object.entries(report.issues).map(([k, n]) => `${issueText[k] ?? k}: ${n}`).join(' · ') || 'none'}
+			</p>
+		{/if}
+	{/if}
+{:else if !error}
+	<p class="mt-4 text-muted">Loading…</p>
+{/if}
+
+<dialog bind:this={saveDialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="save-title">
+	{#if view && report}
+		<h2 id="save-title" class="text-lg font-semibold">Upload this subtitle to Plex?</h2>
+		<dl class="mt-3 grid grid-cols-[9rem_1fr] gap-y-1 text-sm">
+			<dt class="text-muted">File name</dt><dd class="break-all font-mono text-xs">{fileName}</dd>
+			<dt class="text-muted">Language</dt><dd>{lang}</dd>
+			<dt class="text-muted">Lines</dt><dd>{cues.length}</dd>
+			<dt class="text-muted">Sync quality</dt><dd>{report.score} % ({quality})</dd>
+			<dt class="text-muted">Source</dt><dd>{view.draft.source}</dd>
+			<dt class="text-muted">Alignment</dt><dd>{view.fit_label}</dd>
+		</dl>
+		<fieldset class="mt-3 space-y-1 text-sm">
+			<label class="flex items-center gap-2"><input type="checkbox" bind:checked={opts.forced} /> Forced (foreign parts only)</label>
+			<label class="flex items-center gap-2"><input type="checkbox" bind:checked={opts.hearing_impaired} /> SDH (for the deaf and hard of hearing)</label>
+			<label class="flex items-center gap-2"><input type="checkbox" bind:checked={opts.select} /> Make it the selected subtitle in Plex</label>
+			{#if view.poor}
+				<label class="flex items-center gap-2 font-semibold text-danger">
+					<input type="checkbox" bind:checked={opts.override} /> Sync is below {view.threshold} %: save anyway
+				</label>
+			{/if}
+		</fieldset>
+		{#if view.draft.saved_at}<p class="mt-2 text-xs text-muted">Saved before: Plex will list a second track.</p>{/if}
+		{#if saveError}<p class="mt-2 text-sm text-danger" role="alert">{saveError}</p>{/if}
+		<div class="mt-4 flex justify-end gap-2">
+			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => saveDialog.close()}>Cancel</button>
+			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={save} disabled={busy || (view.poor && !opts.override)}>
+				{busy ? 'Uploading…' : 'Upload to Plex'}
+			</button>
+		</div>
+	{/if}
+</dialog>

@@ -1,0 +1,319 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"math/rand/v2"
+	"mime/multipart"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/vince5678/metadatarr/internal/subtitles"
+)
+
+// track makes n cues with irregular gaps, shifted by off ms.
+func track(seed uint64, n, off int, text string) []subtitles.Cue {
+	rng := rand.New(rand.NewPCG(seed, 3))
+	out := make([]subtitles.Cue, n)
+	t := 3000
+	for i := range out {
+		d := 1000 + rng.IntN(2500)
+		out[i] = subtitles.Cue{Start: t + off, End: t + d + off, Text: text}
+		t += d + 300 + rng.IntN(5000)
+	}
+	return out
+}
+
+// seedSubtitles: a French library with a movie that has an English sidecar
+// (11), an embedded English track (12, selected) and a PGS track (13).
+func seedSubtitles(e *testEnv) {
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999,
+		Media: []plex.Media{{ID: 401, Part: []plex.Part{{ID: 501, Stream: []plex.Stream{
+			{ID: 10, StreamType: 2, LanguageCode: "eng"},
+			{ID: 11, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: "/library/streams/11"},
+			{ID: 12, StreamType: 3, Codec: "srt", LanguageCode: "eng", Selected: true},
+			{ID: 13, StreamType: 3, Codec: "pgs", LanguageCode: "eng"},
+		}}}}}})
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(track(1, 300, 0, "Hello"))))
+}
+
+func (e *testEnv) uploadDraft(file []byte, fields map[string]string) response {
+	e.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
+	}
+	fw, _ := mw.CreateFormFile("file", "matrix.fr.srt")
+	_, _ = fw.Write(file)
+	_ = mw.Close()
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/items/101/subtitles/drafts", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := e.c.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return response{Code: resp.StatusCode, Body: string(b)}
+}
+
+type draftResponse struct {
+	Draft    subtitles.Draft  `json:"draft"`
+	Analysis subtitles.Report `json:"analysis"`
+	Poor     bool             `json:"poor"`
+}
+
+func TestSubtitleStudio(t *testing.T) {
+	e := configured(t)
+	seedSubtitles(e)
+	if st := e.scanAll(); st.Scan.Status != "completed" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+
+	var info struct {
+		Lang        string           `json:"lang"`
+		ReferenceID int              `json:"reference_id"`
+		HasLang     bool             `json:"has_lang"`
+		Streams     []subtitleStream `json:"streams"`
+	}
+	e.do(http.MethodGet, "/api/items/101/subtitles", "").decode(t, &info)
+	if info.Lang != "fr" || info.ReferenceID != 11 || info.HasLang || len(info.Streams) != 3 ||
+		info.Streams[0].Kind != "external" || info.Streams[1].Kind != "embedded" || info.Streams[2].Kind != "image" {
+		t.Fatalf("subtitles = %+v", info)
+	}
+
+	// A French file 2.5 s late: aligned back, good score.
+	r := e.uploadDraft(subtitles.FormatSRT(track(1, 300, 2500, "Bonjour")), map[string]string{"lang": "fr"})
+	if r.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", r.Code, r.Body)
+	}
+	var d draftResponse
+	r.decode(t, &d)
+	if d.Poor || d.Analysis.Score < 95 || d.Draft.ReferenceID != 11 || len(d.Draft.Fit.Segments) != 1 ||
+		d.Draft.Fit.Segments[0].Offset != -2500 || d.Draft.Raw[0].Start != 5500 || d.Draft.Cues[0].Start != 3000 {
+		t.Fatalf("draft = score %d poor %v fit %+v", d.Analysis.Score, d.Poor, d.Draft.Fit)
+	}
+	base := "/api/items/101/subtitles/drafts/" + d.Draft.ID
+
+	// Edit: the client sends the whole list; the server sorts it.
+	cues := append([]subtitles.Cue{}, d.Draft.Cues...)
+	cues[0].Text = "Salut"
+	cues[0], cues[1] = cues[1], cues[0]
+	body, _ := json.Marshal(map[string]any{"cues": cues})
+	r = e.do(http.MethodPatch, base, string(body))
+	r.decode(t, &d)
+	if r.Code != http.StatusOK || d.Draft.Cues[0].Text != "Salut" {
+		t.Fatalf("edit = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodGet, base+"/file", ""); r.Code != http.StatusOK || !strings.HasPrefix(r.Body, "1\r\n00:00:03,000 --> ") {
+		t.Fatalf("file = %d %q", r.Code, r.Body[:min(len(r.Body), 60)])
+	}
+
+	// Save: uploaded as "The Matrix.fr.srt", the selection restored to 12.
+	r = e.do(http.MethodPost, base+"/save", `{}`)
+	if r.Code != http.StatusOK {
+		t.Fatalf("save = %d %s", r.Code, r.Body)
+	}
+	var detail struct {
+		Item struct {
+			SubtitleLanguages []string `json:"subtitle_languages"`
+		} `json:"item"`
+	}
+	r.decode(t, &detail)
+	if !strings.Contains(strings.Join(detail.Item.SubtitleLanguages, ","), "fr") {
+		t.Errorf("subtitle languages = %v", detail.Item.SubtitleLanguages)
+	}
+	writes := strings.Join(e.pms.Writes(), "\n")
+	for _, want := range []string{"POST /library/metadata/101/subtitles?format=srt&title=The+Matrix.fr.srt",
+		"PUT /library/parts/501?allParts=1&subtitleStreamID=12"} {
+		if !strings.Contains(writes, want) {
+			t.Errorf("writes lack %q:\n%s", want, writes)
+		}
+	}
+	e.do(http.MethodGet, base, "").decode(t, &d)
+	if d.Draft.PlexStreamID == 0 || d.Draft.SavedAt == "" ||
+		e.pms.SubtitleText(d.Draft.PlexStreamID) != string(subtitles.FormatSRT(d.Draft.Cues)) {
+		t.Errorf("saved draft = stream %d at %q", d.Draft.PlexStreamID, d.Draft.SavedAt)
+	}
+
+	// Another film's subtitle: poor sync, saved only with override.
+	r = e.uploadDraft(subtitles.FormatSRT(track(9, 300, 0, "Autre")), map[string]string{"lang": "fr", "reference": "11"})
+	r.decode(t, &d)
+	if !d.Poor {
+		t.Fatalf("wrong film not poor: score %d", d.Analysis.Score)
+	}
+	poor := "/api/items/101/subtitles/drafts/" + d.Draft.ID
+	if r := e.do(http.MethodPost, poor+"/save", `{}`); r.Code != http.StatusConflict {
+		t.Errorf("poor save = %d %s, want 409", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, poor+"/align", `{"reference_id":11}`); r.Code != http.StatusOK {
+		t.Errorf("realign = %d %s", r.Code, r.Body)
+	}
+
+	for _, tc := range []struct {
+		fields map[string]string
+		file   string
+		want   int
+	}{
+		{map[string]string{"lang": "fr", "reference": "12"}, "1\n00:00:01,000 --> 00:00:02,000\nx\n", http.StatusBadRequest}, // embedded
+		{map[string]string{"lang": "fr", "reference": "13"}, "1\n00:00:01,000 --> 00:00:02,000\nx\n", http.StatusBadRequest}, // image
+		{map[string]string{"lang": "french"}, "1\n00:00:01,000 --> 00:00:02,000\nx\n", http.StatusBadRequest},
+		{map[string]string{"lang": "fr"}, "not a subtitle", http.StatusBadRequest},
+	} {
+		if r := e.uploadDraft([]byte(tc.file), tc.fields); r.Code != tc.want {
+			t.Errorf("create %v = %d %s, want %d", tc.fields, r.Code, r.Body, tc.want)
+		}
+	}
+	if r := e.do(http.MethodPatch, poor, `{"cues":[{"start":5,"end":1,"text":"x"}]}`); r.Code != http.StatusBadRequest {
+		t.Errorf("bad cue = %d", r.Code)
+	}
+	if r := e.do(http.MethodDelete, poor, ""); r.Code != http.StatusNoContent {
+		t.Errorf("delete = %d", r.Code)
+	}
+	if r := e.do(http.MethodGet, poor, ""); r.Code != http.StatusNotFound {
+		t.Errorf("deleted draft = %d", r.Code)
+	}
+}
+
+func TestSubtitleStudioRequiresSession(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/api/items/101/subtitles", "/api/items/101/subtitles/drafts/x"} {
+		if r := e.do(http.MethodGet, p, ""); r.Code != http.StatusUnauthorized {
+			t.Errorf("%s = %d, want 401", p, r.Code)
+		}
+	}
+}
+
+func TestSubtitleSyncOverview(t *testing.T) {
+	e := configured(t)
+	en := func(id int, key string) plex.Stream {
+		return plex.Stream{ID: id, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: key}
+	}
+	fr := func(id int, key string, forced bool) plex.Stream {
+		return plex.Stream{ID: id, StreamType: 3, Codec: "srt", LanguageTag: "fr", Key: key, Forced: forced}
+	}
+	movie := func(key, title string, streams ...plex.Stream) plex.Metadata {
+		return plex.Metadata{RatingKey: key, Type: "movie", Title: title,
+			Media: []plex.Media{{Part: []plex.Part{{ID: 500, Stream: streams}}}}}
+	}
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1",
+		movie("101", "A desync", en(11, "/library/streams/11"), fr(21, "/library/streams/21", false), fr(22, "/library/streams/22", true)),
+		movie("102", "B missing", en(12, "/library/streams/12")),
+		movie("103", "C embedded", en(13, "/library/streams/13"), fr(23, "", false)),
+		movie("104", "D in sync", en(14, "/library/streams/14"), fr(24, "/library/streams/24", false)),
+		movie("105", "E no reference", fr(25, "/library/streams/25", false)))
+	ref := track(1, 300, 0, "Hello")
+	for _, id := range []int{11, 12, 13, 14} {
+		e.pms.SetSubtitleText(id, string(subtitles.FormatSRT(ref)))
+	}
+	e.pms.SetSubtitleText(21, string(subtitles.FormatSRT(track(1, 300, 4000, "Bonjour"))))
+	e.pms.SetSubtitleText(24, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour"))))
+	e.pms.SetSubtitleText(25, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour"))))
+	if st := e.scanAll(); st.Scan.Status != "completed" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+
+	type overview struct {
+		Items []struct {
+			RatingKey string               `json:"rating_key"`
+			Lang      string               `json:"lang"`
+			HasLang   bool                 `json:"has_lang"`
+			Check     *subtitles.SyncCheck `json:"check"`
+		} `json:"items"`
+		Threshold int `json:"threshold"`
+	}
+	var o overview
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if len(o.Items) != 5 || o.Threshold != 80 || o.Items[1].HasLang || !o.Items[0].HasLang || o.Items[0].Check != nil {
+		t.Fatalf("overview before checks = %+v", o)
+	}
+
+	want := map[string]struct {
+		status       string
+		stream       int
+		lowScore     bool // as-is score below 80
+		alignedAbove bool // aligned score at least 95
+	}{
+		"101": {subtitles.SyncChecked, 21, true, true}, // the forced track 22 is skipped
+		"102": {subtitles.SyncMissing, 0, true, false},
+		"103": {subtitles.SyncNotExternal, 0, true, false},
+		"104": {subtitles.SyncChecked, 24, false, true},
+		"105": {subtitles.SyncNoReference, 25, true, false},
+	}
+	for key, w := range want {
+		var res struct {
+			Check subtitles.SyncCheck `json:"check"`
+		}
+		r := e.do(http.MethodPost, "/api/items/"+key+"/subtitles/sync", "")
+		r.decode(t, &res)
+		c := res.Check
+		if r.Code != http.StatusOK || c.Status != w.status || c.StreamID != w.stream ||
+			(c.Score < 80) != w.lowScore || (c.AlignedScore >= 95) != w.alignedAbove {
+			t.Errorf("check %s = %d %+v", key, r.Code, c)
+		}
+	}
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if o.Items[0].Check == nil || o.Items[0].Check.Fit != "-4.0 s" {
+		t.Errorf("overview after checks: %+v", o.Items[0].Check)
+	}
+	if n := len(e.pms.Writes()); n != 0 {
+		t.Errorf("sync checks wrote to Plex: %v", e.pms.Writes())
+	}
+
+	// Fix the desynced track: a draft from the Plex track, aligned.
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("lang", "fr")
+	_ = mw.WriteField("stream", "21")
+	_ = mw.Close()
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/items/101/subtitles/drafts", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := e.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d draftResponse
+	_ = json.NewDecoder(resp.Body).Decode(&d)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || d.Draft.Source != "Plex track #21" || d.Analysis.Score < 95 {
+		t.Fatalf("draft from track = %d %+v", resp.StatusCode, d.Draft.Source)
+	}
+	// Saving it drops the stale check.
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+d.Draft.ID+"/save", `{}`); r.Code != http.StatusOK {
+		t.Fatalf("save = %d %s", r.Code, r.Body)
+	}
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if o.Items[0].Check != nil {
+		t.Errorf("check kept after save: %+v", o.Items[0].Check)
+	}
+}
+
+// The upload lands on the first part, which had no subtitle: the selection
+// Plex gives it is undone too.
+func TestSubtitleSaveRestoresPartWithoutSubtitles(t *testing.T) {
+	e := configured(t)
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "Two versions",
+		Media: []plex.Media{
+			{ID: 401, Part: []plex.Part{{ID: 501, Stream: []plex.Stream{{ID: 10, StreamType: 2, LanguageCode: "eng"}}}}},
+			{ID: 402, Part: []plex.Part{{ID: 502, Stream: []plex.Stream{
+				{ID: 11, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: "/library/streams/11"}}}}},
+		}})
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(track(1, 200, 0, "Hello"))))
+	e.scanAll()
+	r := e.uploadDraft(subtitles.FormatSRT(track(1, 200, 1000, "Bonjour")), map[string]string{"lang": "fr"})
+	var d draftResponse
+	r.decode(t, &d)
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+d.Draft.ID+"/save", `{}`); r.Code != http.StatusOK {
+		t.Fatalf("save = %d %s", r.Code, r.Body)
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "PUT /library/parts/501?allParts=1&subtitleStreamID=0") {
+		t.Errorf("selection on part 501 not undone:\n%s", w)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -82,7 +83,7 @@ type Manager struct {
 // instance's client identifier (inject a fake in tests).
 func NewManager(db *sql.DB, newPlex func(clientID string) *plex.Client, hc *http.Client) *Manager {
 	if hc == nil {
-		hc = &http.Client{}
+		hc = &http.Client{Transport: plex.Transport}
 	}
 	return &Manager{db: db, newPlex: newPlex, http: hc, now: time.Now, pending: map[string]pendingLogin{}}
 }
@@ -330,7 +331,12 @@ func (m *Manager) SelectServer(ctx context.Context, s *Session, serverID string)
 	if server == nil {
 		return Config{}, ErrServerNotFound
 	}
-	conn, ver, _, err := plex.BestConnection(ctx, m.http, cfg.ClientID, *server)
+	conn, ver, results, err := plex.BestConnection(ctx, m.http, cfg.ClientID, *server)
+	for _, r := range results {
+		if r.Err != nil {
+			slog.Info("plex connection failed", "uri", r.Connection.URI, "local", r.Connection.Local, "err", r.Err)
+		}
+	}
 	if err != nil {
 		return Config{}, err
 	}

@@ -53,6 +53,8 @@ admin, and from then on only it can sign in.
 | `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` | Model that writes a description from a web search |
 | `METADATARR_AI_MODEL_DRAFT` | same as translation | Model for drafts from the metadata only |
 | `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image` | Image model for AI logos: upscaled, translated or from the poster (`off` to disable) |
+| `METADATARR_SUBTITLE_REFERENCE_LANGS` | `en` | Subtitle studio: reference track languages, in order of preference |
+| `METADATARR_SUBTITLE_SYNC_THRESHOLD` | `80` | Subtitle studio: sync quality (0-100) below which saving needs an override |
 | `METADATARR_AI_WEB_SEARCH` | `on` | `on` or `off`: let AI drafts search the web |
 | `METADATARR_AI_WEB_MAX_RESULTS` | `5` | Web results per search (1-10) |
 
