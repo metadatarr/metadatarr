@@ -1,0 +1,293 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/vince5678/metadatarr/internal/opensubtitles"
+	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/vince5678/metadatarr/internal/subtitles"
+)
+
+// Subtitle studio sources (#108): Plex's own subtitle search and
+// OpenSubtitles.com. Listing only reads; a download happens only when the
+// user picks a candidate (handleCreateSubtitleDraft).
+
+// movieFile is what identifies the item's release: the first part's file
+// name, key and size, and the video frame rate.
+type movieFile struct {
+	release string
+	partKey string
+	size    int64
+	fps     float64
+}
+
+func fileOf(m plex.Metadata) movieFile {
+	var f movieFile
+	for _, media := range m.Media {
+		for _, part := range media.Part {
+			if f.partKey == "" {
+				f.release, f.partKey, f.size = strings.TrimSuffix(path.Base(part.File), path.Ext(part.File)), part.Key, part.Size
+			}
+			for _, st := range part.Stream {
+				if st.StreamType == 1 && f.fps == 0 {
+					f.fps = st.FrameRate
+				}
+			}
+		}
+	}
+	if f.release == "." {
+		f.release = ""
+	}
+	return f
+}
+
+func guidOf(m plex.Metadata, scheme string) string {
+	for _, g := range m.Guids {
+		if v, ok := strings.CutPrefix(g.ID, scheme+"://"); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// handleSubtitleCandidates lists subtitles to try for ?lang=, from both
+// sources, ranked. A failing source is reported in "errors", not fatal.
+func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.openStudio(w, r)
+	if !ok {
+		return
+	}
+	lang := r.URL.Query().Get("lang")
+	if !langParam.MatchString(lang) {
+		writeError(w, http.StatusBadRequest, "lang must be a two-letter language code")
+		return
+	}
+	ctx := r.Context()
+	m, err := st.pms.Item(ctx, st.item.RatingKey)
+	if err != nil {
+		slog.Warn("subtitle candidates: read item", "item", st.item.RatingKey, "err", err)
+		writeError(w, http.StatusBadGateway, "could not read the item from Plex")
+		return
+	}
+	file := fileOf(m)
+	cands := []subtitles.Candidate{}
+	errs := map[string]string{}
+
+	if res, err := st.pms.SearchSubtitles(ctx, st.item.RatingKey, lang); err != nil {
+		slog.Warn("plex subtitle search", "item", st.item.RatingKey, "err", err)
+		errs[subtitles.SourcePlex] = "Plex's subtitle search failed"
+	} else {
+		for _, x := range res {
+			if id := cmp.Or(x.Key, x.SourceKey); id != "" {
+				cands = append(cands, subtitles.Candidate{Source: subtitles.SourcePlex, ID: id, Release: cmp.Or(x.Title, x.DisplayTitle),
+					Provider: x.ProviderTitle, Downloads: int(x.Score), HearingImpaired: x.HearingImpaired})
+			}
+		}
+	}
+
+	var quota *opensubtitles.Quota
+	configured := false
+	if s.opensubs != nil {
+		c, err := s.opensubs.Client(ctx)
+		switch {
+		case errors.Is(err, opensubtitles.ErrNoKey):
+		case err != nil:
+			slog.Error("opensubtitles settings", "err", err)
+			errs[subtitles.SourceOpenSubtitles] = "could not read the OpenSubtitles.com settings"
+		default:
+			configured = true
+			found, q, err := s.searchOpenSubtitles(ctx, st, c, m, file, lang)
+			if err != nil {
+				slog.Warn("opensubtitles search", "item", st.item.RatingKey, "err", err)
+				errs[subtitles.SourceOpenSubtitles] = openSubtitlesError(err)
+			}
+			cands, quota = append(cands, found...), q
+		}
+	}
+	subtitles.Rank(cands, file.release, file.fps)
+	writeJSON(w, http.StatusOK, map[string]any{"candidates": cands, "errors": errs, "release": file.release, "fps": file.fps,
+		"opensubtitles": configured, "quota": quota})
+}
+
+// searchOpenSubtitles searches by movie hash (two 64 KB Range reads through
+// Plex), IMDb/TMDB id and language, then reads the quota.
+func (s *Server) searchOpenSubtitles(ctx context.Context, st *studio, c *opensubtitles.Client, m plex.Metadata,
+	file movieFile, lang string) ([]subtitles.Candidate, *opensubtitles.Quota, error) {
+	q := opensubtitles.Query{IMDbID: guidOf(m, "imdb"), TMDBID: guidOf(m, "tmdb"), Language: lang, Text: cmp.Or(file.release, m.Title)}
+	if file.partKey != "" && file.size >= opensubtitles.HashChunk {
+		head, err1 := st.pms.ReadRange(ctx, file.partKey, 0, opensubtitles.HashChunk)
+		tail, err2 := st.pms.ReadRange(ctx, file.partKey, file.size-opensubtitles.HashChunk, opensubtitles.HashChunk)
+		if err := errors.Join(err1, err2); err != nil {
+			slog.Warn("movie hash through plex", "item", st.item.RatingKey, "err", err) // search without it
+		} else {
+			q.MovieHash = opensubtitles.Hash(file.size, head, tail)
+		}
+	}
+	subs, err := s.opensubs.Search(ctx, c, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]subtitles.Candidate, 0, len(subs))
+	for _, x := range subs {
+		out = append(out, subtitles.Candidate{Source: subtitles.SourceOpenSubtitles, ID: strconv.FormatInt(x.FileID, 10),
+			Release: cmp.Or(x.Release, x.FileName), HashMatch: x.HashMatch, FPS: x.FPS, Downloads: x.Downloads,
+			HearingImpaired: x.HearingImpaired, MachineMade: x.MachineMade})
+	}
+	quota, err := c.Quota(ctx)
+	if err != nil {
+		slog.Warn("opensubtitles quota", "err", err)
+	}
+	return out, quota, nil
+}
+
+func openSubtitlesError(err error) string {
+	switch {
+	case errors.Is(err, opensubtitles.ErrUnauthorized):
+		return "OpenSubtitles.com rejected the API key or the login"
+	case errors.Is(err, opensubtitles.ErrQuota):
+		return "the OpenSubtitles.com daily download quota is used up"
+	default:
+		return "could not reach OpenSubtitles.com"
+	}
+}
+
+// selection is a snapshot of an item's subtitle streams: the selected one
+// per part (0: none, every part listed) and every known stream id.
+type selection struct {
+	selected map[int]int
+	known    map[int]bool
+}
+
+func selectionOf(m plex.Metadata) selection {
+	sel := selection{selected: map[int]int{}, known: map[int]bool{}}
+	// Every part, even one without subtitles: Plex may attach a new stream there.
+	for _, media := range m.Media {
+		for _, p := range media.Part {
+			sel.selected[p.ID] = 0
+		}
+	}
+	for _, x := range subtitleStreams(m) {
+		sel.known[x.ID] = true
+		if x.Selected {
+			sel.selected[x.PartID] = x.ID
+		}
+	}
+	return sel
+}
+
+// restore puts the selection back (Plex selects what it uploads or downloads);
+// failures are only logged, the write before it has happened.
+func (sel selection) restore(ctx context.Context, pms *plex.PMS, ratingKey string) {
+	for part, id := range sel.selected {
+		if err := pms.SelectSubtitle(ctx, part, id); err != nil {
+			slog.Warn("restore subtitle selection", "item", ratingKey, "part", part, "err", err)
+		}
+	}
+}
+
+// newStream returns the first readable subtitle stream not in the snapshot.
+func (sel selection) newStream(m plex.Metadata) *subtitleStream {
+	for _, x := range subtitleStreams(m) {
+		if !sel.known[x.ID] && x.Readable {
+			return &x
+		}
+	}
+	return nil
+}
+
+// fetchCandidate gets a candidate's file ("plex:<key>" or
+// "opensubtitles:<file id>"): the source name for the draft, the stream Plex
+// downloaded (0 for OpenSubtitles), and OpenSubtitles' quota left (-1: n/a).
+func (s *Server) fetchCandidate(ctx context.Context, st *studio, candidate string) ([]byte, string, int, int, *apiError) {
+	source, id, _ := strings.Cut(candidate, ":")
+	switch source {
+	case subtitles.SourcePlex:
+		if id == "" || len(id) > 2048 {
+			break
+		}
+		data, name, streamID, apiErr := s.downloadFromPlex(ctx, st, id)
+		return data, name, streamID, -1, apiErr
+	case subtitles.SourceOpenSubtitles:
+		fileID, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || fileID <= 0 || s.opensubs == nil {
+			break
+		}
+		c, err := s.opensubs.Client(ctx)
+		if errors.Is(err, opensubtitles.ErrNoKey) {
+			return nil, "", 0, -1, &apiError{http.StatusConflict, "OpenSubtitles.com is not configured"}
+		} else if err != nil {
+			return nil, "", 0, -1, &apiError{http.StatusInternalServerError, "could not read the OpenSubtitles.com settings"}
+		}
+		data, name, left, err := c.Download(ctx, fileID)
+		switch {
+		case errors.Is(err, opensubtitles.ErrQuota):
+			return nil, "", 0, 0, &apiError{http.StatusTooManyRequests, openSubtitlesError(err)}
+		case err != nil:
+			slog.Warn("opensubtitles download", "file", fileID, "err", err)
+			return nil, "", 0, -1, &apiError{http.StatusBadGateway, openSubtitlesError(err)}
+		}
+		return data, "OpenSubtitles: " + cmp.Or(name, "file #"+id), 0, left, nil
+	}
+	return nil, "", 0, -1, &apiError{http.StatusBadRequest, `candidate must be "plex:<key>" or "opensubtitles:<file id>"`}
+}
+
+// downloadFromPlex makes Plex download one of its search results (a Plex
+// write, on the user's click), waits for the new stream, puts the subtitle
+// selection back and reads the file.
+func (s *Server) downloadFromPlex(ctx context.Context, st *studio, key string) ([]byte, string, int, *apiError) {
+	rk := st.item.RatingKey
+	before, err := st.pms.Item(ctx, rk)
+	if err != nil {
+		slog.Warn("subtitle streams", "item", rk, "err", err)
+		return nil, "", 0, &apiError{http.StatusBadGateway, "could not read the item from Plex"}
+	}
+	sel := selectionOf(before)
+	if err := st.pms.DownloadSubtitle(ctx, rk, key); err != nil {
+		slog.Warn("plex subtitle download", "item", rk, "err", err)
+		return nil, "", 0, &apiError{http.StatusBadGateway, "Plex could not download the subtitle"}
+	}
+	deadline := time.Now().Add(s.plexDownloadWait)
+	poll := min(time.Second, s.plexDownloadWait/20)
+	var got *subtitleStream
+	for got == nil {
+		if m, err := st.pms.Item(ctx, rk); err != nil {
+			slog.Warn("re-read item after subtitle download", "item", rk, "err", err)
+		} else {
+			got = sel.newStream(m)
+		}
+		if got == nil && time.Now().After(deadline) {
+			return nil, "", 0, &apiError{http.StatusGatewayTimeout,
+				"Plex has not finished downloading the subtitle: reload in a moment and use \"Align this track\""}
+		}
+		if got == nil {
+			t := time.NewTimer(poll)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return nil, "", 0, &apiError{http.StatusGatewayTimeout, "cancelled"}
+			case <-t.C:
+			}
+		}
+	}
+	sel.restore(ctx, st.pms, rk)
+	if err := s.scanner.RefreshItem(ctx, rk); err != nil {
+		slog.Warn("refresh item after subtitle download", "item", rk, "err", err)
+	}
+	if err := s.checks.RecomputeItems(ctx, []string{rk}); err != nil {
+		slog.Error("recompute item checks", "item", rk, "err", err)
+	}
+	data, err := st.pms.SubtitleText(ctx, got.ID)
+	if err != nil {
+		slog.Warn("read downloaded subtitle", "item", rk, "stream", got.ID, "err", err)
+		return nil, "", 0, &apiError{http.StatusBadGateway, "Plex could not serve the downloaded subtitle"}
+	}
+	return data, "Plex search: " + cmp.Or(got.Title, "stream #"+strconv.Itoa(got.ID)), got.ID, nil
+}

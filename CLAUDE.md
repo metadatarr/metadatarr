@@ -17,7 +17,9 @@ the user applies it.
 Metadatarr writes to Plex only from the item edit routes
 (`internal/server/edit.go`, spec §8 "Editing in Plex") and the subtitle studio's
 save route (`internal/server/subtitles.go`: the subtitle upload, then restoring
-the subtitle selection Plex changes), on an explicit user action. Scans stay
+the subtitle selection Plex changes) and its "Try this one" on a Plex search
+result (`internal/server/subtitle_sources.go`: `PUT …/subtitles?key=` makes Plex
+download it, then the selection is restored), on an explicit user action. Scans stay
 read-only. Do not add other writes unless an issue asks for it.
 
 ## Layout
@@ -45,7 +47,11 @@ internal/webhook/   Plex webhooks: URL secret, multipart payload parsing, event 
 internal/webhook/webhooktest/  recorded-shape Plex payloads (testdata) encoded as Plex sends them
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
 internal/subtitles/ subtitle studio: SRT/VTT/ASS parsing and encoding detection, alignment
-                    (FFT offset, frame-rate ratio, split fit), quality score and issues, drafts
+                    (FFT offset, frame-rate ratio, split fit), quality score and issues, drafts,
+                    candidate ranking
+internal/opensubtitles/  OpenSubtitles.com client (throttle, retries, login, quota), movie hash,
+                    search cache (studio candidates, on demand only)
+internal/opensubtitles/opensubtitlestest/  fake OpenSubtitles.com API for tests
 internal/version/   build info injected via -ldflags
 internal/releasenotes/  GitHub release notes embedded at release time (releases.jsonl), parsed for the UI
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
@@ -113,7 +119,7 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
   `settings.Definitions`. An env var always wins and makes the setting read-only.
 - Schema changes go in a new `internal/store/migrations/NNNN_name.sql` file.
   Never edit a migration that has already been released.
-- **Secrets:** never log Plex, TMDB, fanart.tv or OpenRouter keys and never return them from the
+- **Secrets:** never log Plex, TMDB, fanart.tv, OpenRouter or OpenSubtitles keys and never return them from the
   API. Redact them in errors. Hold them as `secret.String` (it prints as
   `[REDACTED]` everywhere) and call `Reveal()` only where the token is sent.
 - Be gentle with external APIs: throttle TMDB requests, retry 429/5xx with

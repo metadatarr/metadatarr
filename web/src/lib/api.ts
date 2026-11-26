@@ -411,6 +411,7 @@ export type SubtitleDraft = {
 	cues?: Cue[];
 	fit: SubtitleFit;
 	plex_stream_id: number;
+	raw_stream_id: number; // Plex's raw download, for a draft from its own search
 	saved_at: string;
 	created_at: string;
 	updated_at: string;
@@ -429,6 +430,29 @@ export type SubtitleDraftView = {
 	fit_label: string;
 	threshold: number;
 	poor: boolean;
+	downloads_left?: number; // OpenSubtitles.com quota left after this download
+};
+// A subtitle to try (#108): from Plex's own search or OpenSubtitles.com.
+export type SubtitleCandidate = {
+	source: 'plex' | 'opensubtitles';
+	id: string;
+	release: string;
+	provider?: string;
+	hash_match: boolean;
+	fps?: number;
+	fps_match: number; // 1 same as the movie, -1 different, 0 unknown
+	downloads: number; // Plex: its score
+	hearing_impaired: boolean;
+	machine_made: boolean;
+	similarity: number;
+};
+export type SubtitleCandidates = {
+	candidates: SubtitleCandidate[];
+	errors: Partial<Record<'plex' | 'opensubtitles', string>>;
+	release: string;
+	fps: number;
+	opensubtitles: boolean;
+	quota: { allowed: number; remaining: number; reset_time?: string } | null;
 };
 export type SubtitleInfo = {
 	lang: string;

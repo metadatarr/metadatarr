@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vince5678/metadatarr/internal/plex"
 )
@@ -170,6 +171,12 @@ type PMS struct {
 	options     map[string][]plex.ArtworkOption // "ratingKey/endpoint" -> listed artwork options
 	subtitles   map[int][]byte                  // stream id -> text served by /library/streams/{id}.srt
 	nextStream  int
+	searchable  map[string][]SearchResult // "ratingKey/lang" -> what Plex's subtitle search lists
+	pending     []pendingDownload
+	partData    map[int][]byte // part id -> file bytes served (with Range) at the part key
+	// DownloadReads is how many item reads a subtitle download takes to
+	// appear (Plex downloads asynchronously); 0 = at once.
+	DownloadReads int
 	// Uploads are the images uploaded as a request body (posters, arts, clearLogos).
 	Uploads []Upload
 	// ImageRequests counts image requests (/library/metadata/{key}/{kind}/{id}).
@@ -214,7 +221,8 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	p := &PMS{MachineID: machineID, Token: token,
 		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
 		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}, photos: map[string][]byte{},
-		options: map[string][]plex.ArtworkOption{}, subtitles: map[int][]byte{}, nextStream: 9000}
+		options: map[string][]plex.ArtworkOption{}, subtitles: map[int][]byte{}, nextStream: 9000,
+		searchable: map[string][]SearchResult{}, partData: map[int][]byte{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"MediaContainer": map[string]any{
@@ -230,6 +238,9 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("POST /library/metadata/{key}/{kind}", p.auth(p.uploadArtwork))
 	mux.HandleFunc("POST /library/metadata/{key}/subtitles", p.auth(p.uploadSubtitle))
 	mux.HandleFunc("GET /library/streams/{file}", p.auth(p.streamText))
+	mux.HandleFunc("GET /library/metadata/{key}/subtitles", p.auth(p.searchSubtitles))
+	mux.HandleFunc("PUT /library/metadata/{key}/subtitles", p.auth(p.downloadSubtitle))
+	mux.HandleFunc("GET /library/parts/{id}/{stamp}/{file}", p.auth(p.partFile))
 	mux.HandleFunc("PUT /library/parts/{id}", p.auth(p.selectSubtitle))
 	mux.HandleFunc("GET /library/metadata/{key}/{kind}", p.auth(p.listArtworkOptions))
 	mux.HandleFunc("PUT /library/metadata/{key}/{kind}", p.auth(p.selectArtwork))
@@ -426,6 +437,7 @@ func (p *PMS) item(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 		return
 	}
+	p.landDownloadsLocked()
 	m, ok := p.byKey[key]
 	if !ok {
 		http.NotFound(w, r)
@@ -692,4 +704,112 @@ func (p *PMS) selectSubtitle(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	p.reindexLocked()
+}
+
+// SearchResult is a result of Plex's subtitle search, with the text Plex
+// downloads when it is picked.
+type SearchResult struct {
+	plex.SubtitleResult
+	Text string
+}
+
+// SetSearchResults sets what GET /library/metadata/{key}/subtitles?language=lang lists.
+func (p *PMS) SetSearchResults(ratingKey, lang string, results ...SearchResult) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.searchable[ratingKey+"/"+lang] = results
+}
+
+func (p *PMS) searchSubtitles(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("language") == "" || q.Get("hearingImpaired") != "0" || q.Get("forced") != "0" {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	p.mu.Lock()
+	res := p.searchable[r.PathValue("key")+"/"+q.Get("language")]
+	p.mu.Unlock()
+	list := []plex.SubtitleResult{}
+	for _, x := range res {
+		list = append(list, x.SubtitleResult)
+	}
+	writeJSON(w, map[string]any{"MediaContainer": map[string]any{"size": len(list), "Stream": list}})
+}
+
+type pendingDownload struct {
+	ratingKey, lang string
+	result          SearchResult
+	reads           int
+}
+
+// downloadSubtitle queues the picked result; it lands on the item's first
+// part, selected, after DownloadReads item reads.
+func (p *PMS) downloadSubtitle(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.writes = append(p.writes, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+	key, want := r.PathValue("key"), r.URL.Query().Get("key")
+	for k, list := range p.searchable {
+		for _, x := range list {
+			if strings.HasPrefix(k, key+"/") && x.Key == want {
+				p.pending = append(p.pending, pendingDownload{key, strings.TrimPrefix(k, key+"/"), x, p.DownloadReads})
+				p.landDownloadsLocked()
+				return
+			}
+		}
+	}
+	http.Error(w, "no such subtitle", http.StatusNotFound)
+}
+
+// landDownloadsLocked adds the downloads that are due; callers hold p.mu.
+func (p *PMS) landDownloadsLocked() {
+	keep := p.pending[:0]
+	for _, d := range p.pending {
+		if d.reads > 0 {
+			d.reads--
+			keep = append(keep, d)
+			continue
+		}
+		p.nextStream++
+		id := p.nextStream
+		p.subtitles[id] = []byte(d.result.Text)
+		for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+			for _, list := range group {
+				for i := range list {
+					if list[i].RatingKey != d.ratingKey || len(list[i].Media) == 0 || len(list[i].Media[0].Part) == 0 {
+						continue
+					}
+					part := &list[i].Media[0].Part[0]
+					for j := range part.Stream {
+						if part.Stream[j].StreamType == plex.StreamSubtitle {
+							part.Stream[j].Selected = false
+						}
+					}
+					part.Stream = append(part.Stream, plex.Stream{ID: id, StreamType: plex.StreamSubtitle, Codec: "srt",
+						LanguageTag: d.lang, Title: d.result.Title, Key: "/library/streams/" + strconv.Itoa(id), Selected: true})
+				}
+			}
+		}
+	}
+	p.pending = keep
+	p.reindexLocked()
+}
+
+// SetPartData makes the part's key serve data (with HTTP Range, as PMS does).
+func (p *PMS) SetPartData(partID int, data []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.partData[partID] = data
+}
+
+func (p *PMS) partFile(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	p.mu.Lock()
+	data, ok := p.partData[id]
+	p.mu.Unlock()
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeContent(w, r, r.PathValue("file"), time.Time{}, bytes.NewReader(data))
 }

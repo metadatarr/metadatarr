@@ -17,6 +17,7 @@ import (
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/fanart"
+	"github.com/vince5678/metadatarr/internal/opensubtitles"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/secret"
@@ -109,7 +110,8 @@ func main() {
 	srv := &http.Server{
 		Addr: addr,
 		Handler: server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine,
-			AI: ai.NewService(db, ai.SettingsConfig(st)), Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db)}),
+			AI: ai.NewService(db, ai.SettingsConfig(st)), Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db),
+			OpenSubtitles: opensubtitles.NewService(db, opensubtitles.SettingsConfig(st), "Metadatarr v"+version.Version)}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

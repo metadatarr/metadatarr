@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -104,5 +105,34 @@ func TestConnectionRankPrefersLocalDirectHTTPS(t *testing.T) {
 	}
 	if conn.URI != local.URL {
 		t.Fatalf("picked %s, want local %s", conn.URI, local.URL)
+	}
+}
+
+func TestReadRange(t *testing.T) {
+	pms := plextest.NewPMS(t, "m", "tok")
+	pms.SetPartData(5, []byte("0123456789"))
+	c := plex.NewPMS(pms.URL, secret.String("tok"), "c")
+	ctx := context.Background()
+	for _, tc := range []struct {
+		key     string
+		off, n  int64
+		want    string
+		wantErr bool
+	}{
+		{"/library/parts/5/1/f.mkv", 0, 4, "0123", false},
+		{"/library/parts/5/1/f.mkv", 6, 4, "6789", false},
+		{"/library/parts/6/1/f.mkv", 0, 4, "", true}, // 404
+		{"/elsewhere", 0, 4, "", true},
+	} {
+		got, err := c.ReadRange(ctx, tc.key, tc.off, tc.n)
+		if string(got) != tc.want || (err != nil) != tc.wantErr {
+			t.Errorf("ReadRange(%s, %d, %d) = %q, %v", tc.key, tc.off, tc.n, got, err)
+		}
+	}
+	// A server that ignores Range (200) is refused, not streamed.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("whole file")) }))
+	defer srv.Close()
+	if _, err := plex.NewPMS(srv.URL, "tok", "c").ReadRange(ctx, "/library/parts/1/1/f", 0, 4); err == nil {
+		t.Error("200 answer accepted")
 	}
 }

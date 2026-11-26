@@ -21,9 +21,10 @@ import (
 	"github.com/vince5678/metadatarr/internal/subtitles"
 )
 
-// Subtitle studio (#105). Reads go through Plex's stream route; the only
-// write is the upload from handleSaveSubtitle (plus restoring the subtitle
-// selection Plex changes on upload), on an explicit click.
+// Subtitle studio (#105). Reads go through Plex's stream route; the writes
+// are the upload from handleSaveSubtitle and Plex downloading a picked search
+// result (subtitle_sources.go), each restoring the subtitle selection Plex
+// changes, on an explicit click.
 
 const maxSubtitleFile = 2 << 20
 
@@ -235,30 +236,33 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleCreateSubtitleDraft starts a draft from an uploaded file or from one
-// of the item's external tracks (multipart: file or stream = stream id, lang,
+// handleCreateSubtitleDraft starts a draft from an uploaded file, one of the
+// item's external tracks or a search candidate (multipart: file, stream =
+// stream id or candidate = "plex:<key>" / "opensubtitles:<file id>"; lang;
 // reference = stream id, optional): it is parsed, the reference read through
-// Plex, and the candidate aligned against it.
+// Plex, and the subtitle aligned against it. A candidate is downloaded here,
+// on the user's click.
 func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Request) {
+	const fields = "fields: file, stream (stream id) or candidate (source:id), lang (two letters), reference (stream id, optional)"
 	r.Body = http.MaxBytesReader(w, r.Body, maxSubtitleFile+64<<10)
 	if err := r.ParseMultipartForm(maxSubtitleFile + 64<<10); err != nil {
 		writeError(w, http.StatusBadRequest, "send a subtitle file (multipart field \"file\", at most 2 MB)")
 		return
 	}
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
-	lang := r.FormValue("lang")
+	lang, candidate := r.FormValue("lang"), r.FormValue("candidate")
 	refID, refErr := strconv.Atoi(cmp.Or(r.FormValue("reference"), "0"))
 	streamID, streamErr := strconv.Atoi(cmp.Or(r.FormValue("stream"), "0"))
 	if !langParam.MatchString(lang) || refErr != nil || streamErr != nil {
-		writeError(w, http.StatusBadRequest, "fields: file or stream (stream id), lang (two letters), reference (stream id, optional)")
+		writeError(w, http.StatusBadRequest, fields)
 		return
 	}
 	var data []byte
 	source := ""
-	if streamID == 0 {
+	if streamID == 0 && candidate == "" {
 		f, hdr, err := r.FormFile("file")
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "fields: file or stream (stream id), lang (two letters), reference (stream id, optional)")
+			writeError(w, http.StatusBadRequest, fields)
 			return
 		}
 		defer func() { _ = f.Close() }()
@@ -273,13 +277,18 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if streamID != 0 {
-		var apiErr *apiError
-		if data, apiErr = st.readTrack(r.Context(), streamID); apiErr != nil {
-			writeError(w, apiErr.status, apiErr.msg)
-			return
-		}
+	rawStreamID, quotaLeft := 0, -1
+	var apiErr *apiError
+	switch {
+	case streamID != 0:
+		data, apiErr = st.readTrack(r.Context(), streamID)
 		source = "Plex track #" + strconv.Itoa(streamID)
+	case candidate != "":
+		data, source, rawStreamID, quotaLeft, apiErr = s.fetchCandidate(r.Context(), st, candidate)
+	}
+	if apiErr != nil {
+		writeError(w, apiErr.status, apiErr.msg)
+		return
 	}
 	raw, err := subtitles.Parse(data)
 	if err != nil {
@@ -293,13 +302,17 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 	}
 	cues, fit := subtitles.Align(ref, raw)
 	d := subtitles.Draft{RatingKey: st.item.RatingKey, Lang: lang, Source: source, ReferenceID: refID,
-		Reference: ref, Raw: raw, Cues: cues, Fit: fit}
+		Reference: ref, Raw: raw, Cues: cues, Fit: fit, RawStreamID: rawStreamID}
 	if err := s.subtitles.Create(r.Context(), &d); err != nil {
 		slog.Error("create subtitle draft", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not store the draft")
 		return
 	}
-	writeJSON(w, http.StatusCreated, st.view(d))
+	v := st.view(d)
+	if quotaLeft >= 0 {
+		v["downloads_left"] = quotaLeft
+	}
+	writeJSON(w, http.StatusCreated, v)
 }
 
 // draft loads the draft named in the path, answering 404 itself.

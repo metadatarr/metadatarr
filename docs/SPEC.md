@@ -27,7 +27,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
-| Subtitle studio: align, edit and upload a target-language subtitle (movies) | ✅ (#105, user file) | provider search, AI translation, embedded references, episodes |
+| Subtitle studio: align, edit and upload a target-language subtitle (movies) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com) | AI translation, embedded references, episodes |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -223,7 +223,8 @@ For each item (and season, for shows):
   | Selection | `PUT /library/parts/{id}?subtitleStreamID={id}&allParts=1` (0 = none) | ✅ |
   | Delete | `DELETE /library/streams/{id}` | `403` unless "Allow media deletion" is on |
   | File bytes (release hash) | the Part key with `Range` | ✅ `206` |
-  | Plex's own subtitle search | `GET /library/metadata/{key}/subtitles?language=` | ✅ candidates with `score` |
+  | Plex's own subtitle search | `GET /library/metadata/{key}/subtitles?language=&hearingImpaired=0&forced=0` | ✅ candidates with `score`, no `perfectMatch` |
+  | Plex downloads a search result | `PUT /library/metadata/{key}/subtitles?key=<result key>` | asynchronous: the stream appears on a later read; Plex selects it |
 
   A stream with a `key` is external (readable); without one it is embedded.
   Image codecs (PGS, VobSub) are never usable as a reference (no OCR).
@@ -435,6 +436,12 @@ buckets, and it is the default tab.
     (`PUT /library/parts/{id}?subtitleStreamID=`) unless the user asked to
     select the new track. The new stream id is recorded on the draft, so a
     later delete only ever targets streams Metadatarr uploaded.
+  - `POST /api/items/{key}/subtitles/drafts` with `candidate=plex:<key>`
+    (subtitle studio, "Try this one"): makes Plex download one of its own
+    search results (`PUT /library/metadata/{key}/subtitles?key=`), waits up
+    to 30 s for the new stream, then restores the previous subtitle
+    selection. The raw download's stream id is recorded on the draft
+    (`raw_stream_id`); it stays in Plex until deletion lands (#113).
   - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
     metadata refresh keeps it. The item is then re-read from Plex, its checks
     recomputed, and the updated detail returned.
@@ -454,11 +461,11 @@ buckets, and it is the default tab.
 A full page per item and language, `/items/{key}/subtitles/{lang}`, linked
 from the item's "Audio & subtitles" section. A target-language subtitle is
 **timed against a subtitle already in Plex** (the reference), checked line by
-line, then uploaded on an explicit click. First slice: **movies**, a
-**user-uploaded file** as the source, external (sidecar/downloaded) text
-tracks as the reference. Provider search (OpenSubtitles, Plex's own search),
-AI translation, embedded references (demux through `Range`) and episodes
-come later.
+line, then uploaded on an explicit click. **Movies**; sources: a
+**user-uploaded file**, a track already in Plex, or a **search candidate**
+from Plex's own search or OpenSubtitles.com (#108). External
+(sidecar/downloaded) text tracks are the reference. AI translation, embedded
+references (demux through `Range`) and episodes come later.
 
 - **Overview** (nav "Subtitle studio", `/subtitles`): every movie of the
   movie libraries, with its subtitle status in the library's language:
@@ -484,6 +491,26 @@ come later.
 - **Upload:** `.srt`, `.ass`/`.ssa`, `.vtt`, at most 2 MB; UTF-8, UTF-16 (BOM)
   or Windows-1252/ISO-8859-1, converted to UTF-8. ASS italics/bold become
   `<i>`/`<b>`; other overrides are dropped.
+- **Candidates** (#108, "Find a subtitle", on a click; listing only reads):
+  - **Plex's own search** (no key): Plex asks OpenSubtitles through its
+    servers. Its `score` is shown; it can't tell a hash match. "Try this one"
+    makes Plex download the file onto the item (a Plex write, see "Editing in
+    Plex"), Metadatarr reads it back, aligns it and creates a draft. The raw
+    download stays in Plex as its own track; the studio says so (removal: #113).
+  - **OpenSubtitles.com** (optional): `opensubtitles_api_key`, and
+    `opensubtitles_username` / `opensubtitles_password` for a login (all
+    secrets; with a login, downloads count on the account and the studio
+    shows the daily quota left). One search by **movie hash** (file size +
+    64-bit sums of the first and last 64 KB, read through Plex with two
+    `Range` requests on the Part key), IMDb and TMDB id and language; the
+    title or file name is searched only when Plex has no id. Searches are
+    cached in SQLite for 24 h (`opensubtitles_searches`); requests are
+    throttled (4 per second), 429/5xx retried with backoff. A download costs
+    one of the daily quota, so it happens only on "Try this one".
+  - **Ranking:** hash match, then release-name similarity to the movie's file
+    name (word overlap, in tenths), then frame rate (same as the video stream,
+    unknown, different), then downloads (Plex: score).
+  - After a poor sync, "Try the next one" takes the next candidate in one click.
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
   tracks in 100 ms bins, FFT cross-correlation for each frame-rate ratio
   (1, 25/23.976, 24/23.976, 25/24 and their inverses), refined to 10 ms, then
@@ -512,7 +539,8 @@ come later.
   - `GET /api/subtitles`: the overview rows (movies, target language, whether the scan saw it, last check) and the threshold.
   - `POST /api/items/{key}/subtitles/sync`: check one movie (read only), store and return the result.
   - `GET /api/items/{key}/subtitles?lang=`: tracks, default reference, whether the language exists, drafts.
-  - `POST /api/items/{key}/subtitles/drafts` (multipart `file` or `stream` = an external track's id, `lang`, optional `reference`): parse, read the reference, align, store.
+  - `GET /api/items/{key}/subtitles/candidates?lang=`: both sources ranked, each source's error, the movie's release name and fps, whether OpenSubtitles.com is configured, its quota (with a login).
+  - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`): get the file (a candidate is downloaded now), parse, read the reference, align, store. An OpenSubtitles download returns `downloads_left`.
   - `GET|PATCH|DELETE /api/items/{key}/subtitles/drafts/{id}`: read (with analysis), replace the cues (`{"cues": [...]}`), discard.
   - `POST …/drafts/{id}/align` `{"reference_id"}`: re-align the original file (replaces edits).
   - `POST …/drafts/{id}/save` `{"forced", "hearing_impaired", "select", "override"}`: upload to Plex (see "Editing in Plex").

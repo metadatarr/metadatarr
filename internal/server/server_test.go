@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/vince5678/metadatarr/internal/ai"
 	"github.com/vince5678/metadatarr/internal/ai/aitest"
@@ -20,6 +21,8 @@ import (
 	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/fanart"
 	"github.com/vince5678/metadatarr/internal/fanart/fanarttest"
+	"github.com/vince5678/metadatarr/internal/opensubtitles"
+	"github.com/vince5678/metadatarr/internal/opensubtitles/opensubtitlestest"
 	"github.com/vince5678/metadatarr/internal/plex"
 	"github.com/vince5678/metadatarr/internal/plex/plextest"
 	"github.com/vince5678/metadatarr/internal/scanner"
@@ -52,6 +55,8 @@ type testEnv struct {
 	fanart *fanarttest.Fake
 	// ai is a fake OpenRouter accepting the key "sk-or-key".
 	ai *aitest.Fake
+	// opensubs is a fake OpenSubtitles.com accepting the key "os-key" and the login neo / zion.
+	opensubs *opensubtitlestest.Fake
 	// images are the provider images (TMDB, fanart.tv) by URL; fetched lists
 	// the URLs downloaded.
 	images  map[string][]byte
@@ -98,7 +103,10 @@ func newEnv(t *testing.T) *testEnv {
 	fakeAI := aitest.New(t, "sk-or-key")
 	aiSvc := ai.NewService(db, ai.SettingsConfig(st))
 	aiSvc.NewClient = fakeAI.Client
-	e := &testEnv{t: t, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, ai: fakeAI, c: newBrowser(), images: map[string][]byte{}, sm: sm}
+	fakeOS := opensubtitlestest.New(t, "os-key", "neo", "zion")
+	osSvc := opensubtitles.NewService(db, opensubtitles.SettingsConfig(st), "test")
+	osSvc.NewClient = fakeOS.Client
+	e := &testEnv{t: t, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, ai: fakeAI, opensubs: fakeOS, c: newBrowser(), images: map[string][]byte{}, sm: sm}
 	var mu sync.Mutex
 	fetch := func(_ context.Context, u string) ([]byte, error) {
 		mu.Lock()
@@ -110,7 +118,8 @@ func newEnv(t *testing.T) *testEnv {
 		return nil, errors.New("HTTP 404")
 	}
 	e.srv = httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
-		Checks: engine, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db)}))
+		Checks: engine, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db),
+		OpenSubtitles: osSvc, PlexDownloadWait: time.Second}))
 	t.Cleanup(e.srv.Close)
 	return e
 }

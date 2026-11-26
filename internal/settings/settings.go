@@ -69,6 +69,10 @@ const (
 	KeySubtitleReferenceLangs = "subtitle_reference_langs"
 	KeySubtitleSyncThreshold  = "subtitle_sync_threshold"
 
+	KeyOpenSubtitlesAPIKey   = "opensubtitles_api_key"
+	KeyOpenSubtitlesUsername = "opensubtitles_username"
+	KeyOpenSubtitlesPassword = "opensubtitles_password"
+
 	KeyArtLangsPoster     = "art_langs_poster"
 	KeyArtLangsBackground = "art_langs_background"
 	KeyArtLangsLogo       = "art_langs_logo"
@@ -172,6 +176,24 @@ var Definitions = []Definition{
 		Default:     "80",
 		Description: "Subtitle studio: sync quality (0–100) below which a subtitle is shown as poor and needs an explicit override to be saved to Plex.",
 		Validate:    intBetween(0, 100),
+	},
+	{
+		Key:         KeyOpenSubtitlesAPIKey,
+		Env:         "METADATARR_OPENSUBTITLES_API_KEY",
+		Secret:      true,
+		Description: "Subtitle studio: OpenSubtitles.com API key, to search it as a subtitle source. Leave empty to use Plex's own search only.",
+	},
+	{
+		Key:         KeyOpenSubtitlesUsername,
+		Env:         "METADATARR_OPENSUBTITLES_USERNAME",
+		Secret:      true,
+		Description: "Subtitle studio: OpenSubtitles.com username. With the password, downloads count against your account's daily quota (shown in the studio).",
+	},
+	{
+		Key:         KeyOpenSubtitlesPassword,
+		Env:         "METADATARR_OPENSUBTITLES_PASSWORD",
+		Secret:      true,
+		Description: "Subtitle studio: OpenSubtitles.com password.",
 	},
 	artLangs(KeyArtLangsPoster, "METADATARR_ART_LANGS_POSTER", "posters"),
 	artLangs(KeyArtLangsBackground, "METADATARR_ART_LANGS_BACKGROUND", "backgrounds"),

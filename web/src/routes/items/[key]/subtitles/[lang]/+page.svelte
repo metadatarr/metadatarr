@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, ApiError, type Cue, type ItemDetail, type SubtitleDraftView, type SubtitleInfo } from '#lib/api.ts';
+	import { api, ApiError, type Cue, type ItemDetail, type SubtitleCandidates, type SubtitleDraftView, type SubtitleInfo } from '#lib/api.ts';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
 
 	// Subtitle studio (#105): a target-language subtitle aligned against a
@@ -48,13 +48,15 @@
 
 	// --- Sources -----------------------------------------------------------
 	let dragOver = $state(false);
-	// upload starts a draft from a file, or from a track already in Plex (its id).
-	async function upload(file: File | number | undefined) {
+	// upload starts a draft from a file, a track already in Plex (its id) or a
+	// search candidate ("source:id", downloaded now, on this click).
+	async function upload(file: File | number | string | undefined) {
 		if (!file) return;
 		busy = true;
 		error = null;
 		const form = new FormData();
 		if (typeof file === 'number') form.set('stream', String(file));
+		else if (typeof file === 'string') form.set('candidate', file);
 		else form.set('file', file);
 		form.set('lang', lang);
 		if (refChoice) form.set('reference', String(refChoice));
@@ -63,6 +65,7 @@
 			const data = await res.json();
 			if (!res.ok) throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`, data);
 			show(data);
+			if (found?.quota && typeof data.downloads_left === 'number') found.quota.remaining = data.downloads_left;
 			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
 		} catch (e) {
 			error = (e as Error).message;
@@ -70,6 +73,30 @@
 			busy = false;
 		}
 	}
+	// --- Candidates: Plex's own search and OpenSubtitles.com (listing only reads) ---
+	let found = $state<SubtitleCandidates | null>(null);
+	let searching = $state(false);
+	let tried = $state(-1);
+	async function search() {
+		searching = true;
+		error = null;
+		try {
+			found = await api<SubtitleCandidates>('GET', `${base}/candidates?lang=${lang}`);
+			tried = -1;
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			searching = false;
+		}
+	}
+	async function tryCandidate(i: number) {
+		const c = found?.candidates[i];
+		if (!c) return;
+		tried = i;
+		await upload(`${c.source}:${c.id}`);
+	}
+	const next = $derived(found && view?.poor && tried >= 0 && tried + 1 < found.candidates.length ? found.candidates[tried + 1] : null);
+
 	async function realign() {
 		if (!view) return;
 		busy = true;
@@ -371,7 +398,7 @@
 				</ul>
 			{/if}
 			<h2 class="font-semibold">Drafts</h2>
-			{#if !info.drafts.length}<p class="mt-1 text-muted">None yet. Provider search and AI translation will come later (#105).</p>{/if}
+			{#if !info.drafts.length}<p class="mt-1 text-muted">None yet: upload a file or search for one below.</p>{/if}
 			<ul class="mt-1 space-y-1">
 				{#each info.drafts as d (d.id)}
 					<li class="flex flex-wrap items-center gap-2">
@@ -381,6 +408,50 @@
 					</li>
 				{/each}
 			</ul>
+		</div>
+		<div class="card-sticker p-3 text-sm md:col-span-2">
+			<div class="flex flex-wrap items-center gap-2">
+				<h2 class="font-semibold">Find a subtitle</h2>
+				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" onclick={search} disabled={searching || busy}>
+					{searching ? 'Searching…' : found ? 'Search again' : 'Search for subtitles'}
+				</button>
+				{#if found?.quota}
+					<span class="ml-auto text-xs text-muted">OpenSubtitles.com: {found.quota.remaining} of {found.quota.allowed} downloads left today</span>
+				{/if}
+			</div>
+			{#if found}
+				{#each Object.entries(found.errors) as [src, msg] (src)}<p class="mt-1 text-danger">{src === 'plex' ? 'Plex' : 'OpenSubtitles.com'}: {msg}</p>{/each}
+				{#if !found.opensubtitles}<p class="mt-1 text-xs text-muted">Add an OpenSubtitles.com API key in Settings to search it too, by file hash.</p>{/if}
+				{#if next}
+					<p class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-sun/30 p-2" role="status">
+						Poor sync with this one.
+						<button type="button" class="btn-sticker px-2 py-0.5 text-xs" disabled={busy} onclick={() => tryCandidate(tried + 1)}>Try the next one: {next.release || next.id}</button>
+					</p>
+				{/if}
+				{#if found.candidates.length}
+					<p class="mt-1 text-xs text-muted">Ranked by file hash match, then how close the release name is to <span class="font-mono">{found.release || 'the file'}</span>{found.fps ? `, frame rate (${found.fps} fps)` : ''}, then downloads. Trying one downloads it.</p>
+					<table class="mt-2 w-full text-left text-xs">
+						<thead class="text-muted"><tr><th class="py-1">Release</th><th>Source</th><th>Hash</th><th>fps</th><th>Downloads / score</th><th></th></tr></thead>
+						<tbody>
+							{#each found.candidates as c, i (c.source + c.id)}
+								<tr class="border-t border-line/20 {tried === i ? 'bg-sun/15 font-semibold' : ''}">
+									<td class="max-w-[20rem] truncate py-1 font-mono" title={c.release}>{c.release || '—'}{c.hearing_impaired ? ' · SDH' : ''}{c.machine_made ? ' · machine translated' : ''}</td>
+									<td>{c.source === 'plex' ? `Plex${c.provider ? ` (${c.provider})` : ''}` : 'OpenSubtitles.com'}</td>
+									<td>{c.hash_match ? '✓' : ''}</td>
+									<td class={c.fps_match < 0 ? 'text-danger' : ''}>{c.fps ? c.fps : '—'}</td>
+									<td>{c.source === 'plex' ? `score ${c.downloads}` : c.downloads}</td>
+									<td class="text-right">
+										<button type="button" class="btn-sticker px-2 py-0.5" disabled={busy || !readable.length} onclick={() => tryCandidate(i)}>
+											{busy && tried === i ? 'Downloading…' : 'Try this one'}
+										</button>
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+					<p class="mt-1 text-xs text-muted">A Plex result is downloaded by Plex onto the item and stays there as its own track: delete it in Plex once you have saved yours (automatic removal is planned, #113).</p>
+				{:else}<p class="mt-1 text-muted">No subtitle found in {lang}.</p>{/if}
+			{/if}
 		</div>
 	</section>
 
@@ -402,6 +473,9 @@
 			</span>
 		</section>
 		{#if saved}<p class="mt-2 text-sm text-ok" role="status">Uploaded to Plex. The item was re-read and its checks updated.</p>{/if}
+		{#if view.draft.raw_stream_id}
+			<p class="mt-2 text-xs text-muted">Plex's raw download of this subtitle (track #{view.draft.raw_stream_id}) stays in Plex next to what you save. Remove it in Plex Web (needs "Allow media deletion"); Metadatarr will do it later (#113).</p>
+		{/if}
 
 		<div class="mt-3">
 			<SubtitleTimeline reference={view.draft.reference} {cues} raw={view.draft.raw} {before} fit={view.draft.fit}

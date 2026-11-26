@@ -25,9 +25,12 @@ type Draft struct {
 	Cues         []Cue  `json:"cues"`
 	Fit          Fit    `json:"fit"`
 	PlexStreamID int    `json:"plex_stream_id"`
-	SavedAt      string `json:"saved_at"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
+	// RawStreamID is the stream Plex downloaded for a draft from its own
+	// subtitle search (0 otherwise); it stays in Plex until deleted (#113).
+	RawStreamID int    `json:"raw_stream_id"`
+	SavedAt     string `json:"saved_at"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
 }
 
 // Store keeps drafts in SQLite.
@@ -48,19 +51,19 @@ func (s *Store) Create(ctx context.Context, d *Draft) error {
 	d.ID, d.CreatedAt, d.UpdatedAt = hex.EncodeToString(b), s.stamp(), s.stamp()
 	ref, raw, cues, fit := mustJSON(d.Reference), mustJSON(d.Raw), mustJSON(d.Cues), mustJSON(d.Fit)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO subtitle_drafts
-		(id, rating_key, lang, source, reference_id, reference, raw, cues, fit, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.RatingKey, d.Lang, d.Source, d.ReferenceID, ref, raw, cues, fit, d.CreatedAt, d.UpdatedAt)
+		(id, rating_key, lang, source, reference_id, reference, raw, cues, fit, raw_stream_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.RatingKey, d.Lang, d.Source, d.ReferenceID, ref, raw, cues, fit, d.RawStreamID, d.CreatedAt, d.UpdatedAt)
 	return err
 }
 
-const draftCols = `id, rating_key, lang, source, reference_id, reference, raw, cues, fit, plex_stream_id, saved_at, created_at, updated_at`
+const draftCols = `id, rating_key, lang, source, reference_id, reference, raw, cues, fit, plex_stream_id, raw_stream_id, saved_at, created_at, updated_at`
 
 func scanDraft(row interface{ Scan(...any) error }, withCues bool) (Draft, error) {
 	var d Draft
 	var ref, raw, cues, fit string
 	if err := row.Scan(&d.ID, &d.RatingKey, &d.Lang, &d.Source, &d.ReferenceID, &ref, &raw, &cues, &fit,
-		&d.PlexStreamID, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		&d.PlexStreamID, &d.RawStreamID, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
 		return d, err
 	}
 	err := json.Unmarshal([]byte(fit), &d.Fit)

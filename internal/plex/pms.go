@@ -73,6 +73,8 @@ type Stream struct {
 	Forced          bool   `json:"forced"`
 	HearingImpaired bool   `json:"hearingImpaired"`
 	Selected        bool   `json:"selected"`
+	// FrameRate is set on video streams (e.g. 23.976).
+	FrameRate float64 `json:"frameRate"`
 	// Key is set for sidecar and downloaded subtitles ("/library/streams/12"),
 	// empty for tracks embedded in the media file.
 	Key string `json:"key"`
@@ -83,7 +85,12 @@ const StreamSubtitle = 3
 
 // Part is a media file.
 type Part struct {
-	ID     int      `json:"id"`
+	ID int `json:"id"`
+	// Key streams the file ("/library/parts/{id}/{changestamp}/file.mkv");
+	// it answers HTTP Range requests with 206.
+	Key    string   `json:"key"`
+	File   string   `json:"file"` // path on the server, e.g. /movies/The.Matrix.1999.1080p.mkv
+	Size   int64    `json:"size"`
 	Stream []Stream `json:"Stream"`
 }
 
@@ -457,4 +464,75 @@ func (p *PMS) UploadSubtitle(ctx context.Context, ratingKey, name string, srt []
 func (p *PMS) SelectSubtitle(ctx context.Context, partID, streamID int) error {
 	return p.send(ctx, http.MethodPut, "/library/parts/"+strconv.Itoa(partID),
 		url.Values{"subtitleStreamID": {strconv.Itoa(streamID)}, "allParts": {"1"}})
+}
+
+// SubtitleResult is a subtitle Plex's own search found for an item (Plex
+// asks OpenSubtitles through its servers). PMS 1.43.5 sends no perfectMatch.
+type SubtitleResult struct {
+	Key             string  `json:"key"`
+	SourceKey       string  `json:"sourceKey"`
+	ProviderTitle   string  `json:"providerTitle"`
+	Title           string  `json:"title"`
+	DisplayTitle    string  `json:"displayTitle"`
+	Codec           string  `json:"codec"`
+	LanguageCode    string  `json:"languageCode"`
+	Score           float64 `json:"score"`
+	HearingImpaired bool    `json:"hearingImpaired"`
+	Forced          bool    `json:"forced"`
+}
+
+// SearchSubtitles lists the subtitles Plex can download for an item in a
+// language (ISO 639-1), not forced, not SDH. It only reads.
+func (p *PMS) SearchSubtitles(ctx context.Context, ratingKey, lang string) ([]SubtitleResult, error) {
+	var mc struct {
+		MediaContainer struct {
+			Stream []SubtitleResult `json:"Stream"`
+		} `json:"MediaContainer"`
+	}
+	q := url.Values{"language": {lang}, "hearingImpaired": {"0"}, "forced": {"0"}}
+	if err := p.getInto(ctx, "/library/metadata/"+url.PathEscape(ratingKey)+"/subtitles", q, &mc); err != nil {
+		return nil, err
+	}
+	return mc.MediaContainer.Stream, nil
+}
+
+// DownloadSubtitle makes Plex download one of SearchSubtitles' results (its
+// Key, as python-plexapi sends it) onto the item. Plex answers before the new
+// stream exists: re-read the item until it appears.
+func (p *PMS) DownloadSubtitle(ctx context.Context, ratingKey, key string) error {
+	if key == "" {
+		return errors.New("no subtitle key")
+	}
+	return p.send(ctx, http.MethodPut, "/library/metadata/"+url.PathEscape(ratingKey)+"/subtitles", url.Values{"key": {key}})
+}
+
+// ReadRange reads n bytes at offset off of a media part (its Key) with an
+// HTTP Range request. Anything but 206 is an error, so a server ignoring
+// Range never streams a whole movie. It only reads.
+func (p *PMS) ReadRange(ctx context.Context, partKey string, off, n int64) ([]byte, error) {
+	if !strings.HasPrefix(partKey, "/library/parts/") {
+		return nil, fmt.Errorf("not a part key: %q", partKey)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.BaseURL, "/")+partKey, nil)
+	if err != nil {
+		return nil, err
+	}
+	setPlexHeaders(req, p.ClientID, p.Token)
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
+	resp, err := p.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("plex server part range: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return nil, ErrUnauthorized
+	case resp.StatusCode != http.StatusPartialContent:
+		return nil, fmt.Errorf("plex server part range: HTTP %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, n))
+	if err == nil && int64(len(b)) != n {
+		err = fmt.Errorf("plex server part range: got %d bytes, want %d", len(b), n)
+	}
+	return b, err
 }

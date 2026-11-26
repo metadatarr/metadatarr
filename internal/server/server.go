@@ -2,17 +2,20 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/vince5678/metadatarr/internal/ai"
 	"github.com/vince5678/metadatarr/internal/auth"
 	"github.com/vince5678/metadatarr/internal/checks"
 	"github.com/vince5678/metadatarr/internal/fanart"
+	"github.com/vince5678/metadatarr/internal/opensubtitles"
 	"github.com/vince5678/metadatarr/internal/releasenotes"
 	"github.com/vince5678/metadatarr/internal/scanner"
 	"github.com/vince5678/metadatarr/internal/settings"
@@ -34,6 +37,10 @@ type Deps struct {
 	Webhooks *webhook.Store
 	// Subtitles keeps the subtitle studio's drafts.
 	Subtitles *subtitles.Store
+	// OpenSubtitles is the optional OpenSubtitles.com source (nil: unavailable).
+	OpenSubtitles *opensubtitles.Service
+	// PlexDownloadWait bounds the wait for a subtitle Plex downloads (default 30 s).
+	PlexDownloadWait time.Duration
 	// WebhookLimit and BadWebhookLimit rate-limit the Plex webhook endpoint
 	// (requests with the right and a wrong secret; default: 10/s and 1/s).
 	WebhookLimit, BadWebhookLimit *webhook.Limiter
@@ -52,6 +59,9 @@ type Server struct {
 	ai        *ai.Service
 	webhooks  *webhook.Store
 	subtitles *subtitles.Store
+	opensubs  *opensubtitles.Service
+	// plexDownloadWait bounds the wait for a subtitle Plex downloads (default 30 s).
+	plexDownloadWait time.Duration
 	// hookLimit and badHookLimit rate-limit the Plex webhook endpoint.
 	hookLimit, badHookLimit *webhook.Limiter
 	// fetchImage downloads a provider image to redraw.
@@ -63,7 +73,7 @@ type Server struct {
 // URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
-		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit}
+		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit}
 	if s.fetchImage == nil {
 		s.fetchImage = fetchProviderImage
 	}
@@ -122,6 +132,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/subtitles", s.requireSession(s.handleSubtitleOverview))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/sync", s.requireSession(s.handleCheckSubtitleSync))
 	mux.HandleFunc("GET /api/items/{key}/subtitles", s.requireSession(s.handleSubtitles))
+	mux.HandleFunc("GET /api/items/{key}/subtitles/candidates", s.requireSession(s.handleSubtitleCandidates))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts", s.requireSession(s.handleCreateSubtitleDraft))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/drafts/{id}", s.requireSession(s.handleGetSubtitleDraft))
 	mux.HandleFunc("PATCH /api/items/{key}/subtitles/drafts/{id}", s.requireSession(s.handleEditSubtitleDraft))
