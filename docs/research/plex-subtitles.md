@@ -1,7 +1,7 @@
 # Research: subtitles through the Plex API (#105)
 
-> Status: **verified on a real server (PMS 1.43.5, 2026-11-26)**, except reading
-> embedded tracks and the refresh test. See
+> Status: **verified on a real server (PMS 1.43.5, 2026-11-26)**, except the
+> refresh test; embedded tracks through `Range` verified 2026-11-27 (#110). See
 > [Probe results](#probe-results-pms-143511079). Next: update spec §7 / §8.
 
 Goal of #105: make the subtitle studio work **without disk access** to the media.
@@ -227,8 +227,29 @@ French sidecar (read-only, then `--write`), one with embedded ASS tracks only
 - [ ] `DELETE` removes it: `403` without "Allow media deletion"; with it on, removal from Plex Web worked, the API `DELETE` is untested
 - [x] Embedded text streams through `/library/streams/{id}.srt?format=srt`: **no** (`501`)
 - [x] Embedded text streams through the transcoder: **no** (`400`, selected or not), Plex Web's exact requests untested
-- [ ] Matroska files: does `Cues` index the subtitle track (`mkvinfo`), so a demux through `Range` reads only those clusters?
+- [x] Matroska files: does `Cues` index the subtitle track, so a demux through `Range` reads only those blocks? **Yes, on every file tried** (#110, below)
 - [x] `Range` on the part URL returns `206`
 - [ ] `levels` returns data; `autoAdjustSubtitle=1` changes timings (`404` / no change without voice-activity analysis)
 - [x] Plex subtitle search returns candidates without extra setup
 - [x] Plex version: 1.43.5.11079 for everything above
+
+## Embedded text tracks through `Range` (#110, 2026-11-27)
+
+Metadatarr's own demuxers (`internal/subtitles/mkv.go`, `mp4.go`) were run
+through the subtitle sync check on every movie of a real library (PMS
+1.43.5, 141 movies) instead of
+`mkvinfo`:
+
+- **Every MKV's `Cues` listed its text subtitle blocks**, with
+  `CueRelativePosition`, so each cue is one small `Range` read (`CueRelativePosition`
+  counts from the Cluster's data, after its header). No file needed the
+  whole-file fallback. ffmpeg's muxer indexes subtitle blocks too.
+- A track's position in the file is the stream's `index` in Plex's JSON
+  (ffprobe order: `TrackEntry` order in Matroska, `trak` order in MP4).
+- Reading two tracks (reference + target, ~1,500 cues each) took 5–19 s on
+  the LAN, then ~0.2 s from the cache. 39 movies scored 77–99 %, with real
+  offsets found (+7.9 s, +8.0 s) on tracks never readable before.
+- The whole-file fallback, forced on a 21.7 GB MKV: `download=1` streamed at
+  ~180 MB/s (about 2 minutes), 1,392 cues of an ASS track.
+- No MP4 with a text track was in the library: `tx3g` is covered by a fixture
+  only.

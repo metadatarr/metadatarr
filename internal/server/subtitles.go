@@ -21,7 +21,8 @@ import (
 	"github.com/vince5678/metadatarr/internal/subtitles"
 )
 
-// Subtitle studio (#105). Reads go through Plex's stream route; the writes
+// Subtitle studio (#105). Reads go through Plex's stream route, or the part
+// route for tracks embedded in the file (embedded.go); the writes
 // are the upload from handleSaveSubtitle and Plex downloading a picked search
 // result (subtitle_sources.go), each restoring the subtitle selection Plex
 // changes, on an explicit click.
@@ -44,10 +45,16 @@ type subtitleStream struct {
 	Forced          bool   `json:"forced"`
 	HearingImpaired bool   `json:"hearing_impaired"`
 	Selected        bool   `json:"selected"`
-	// Kind is "external" (sidecar, downloaded or uploaded: readable),
-	// "embedded" (text inside the media file: not readable yet) or "image".
+	// Kind is "external" (sidecar, downloaded or uploaded), "embedded" (text
+	// inside the media file: readable in MKV and MP4) or "image" (never readable).
 	Kind     string `json:"kind"`
 	Readable bool   `json:"readable"`
+	// Reading is the progress (%) of the whole-file read of an embedded track, while it runs.
+	Reading *int `json:"reading,omitempty"`
+
+	partKey, container string
+	partSize           int64
+	index              int
 }
 
 func subtitleStreams(m plex.Metadata) []subtitleStream {
@@ -63,12 +70,15 @@ func subtitleStreams(m plex.Metadata) []subtitleStream {
 					lang = checks.NormLang(st.LanguageCode)
 				}
 				v := subtitleStream{ID: st.ID, PartID: part.ID, Language: lang, Title: cmp.Or(st.DisplayTitle, st.Title),
-					Codec: st.Codec, Forced: st.Forced, HearingImpaired: st.HearingImpaired, Selected: st.Selected, Kind: "embedded"}
+					Codec: st.Codec, Forced: st.Forced, HearingImpaired: st.HearingImpaired, Selected: st.Selected, Kind: "embedded",
+					partKey: part.Key, container: strings.ToLower(part.Container), partSize: part.Size, index: st.Index}
 				switch {
 				case !textCodecs[strings.ToLower(st.Codec)]:
 					v.Kind = "image"
 				case st.Key != "":
 					v.Kind, v.Readable = "external", true
+				default:
+					v.Readable = demuxable[v.container] && part.Size > 0 && strings.HasPrefix(part.Key, "/library/parts/")
 				}
 				out = append(out, v)
 			}
@@ -78,18 +88,22 @@ func subtitleStreams(m plex.Metadata) []subtitleStream {
 }
 
 // pickReference returns the preferred readable reference stream (0 if none):
-// languages in the order of prefs, full before forced, then SDH.
+// languages in the order of prefs, full before forced, then SDH, external
+// before embedded (cheaper to read).
 func pickReference(streams []subtitleStream, prefs []string, target string) int {
 	rank := func(s subtitleStream) int {
 		i := slices.Index(prefs, s.Language)
 		if i < 0 {
 			i = len(prefs)
 		}
-		r := i * 4
+		r := i * 8
 		if s.Forced {
-			r += 2
+			r += 4
 		}
 		if s.HearingImpaired {
+			r += 2
+		}
+		if s.Kind == "embedded" {
 			r++
 		}
 		return r
@@ -105,6 +119,7 @@ func pickReference(streams []subtitleStream, prefs []string, target string) int 
 
 // studio holds what every studio route needs: the item, a Plex client and settings.
 type studio struct {
+	srv       *Server
 	item      checks.ItemDetail
 	pms       *plex.PMS
 	threshold int
@@ -124,7 +139,7 @@ func (s *Server) openStudio(w http.ResponseWriter, r *http.Request) (*studio, bo
 		writeError(w, http.StatusInternalServerError, "could not read the server configuration")
 		return nil, false
 	}
-	st := &studio{item: d, pms: pms, threshold: 80, prefs: []string{"en"}}
+	st := &studio{srv: s, item: d, pms: pms, threshold: 80, prefs: []string{"en"}}
 	if v, err := s.settings.Get(r.Context(), settings.KeySubtitleSyncThreshold); err == nil {
 		if n, err := strconv.Atoi(v); err == nil {
 			st.threshold = n
@@ -162,7 +177,7 @@ func (st *studio) readReference(ctx context.Context, id int, lang string) ([]sub
 		id = pickReference(streams, st.prefs, lang)
 	}
 	if id == 0 {
-		return nil, 0, &apiError{http.StatusConflict, "this item has no external text subtitle to use as the reference (embedded and image subtitles can't be read yet)"}
+		return nil, 0, &apiError{http.StatusConflict, "this item has no readable text subtitle to use as the reference (image subtitles can't be read)"}
 	}
 	data, apiErr := st.readTrackOf(ctx, streams, id)
 	if apiErr != nil {
@@ -175,7 +190,7 @@ func (st *studio) readReference(ctx context.Context, id int, lang string) ([]sub
 	return cues, id, nil
 }
 
-// readTrack reads one of the item's readable (external text) subtitle tracks.
+// readTrack reads one of the item's readable subtitle tracks.
 func (st *studio) readTrack(ctx context.Context, id int) ([]byte, *apiError) {
 	streams, err := st.streams(ctx)
 	if err != nil {
@@ -186,8 +201,12 @@ func (st *studio) readTrack(ctx context.Context, id int) ([]byte, *apiError) {
 }
 
 func (st *studio) readTrackOf(ctx context.Context, streams []subtitleStream, id int) ([]byte, *apiError) {
-	if !slices.ContainsFunc(streams, func(s subtitleStream) bool { return s.ID == id && s.Readable }) {
+	i := slices.IndexFunc(streams, func(s subtitleStream) bool { return s.ID == id && s.Readable })
+	if i < 0 {
 		return nil, &apiError{http.StatusBadRequest, "not one of this item's readable subtitle tracks"}
+	}
+	if streams[i].Kind == "embedded" {
+		return st.readEmbedded(ctx, streams[i])
 	}
 	data, err := st.pms.SubtitleText(ctx, id)
 	if err != nil {
@@ -221,6 +240,11 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("subtitle streams", "item", st.item.RatingKey, "err", err)
 		writeError(w, http.StatusBadGateway, "could not read the item from Plex")
 		return
+	}
+	for i, x := range streams {
+		if p := s.reads.percent(x.partKey); x.Kind == "embedded" && p >= 0 {
+			streams[i].Reading = &p
+		}
 	}
 	drafts, err := s.subtitles.List(r.Context(), st.item.RatingKey, lang)
 	if err != nil {
@@ -537,7 +561,7 @@ func (s *Server) handleSubtitleOverview(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "threshold": threshold})
 }
 
-// handleCheckSubtitleSync scores a movie's external target-language subtitle
+// handleCheckSubtitleSync scores a movie's readable target-language subtitle
 // against its reference track, as is and after auto-alignment, and stores
 // the result. Forced tracks are skipped (they cover little speech by design);
 // the selected track is preferred. It only reads from Plex.
@@ -572,7 +596,10 @@ func (s *Server) handleCheckSubtitleSync(w http.ResponseWriter, r *http.Request)
 		c.StreamID, c.StreamTitle = target.ID, target.Title
 		c.Status = subtitles.SyncNoReference
 		if c.ReferenceID = pickReference(streams, st.prefs, c.Lang); c.ReferenceID != 0 {
-			s.scoreSync(ctx, st, streams, &c)
+			if apiErr := s.scoreSync(ctx, st, streams, &c); apiErr != nil && apiErr.status == http.StatusConflict {
+				writeError(w, apiErr.status, apiErr.msg) // a whole-file read is running: nothing to store yet
+				return
+			}
 		}
 	}
 	if err := s.subtitles.SaveSync(ctx, st.item.RatingKey, &c); err != nil {
@@ -583,23 +610,24 @@ func (s *Server) handleCheckSubtitleSync(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"check": c})
 }
 
-func (s *Server) scoreSync(ctx context.Context, st *studio, streams []subtitleStream, c *subtitles.SyncCheck) {
+func (s *Server) scoreSync(ctx context.Context, st *studio, streams []subtitleStream, c *subtitles.SyncCheck) *apiError {
 	c.Status = subtitles.SyncError
 	refData, apiErr := st.readTrackOf(ctx, streams, c.ReferenceID)
 	if apiErr != nil {
-		return
+		return apiErr
 	}
 	data, apiErr := st.readTrackOf(ctx, streams, c.StreamID)
 	if apiErr != nil {
-		return
+		return apiErr
 	}
 	ref, err1 := subtitles.Parse(refData)
 	cand, err2 := subtitles.Parse(data)
 	if err1 != nil || err2 != nil {
-		return
+		return nil
 	}
 	aligned, fit := subtitles.Align(ref, cand)
 	c.Status, c.Fit = subtitles.SyncChecked, fit.Label()
 	c.Score = subtitles.Analyze(ref, cand).Score
 	c.AlignedScore = subtitles.Analyze(ref, aligned).Score
+	return nil
 }

@@ -106,8 +106,9 @@ func (e *env) seed() {
 
 func (e *env) wait(t *testing.T, id int64) Scan {
 	t.Helper()
-	// Generous: CI runners with -race and coverage are several times slower.
-	deadline := time.Now().Add(60 * time.Second)
+	// Only catches a hung scan: shared CI runners with -race and coverage ran
+	// TestLargeLibrary in over 60 s.
+	deadline := time.Now().Add(5 * time.Minute)
 	for time.Now().Before(deadline) {
 		s, err := e.m.Get(e.ctx, id)
 		if err != nil {

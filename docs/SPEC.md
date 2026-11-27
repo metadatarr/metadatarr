@@ -27,7 +27,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
-| Subtitle studio: align, edit and upload a target-language subtitle (movies) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com) | AI translation, embedded references, episodes |
+| Subtitle studio: align, edit and upload a target-language subtitle (movies) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks) | AI translation, episodes |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -218,7 +218,8 @@ For each item (and season, for shows):
   | Need | Route | Result |
   |---|---|---|
   | Read a sidecar/downloaded/uploaded track | `GET /library/streams/{id}.srt?format=srt&encoding=utf-8` | ✅ SRT (Plex converts ASS/VTT and the encoding; sent as `text/html`) |
-  | Read an embedded track | same route; subtitle-only transcoder | ❌ `501`; ❌ `400`. Needs a pure-Go demux through `Range` (later) |
+  | Read an embedded track | same route; subtitle-only transcoder | ❌ `501`; ❌ `400` |
+  | Read an embedded text track (#110) | the Part key with `Range`, demuxed in pure Go | ✅ MP4 `tx3g` (sample tables), Matroska SRT/ASS/WebVTT (blocks listed in `Cues`); otherwise the whole file with `download=1`, in the background |
   | Upload | `POST /library/metadata/{key}/subtitles?title=<name>.<lang>.srt&format=srt`, file as body | ✅ language guessed from `.<lang>.` in the title; adding `language`, `forced`, … gives `500`. Plex **selects** the new stream |
   | Selection | `PUT /library/parts/{id}?subtitleStreamID={id}&allParts=1` (0 = none) | ✅ |
   | Delete | `DELETE /library/streams/{id}` | `403` unless "Allow media deletion" is on |
@@ -226,8 +227,12 @@ For each item (and season, for shows):
   | Plex's own subtitle search | `GET /library/metadata/{key}/subtitles?language=&hearingImpaired=0&forced=0` | ✅ candidates with `score`, no `perfectMatch` |
   | Plex downloads a search result | `PUT /library/metadata/{key}/subtitles?key=<result key>` | asynchronous: the stream appears on a later read; Plex selects it |
 
-  A stream with a `key` is external (readable); without one it is embedded.
-  Image codecs (PGS, VobSub) are never usable as a reference (no OCR).
+  A stream with a `key` is external; without one it is embedded, found in
+  the file by its `index` (ffprobe order: Matroska `TrackEntry`, MP4 `trak`).
+  Embedded text tracks of MKV/WebM/MP4/M4V/MOV parts are read out of the file
+  and cached per part key (it holds the changestamp) and track
+  (`embedded_subtitles`), so a file is read once. Image codecs (PGS, VobSub)
+  are never usable as a reference (no OCR).
 - **Target language:** the primary subtag of the Plex library's language
   (`fr-FR` → `fr`), overridable per library. Plex ISO 639-2 stream codes
   (`fra`, `fre`) and BCP 47 tags (`fr`, `pt-BR`) are normalised to ISO 639-1.
@@ -464,17 +469,17 @@ from the item's "Audio & subtitles" section. A target-language subtitle is
 line, then uploaded on an explicit click. **Movies**; sources: a
 **user-uploaded file**, a track already in Plex, or a **search candidate**
 from Plex's own search or OpenSubtitles.com (#108). External
-(sidecar/downloaded) text tracks are the reference. AI translation, embedded
-references (demux through `Range`) and episodes come later.
+(sidecar/downloaded) and embedded (#110) text tracks are the reference. AI
+translation and episodes come later.
 
 - **Overview** (nav "Subtitle studio", `/subtitles`): every movie of the
   movie libraries, with its subtitle status in the library's language:
   *Missing* (the scan saw no subtitle in that language), *Unchecked*,
   *Out of sync* (sync quality below `subtitle_sync_threshold`), *In sync*,
-  *Not evaluated* (only embedded, image or forced tracks, or no external
-  reference track) or *Check failed*. "Needs attention" (missing, out of sync,
+  *Not evaluated* (only image or forced tracks, embedded in a container other
+  than MKV/MP4, or no readable reference track) or *Check failed*. "Needs attention" (missing, out of sync,
   unchecked, failed) is the default tab; "worst first" sorts missing, then by
-  score. **Only external tracks are scored**; forced tracks are skipped (they
+  score. External and embedded text tracks are scored; forced tracks are skipped (they
   cover little speech by design) and the selected track is preferred.
   Checks only read, and only on a click ("Check sync of N unchecked", two at
   a time, or one row): each reads the subtitle and its reference from Plex
@@ -483,11 +488,15 @@ references (demux through `Range`) and episodes come later.
   drops the item's check; a check that found no subtitle is ignored once a
   scan sees one. "Fix in studio" opens the studio, where the existing track
   can be re-timed ("Align this track": a draft from the Plex track).
-- **Reference:** the item's external text tracks, read live from Plex. The
-  default follows `subtitle_reference_langs` (default `en`): earlier languages
-  first, full before forced, then SDH; tracks in the target language are
-  skipped. The user can switch and re-align. Embedded and image tracks are
-  listed with the reason they can't be used.
+- **Reference:** the item's text tracks, external ones read live from Plex,
+  embedded ones out of the file (§7, cached). The default follows
+  `subtitle_reference_langs` (default `en`): earlier languages first, full
+  before forced, then SDH, external before embedded; tracks in the target
+  language are skipped. The user can switch and re-align. Image tracks are
+  listed with the reason they can't be used. A Matroska file whose `Cues`
+  don't list its subtitle blocks is read whole, once, in the background, one
+  file at a time: the studio and the sync check answer `409` with the
+  progress until it is done, and the track list shows it.
 - **Upload:** `.srt`, `.ass`/`.ssa`, `.vtt`, at most 2 MB; UTF-8, UTF-16 (BOM)
   or Windows-1252/ISO-8859-1, converted to UTF-8. ASS italics/bold become
   `<i>`/`<b>`; other overrides are dropped.

@@ -120,8 +120,8 @@
 		error: { icon: '!', label: 'Check failed', cls: 'bg-sun' }
 	};
 	const why: Record<string, string> = {
-		not_external: 'embedded, image or forced only',
-		no_reference: 'no external reference track'
+		not_external: 'image, forced or unreadable only',
+		no_reference: 'no readable reference track'
 	};
 </script>
 

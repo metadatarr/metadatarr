@@ -11,8 +11,8 @@ import (
 const (
 	SyncChecked     = "checked"      // scored against the reference
 	SyncMissing     = "missing"      // no subtitle in the target language
-	SyncNotExternal = "not_external" // only embedded, image or forced tracks: not evaluated
-	SyncNoReference = "no_reference" // no external text track to compare with
+	SyncNotExternal = "not_external" // only image, forced or unreadable tracks: not evaluated
+	SyncNoReference = "no_reference" // no readable text track to compare with
 	SyncError       = "error"        // Plex could not serve a track
 )
 

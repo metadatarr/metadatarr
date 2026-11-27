@@ -59,6 +59,7 @@ type Server struct {
 	ai        *ai.Service
 	webhooks  *webhook.Store
 	subtitles *subtitles.Store
+	reads     *fullReads
 	opensubs  *opensubtitles.Service
 	// plexDownloadWait bounds the wait for a subtitle Plex downloads (default 30 s).
 	plexDownloadWait time.Duration
@@ -73,7 +74,7 @@ type Server struct {
 // URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
-		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit}
+		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads()}
 	if s.fetchImage == nil {
 		s.fetchImage = fetchProviderImage
 	}

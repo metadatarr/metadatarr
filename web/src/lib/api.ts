@@ -397,8 +397,9 @@ export type SubtitleStream = {
 	forced: boolean;
 	hearing_impaired: boolean;
 	selected: boolean;
-	kind: 'external' | 'embedded' | 'image'; // only external tracks can be read
+	kind: 'external' | 'embedded' | 'image'; // embedded: read out of the MKV/MP4 file
 	readable: boolean;
+	reading?: number; // % of the whole-file read of an embedded track, while it runs
 };
 export type SubtitleFit = { ratio: number; fps: string; segments: { from: number; at: number; offset: number }[] };
 export type SubtitleDraft = {

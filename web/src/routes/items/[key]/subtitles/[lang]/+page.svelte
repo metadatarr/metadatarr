@@ -333,7 +333,7 @@
 				<label class="sr-only" for="ref">Reference track</label>
 				<select id="ref" bind:value={refChoice} class="rounded border-2 border-line bg-card px-2 py-1" disabled={!readable.length}>
 					{#each readable as s (s.id)}
-						<option value={s.id}>{s.language || '??'} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}</option>
+						<option value={s.id}>{s.language || '??'} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.kind === 'embedded' ? ' · embedded' : ''}{s.reading !== undefined ? ` · reading the file ${s.reading} %` : ''}</option>
 					{:else}<option value={0}>No readable reference track</option>{/each}
 				</select>
 				{#if view && refChoice !== view.draft.reference_id}
@@ -343,7 +343,7 @@
 			{#if info.streams.some((s) => !s.readable)}
 				<p class="mt-1 text-xs text-muted">
 					Not usable as a reference:
-					{info.streams.filter((s) => !s.readable).map((s) => `${s.language || '??'} ${s.codec} (${s.kind === 'image' ? 'image subtitle, no OCR' : 'embedded in the file, not readable yet'})`).join(', ')}
+					{info.streams.filter((s) => !s.readable).map((s) => `${s.language || '??'} ${s.codec} (${s.kind === 'image' ? 'image subtitle, no OCR' : 'embedded in a file other than MKV or MP4'})`).join(', ')}
 				</p>
 			{/if}
 		</div>
@@ -365,7 +365,7 @@
 
 	{#if !readable.length}
 		<p class="mt-4 card-sticker p-4 text-sm">
-			This item has no external text subtitle to time against. Embedded tracks can't be read through Plex yet, and image subtitles (PGS, VobSub) need OCR.
+			This item has no text subtitle to time against: image subtitles (PGS, VobSub) need OCR, and only MKV and MP4 files can have their embedded tracks read.
 			Add a sidecar subtitle (e.g. English) in Plex first.
 		</p>
 	{/if}

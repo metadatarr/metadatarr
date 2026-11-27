@@ -139,3 +139,26 @@ func mustJSON(v any) string {
 	b, _ := json.Marshal(v) // cues and fits always marshal
 	return string(b)
 }
+
+// Embedded returns the cached cues of a track read out of a media part
+// (ok false when it was never read, or the part's file changed).
+func (s *Store) Embedded(ctx context.Context, partKey string, index int) ([]Cue, bool, error) {
+	var cues string
+	err := s.db.QueryRowContext(ctx, `SELECT cues FROM embedded_subtitles WHERE part_key = ? AND track_index = ?`,
+		partKey, index).Scan(&cues)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	var c []Cue
+	return c, true, json.Unmarshal([]byte(cues), &c)
+}
+
+// SaveEmbedded caches the cues read out of a media part's track.
+func (s *Store) SaveEmbedded(ctx context.Context, partKey string, index int, cues []Cue) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO embedded_subtitles (part_key, track_index, cues, read_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (part_key, track_index) DO UPDATE SET cues = excluded.cues, read_at = excluded.read_at`,
+		partKey, index, mustJSON(cues), s.stamp())
+	return err
+}

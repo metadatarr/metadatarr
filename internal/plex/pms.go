@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vince5678/metadatarr/internal/secret"
@@ -78,6 +79,8 @@ type Stream struct {
 	// Key is set for sidecar and downloaded subtitles ("/library/streams/12"),
 	// empty for tracks embedded in the media file.
 	Key string `json:"key"`
+	// Index is the track's position in the media file (0-based, as ffprobe numbers streams).
+	Index int `json:"index"`
 }
 
 // StreamSubtitle is the streamType of subtitle tracks.
@@ -88,10 +91,11 @@ type Part struct {
 	ID int `json:"id"`
 	// Key streams the file ("/library/parts/{id}/{changestamp}/file.mkv");
 	// it answers HTTP Range requests with 206.
-	Key    string   `json:"key"`
-	File   string   `json:"file"` // path on the server, e.g. /movies/The.Matrix.1999.1080p.mkv
-	Size   int64    `json:"size"`
-	Stream []Stream `json:"Stream"`
+	Key       string   `json:"key"`
+	File      string   `json:"file"` // path on the server, e.g. /movies/The.Matrix.1999.1080p.mkv
+	Size      int64    `json:"size"`
+	Container string   `json:"container"` // mkv, mp4, mov, avi, ...
+	Stream    []Stream `json:"Stream"`
 }
 
 // Media is one version of an item.
@@ -535,4 +539,88 @@ func (p *PMS) ReadRange(ctx context.Context, partKey string, off, n int64) ([]by
 		err = fmt.Errorf("plex server part range: got %d bytes, want %d", len(b), n)
 	}
 	return b, err
+}
+
+// PartReader reads a media part (its Key, of the given size) with HTTP Range
+// requests, 64 KB at a time with the last chunks kept: demuxing does many
+// small reads near each other. It is safe for concurrent use. It only reads.
+func (p *PMS) PartReader(ctx context.Context, partKey string, size int64) io.ReaderAt {
+	return &partReader{ctx: ctx, pms: p, key: partKey, size: size, chunks: map[int64][]byte{}}
+}
+
+const partChunk = 64 << 10
+
+type partReader struct {
+	ctx    context.Context
+	pms    *PMS
+	key    string
+	size   int64
+	mu     sync.Mutex
+	chunks map[int64][]byte // chunk index -> bytes
+}
+
+func (r *partReader) chunk(i int64) ([]byte, error) {
+	r.mu.Lock()
+	b, ok := r.chunks[i]
+	r.mu.Unlock()
+	if ok {
+		return b, nil
+	}
+	n := min(int64(partChunk), r.size-i*partChunk)
+	b, err := r.pms.ReadRange(r.ctx, r.key, i*partChunk, n)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	if len(r.chunks) >= 256 { // 16 MB
+		clear(r.chunks)
+	}
+	r.chunks[i] = b
+	r.mu.Unlock()
+	return b, nil
+}
+
+func (r *partReader) ReadAt(b []byte, off int64) (int, error) {
+	n := 0
+	for n < len(b) {
+		if off >= r.size {
+			return n, io.EOF
+		}
+		c, err := r.chunk(off / partChunk)
+		if err != nil {
+			return n, err
+		}
+		m := copy(b[n:], c[off%partChunk:])
+		n += m
+		off += int64(m)
+	}
+	return n, nil
+}
+
+// OpenPart streams a whole media part with download=1, which Plex serves at
+// a lower priority than playback. There is no timeout: close it, or cancel
+// ctx, to stop. It only reads.
+func (p *PMS) OpenPart(ctx context.Context, partKey string) (io.ReadCloser, error) {
+	if !strings.HasPrefix(partKey, "/library/parts/") {
+		return nil, fmt.Errorf("not a part key: %q", partKey)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.BaseURL, "/")+partKey+"?download=1", nil)
+	if err != nil {
+		return nil, err
+	}
+	setPlexHeaders(req, p.ClientID, p.Token)
+	client := *p.HTTP
+	client.Timeout = 0
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("plex server part download: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, ErrUnauthorized
+		}
+		return nil, fmt.Errorf("plex server part download: HTTP %d", resp.StatusCode)
+	}
+	return resp.Body, nil
 }
