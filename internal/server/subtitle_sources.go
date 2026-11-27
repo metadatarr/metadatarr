@@ -3,9 +3,11 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -83,7 +85,7 @@ func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request
 
 	if res, err := st.pms.SearchSubtitles(ctx, st.item.RatingKey, lang); err != nil {
 		slog.Warn("plex subtitle search", "item", st.item.RatingKey, "err", err)
-		errs[subtitles.SourcePlex] = "Plex's subtitle search failed"
+		errs[subtitles.SourcePlex] = plexSearchError(err)
 	} else {
 		for _, x := range res {
 			if id := cmp.Or(x.Key, x.SourceKey); id != "" {
@@ -146,6 +148,24 @@ func (s *Server) searchOpenSubtitles(ctx context.Context, st *studio, c *opensub
 		slog.Warn("opensubtitles quota", "err", err)
 	}
 	return out, quota, nil
+}
+
+// plexSearchError says why Plex's subtitle search failed, without the token.
+func plexSearchError(err error) string {
+	var he *plex.HTTPError
+	var syn *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	switch {
+	case errors.Is(err, plex.ErrUnauthorized):
+		return "Plex's subtitle search failed: Plex refused the token"
+	case errors.As(err, &he):
+		return "Plex's subtitle search failed: Plex answered HTTP " + strconv.Itoa(he.Status)
+	case errors.Is(err, context.DeadlineExceeded), os.IsTimeout(err):
+		return "Plex's subtitle search failed: Plex did not answer in time"
+	case errors.As(err, &syn), errors.As(err, &typ):
+		return "Plex's subtitle search failed: Plex's answer could not be read"
+	}
+	return "Plex's subtitle search failed: could not reach Plex"
 }
 
 func openSubtitlesError(err error) string {

@@ -214,7 +214,9 @@ French sidecar (read-only, then `--write`), one with embedded ASS tracks only
   (`hasVoiceActivity` absent). `autoAdjustSubtitle=1` on a sidecar returned the
   same bytes. Both probably need the analysis to run first (`voiceActivity`, a write).
 - **Plex's subtitle search works without extra setup:** 4 OpenSubtitles results
-  for `fr`, with a `score`, no `perfectMatch` field.
+  for `fr`, with a `score`, no `perfectMatch` field. The probe read them with
+  `jq`, so the JSON types were not recorded; Metadatarr decodes each field as a
+  string, number or boolean (#118).
 - Setup note: a Tailscale/router DNS that filters private answers hides the
   LAN `plex.direct` names; the probe then needs `PLEX_URL=http://<LAN IP>:32400`.
 

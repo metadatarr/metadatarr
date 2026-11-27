@@ -173,13 +173,21 @@ func (p *PMS) getInto(ctx context.Context, path string, q url.Values, v any) err
 	}
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-		return fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+		return &HTTPError{Path: path, Status: resp.StatusCode}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(v); err != nil {
 		return fmt.Errorf("decode %s: %w", path, err)
 	}
 	return nil
 }
+
+// HTTPError is a Plex Media Server answer other than 200 (and 401/403).
+type HTTPError struct {
+	Path   string
+	Status int
+}
+
+func (e *HTTPError) Error() string { return fmt.Sprintf("plex server %s: HTTP %d", e.Path, e.Status) }
 
 // Sections lists the server's libraries.
 func (p *PMS) Sections(ctx context.Context) ([]Section, error) {
@@ -511,6 +519,57 @@ type SubtitleResult struct {
 	Score           float64 `json:"score"`
 	HearingImpaired bool    `json:"hearingImpaired"`
 	Forced          bool    `json:"forced"`
+}
+
+// UnmarshalJSON accepts each field as a string, a number or a boolean: Plex
+// sends some attributes of on-demand search results as strings ("score":
+// "12", "hearingImpaired": "0"), and one strict field would fail the whole
+// list (#118).
+func (r *SubtitleResult) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*r = SubtitleResult{
+		Key: flexString(raw["key"]), SourceKey: flexString(raw["sourceKey"]),
+		ProviderTitle: flexString(raw["providerTitle"]), Title: flexString(raw["title"]),
+		DisplayTitle: flexString(raw["displayTitle"]), Codec: flexString(raw["codec"]),
+		LanguageCode: flexString(raw["languageCode"]), Score: flexFloat(raw["score"]),
+		HearingImpaired: flexBool(raw["hearingImpaired"]), Forced: flexBool(raw["forced"]),
+	}
+	return nil
+}
+
+// flexScalar reads a JSON string, number or boolean as text ("" otherwise).
+func flexScalar(m json.RawMessage) string {
+	var v any
+	if len(m) == 0 || json.Unmarshal(m, &v) != nil {
+		return ""
+	}
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
+	}
+	return ""
+}
+
+func flexString(m json.RawMessage) string { return flexScalar(m) }
+
+func flexFloat(m json.RawMessage) float64 {
+	f, _ := strconv.ParseFloat(flexScalar(m), 64)
+	return f
+}
+
+func flexBool(m json.RawMessage) bool {
+	switch strings.ToLower(flexScalar(m)) {
+	case "1", "true":
+		return true
+	}
+	return false
 }
 
 // SearchSubtitles lists the subtitles Plex can download for an item in a

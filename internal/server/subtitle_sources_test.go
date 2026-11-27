@@ -2,6 +2,10 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -151,5 +155,30 @@ func TestSubtitleCandidates(t *testing.T) {
 	}
 	if r := e.do(http.MethodGet, "/api/items/101/subtitles/candidates?lang=f", ""); r.Code != http.StatusBadRequest {
 		t.Errorf("bad lang = %d", r.Code)
+	}
+}
+
+func TestPlexSearchError(t *testing.T) {
+	var typ *json.UnmarshalTypeError
+	typErr := json.Unmarshal([]byte(`{"a":"x"}`), &struct {
+		A int `json:"a"`
+	}{})
+	if !errors.As(typErr, &typ) {
+		t.Fatal("no type error")
+	}
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{plex.ErrUnauthorized, "refused the token"},
+		{fmt.Errorf("x: %w", &plex.HTTPError{Path: "/library/metadata/1/subtitles", Status: 500}), "HTTP 500"},
+		{fmt.Errorf("plex server request: %w", context.DeadlineExceeded), "did not answer in time"},
+		{fmt.Errorf("decode /x: %w", typErr), "could not be read"},
+		{errors.New("dial tcp: connection refused"), "could not reach Plex"},
+	}
+	for _, tt := range tests {
+		if got := plexSearchError(tt.err); !strings.HasPrefix(got, "Plex's subtitle search failed: ") || !strings.Contains(got, tt.want) {
+			t.Errorf("plexSearchError(%v) = %q, want %q", tt.err, got, tt.want)
+		}
 	}
 }
