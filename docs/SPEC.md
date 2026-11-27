@@ -27,7 +27,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
-| Subtitle studio: align, edit and upload a target-language subtitle (movies) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks) | AI translation, episodes |
+| Subtitle studio: align, edit and upload a target-language subtitle (movies) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync) | AI translation, episodes |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -520,6 +520,18 @@ translation and episodes come later.
     name (word overlap, in tenths), then frame rate (same as the video stream,
     unknown, different), then downloads (Plex: score).
   - After a poor sync, "Try the next one" takes the next candidate in one click.
+- **Plex sync** (#114, only reads): once Plex has run its voice-activity
+  analysis (`hasVoiceActivity` on the Media), it marks the tracks it can
+  re-time `canAutoSync` (external text tracks only, not embedded or image
+  ones). On those, a "Plex sync" button makes a draft from Plex's re-timing
+  (`GET /library/streams/{id}.srt?autoAdjustSubtitle=1`). The draft keeps
+  Plex's timing (the original file is its "before"), shows Plex's score next
+  to our alignment's, and "Reset to auto-alignment" switches to ours. It needs
+  no reference track (the score is then 0: saving needs the override).
+  Metadatarr does not start the analysis (a write): it runs as Plex's
+  scheduled task. On PMS 1.43.5 it fixed a constant +7.5 s offset (90 %,
+  ours 92 %) but left a 4 min 34 s offset unchanged (57 %, ours 97 %): a
+  second opinion for small offsets, not a replacement.
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
   tracks in 100 ms bins, FFT cross-correlation for each frame-rate ratio
   (1, 25/23.976, 24/23.976, 25/24 and their inverses), refined to 10 ms, then
@@ -547,9 +559,9 @@ translation and episodes come later.
 - **API** (all behind the session):
   - `GET /api/subtitles`: the overview rows (movies, target language, whether the scan saw it, last check) and the threshold.
   - `POST /api/items/{key}/subtitles/sync`: check one movie (read only), store and return the result.
-  - `GET /api/items/{key}/subtitles?lang=`: tracks, default reference, whether the language exists, drafts.
+  - `GET /api/items/{key}/subtitles?lang=`: tracks, default reference, whether the language exists, drafts; each track says whether Plex can re-time it (`can_auto_sync`).
   - `GET /api/items/{key}/subtitles/candidates?lang=`: both sources ranked, each source's error, the movie's release name and fps, whether OpenSubtitles.com is configured, its quota (with a login).
-  - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`): get the file (a candidate is downloaded now), parse, read the reference, align, store. An OpenSubtitles download returns `downloads_left`.
+  - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`; `plex_sync=1` with `stream`: Plex's re-timing, kept as is): get the file (a candidate is downloaded now), parse, read the reference, align, store. An OpenSubtitles download returns `downloads_left`; Plex sync returns `plex_sync` `{"plex", "ours", "changed"}` (scores; `ours` only with a reference).
   - `GET|PATCH|DELETE /api/items/{key}/subtitles/drafts/{id}`: read (with analysis), replace the cues (`{"cues": [...]}`), discard.
   - `POST …/drafts/{id}/align` `{"reference_id"}`: re-align the original file (replaces edits).
   - `POST …/drafts/{id}/save` `{"forced", "hearing_impaired", "select", "override"}`: upload to Plex (see "Editing in Plex").

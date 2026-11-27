@@ -170,6 +170,7 @@ type PMS struct {
 	photos      map[string][]byte               // image path -> bytes served by the photo transcoder
 	options     map[string][]plex.ArtworkOption // "ratingKey/endpoint" -> listed artwork options
 	subtitles   map[int][]byte                  // stream id -> text served by /library/streams/{id}.srt
+	synced      map[int][]byte                  // stream id -> text served with autoAdjustSubtitle=1
 	nextStream  int
 	searchable  map[string][]SearchResult // "ratingKey/lang" -> what Plex's subtitle search lists
 	pending     []pendingDownload
@@ -221,7 +222,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	p := &PMS{MachineID: machineID, Token: token,
 		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
 		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}, photos: map[string][]byte{},
-		options: map[string][]plex.ArtworkOption{}, subtitles: map[int][]byte{}, nextStream: 9000,
+		options: map[string][]plex.ArtworkOption{}, subtitles: map[int][]byte{}, synced: map[int][]byte{}, nextStream: 9000,
 		searchable: map[string][]SearchResult{}, partData: map[int][]byte{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
@@ -605,6 +606,15 @@ func (p *PMS) SubtitleText(streamID int) string {
 	return string(p.subtitles[streamID])
 }
 
+// SetAutoSynced makes a sidecar stream serve text when asked with
+// autoAdjustSubtitle=1 (Plex's voice-activity re-timing); without it, the
+// stream serves its usual text, as PMS does before the analysis.
+func (p *PMS) SetAutoSynced(streamID int, text string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.synced[streamID] = []byte(text)
+}
+
 // streams calls fn on every stream of every item.
 func (p *PMS) eachStream(fn func(m *plex.Metadata, part *plex.Part, st *plex.Stream)) {
 	for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
@@ -632,6 +642,9 @@ func (p *PMS) streamText(w http.ResponseWriter, r *http.Request) {
 		sidecar = sidecar || (st.ID == id && st.Key != "")
 	})
 	text, ok := p.subtitles[id]
+	if t, synced := p.synced[id]; synced && r.URL.Query().Get("autoAdjustSubtitle") == "1" {
+		text = t
+	}
 	switch {
 	case err != nil || r.URL.Query().Get("format") != "srt":
 		http.Error(w, "bad request", http.StatusBadRequest)

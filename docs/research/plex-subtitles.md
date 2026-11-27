@@ -229,7 +229,8 @@ French sidecar (read-only, then `--write`), one with embedded ASS tracks only
 - [x] Embedded text streams through the transcoder: **no** (`400`, selected or not), Plex Web's exact requests untested
 - [x] Matroska files: does `Cues` index the subtitle track, so a demux through `Range` reads only those blocks? **Yes, on every file tried** (#110, below)
 - [x] `Range` on the part URL returns `206`
-- [ ] `levels` returns data; `autoAdjustSubtitle=1` changes timings (`404` / no change without voice-activity analysis)
+- [x] `autoAdjustSubtitle=1` changes timings: only after the voice-activity analysis, on tracks marked `canAutoSync` (external ones); +7.5 s fixed, 4 min 34 s left unchanged (#114)
+- [ ] `levels` returns data: still `404` after the voice-activity and loudness analyses (#114 dropped the lane)
 - [x] Plex subtitle search returns candidates without extra setup
 - [x] Plex version: 1.43.5.11079 for everything above
 

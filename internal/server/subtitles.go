@@ -45,6 +45,7 @@ type subtitleStream struct {
 	Forced          bool   `json:"forced"`
 	HearingImpaired bool   `json:"hearing_impaired"`
 	Selected        bool   `json:"selected"`
+	CanAutoSync     bool   `json:"can_auto_sync"`
 	// Kind is "external" (sidecar, downloaded or uploaded), "embedded" (text
 	// inside the media file: readable in MKV and MP4) or "image" (never readable).
 	Kind     string `json:"kind"`
@@ -70,7 +71,7 @@ func subtitleStreams(m plex.Metadata) []subtitleStream {
 					lang = checks.NormLang(st.LanguageCode)
 				}
 				v := subtitleStream{ID: st.ID, PartID: part.ID, Language: lang, Title: cmp.Or(st.DisplayTitle, st.Title),
-					Codec: st.Codec, Forced: st.Forced, HearingImpaired: st.HearingImpaired, Selected: st.Selected, Kind: "embedded",
+					Codec: st.Codec, Forced: st.Forced, HearingImpaired: st.HearingImpaired, Selected: st.Selected, CanAutoSync: st.CanAutoSync, Kind: "embedded",
 					partKey: part.Key, container: strings.ToLower(part.Container), partSize: part.Size, index: st.Index}
 				switch {
 				case !textCodecs[strings.ToLower(st.Codec)]:
@@ -165,6 +166,8 @@ type apiError struct {
 	msg    string
 }
 
+var errNoReference = &apiError{http.StatusConflict, "this item has no readable text subtitle to use as the reference (image subtitles can't be read)"}
+
 // readReference reads one of the item's readable subtitle streams as cues
 // (id 0: the preferred one not in lang).
 func (st *studio) readReference(ctx context.Context, id int, lang string) ([]subtitles.Cue, int, *apiError) {
@@ -177,7 +180,7 @@ func (st *studio) readReference(ctx context.Context, id int, lang string) ([]sub
 		id = pickReference(streams, st.prefs, lang)
 	}
 	if id == 0 {
-		return nil, 0, &apiError{http.StatusConflict, "this item has no readable text subtitle to use as the reference (image subtitles can't be read)"}
+		return nil, 0, errNoReference
 	}
 	data, apiErr := st.readTrackOf(ctx, streams, id)
 	if apiErr != nil {
@@ -235,12 +238,13 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "lang must be a two-letter language code")
 		return
 	}
-	streams, err := st.streams(r.Context())
+	m, err := st.pms.Item(r.Context(), st.item.RatingKey)
 	if err != nil {
 		slog.Warn("subtitle streams", "item", st.item.RatingKey, "err", err)
 		writeError(w, http.StatusBadGateway, "could not read the item from Plex")
 		return
 	}
+	streams := subtitleStreams(m)
 	for i, x := range streams {
 		if p := s.reads.percent(x.partKey); x.Kind == "embedded" && p >= 0 {
 			streams[i].Reading = &p
@@ -263,7 +267,9 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 // handleCreateSubtitleDraft starts a draft from an uploaded file, one of the
 // item's external tracks or a search candidate (multipart: file, stream =
 // stream id or candidate = "plex:<key>" / "opensubtitles:<file id>"; lang;
-// reference = stream id, optional): it is parsed, the reference read through
+// reference = stream id, optional; plex_sync = 1 with stream: the track
+// re-timed by Plex from its voice-activity data, kept as is and compared with
+// our alignment, possible without a reference): it is parsed, the reference read through
 // Plex, and the subtitle aligned against it. A candidate is downloaded here,
 // on the user's click.
 func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +283,8 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 	lang, candidate := r.FormValue("lang"), r.FormValue("candidate")
 	refID, refErr := strconv.Atoi(cmp.Or(r.FormValue("reference"), "0"))
 	streamID, streamErr := strconv.Atoi(cmp.Or(r.FormValue("stream"), "0"))
-	if !langParam.MatchString(lang) || refErr != nil || streamErr != nil {
+	plexSync := r.FormValue("plex_sync") == "1"
+	if !langParam.MatchString(lang) || refErr != nil || streamErr != nil || (plexSync && streamID == 0) {
 		writeError(w, http.StatusBadRequest, fields)
 		return
 	}
@@ -303,7 +310,11 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 	}
 	rawStreamID, quotaLeft := 0, -1
 	var apiErr *apiError
+	var synced []byte
 	switch {
+	case plexSync:
+		data, synced, apiErr = st.plexSync(r.Context(), streamID)
+		source = "Plex sync of track #" + strconv.Itoa(streamID)
 	case streamID != 0:
 		data, apiErr = st.readTrack(r.Context(), streamID)
 		source = "Plex track #" + strconv.Itoa(streamID)
@@ -320,11 +331,31 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ref, refID, apiErr := st.readReference(r.Context(), refID, lang)
+	if apiErr == errNoReference && synced != nil {
+		ref, apiErr = []subtitles.Cue{}, nil // Plex sync needs none
+	}
 	if apiErr != nil {
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	cues, fit := subtitles.Align(ref, raw)
+	var cues []subtitles.Cue
+	var fit subtitles.Fit
+	var compare map[string]any
+	if synced != nil {
+		if cues, err = subtitles.Parse(synced); err != nil {
+			writeError(w, http.StatusBadGateway, "Plex's re-timed subtitle has no readable cues")
+			return
+		}
+		// The original stays the draft's raw file: "Reset to auto-alignment" gives ours.
+		fit = subtitles.Fit{Ratio: 1, Segments: []subtitles.Segment{}}
+		compare = map[string]any{"plex": subtitles.Analyze(ref, cues).Score, "changed": !slices.Equal(cues, raw)}
+		if refID != 0 {
+			ours, _ := subtitles.Align(ref, raw)
+			compare["ours"] = subtitles.Analyze(ref, ours).Score
+		}
+	} else {
+		cues, fit = subtitles.Align(ref, raw)
+	}
 	d := subtitles.Draft{RatingKey: st.item.RatingKey, Lang: lang, Source: source, ReferenceID: refID,
 		Reference: ref, Raw: raw, Cues: cues, Fit: fit, RawStreamID: rawStreamID}
 	if err := s.subtitles.Create(r.Context(), &d); err != nil {
@@ -335,6 +366,9 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 	v := st.view(d)
 	if quotaLeft >= 0 {
 		v["downloads_left"] = quotaLeft
+	}
+	if compare != nil {
+		v["plex_sync"] = compare
 	}
 	writeJSON(w, http.StatusCreated, v)
 }

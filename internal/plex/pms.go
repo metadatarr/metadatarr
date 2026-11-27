@@ -74,6 +74,8 @@ type Stream struct {
 	Forced          bool   `json:"forced"`
 	HearingImpaired bool   `json:"hearingImpaired"`
 	Selected        bool   `json:"selected"`
+	// CanAutoSync: Plex can re-time this subtitle from voice activity (see AutoSyncedSubtitle).
+	CanAutoSync bool `json:"canAutoSync"`
 	// FrameRate is set on video streams (e.g. 23.976).
 	FrameRate float64 `json:"frameRate"`
 	// Key is set for sidecar and downloaded subtitles ("/library/streams/12"),
@@ -100,8 +102,11 @@ type Part struct {
 
 // Media is one version of an item.
 type Media struct {
-	ID   int    `json:"id"`
-	Part []Part `json:"Part"`
+	ID int `json:"id"`
+	// HasVoiceActivity is set once Plex has run voice-activity analysis
+	// (needed by AutoSyncedSubtitle).
+	HasVoiceActivity bool   `json:"hasVoiceActivity"`
+	Part             []Part `json:"Part"`
 }
 
 // Metadata is a Plex item (movie, show, season, collection).
@@ -429,26 +434,49 @@ func (p *PMS) EditFields(ctx context.Context, ratingKey string, fields map[strin
 // (Plex converts ASS/VTT and the encoding). Embedded tracks are refused by
 // Plex (501). It only reads.
 func (p *PMS) SubtitleText(ctx context.Context, streamID int) ([]byte, error) {
-	path := "/library/streams/" + strconv.Itoa(streamID) + ".srt"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		strings.TrimRight(p.BaseURL, "/")+path+"?format=srt&encoding=utf-8", nil)
+	return p.subtitleText(ctx, streamID, false)
+}
+
+// AutoSyncedSubtitle is SubtitleText re-timed by Plex from its voice-activity
+// data (autoAdjustSubtitle=1, needs Media.HasVoiceActivity; without it Plex
+// returns the track unchanged). It only reads.
+func (p *PMS) AutoSyncedSubtitle(ctx context.Context, streamID int) ([]byte, error) {
+	return p.subtitleText(ctx, streamID, true)
+}
+
+func (p *PMS) subtitleText(ctx context.Context, streamID int, autoAdjust bool) ([]byte, error) {
+	q := url.Values{"format": {"srt"}, "encoding": {"utf-8"}}
+	if autoAdjust {
+		q.Set("autoAdjustSubtitle", "1")
+	}
+	resp, err := p.open(ctx, "/library/streams/"+strconv.Itoa(streamID)+".srt", q, "text/plain, */*") // Plex sends it as text/html anyway
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+}
+
+// open makes a GET request and returns the 200 answer; the caller closes its body.
+func (p *PMS) open(ctx context.Context, path string, q url.Values, accept string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.BaseURL, "/")+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
 	setPlexHeaders(req, p.ClientID, p.Token)
-	req.Header.Set("Accept", "text/plain, */*") // Plex sends it as text/html anyway
+	req.Header.Set("Accept", accept)
 	resp, err := p.HTTP.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("plex server request %s: %w", path, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, ErrUnauthorized
-	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+	if resp.StatusCode == http.StatusOK {
+		return resp, nil
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, ErrUnauthorized
+	}
+	return nil, fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
 }
 
 // UploadSubtitle uploads an SRT file (the request body) to an item, the way

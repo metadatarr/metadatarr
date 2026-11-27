@@ -400,6 +400,7 @@ export type SubtitleStream = {
 	kind: 'external' | 'embedded' | 'image'; // embedded: read out of the MKV/MP4 file
 	readable: boolean;
 	reading?: number; // % of the whole-file read of an embedded track, while it runs
+	can_auto_sync: boolean; // Plex can re-time it from its voice-activity analysis ("Plex sync")
 };
 export type SubtitleFit = { ratio: number; fps: string; segments: { from: number; at: number; offset: number }[] };
 export type SubtitleDraft = {
@@ -432,6 +433,9 @@ export type SubtitleDraftView = {
 	threshold: number;
 	poor: boolean;
 	downloads_left?: number; // OpenSubtitles.com quota left after this download
+	// Set when the draft was made with Plex sync (#114): its score, ours (when
+	// there is a reference) and whether Plex changed the timing at all.
+	plex_sync?: { plex: number; ours?: number; changed: boolean };
 };
 // A subtitle to try (#108): from Plex's own search or OpenSubtitles.com.
 export type SubtitleCandidate = {

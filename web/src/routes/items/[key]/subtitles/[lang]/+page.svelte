@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, ApiError, type Cue, type ItemDetail, type SubtitleCandidates, type SubtitleDraftView, type SubtitleInfo } from '#lib/api.ts';
+	import { api, ApiError, type Cue, type ItemDetail, type SubtitleCandidates, type SubtitleDraftView, type SubtitleInfo} from '#lib/api.ts';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
 
 	// Subtitle studio (#105): a target-language subtitle aligned against a
@@ -17,6 +17,7 @@
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let refChoice = $state(0);
+	let plexSync = $state<SubtitleDraftView['plex_sync'] | null>(null);
 
 	async function load() {
 		error = null;
@@ -37,6 +38,7 @@
 
 	function show(v: SubtitleDraftView) {
 		view = v;
+		plexSync = v.plex_sync ?? null;
 		cues = v.draft.cues.map((c) => ({ ...c }));
 		refChoice = v.draft.reference_id;
 		undo = [];
@@ -50,7 +52,8 @@
 	let dragOver = $state(false);
 	// upload starts a draft from a file, a track already in Plex (its id) or a
 	// search candidate ("source:id", downloaded now, on this click).
-	async function upload(file: File | number | string | undefined) {
+	// sync: the track re-timed by Plex's voice-activity data, kept as is.
+	async function upload(file: File | number | string | undefined, sync = false) {
 		if (!file) return;
 		busy = true;
 		error = null;
@@ -59,6 +62,7 @@
 		else if (typeof file === 'string') form.set('candidate', file);
 		else form.set('file', file);
 		form.set('lang', lang);
+		if (sync) form.set('plex_sync', '1');
 		if (refChoice) form.set('reference', String(refChoice));
 		try {
 			const res = await fetch(`${base}/drafts`, { method: 'POST', body: form, credentials: 'same-origin' });
@@ -366,7 +370,7 @@
 	{#if !readable.length}
 		<p class="mt-4 card-sticker p-4 text-sm">
 			This item has no text subtitle to time against: image subtitles (PGS, VobSub) need OCR, and only MKV and MP4 files can have their embedded tracks read.
-			Add a sidecar subtitle (e.g. English) in Plex first.
+			Add a sidecar subtitle (e.g. English) in Plex first{existing.some((s) => s.can_auto_sync) ? ', or use “Plex sync” on a subtitle already in Plex: it times it to the audio' : ''}.
 		</p>
 	{/if}
 
@@ -393,6 +397,10 @@
 							<button type="button" class="btn-sticker ml-auto px-2 py-0.5 text-xs" disabled={busy || !readable.length} onclick={() => upload(s.id)}>
 								Align this track
 							</button>
+							{#if s.can_auto_sync}
+								<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => upload(s.id, true)}
+									title="Plex re-times the track from its voice-activity analysis of the audio">Plex sync</button>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -458,7 +466,7 @@
 	{#if view}
 		<!-- Fit and toolbar -->
 		<section class="mt-4 flex flex-wrap items-center gap-2 text-sm">
-			<span class="badge-sticker bg-paper px-2 py-0.5 text-ink">Auto-alignment: {view.fit_label}</span>
+			<span class="badge-sticker bg-paper px-2 py-0.5 text-ink">Auto-alignment: {view.fit_label || 'none, kept as Plex timed it'}</span>
 			<div class="flex overflow-hidden rounded-lg border-2 border-line" role="group" aria-label="Timing shown">
 				<button type="button" class="px-2 py-0.5 {before ? 'bg-card' : 'bg-sun text-on-fill'}" aria-pressed={!before} onclick={() => (before = false)}>After</button>
 				<button type="button" class="px-2 py-0.5 {before ? 'bg-sun text-on-fill' : 'bg-card'}" aria-pressed={before} onclick={() => (before = true)}>Before</button>
@@ -472,6 +480,13 @@
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={openSave} disabled={busy}>Save to Plex…</button>
 			</span>
 		</section>
+		{#if plexSync}
+			<p class="mt-2 text-sm" role="status">
+				{#if !plexSync.changed}Plex left the timing unchanged: its voice-activity sync found nothing to correct.
+				{:else}Plex sync (voice activity): <b>{plexSync.plex} %</b>{plexSync.ours !== undefined ? ` · our alignment: ${plexSync.ours} %` : ' (no reference track to score it against)'}.{/if}
+				{#if plexSync.ours !== undefined}“Reset to auto-alignment” switches to ours.{/if}
+			</p>
+		{/if}
 		{#if saved}<p class="mt-2 text-sm text-ok" role="status">Uploaded to Plex. The item was re-read and its checks updated.</p>{/if}
 		{#if view.draft.raw_stream_id}
 			<p class="mt-2 text-xs text-muted">Plex's raw download of this subtitle (track #{view.draft.raw_stream_id}) stays in Plex next to what you save. Remove it in Plex Web (needs "Allow media deletion"); Metadatarr will do it later (#113).</p>
