@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -356,6 +357,32 @@ func TestGenericTitle(t *testing.T) {
 	} {
 		if got := tmdb.GenericTitle(s); got != want {
 			t.Errorf("GenericTitle(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+// Main characters (#20): movie credits and a show's aggregate credits, with
+// notes dropped, duplicates removed and cached with the entity.
+func TestCharacters(t *testing.T) {
+	e := newEnv(t)
+	e.fake.Add(tmdbtest.Entry{Kind: "movie", ID: 603, Title: "The Matrix", Characters: []string{"Neo", "Morpheus (voice)", "Neo", ""}})
+	e.fake.Add(tmdbtest.Entry{Kind: "tv", ID: 70523, Title: "Dark", Characters: []string{"Jonas Kahnwald", "Martha Nielsen"}})
+	c := e.fake.Client(token)
+	for _, tt := range []struct {
+		kind string
+		id   int64
+		want string
+	}{{"movie", 603, "[Neo Morpheus]"}, {"tv", 70523, "[Jonas Kahnwald Martha Nielsen]"}} {
+		ent, err := c.Fetch(e.ctx, tt.kind, tt.id, -1)
+		if err != nil || fmt.Sprint(ent.Characters) != tt.want {
+			t.Errorf("%s %d characters = %v, %v; want %s", tt.kind, tt.id, ent.Characters, err, tt.want)
+		}
+		l := e.l
+		if err := l.SaveEntity(e.ctx, ent); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := l.Characters(e.ctx, tt.kind, tt.id); err != nil || fmt.Sprint(got) != tt.want {
+			t.Errorf("cached %s %d = %v, %v", tt.kind, tt.id, got, err)
 		}
 	}
 }

@@ -223,6 +223,7 @@ func (st *studio) readTrackOf(ctx context.Context, streams []subtitleStream, id 
 // view is a draft as the API returns it, with its live analysis.
 func (st *studio) view(d subtitles.Draft) map[string]any {
 	rep := subtitles.Analyze(d.Reference, d.Cues)
+	flagMismatches(d, &rep)
 	return map[string]any{"draft": d, "analysis": rep, "fit_label": d.Fit.Label(),
 		"threshold": st.threshold, "poor": rep.Score < st.threshold}
 }
@@ -477,7 +478,7 @@ var unsafeName = regexp.MustCompile(`[^\pL\pN _'()&,!-]+`)
 // subtitleName is the file name sent to Plex, which takes the last tag before
 // ".srt" as the language: the flags go in the name ("The Matrix (forced,
 // SDH).fr.srt"), since a ".sdh" tag would read as Southern Kurdish (#128).
-func subtitleName(title, lang string, forced, sdh bool) string {
+func subtitleName(title, lang string, forced, sdh, aiMade bool) string {
 	name := cmp.Or(strings.TrimSpace(unsafeName.ReplaceAllString(title, " ")), "Subtitle")
 	var flags []string
 	if forced {
@@ -485,6 +486,9 @@ func subtitleName(title, lang string, forced, sdh bool) string {
 	}
 	if sdh {
 		flags = append(flags, "SDH")
+	}
+	if aiMade {
+		flags = append(flags, "AI")
 	}
 	if len(flags) > 0 {
 		name += " (" + strings.Join(flags, ", ") + ")"
@@ -506,7 +510,7 @@ func (s *Server) handleSubtitleFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	name := subtitleName(st.fileTitle(), d.Lang, false, false)
+	name := subtitleName(st.fileTitle(), d.Lang, false, false, strings.HasPrefix(d.Source, aiSourcePrefix))
 	w.Header().Set("Content-Type", "application/x-subrip; charset=utf-8")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	_, _ = w.Write(subtitles.FormatSRT(d.Cues))
@@ -540,7 +544,7 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "sync quality "+strconv.Itoa(rep.Score)+" % is below "+strconv.Itoa(st.threshold)+" %: confirm to save anyway")
 		return
 	}
-	name := subtitleName(st.fileTitle(), d.Lang, body.Forced, body.HearingImpaired)
+	name := subtitleName(st.fileTitle(), d.Lang, body.Forced, body.HearingImpaired, strings.HasPrefix(d.Source, aiSourcePrefix))
 	s.writeToPlex(w, r, func(pms *plex.PMS) error {
 		ctx := r.Context()
 		before, err := pms.Item(ctx, d.RatingKey)

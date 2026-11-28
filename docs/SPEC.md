@@ -27,7 +27,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
-| Subtitle studio: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes) | AI translation |
+| Subtitle studio: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes, #20 AI translation and match check) | |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -499,8 +499,8 @@ from the item's "Audio & subtitles" section. A target-language subtitle is
 line, then uploaded on an explicit click. **Movies and episodes** (#21: an episode's breadcrumb leads back to its show and season, its file is named "Show S01E05.fr.srt"); sources: a
 **user-uploaded file**, a track already in Plex, or a **search candidate**
 from Plex's own search or OpenSubtitles.com (#108). External
-(sidecar/downloaded) and embedded (#110) text tracks are the reference. AI
-translation comes later.
+(sidecar/downloaded) and embedded (#110) text tracks are the reference, or
+the source of an **AI translation** (#20).
 
 - **Overview** (nav "Subtitle studio", `/subtitles`): every movie and
   episode (#21: grouped by show and season, episodes by number; the sort
@@ -541,6 +541,58 @@ translation comes later.
   don't list its subtitle blocks is read whole, once, in the background, one
   file at a time: the studio and the sync check answer `409` with the
   progress until it is done, and the track list shows it.
+- **AI translation** (#20, "✨ Translate with AI", shown when an OpenRouter
+  key is set; model `ai_model_subtitle`, empty = the translation model):
+  "Estimate the cost" (`GET /api/items/{key}/subtitles/translate?lang=&reference=`,
+  no model call) reads the reference and answers the lines, requests and
+  tokens (about 3.5 characters a token; the answer about 20 % longer) and the
+  cost from the model list's prices (`-1`: unknown), or that it is already
+  translated. Only the next click translates
+  (`POST /api/items/{key}/subtitles/translate` `{"lang", "reference", "regenerate"}`):
+  cues go in batches of 50 with the 3 cues before as context, 4 batches at a
+  time, as `{"context": [{n, text}], "translate": [{n, text}]}`; the model
+  answers `{"<n>": "<text>"}` only, keeping a sentence split over several
+  cues split (captions wrap mid-sentence). Numbers outside the batch are
+  dropped. An answer that is not that JSON is retried once; one that left
+  numbers out is retried once with them named ("You left out cue 552"), and
+  up to max(2, 10 %) still missing after that are kept empty (the studio
+  flags empty lines); otherwise that batch fails. **Finished batches are kept** (`null` for the lines not
+  translated yet), also when another batch fails or the page is closed: the
+  error says how many lines are kept and what this try spent, the estimate
+  then counts only the rest ("Translate the rest"), and the next click sends
+  only the missing batches. While it runs, a progress bar polls
+  `GET /api/items/{key}/subtitles/translate/progress?lang=&reference=`
+  (`{"running", "done", "total"}` in lines, from memory). Timing is never sent: the draft keeps the
+  reference's cues with the translated texts.
+  **Roll-up captions** (live TV, concerts: a new cue for every word, each
+  repeating the screen so far) are merged into whole lines first, for the
+  estimate and the translation: when at least half the cues grow into the
+  next one (within 1 s, same lines with more words on the last), each run
+  becomes one cue with the new line, from its first word to the end of that
+  screen, without the line that scrolled up. The studio says so ("7,754 cues
+  merged into 1,437 whole lines"); the draft keeps the original track as
+  its reference.
+  **Song lyrics are not translated**: a line with ♪ or ♫, or one that goes
+  on with a lyric wrapped over several cues (the line before has words after
+  its last note, within 2 s), is kept as it is in the draft and never sent to
+  the model; the estimate counts only the other lines and the studio says
+  how many lyric lines are kept. The prompt gives the title and year (show and SxxEyy for an
+  episode), the synopsis (Plex's, else TMDB's) and the main character names
+  (TMDB credits, `aggregate_credits` for shows, fetched with the entity
+  during scans and cached in `tmdb_entities.characters`), the subtitle rules
+  (≤ 2 lines of ≤ 42 characters, sound descriptions kept) and the target
+  language's conventions (French spacing and « », Spanish ¿ ¡, German „“).
+  Translations are cached per item, reference stream, language and model
+  (`ai_subtitle_translations`); the actual cost is shown after. The draft's
+  source reads "AI translation (model) of track #N", and its file is saved
+  to Plex as "Title (AI).fr.srt".
+- **AI match check** (#20, "✨ Check it matches the film" on a draft not
+  made by AI, `POST /api/items/{key}/subtitles/drafts/{id}/match`): up to 40
+  cues aligned with a reference cue, spread over the subtitle, are sent as
+  pairs; the model lists the pairs that don't say the same thing. Those
+  lines get the `meaning` issue (a warning) until their text is edited; the
+  result is kept with the draft (`ai_mismatches`, `ai_checked_at`). Many
+  mismatches point to the wrong film or release.
 - **Upload:** `.srt`, `.ass`/`.ssa`, `.vtt`, at most 2 MB; UTF-8, UTF-16 (BOM)
   or Windows-1252/ISO-8859-1, converted to UTF-8. ASS italics/bold become
   `<i>`/`<b>`; other overrides are dropped.
@@ -629,6 +681,7 @@ retried with backoff.
   | Description from a web search | `ai_model_web` / `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` |
   | Draft from the metadata only | `ai_model_draft` / `METADATARR_AI_MODEL_DRAFT` | empty = same as translation |
   | Logos (upscale, translate, from the poster) | `ai_model_logo` / `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image`; `off` disables it |
+  | Subtitle translation and match check (#20) | `ai_model_subtitle` / `METADATARR_AI_MODEL_SUBTITLE` | empty = same as translation |
 
   The dropdowns list the endpoint's models (`GET {base}/models`, cached in
   SQLite for 24 h, "Refresh list" reloads it) that fit the case: text cases
@@ -638,7 +691,7 @@ retried with backoff.
   price. A saved model that is no longer listed stays selected with a
   warning. An env var makes the dropdown read-only. Without a model list
   (a gateway without `/models`), the dropdown is a text input.
-  `GET /api/ai/models?case=translate|web|draft|logo[&refresh=1]` →
+  `GET /api/ai/models?case=translate|web|draft|logo|subtitle[&refresh=1]` →
   `{"models": [{id, name, context_length, pricing, architecture}], "fetched_at"}`
   (`"models": null` without a list).
 - **Web search:** `ai_web_search` (`on`/`off`, default on) and

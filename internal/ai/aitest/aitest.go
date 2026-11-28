@@ -38,7 +38,8 @@ type Fake struct {
 	// NoModelList makes GET /models (and GET /key) answer 404, like a
 	// gateway without those routes.
 	NoModelList bool
-	// Reply returns the answer to a chat request (default: "draft").
+	// Reply returns the answer to a chat request (default: "draft"). It may
+	// be called concurrently.
 	Reply func(req ai.ChatRequest) Answer
 	// Fail429 makes the next n chat requests answer 429.
 	Fail429 int
@@ -131,8 +132,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a := Answer{Text: "draft"}
-		if f.Reply != nil {
-			a = f.Reply(req)
+		if reply := f.Reply; reply != nil {
+			// Unlocked: concurrent requests (subtitle batches) are answered in parallel.
+			f.mu.Unlock()
+			a = reply(req)
+			f.mu.Lock()
 		}
 		var annotations []map[string]any
 		for _, c := range a.Citations {

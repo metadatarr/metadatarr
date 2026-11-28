@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, ApiError, episodeCode, type Cue, type ItemDetail, type SubtitleCandidates, type SubtitleDraftView, type SubtitleInfo} from '#lib/api.ts';
+	import { api, ApiError, episodeCode, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraftView, type SubtitleInfo} from '#lib/api.ts';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
 
 	// Subtitle studio (#105): a target-language subtitle aligned against a
@@ -38,6 +38,7 @@
 
 	function show(v: SubtitleDraftView) {
 		view = v;
+		aiNote = null;
 		plexSync = v.plex_sync ?? null;
 		cues = v.draft.cues.map((c) => ({ ...c }));
 		refChoice = v.draft.reference_id;
@@ -100,6 +101,71 @@
 		await upload(`${c.source}:${c.id}`);
 	}
 	const next = $derived(found && view?.poor && tried >= 0 && tried + 1 < found.candidates.length ? found.candidates[tried + 1] : null);
+
+	// --- AI (#20): translate the reference (cost shown first), check a draft matches the film ---
+	let aiOn = $state(false);
+	api<AIStatus>('GET', '/api/ai/status').then((s) => (aiOn = s.configured)).catch(() => {});
+	let estimate = $state<SubtitleAIEstimate | null>(null);
+	let aiBusy = $state<'' | 'estimate' | 'translate' | 'match'>('');
+	let aiNote = $state<string | null>(null);
+	const usd = (n: number) => (n < 0 ? 'unknown' : n < 0.01 ? `$${n.toPrecision(2)}` : `$${n.toFixed(2)}`);
+	// An estimate is for one reference track: picking another asks for a new one.
+	const estimateFor = $derived(estimate && estimate.reference_id === refChoice ? estimate.estimate : null);
+	async function runAI(kind: 'estimate' | 'translate' | 'match', fn: () => Promise<void>) {
+		aiBusy = kind;
+		error = null;
+		try {
+			await fn();
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			aiBusy = '';
+		}
+	}
+	const estimateAI = () =>
+		runAI('estimate', async () => {
+			estimate = await api<SubtitleAIEstimate>('GET', `${base}/translate?lang=${lang}&reference=${refChoice}`);
+		});
+	// Lines translated so far while a translation runs (the server counts finished requests).
+	let progress = $state<{ done: number; total: number } | null>(null);
+	const progressPct = $derived(progress ? Math.round((progress.done * 100) / Math.max(progress.total, 1)) : 0);
+	const translateAI = () =>
+		runAI('translate', async () => {
+			let v: SubtitleDraftView;
+			const ref = refChoice;
+			const poll = setInterval(async () => {
+				const p = await api<{ running: boolean; done: number; total: number }>(
+					'GET', `${base}/translate/progress?lang=${lang}&reference=${ref}`).catch(() => null);
+				if (p?.running) progress = { done: p.done, total: p.total };
+			}, 1500);
+			try {
+				v = await api<SubtitleDraftView>('POST', `${base}/translate`, { lang, reference: ref });
+			} catch (e) {
+				// The finished batches are kept: show what is left to translate.
+				estimate = await api<SubtitleAIEstimate>('GET', `${base}/translate?lang=${lang}&reference=${ref}`).catch(() => estimate);
+				throw e;
+			} finally {
+				clearInterval(poll);
+				progress = null;
+			}
+			show(v);
+			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
+			aiNote = v.ai?.cached
+				? `Translated earlier by ${v.ai.model}: no new cost.`
+				: `Translated by ${v.ai?.model} for ${usd(v.ai?.cost ?? -1)}. Check it line by line before saving.`;
+			estimate = null;
+		});
+	const matchAI = () =>
+		runAI('match', async () => {
+			await flush();
+			const v = await api<SubtitleDraftView>('POST', `${base}/drafts/${view!.draft.id}/match`);
+			show(v);
+			const m = v.match!;
+			aiNote = m.mismatches
+				? `${m.mismatches} of ${m.checked} sampled lines don't say what the reference says (flagged below): wrong film or release? (${usd(m.cost)})`
+				: `All ${m.checked} sampled lines say what the reference says (${usd(m.cost)}).`;
+		});
+	const isAIDraft = $derived(!!view?.draft.source.startsWith('AI translation'));
 
 	async function realign() {
 		if (!view) return;
@@ -258,7 +324,8 @@
 		lines: 'More than 2 lines',
 		chars: 'A line over 42 characters',
 		speed: 'Too fast to read (> 21 characters/s)',
-		unmatched: 'No reference line at this time'
+		unmatched: 'No reference line at this time',
+		meaning: "AI: doesn't say what the reference line says"
 	};
 	const report = $derived(view?.analysis);
 	const fresh = $derived(!!report && report.cues.length === cues.length);
@@ -492,6 +559,60 @@
 				{:else}<p class="mt-1 text-muted">No subtitle found in {lang}.</p>{/if}
 			{/if}
 		</div>
+		{#if aiOn}
+			<div class="card-sticker p-3 text-sm md:col-span-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<h2 class="font-semibold">✨ Translate with AI</h2>
+					<span class="text-xs text-muted">The reference track ({readable.find((s) => s.id === refChoice)?.language ?? '—'}) translated into {lang}, line by line, keeping its timing.</span>
+				</div>
+				{#if !estimateFor}
+					<button type="button" class="btn-sticker mt-2 px-2 py-0.5 text-xs" onclick={estimateAI} disabled={!!aiBusy || busy || !readable.length}>
+						{aiBusy === 'estimate' ? 'Reading the reference…' : 'Estimate the cost'}
+					</button>
+				{:else}
+					{#if estimate?.merged_from}
+						<p class="mt-2 rounded-lg bg-sun/30 p-2 text-xs" role="status">
+							⚠ The reference is live roll-up captions (a new cue for every word): its {estimate.merged_from.toLocaleString()} cues
+							are merged into {(estimateFor.cues + estimate.lyrics).toLocaleString()} whole lines before translating, so each line is sent once.
+						</p>
+					{/if}
+					{#if estimate?.lyrics}
+						<p class="mt-2 text-xs">
+							♪ {estimate.lyrics.toLocaleString()} lines of song lyrics are kept as they are: only the
+							{estimateFor.cues.toLocaleString()} lines of speech are translated.
+						</p>
+					{/if}
+					<p class="mt-2">
+						{#if !estimateFor.cues}
+							Only lyrics: <b>nothing to translate, no cost</b>.
+						{:else if estimateFor.cached}
+							{estimateFor.cues.toLocaleString()} lines: <b>already translated, no cost</b>.
+						{:else}
+							{#if estimateFor.done}{estimateFor.done.toLocaleString()} of {estimateFor.cues.toLocaleString()} lines are already translated from an earlier try; the rest:{:else}{estimateFor.cues.toLocaleString()} lines:{/if}
+							{estimateFor.batches} request{estimateFor.batches > 1 ? 's' : ''} to <span class="font-mono">{estimateFor.model}</span>
+							(about {estimateFor.input_tokens.toLocaleString()} tokens in, {estimateFor.output_tokens.toLocaleString()} out),
+							<b>about {usd(estimateFor.cost)}</b>{estimateFor.cost < 0 ? ' (the model list has no price for it)' : ''}.
+						{/if}
+					</p>
+					<button type="button" class="btn-sticker mt-2 px-2 py-0.5 text-xs font-semibold" onclick={translateAI} disabled={!!aiBusy || busy}>
+						{#if aiBusy === 'translate'}Translating… {estimateFor.batches} request{estimateFor.batches > 1 ? 's' : ''}, 4 at a time{estimateFor.batches > 8 ? ': a few minutes' : ''}
+						{:else if estimateFor.cached || !estimateFor.cues}Open the translation
+						{:else}{estimateFor.done ? 'Translate the rest' : 'Translate'} (about {usd(estimateFor.cost)}){/if}
+					</button>
+					{#if aiBusy === 'translate'}
+						<div class="mt-2 h-3 overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-label="Translation progress"
+							aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPct}>
+							<div class="h-full bg-sun transition-[width] duration-500" style="width: {progressPct}%"></div>
+						</div>
+						<p class="mt-1 text-xs text-muted" aria-live="polite">
+							{progress ? `${progress.done.toLocaleString()} of ${progress.total.toLocaleString()} lines (${progressPct} %)` : 'Starting…'}
+							· finished requests are kept even if this stops or you leave the page.
+						</p>
+					{/if}
+				{/if}
+				<p class="mt-1 text-xs text-muted">The model sees the title, synopsis and character names, and only the lines' text: their timing never changes. The draft is labelled AI, and so is the file saved to Plex.</p>
+			</div>
+		{/if}
 	</section>
 
 	{#if view}
@@ -507,6 +628,12 @@
 			<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={realign} disabled={busy}>Reset to auto-alignment</button>
 			<span class="text-xs text-muted">{dirty || saving ? 'Saving draft…' : 'Draft saved'}</span>
 			<span class="ml-auto flex gap-2">
+				{#if aiOn && !isAIDraft}
+					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={matchAI} disabled={busy || !!aiBusy}
+						title="Sends 40 sampled line pairs (this subtitle and the reference) to the AI model, which says which ones don't mean the same thing. Costs a fraction of a cent.">
+						✨ {aiBusy === 'match' ? 'Checking…' : view.draft.ai_checked_at ? 'Check the film again' : 'Check it matches the film'}
+					</button>
+				{/if}
 				<a class="btn-sticker bg-card text-ink px-3 py-1" href="{base}/drafts/{view.draft.id}/file" download onclick={download}>Download .srt</a>
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={openSave} disabled={busy}>Save to Plex…</button>
 			</span>
@@ -522,6 +649,7 @@
 				“Before” shows the subtitle as downloaded; the score compares the aligned lines with the reference.
 			</p>
 		</details>
+		{#if aiNote}<p class="mt-2 text-sm" role="status">{aiNote}</p>{/if}
 		{#if plexSync}
 			<p class="mt-2 text-sm" role="status">
 				{#if !plexSync.changed}Plex left the timing unchanged: its voice-activity sync found nothing to correct.
@@ -595,7 +723,7 @@
 							{#if issues.length}
 								<ul class="mt-1 flex flex-wrap gap-1">
 									{#each issues as is (is)}
-										<li class="badge-sticker rounded-full px-1.5 text-xs {is === 'unmatched' ? 'bg-sun' : 'bg-cherry'}">⚠ {issueText[is] ?? is}</li>
+										<li class="badge-sticker rounded-full px-1.5 text-xs {is === 'unmatched' || is === 'meaning' ? 'bg-sun' : 'bg-cherry'}">⚠ {issueText[is] ?? is}</li>
 									{/each}
 								</ul>
 							{/if}

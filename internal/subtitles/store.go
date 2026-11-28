@@ -27,10 +27,14 @@ type Draft struct {
 	PlexStreamID int    `json:"plex_stream_id"`
 	// RawStreamID is the stream Plex downloaded for a draft from its own
 	// subtitle search (0 otherwise); it stays in Plex until deleted (#113).
-	RawStreamID int    `json:"raw_stream_id"`
-	SavedAt     string `json:"saved_at"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	RawStreamID int `json:"raw_stream_id"`
+	// AIMismatches are the cue texts the AI match check said don't mean what
+	// the reference says (#20); AICheckedAt is when it ran ("" = never).
+	AIMismatches []string `json:"ai_mismatches"`
+	AICheckedAt  string   `json:"ai_checked_at"`
+	SavedAt      string   `json:"saved_at"`
+	CreatedAt    string   `json:"created_at"`
+	UpdatedAt    string   `json:"updated_at"`
 }
 
 // Store keeps drafts in SQLite.
@@ -49,6 +53,9 @@ func (s *Store) Create(ctx context.Context, d *Draft) error {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	d.ID, d.CreatedAt, d.UpdatedAt = hex.EncodeToString(b), s.stamp(), s.stamp()
+	if d.AIMismatches == nil {
+		d.AIMismatches = []string{}
+	}
 	ref, raw, cues, fit := mustJSON(d.Reference), mustJSON(d.Raw), mustJSON(d.Cues), mustJSON(d.Fit)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO subtitle_drafts
 		(id, rating_key, lang, source, reference_id, reference, raw, cues, fit, raw_stream_id, created_at, updated_at)
@@ -57,16 +64,17 @@ func (s *Store) Create(ctx context.Context, d *Draft) error {
 	return err
 }
 
-const draftCols = `id, rating_key, lang, source, reference_id, reference, raw, cues, fit, plex_stream_id, raw_stream_id, saved_at, created_at, updated_at`
+const draftCols = `id, rating_key, lang, source, reference_id, reference, raw, cues, fit, plex_stream_id, raw_stream_id,
+	ai_mismatches, ai_checked_at, saved_at, created_at, updated_at`
 
 func scanDraft(row interface{ Scan(...any) error }, withCues bool) (Draft, error) {
 	var d Draft
-	var ref, raw, cues, fit string
+	var ref, raw, cues, fit, mismatches string
 	if err := row.Scan(&d.ID, &d.RatingKey, &d.Lang, &d.Source, &d.ReferenceID, &ref, &raw, &cues, &fit,
-		&d.PlexStreamID, &d.RawStreamID, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		&d.PlexStreamID, &d.RawStreamID, &mismatches, &d.AICheckedAt, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
 		return d, err
 	}
-	err := json.Unmarshal([]byte(fit), &d.Fit)
+	err := errors.Join(json.Unmarshal([]byte(fit), &d.Fit), json.Unmarshal([]byte(mismatches), &d.AIMismatches))
 	if withCues {
 		err = errors.Join(err, json.Unmarshal([]byte(ref), &d.Reference), json.Unmarshal([]byte(raw), &d.Raw),
 			json.Unmarshal([]byte(cues), &d.Cues))
@@ -108,6 +116,14 @@ func (s *Store) Update(ctx context.Context, d *Draft) error {
 	d.UpdatedAt = s.stamp()
 	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET reference_id = ?, reference = ?, cues = ?, fit = ?, updated_at = ?
 		WHERE id = ? AND rating_key = ?`, d.ReferenceID, mustJSON(d.Reference), mustJSON(d.Cues), mustJSON(d.Fit), d.UpdatedAt, d.ID, d.RatingKey)
+	return affected(res, err)
+}
+
+// SaveMatch records the AI match check's mismatched cue texts.
+func (s *Store) SaveMatch(ctx context.Context, d *Draft, mismatches []string) error {
+	d.AIMismatches, d.AICheckedAt = mismatches, s.stamp()
+	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET ai_mismatches = ?, ai_checked_at = ? WHERE id = ? AND rating_key = ?`,
+		mustJSON(mismatches), d.AICheckedAt, d.ID, d.RatingKey)
 	return affected(res, err)
 }
 
