@@ -16,7 +16,7 @@ const (
 	IssueLines     = "lines"     // more than MaxLines lines
 	IssueChars     = "chars"     // a line longer than MaxLineChars
 	IssueSpeed     = "speed"     // more than MaxCPS characters per second
-	IssueUnmatched = "unmatched" // overlaps no reference cue (an extra line)
+	IssueUnmatched = "unmatched" // overlaps no reference cue (an extra line, not a sound description)
 )
 
 // Subtitle conventions checked per cue.
@@ -41,7 +41,8 @@ type Report struct {
 	Score int `json:"score"`
 	// Coverage is the share of the reference's speech time the proposed cues cover.
 	Coverage float64 `json:"coverage"`
-	// Matched is the share of proposed cues that overlap a reference cue.
+	// Matched is the share of proposed cues that overlap a reference cue, not
+	// counting sound descriptions that overlap none (SDH: the reference has no line there).
 	Matched float64 `json:"matched"`
 	// Cues has one entry per proposed cue.
 	Cues []CueReport `json:"cues"`
@@ -62,7 +63,7 @@ func Analyze(ref, cues []Cue) Report {
 	if total := spanTotal(refU); total > 0 {
 		rep.Coverage = float64(overlap(refU, union(cues), 0)) / float64(total)
 	}
-	matched, lo := 0, 0
+	matched, sounds, lo := 0, 0, 0
 	for i, c := range cues {
 		r := CueReport{Match: -1, Issues: []string{}}
 		// shortcut: skips reference cues starting a minute before this one; a
@@ -81,6 +82,8 @@ func Analyze(ref, cues []Cue) Report {
 		}
 		if r.Match >= 0 {
 			matched++
+		} else if soundOnly(c.Text) {
+			sounds++
 		} else {
 			r.Issues = append(r.Issues, IssueUnmatched)
 		}
@@ -90,11 +93,40 @@ func Analyze(ref, cues []Cue) Report {
 		}
 		rep.Cues[i] = r
 	}
-	if len(cues) > 0 {
-		rep.Matched = float64(matched) / float64(len(cues))
+	if n := len(cues) - sounds; n > 0 {
+		rep.Matched = float64(matched) / float64(n)
 	}
 	rep.Score = int(math.Round(50 * (rep.Coverage + rep.Matched)))
 	return rep
+}
+
+// soundOnly tells whether a cue is only a sound description, as SDH writes
+// them: each line wholly in <i>…</i>, […] or (…), or a ♪ lyric line.
+func soundOnly(text string) bool {
+	if wrapped(strings.TrimSpace(text), "<i>", "</i>") { // one span over several lines
+		return true
+	}
+	lines := 0
+	for l := range strings.Lines(text) {
+		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "-–"))
+		if l == "" {
+			continue
+		}
+		lines++
+		switch {
+		case strings.HasPrefix(l, "♪"), strings.HasPrefix(l, "♫"):
+		case wrapped(l, "<i>", "</i>"), wrapped(l, "[", "]"), wrapped(l, "(", ")"):
+		default:
+			return false
+		}
+	}
+	return lines > 0
+}
+
+// wrapped tells whether l is one open…close span (not "<i>a</i> b <i>c</i>").
+func wrapped(l, open, close string) bool {
+	return len(l) > len(open)+len(close) && strings.HasPrefix(l, open) && strings.HasSuffix(l, close) &&
+		!strings.Contains(l[len(open):len(l)-len(close)], close)
 }
 
 func cueIssues(cues []Cue, i int) []string {

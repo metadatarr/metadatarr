@@ -540,6 +540,9 @@ translation and episodes come later.
   scenes. The fit is shown as e.g. `×1.043 (25 → 23.976 fps), -2.5 s, cut at 41:12 (+30.0 s)`.
 - **Quality score** (0–100): the mean of the share of reference speech time
   covered and the share of proposed lines that overlap a reference line.
+  Sound descriptions with no reference line (SDH: each line wholly in
+  `<i>…</i>`, `[…]` or `(…)`, or a ♪ lyric) are normal: they are not flagged
+  and don't count in that share.
   Below `subtitle_sync_threshold` (default 80) it is "Poor sync" and saving
   needs an explicit override.
 - **Per-line issues:** empty, overlaps the previous line, < 0.8 s or > 7 s on

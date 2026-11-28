@@ -170,6 +170,30 @@ func TestAnalyzeIssues(t *testing.T) {
 	}
 }
 
+func TestAnalyzeSoundDescriptions(t *testing.T) {
+	ref := []Cue{{0, 2000, "Hello"}}
+	cues := []Cue{
+		{0, 2000, "Bonjour"},
+		{3000, 5000, "<i>Musique de tension</i>"},
+		{6000, 8000, "[door slams]"},
+		{9000, 11000, "(Il tousse.)\n- <i>Sirènes</i>"},
+		{12000, 14000, "♪ La la la ♪"},
+		{14500, 14900, "<i>Elle lâche son arme,\nil l'écarte.</i>"},
+		{15000, 17000, "Chut."},                       // dialogue: still flagged
+		{18000, 20000, "<i>Cri</i> Non !"},            // mixed: still flagged
+		{21000, 23000, "<i>Cri</i> et <i>pleurs</i>"}, // not one span
+	}
+	rep := Analyze(ref, cues)
+	for i, want := range []bool{false, false, false, false, false, false, true, true, true} {
+		if got := slices.Contains(rep.Cues[i].Issues, IssueUnmatched); got != want {
+			t.Errorf("cue %d %q unmatched = %v, want %v", i, cues[i].Text, got, want)
+		}
+	}
+	if rep.Matched != 0.25 || rep.Issues[IssueUnmatched] != 3 { // 1 matched of the 4 that aren't sounds
+		t.Errorf("matched = %.2f, unmatched = %d", rep.Matched, rep.Issues[IssueUnmatched])
+	}
+}
+
 func TestAlignOutputIsSortedAndNonNegative(t *testing.T) {
 	ref := film(3, 600)
 	// Late by 6 s with an early first line, and a scene missing from the
