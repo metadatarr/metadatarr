@@ -537,3 +537,27 @@ export type SubtitleOverviewRow = {
 	scanned_at: string;
 	check: SyncCheck | null;
 };
+
+// Batch fix of missing subtitles (#38): drafts prepared in the background,
+// applied to Plex only on a click.
+export type SubtitleBatchItem = {
+	rating_key: string;
+	lang: string;
+	status: 'pending' | 'ready' | 'poor' | 'skipped';
+	reason: string;
+	draft_id: string;
+	release: string;
+	score: number;
+	tried: number;
+	saved_at: string; // the draft was uploaded to Plex ('' = not yet)
+	type: 'movie' | 'episode';
+	title: string;
+	year: number;
+	show_title?: string;
+	season_index?: number;
+	episode_index?: number;
+};
+export type SubtitleBatch = {
+	batch: { state: '' | 'running' | 'paused' | 'done'; paused_until: string; started_at: string; items: SubtitleBatchItem[] };
+	threshold: number;
+};

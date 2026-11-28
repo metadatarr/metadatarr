@@ -134,7 +134,7 @@ func (s *Server) openStudio(w http.ResponseWriter, r *http.Request) (*studio, bo
 	if !ok {
 		return nil, false
 	}
-	pms, err := s.auth.ServerClient(r.Context())
+	st, err := s.newStudio(r.Context(), d)
 	if errors.Is(err, auth.ErrNoServer) {
 		writeError(w, http.StatusConflict, err.Error())
 		return nil, false
@@ -142,16 +142,25 @@ func (s *Server) openStudio(w http.ResponseWriter, r *http.Request) (*studio, bo
 		writeError(w, http.StatusInternalServerError, "could not read the server configuration")
 		return nil, false
 	}
+	return st, true
+}
+
+// newStudio is openStudio without a request (the batch job uses it too).
+func (s *Server) newStudio(ctx context.Context, d checks.ItemDetail) (*studio, error) {
+	pms, err := s.auth.ServerClient(ctx)
+	if err != nil {
+		return nil, err
+	}
 	st := &studio{srv: s, item: d, pms: pms, threshold: 80, prefs: []string{"en"}}
-	if v, err := s.settings.Get(r.Context(), settings.KeySubtitleSyncThreshold); err == nil {
+	if v, err := s.settings.Get(ctx, settings.KeySubtitleSyncThreshold); err == nil {
 		if n, err := strconv.Atoi(v); err == nil {
 			st.threshold = n
 		}
 	}
-	if v, err := s.settings.Get(r.Context(), settings.KeySubtitleReferenceLangs); err == nil && v != "" {
+	if v, err := s.settings.Get(ctx, settings.KeySubtitleReferenceLangs); err == nil && v != "" {
 		st.prefs = strings.Split(v, ",")
 	}
-	return st, true
+	return st, nil
 }
 
 func (st *studio) streams(ctx context.Context) ([]subtitleStream, error) {

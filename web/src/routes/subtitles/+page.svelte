@@ -2,8 +2,8 @@
 	import { goto } from '$app/navigation';
 	import Mascot from '#lib/components/Mascot.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
-	import { flag } from '#lib/flags.ts';
-	import { api, episodeCode, type SubtitleOverviewRow, type SyncCheck } from '#lib/api.ts';
+	import { flag, langName } from '#lib/flags.ts';
+	import { api, episodeCode, type ApiError, type SubtitleOverviewRow, type SyncCheck } from '#lib/api.ts';
 
 	// Subtitle studio overview (#105, #21): every movie and episode (grouped by
 	// show and season), whether it has a subtitle in
@@ -134,6 +134,17 @@
 		}
 	}
 	const stop = () => ((total -= queue.length), (queue = []));
+
+	// Batch fix (#38): the No subtitle rows the filters show; drafts only, applied from the review list.
+	async function fixMissing() {
+		try {
+			await api('POST', '/api/subtitles/batch', { keys: shown.map((r) => r.rating_key) });
+			goto('/subtitles/batch');
+		} catch (e) {
+			if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/subtitles/batch');
+			else error = (e as Error).message;
+		}
+	}
 	// To check: sync never measured, or no subtitle and not yet known whether a new one has a reference.
 	const isMissing = (s: State) => s === 'missing' || s === 'missing_audio';
 	const noRef = (r: SubtitleOverviewRow) => r.check?.status === 'missing' && r.check.fit === 'no_reference';
@@ -272,6 +283,15 @@
 	{#each tabs as t (t.value)}<option value={t.value}>{t.label} ({tabCount(t.value)})</option>{/each}
 </select>
 <p class="mt-2 text-sm text-muted">{tabs.find((t) => t.value === tab)?.hint}</p>
+{#if tab === 'missing'}
+	<p class="mt-2 text-sm">
+		<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={!shown.length} onclick={fixMissing}
+			title="Prepares a draft for each item shown from OpenSubtitles.com, in the background; nothing is written to Plex until you apply them">
+			Fix missing subtitles… ({shown.length})
+		</button>
+		<a href="/subtitles/batch" class="ml-2 text-muted underline">Review the last batch</a>
+	</p>
+{/if}
 
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
 

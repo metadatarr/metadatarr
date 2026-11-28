@@ -107,12 +107,14 @@ func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request
 			errs[subtitles.SourceOpenSubtitles] = "could not read the OpenSubtitles.com settings"
 		default:
 			configured = true
-			found, q, err := s.searchOpenSubtitles(ctx, st, c, m, file, lang)
+			found, err := s.searchOpenSubtitles(ctx, st, c, m, file, lang)
 			if err != nil {
 				slog.Warn("opensubtitles search", "item", st.item.RatingKey, "err", err)
 				errs[subtitles.SourceOpenSubtitles] = openSubtitlesError(err)
+			} else if quota, err = c.Quota(ctx); err != nil {
+				slog.Warn("opensubtitles quota", "err", err)
 			}
-			cands, quota = append(cands, found...), q
+			cands = append(cands, found...)
 		}
 	}
 	subtitles.Rank(cands, file.release, file.fps)
@@ -121,9 +123,9 @@ func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request
 }
 
 // searchOpenSubtitles searches by movie hash (two 64 KB Range reads through
-// Plex), IMDb/TMDB id and language, then reads the quota.
+// Plex), IMDb/TMDB id and language.
 func (s *Server) searchOpenSubtitles(ctx context.Context, st *studio, c *opensubtitles.Client, m plex.Metadata,
-	file movieFile, lang string) ([]subtitles.Candidate, *opensubtitles.Quota, error) {
+	file movieFile, lang string) ([]subtitles.Candidate, error) {
 	q := opensubtitles.Query{IMDbID: guidOf(m, "imdb"), TMDBID: guidOf(m, "tmdb"), Language: lang, Text: cmp.Or(file.release, m.Title)}
 	if file.partKey != "" && file.size >= opensubtitles.HashChunk {
 		head, err1 := st.pms.ReadRange(ctx, file.partKey, 0, opensubtitles.HashChunk)
@@ -136,7 +138,7 @@ func (s *Server) searchOpenSubtitles(ctx context.Context, st *studio, c *opensub
 	}
 	subs, err := s.opensubs.Search(ctx, c, q)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	out := make([]subtitles.Candidate, 0, len(subs))
 	for _, x := range subs {
@@ -144,11 +146,7 @@ func (s *Server) searchOpenSubtitles(ctx context.Context, st *studio, c *opensub
 			Release: cmp.Or(x.Release, x.FileName), HashMatch: x.HashMatch, FPS: x.FPS, Downloads: x.Downloads,
 			HearingImpaired: x.HearingImpaired, MachineMade: x.MachineMade})
 	}
-	quota, err := c.Quota(ctx)
-	if err != nil {
-		slog.Warn("opensubtitles quota", "err", err)
-	}
-	return out, quota, nil
+	return out, nil
 }
 
 // plexSearchError says why Plex's subtitle search failed, without the token.

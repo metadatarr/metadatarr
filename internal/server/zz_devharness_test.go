@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
@@ -125,7 +126,16 @@ func TestDevHarness(t *testing.T) {
 	}
 	// AI (#20): a fake OpenRouter that translates ("FR …") and runs match checks.
 	e.ai.Reply = fakeSubtitleModel
-	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key"}`)
+	// Batch fix (#38): OpenSubtitles candidates for Blade Runner and S01E02,
+	// with one download left, so the batch pauses on the second.
+	e.opensubs.Add(
+		opensubtitlestest.Sub{FileID: 1, FileName: "br.fr.srt", Release: "Blade Runner 1982 Final Cut", Language: "fr",
+			Text: string(subtitles.FormatSRT(track(1, 300, -900, "Bonjour")))},
+		opensubtitlestest.Sub{FileID: 2, FileName: "dark.s01e02.fr.srt", Release: "Dark Épisode 2 WEB", Language: "fr",
+			Text: string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour")))})
+	e.opensubs.SetQuota(1, "2099-01-01T06:30:00.000Z")
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key",`+
+		`"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion"}`)
 	e.scanAll()
 
 	u, _ := url.Parse(e.srv.URL)

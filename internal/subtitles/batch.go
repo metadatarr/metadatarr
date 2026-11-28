@@ -1,0 +1,139 @@
+package subtitles
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+// Batch fix of missing subtitles (#38): states of the job and of its items.
+const (
+	BatchRunning = "running"
+	BatchPaused  = "paused" // OpenSubtitles.com quota used up, until PausedUntil
+	BatchDone    = "done"
+
+	BatchPending = "pending"
+	BatchReady   = "ready"   // a draft at or above the sync threshold
+	BatchPoor    = "poor"    // the best draft is below it
+	BatchSkipped = "skipped" // Reason says why
+)
+
+// BatchItem is one movie or episode of the batch, with its best draft.
+type BatchItem struct {
+	RatingKey string `json:"rating_key"`
+	Lang      string `json:"lang"`
+	Status    string `json:"status"`
+	Reason    string `json:"reason"`
+	DraftID   string `json:"draft_id"`
+	Release   string `json:"release"`
+	Score     int    `json:"score"`
+	Tried     int    `json:"tried"`
+	// SavedAt is when the draft was uploaded to Plex ("" = not yet).
+	SavedAt string `json:"saved_at"`
+	// From the scan.
+	Type         string `json:"type"`
+	Title        string `json:"title"`
+	Year         int    `json:"year"`
+	ShowTitle    string `json:"show_title,omitempty"`
+	SeasonIndex  int    `json:"season_index,omitempty"`
+	EpisodeIndex int    `json:"episode_index,omitempty"`
+}
+
+// Batch is the current job ("" State: none).
+type Batch struct {
+	State       string      `json:"state"`
+	PausedUntil string      `json:"paused_until"`
+	StartedAt   string      `json:"started_at"`
+	Items       []BatchItem `json:"items"`
+}
+
+// StartBatch replaces the batch with items (RatingKey and Lang), all pending.
+func (s *Store) StartBatch(ctx context.Context, items []BatchItem) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM subtitle_batch_items`); err != nil {
+		return err
+	}
+	for i, it := range items {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO subtitle_batch_items (rating_key, position, lang) VALUES (?, ?, ?)`,
+			it.RatingKey, i, it.Lang); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO subtitle_batch (id, state, started_at) VALUES (1, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET state = excluded.state, paused_until = '', started_at = excluded.started_at`,
+		BatchRunning, s.stamp()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// GetBatch returns the job and its items in order.
+func (s *Store) GetBatch(ctx context.Context) (Batch, error) {
+	b := Batch{Items: []BatchItem{}}
+	err := s.db.QueryRowContext(ctx, `SELECT state, paused_until, started_at FROM subtitle_batch WHERE id = 1`).
+		Scan(&b.State, &b.PausedUntil, &b.StartedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, nil
+	} else if err != nil {
+		return b, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT b.rating_key, b.lang, b.status, b.reason, b.draft_id, b.release, b.score, b.tried,
+			COALESCE(d.saved_at, ''), i.type, i.title, i.year, COALESCE(gp.title, ''), i.season_index, i.episode_index
+		FROM subtitle_batch_items b
+		JOIN items i ON i.rating_key = b.rating_key
+		LEFT JOIN items p ON i.type = 'episode' AND p.rating_key = i.parent_key
+		LEFT JOIN items gp ON gp.rating_key = p.parent_key
+		LEFT JOIN subtitle_drafts d ON d.id = b.draft_id
+		ORDER BY b.position`)
+	if err != nil {
+		return b, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var it BatchItem
+		if err := rows.Scan(&it.RatingKey, &it.Lang, &it.Status, &it.Reason, &it.DraftID, &it.Release, &it.Score, &it.Tried,
+			&it.SavedAt, &it.Type, &it.Title, &it.Year, &it.ShowTitle, &it.SeasonIndex, &it.EpisodeIndex); err != nil {
+			return b, err
+		}
+		b.Items = append(b.Items, it)
+	}
+	return b, rows.Err()
+}
+
+// SetBatchState sets the job's state (pausedUntil only for BatchPaused).
+func (s *Store) SetBatchState(ctx context.Context, state, pausedUntil string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE subtitle_batch SET state = ?, paused_until = ? WHERE id = 1`, state, pausedUntil)
+	return err
+}
+
+// NextBatchItem returns the first pending item (ok false when none is left).
+func (s *Store) NextBatchItem(ctx context.Context) (BatchItem, bool, error) {
+	var it BatchItem
+	err := s.db.QueryRowContext(ctx, `SELECT rating_key, lang, status, reason, draft_id, release, score, tried
+		FROM subtitle_batch_items WHERE status = ? ORDER BY position LIMIT 1`, BatchPending).
+		Scan(&it.RatingKey, &it.Lang, &it.Status, &it.Reason, &it.DraftID, &it.Release, &it.Score, &it.Tried)
+	if errors.Is(err, sql.ErrNoRows) {
+		return it, false, nil
+	}
+	return it, err == nil, err
+}
+
+// UpdateBatchItem stores an item's progress.
+func (s *Store) UpdateBatchItem(ctx context.Context, it BatchItem) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE subtitle_batch_items SET status = ?, reason = ?, draft_id = ?, release = ?, score = ?, tried = ?
+		WHERE rating_key = ?`, it.Status, it.Reason, it.DraftID, it.Release, it.Score, it.Tried, it.RatingKey)
+	return err
+}
+
+// ClearBatch drops the job and its list (the drafts stay).
+func (s *Store) ClearBatch(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM subtitle_batch`); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM subtitle_batch_items`)
+	return err
+}
