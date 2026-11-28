@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "metadatarr",
+      "runtimeExecutable": "make",
+      "runtimeArgs": [
+        "run"
+      ],
+      "port": 8787
+    },
+    {
+      "name": "dev-harness",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "test -f web/build/index.html || make web; PORT=8788 DEV_HARNESS=1 go test -run DevHarness -v -count=1 -timeout 0 ./internal/server"
+      ],
+      "port": 8788,
+      "autoPort": false
+    }
+  ]
+}
