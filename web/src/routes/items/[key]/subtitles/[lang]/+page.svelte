@@ -274,6 +274,15 @@
 		return m >= 0 ? view!.draft.reference[m].text : '';
 	};
 	let before = $state(false);
+	// Reference line overlapping [start, end] most (Before mode has no server analysis).
+	const refAt = (start: number, end: number) => {
+		let best = 0, text = '';
+		for (const r of view?.draft.reference ?? []) {
+			const ov = Math.min(r.end, end) - Math.max(r.start, start);
+			if (ov > best) [best, text] = [ov, r.text];
+		}
+		return text;
+	};
 
 	// --- Save to Plex ------------------------------------------------------
 	let saveDialog: HTMLDialogElement;
@@ -480,6 +489,17 @@
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={openSave} disabled={busy}>Save to Plex…</button>
 			</span>
 		</section>
+		<details class="mt-2 text-xs text-muted">
+			<summary class="cursor-pointer">How does auto-alignment work?</summary>
+			<p class="mt-1 max-w-3xl">
+				It compares only <em>when</em> lines are on screen, not the words, with the reference track. It first tries the usual
+				frame-rate differences (25, 24, 23.976 fps): a subtitle made for another frame rate drifts further off as the film goes on,
+				so all its times are stretched (“×1.043 (25 → 23.976 fps)”). Then it finds the shift that makes the most speech overlap
+				(“+2.4 s”). When the releases differ (an extra or missing scene), it can cut the subtitle into parts with their own
+				shift (“cut at 41:12”). It can't fix one line placed wrong inside a part, and needs a reference with most of the dialogue.
+				“Before” shows the subtitle as downloaded; the score compares the aligned lines with the reference.
+			</p>
+		</details>
 		{#if plexSync}
 			<p class="mt-2 text-sm" role="status">
 				{#if !plexSync.changed}Plex left the timing unchanged: its voice-activity sync found nothing to correct.
@@ -498,7 +518,7 @@
 				onretime={(i, start, end) => at(i, { start, end })} />
 		</div>
 
-		{#if selected !== null && cues[selected]}
+		{#if !before && selected !== null && cues[selected]}
 			<div class="sticky top-0 z-10 mt-3 flex flex-wrap items-center gap-2 card-sticker p-2 text-sm">
 				<span class="font-semibold">Line {selected + 1}</span>
 				<label class="flex items-center gap-1">Shift this and every later line by
@@ -509,6 +529,26 @@
 			</div>
 		{/if}
 
+		{#if before}
+			<!-- The subtitle as downloaded, read-only -->
+			<section class="mt-3" aria-label="Lines, original timing">
+				<p class="mb-1 text-xs text-muted">Original timing, before auto-alignment (read-only): switch to After to edit.</p>
+				<div class="hidden grid-cols-[3rem_9rem_1fr_1fr] gap-2 px-2 text-xs font-semibold text-muted md:grid">
+					<span>#</span><span>Time</span><span>Reference at that time</span><span>Proposed</span>
+				</div>
+				<ol class="space-y-1">
+					{#each view.draft.raw as c, i (i)}
+						<li id="cue-{i}" style="content-visibility:auto;contain-intrinsic-size:auto 4rem"
+							class="grid grid-cols-1 gap-2 rounded-lg border-2 p-2 text-sm md:grid-cols-[3rem_9rem_1fr_1fr] {selected === i ? 'border-ink bg-sun/15' : 'border-line/20 bg-card'}">
+							<span class="font-mono text-muted">{i + 1}</span>
+							<span class="font-mono text-xs">{stamp(c.start)}<br />{stamp(c.end)}</span>
+							<p class="whitespace-pre-line text-muted"><span class="text-xs md:hidden">Reference: </span>{refAt(c.start, c.end).replace(/<[^>]+>/g, '') || '—'}</p>
+							<p class="whitespace-pre-line">{c.text.replace(/<[^>]+>/g, '')}</p>
+						</li>
+					{/each}
+				</ol>
+			</section>
+		{:else}
 		<!-- Side-by-side line list -->
 		<section class="mt-3" aria-label="Lines">
 			<div class="hidden grid-cols-[3rem_9rem_1fr_1fr_8rem] gap-2 px-2 text-xs font-semibold text-muted md:grid">
@@ -548,6 +588,7 @@
 				{/each}
 			</ol>
 		</section>
+		{/if}
 		{#if report}
 			<p class="mt-3 text-sm text-muted">
 				Issues: {Object.entries(report.issues).map(([k, n]) => `${issueText[k] ?? k}: ${n}`).join(' · ') || 'none'}
