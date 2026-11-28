@@ -407,6 +407,16 @@
 		else await upload(s.id);
 	}
 	let deleteDialog: HTMLDialogElement;
+	let uploadDialog = $state<HTMLDialogElement>();
+	let findDialog = $state<HTMLDialogElement>();
+	let aiDialog = $state<HTMLDialogElement>();
+	// A source's dialog closes once what it made is open in the studio.
+	let lastDraft = '';
+	$effect(() => {
+		const id = view?.draft.id ?? '';
+		if (id && id !== lastDraft) [uploadDialog, findDialog, aiDialog].forEach((d) => d?.close());
+		lastDraft = id;
+	});
 	let toDelete = $state<SubtitleStream | null>(null);
 	let deleteError = $state<string | null>(null);
 	function askDelete(s: SubtitleStream) {
@@ -635,10 +645,27 @@
 		{/if}
 	</header>
 
-	<!-- Sources -->
-	<section class="mt-4 grid gap-4 md:grid-cols-[1fr_1fr]">
+	<!-- Sources: each opens in a dialog -->
+	<section class="mt-4 flex flex-wrap items-center gap-2 text-sm">
+		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => uploadDialog?.showModal()}>⬆ Upload a file</button>
+		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => (findDialog?.showModal(), found || search())}>🔎 Find a subtitle</button>
+		{#if aiOn && hasRef}
+			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
+				✨ {aiBusy === 'translate' ? `Translating… ${progressPct} %` : 'Translate with AI'}
+			</button>
+		{/if}
+		{#if next}
+			<p class="flex flex-wrap items-center gap-2 rounded-lg bg-sun/30 p-2" role="status">
+				{view?.length ? 'Its length doesn\'t match the film.' : 'Poor sync with this one.'}
+				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" disabled={busy} onclick={() => tryCandidate(tried + 1)}>Try the next one: {next.release || next.id}</button>
+			</p>
+		{/if}
+	</section>
+
+	<dialog bind:this={uploadDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-label="Upload your own file">
+		<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => uploadDialog?.close()}>✕</button>
 		<label
-			class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-3 border-dashed md:col-span-2 border-line p-5 text-center text-sm {dragOver ? 'bg-sun/30' : 'bg-card'}"
+			class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-3 border-dashed border-line p-5 text-center text-sm {dragOver ? 'bg-sun/30' : 'bg-card'}"
 			ondragover={(e) => (e.preventDefault(), (dragOver = true))}
 			ondragleave={() => (dragOver = false)}
 			ondrop={(e) => (e.preventDefault(), (dragOver = false), upload(e.dataTransfer?.files[0]))}
@@ -648,9 +675,12 @@
 			<input type="file" accept=".srt,.ass,.ssa,.vtt,text/plain" class="sr-only" disabled={busy}
 				onchange={(e) => upload((e.currentTarget as HTMLInputElement).files?.[0])} />
 		</label>
-		<div class="card-sticker p-3 text-sm md:col-span-2">
+	</dialog>
+
+	<dialog bind:this={findDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-labelledby="find-title">
+		<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => findDialog?.close()}>✕</button>
 			<div class="flex flex-wrap items-center gap-2">
-				<h2 class="font-semibold">Find a subtitle</h2>
+				<h2 id="find-title" class="font-semibold">Find a subtitle</h2>
 				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" onclick={search} disabled={searching || busy}>
 					{searching ? 'Searching…' : found ? 'Search again' : 'Search for subtitles'}
 				</button>
@@ -661,12 +691,6 @@
 			{#if found}
 				{#each Object.entries(found.errors) as [src, msg] (src)}<p class="mt-1 text-danger">{src === 'plex' ? 'Plex' : 'OpenSubtitles.com'}: {msg}</p>{/each}
 				{#if !found.opensubtitles}<p class="mt-1 text-xs text-muted">Add an OpenSubtitles.com API key in Settings to search it too, by file hash.</p>{/if}
-				{#if next}
-					<p class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-sun/30 p-2" role="status">
-						{view?.length ? 'Its length doesn\'t match the film.' : 'Poor sync with this one.'}
-						<button type="button" class="btn-sticker px-2 py-0.5 text-xs" disabled={busy} onclick={() => tryCandidate(tried + 1)}>Try the next one: {next.release || next.id}</button>
-					</p>
-				{/if}
 				{#if found.candidates.length}
 					<p class="mt-1 text-xs text-muted">Ranked by file hash match, then how close the release name is to <span class="font-mono">{found.release || 'the file'}</span>{found.fps ? `, frame rate (${found.fps} fps)` : ''}, then downloads{hasRef ? '' : ' (no sync score can be measured without a reference)'}. Trying one downloads it.</p>
 					<table class="mt-2 w-full text-left text-xs">
@@ -691,11 +715,13 @@
 					<p class="mt-1 text-xs text-muted">A Plex result is downloaded by Plex onto the item and stays there as its own track: once you have saved yours, delete it with 🗑 on its chip.</p>
 				{:else}<p class="mt-1 text-muted">No subtitle found in {lang}.</p>{/if}
 			{/if}
-		</div>
-		{#if aiOn && hasRef}
-			<div class="card-sticker p-3 text-sm md:col-span-2">
+	</dialog>
+
+	{#if aiOn && hasRef}
+		<dialog bind:this={aiDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-labelledby="ai-title">
+			<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => aiDialog?.close()}>✕</button>
 				<div class="flex flex-wrap items-center gap-2">
-					<h2 class="font-semibold">✨ Translate with AI</h2>
+					<h2 id="ai-title" class="font-semibold">✨ Translate with AI</h2>
 					<span class="text-xs text-muted">The reference track ({readable.find((s) => s.id === refChoice)?.language ?? '—'}) translated into {lang}, line by line, keeping its timing.</span>
 				</div>
 				{#if !estimateFor}
@@ -744,9 +770,8 @@
 					{/if}
 				{/if}
 				<p class="mt-1 text-xs text-muted">The model sees the title, synopsis and character names, and only the lines' text: their timing never changes. The draft is labelled AI, and so is the file saved to Plex.</p>
-			</div>
-		{/if}
-	</section>
+		</dialog>
+	{/if}
 
 	{#if view}
 		<!-- Fit and toolbar -->
