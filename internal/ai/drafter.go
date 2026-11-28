@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/secret"
@@ -66,6 +67,8 @@ type Service struct {
 	// ModelsMaxAge is how long the model list stays cached.
 	ModelsMaxAge time.Duration
 	now          func() time.Time
+	// running holds the progress of the subtitle translations under way.
+	running sync.Map
 }
 
 // NewService returns a Service using the real API.

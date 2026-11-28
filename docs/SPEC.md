@@ -551,10 +551,27 @@ the source of an **AI translation** (#20).
   (`POST /api/items/{key}/subtitles/translate` `{"lang", "reference", "regenerate"}`):
   cues go in batches of 50 with the 3 cues before as context, 4 batches at a
   time, as `{"context": [{n, text}], "translate": [{n, text}]}`; the model
-  answers `{"<n>": "<text>"}` only. An answer that is not that JSON, misses a
-  number or has extra ones is retried once, then the request fails. Timing
-  is never sent: the draft keeps the reference's cues with the translated
-  texts. The prompt gives the title and year (show and SxxEyy for an
+  answers `{"<n>": "<text>"}` only, keeping a sentence split over several
+  cues split (captions wrap mid-sentence). Numbers outside the batch are
+  dropped. An answer that is not that JSON is retried once; one that left
+  numbers out is retried once with them named ("You left out cue 552"), and
+  up to max(2, 10 %) still missing after that are kept empty (the studio
+  flags empty lines); otherwise that batch fails. **Finished batches are kept** (`null` for the lines not
+  translated yet), also when another batch fails or the page is closed: the
+  error says how many lines are kept and what this try spent, the estimate
+  then counts only the rest ("Translate the rest"), and the next click sends
+  only the missing batches. While it runs, a progress bar polls
+  `GET /api/items/{key}/subtitles/translate/progress?lang=&reference=`
+  (`{"running", "done", "total"}` in lines, from memory). Timing is never sent: the draft keeps the
+  reference's cues with the translated texts.
+  **Roll-up captions** (live TV, concerts: a new cue for every word, each
+  repeating the screen so far) are merged into whole lines first, for the
+  estimate and the translation: when at least half the cues grow into the
+  next one (within 1 s, same lines with more words on the last), each run
+  becomes one cue with the new line, from its first word to the end of that
+  screen, without the line that scrolled up. The studio says so ("7,754 cues
+  merged into 1,437 whole lines"); the draft keeps the original track as
+  its reference. The prompt gives the title and year (show and SxxEyy for an
   episode), the synopsis (Plex's, else TMDB's) and the main character names
   (TMDB credits, `aggregate_credits` for shows, fetched with the entity
   during scans and cached in `tmdb_entities.characters`), the subtitle rules

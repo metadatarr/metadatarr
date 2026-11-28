@@ -36,25 +36,33 @@ func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 // aiError answers an AI failure with a message the user can act on. Errors
 // never contain the key: it only travels in a request header.
 func aiError(w http.ResponseWriter, err error) {
+	status, msg := aiErrorMessage(err)
+	var pe *ai.PartialError
+	if errors.As(err, &pe) { // what failed, then what was kept
+		msg += pe.Progress()
+	}
+	writeError(w, status, msg)
+}
+
+func aiErrorMessage(err error) (int, string) {
 	var se *ai.SetupError
 	var ae *ai.AnswerError
 	switch {
 	case errors.As(err, &se):
-		writeError(w, http.StatusConflict, se.Msg)
+		return http.StatusConflict, se.Msg
 	case errors.As(err, &ae):
-		writeError(w, http.StatusBadGateway, ae.Msg)
+		return http.StatusBadGateway, ae.Msg
 	case errors.Is(err, ai.ErrNoKey):
-		writeError(w, http.StatusConflict, "no OpenRouter API key configured")
+		return http.StatusConflict, "no OpenRouter API key configured"
 	case errors.Is(err, ai.ErrUnauthorized), errors.Is(err, ai.ErrNoCredits):
-		writeError(w, http.StatusBadGateway, err.Error())
-	default:
-		slog.Warn("ai request", "err", err)
-		msg := "could not reach the AI endpoint"
-		if _, detail, ok := strings.Cut(err.Error(), ": HTTP "); ok {
-			msg = "the AI endpoint refused the request (HTTP " + detail + ")"
-		}
-		writeError(w, http.StatusBadGateway, msg)
+		return http.StatusBadGateway, err.Error()
 	}
+	slog.Warn("ai request", "err", err)
+	msg := "could not reach the AI endpoint"
+	if _, detail, ok := strings.Cut(err.Error(), ": HTTP "); ok {
+		msg = "the AI endpoint refused the request (HTTP " + detail + ")"
+	}
+	return http.StatusBadGateway, msg
 }
 
 // handleAITest checks an OpenRouter key: the one in the body if given, else

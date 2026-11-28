@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,11 +48,30 @@ type SubtitleWork struct {
 
 // SubtitleTranslation is a reference track's cue texts in the target language.
 type SubtitleTranslation struct {
-	Texts     []string `json:"-"`
-	Model     string   `json:"model"`
-	Cost      float64  `json:"cost"`
-	Cached    bool     `json:"cached"`
-	CreatedAt string   `json:"created_at"`
+	Texts []string `json:"-"`
+	Model string   `json:"model"`
+	// Cost is what this request spent (0 when everything came from the cache).
+	Cost      float64 `json:"cost"`
+	Cached    bool    `json:"cached"`
+	CreatedAt string  `json:"created_at"`
+}
+
+// PartialError is a translation that stopped with some batches done: those
+// are kept, and the next request translates only the rest.
+type PartialError struct {
+	Err   error   // why the first failed batch failed
+	Done  int     // lines translated and kept
+	Total int     // lines in all
+	Spent float64 // USD spent by this request
+}
+
+func (e *PartialError) Error() string { return e.Err.Error() + e.Progress() }
+func (e *PartialError) Unwrap() error { return e.Err }
+
+// Progress says what was kept, for the user.
+func (e *PartialError) Progress() string {
+	return fmt.Sprintf(". %d of %d lines are translated and kept ($%.2f spent by this try): "+
+		"try again to translate only the rest", e.Done, e.Total, e.Spent)
 }
 
 // SubtitleEstimate is the expected size and cost of a translation, from the
@@ -63,6 +83,9 @@ type SubtitleEstimate struct {
 	InputTokens  int     `json:"input_tokens"`
 	OutputTokens int     `json:"output_tokens"`
 	Cost         float64 `json:"cost"`
+	// Done is how many lines an earlier, interrupted try already translated:
+	// the sizes and cost are for the rest only.
+	Done int `json:"done"`
 	// Cached: this translation is already stored and costs nothing.
 	Cached bool `json:"cached"`
 }
@@ -91,13 +114,18 @@ func (s *Service) EstimateSubtitle(ctx context.Context, w SubtitleWork, texts []
 		return SubtitleEstimate{}, err
 	}
 	e := SubtitleEstimate{Model: model, Cues: len(texts), Cost: -1}
-	if _, ok, err := s.cachedSubtitle(ctx, w, model); err != nil {
+	done, _, err := s.progress(ctx, w, model, len(texts))
+	if err != nil {
 		return e, err
-	} else if ok {
-		e.Cached = true
 	}
+	for _, t := range done {
+		if t != nil {
+			e.Done++
+		}
+	}
+	e.Cached = e.Done == len(texts) && len(texts) > 0
 	sys := tokens(subtitleSystem(w))
-	for lo := 0; lo < len(texts); lo += SubtitleBatch {
+	for _, lo := range missingBatches(done) {
 		hi := min(lo+SubtitleBatch, len(texts))
 		e.Batches++
 		e.InputTokens += sys + tokens(batchMessage(texts, lo, hi))
@@ -121,7 +149,9 @@ func (s *Service) EstimateSubtitle(ctx context.Context, w SubtitleWork, texts []
 
 // TranslateSubtitle translates texts (one per reference cue) into
 // w.TargetLang, in batches; a batch whose answer is invalid is retried once.
-// The result is cached per item, reference, language and model.
+// Every finished batch is kept (per item, reference, language and model),
+// even when another fails or the request is cancelled: the next request
+// translates only what is missing (regenerate starts over).
 func (s *Service) TranslateSubtitle(ctx context.Context, w SubtitleWork, texts []string, regenerate bool) (SubtitleTranslation, error) {
 	if w.TargetLang == "" {
 		return SubtitleTranslation{}, &SetupError{"the library has no target language"}
@@ -130,70 +160,157 @@ func (s *Service) TranslateSubtitle(ctx context.Context, w SubtitleWork, texts [
 	if err != nil {
 		return SubtitleTranslation{}, err
 	}
-	if !regenerate {
-		if t, ok, err := s.cachedSubtitle(ctx, w, model); err != nil || ok {
-			if ok && len(t.Texts) != len(texts) { // the reference changed under the same stream id
-				ok = false
-			}
-			if err != nil || ok {
-				return t, err
-			}
+	done, total, err := s.progress(ctx, w, model, len(texts))
+	if err != nil {
+		return SubtitleTranslation{}, err
+	}
+	if regenerate {
+		done, total = make([]*string, len(texts)), 0
+	}
+	t := SubtitleTranslation{Model: model, CreatedAt: s.now().UTC().Format(time.RFC3339)}
+	todo := missingBatches(done)
+	p := &SubtitleProgress{Total: len(texts)}
+	for _, x := range done {
+		if x != nil {
+			p.Done++
 		}
 	}
-	out := make([]string, len(texts))
+	key := progressKey(w)
+	s.running.Store(key, p)
+	defer s.running.Delete(key)
+	t.Cached = len(todo) == 0
 	sys := subtitleSystem(w)
 	var mu sync.Mutex
-	var cost float64
-	var used string
 	var errs []error
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, subtitleParallel)
-	for lo := 0; lo < len(texts); lo += SubtitleBatch {
+	for _, lo := range todo {
 		hi := min(lo+SubtitleBatch, len(texts))
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			got, c2, m, err := translateBatch(ctx, c, model, sys, texts, lo, hi)
+			got, cost, m, err := translateBatch(ctx, c, model, sys, texts, lo, hi)
 			mu.Lock()
 			defer mu.Unlock()
-			cost += c2
+			t.Cost += cost
 			if err != nil {
 				errs = append(errs, err)
 				return
 			}
-			used = m
-			copy(out[lo:hi], got)
+			t.Model = cmp.Or(m, t.Model)
+			for i, x := range got {
+				done[lo+i] = &x
+			}
+			p.mu.Lock()
+			p.Done += hi - lo
+			p.mu.Unlock()
 		}()
 	}
 	wg.Wait()
-	if len(errs) > 0 {
-		return SubtitleTranslation{Cost: cost}, errs[0]
+	if len(todo) > 0 {
+		// Kept even when the request was cancelled (the page closed): it was paid for.
+		if err := s.saveProgress(context.WithoutCancel(ctx), w, model, done, total+t.Cost); err != nil {
+			return t, err
+		}
 	}
-	t := SubtitleTranslation{Texts: out, Model: cmp.Or(used, model), Cost: cost, CreatedAt: s.now().UTC().Format(time.RFC3339)}
-	return t, s.saveSubtitle(ctx, w, model, t)
+	if len(errs) > 0 {
+		n := 0
+		for _, x := range done {
+			if x != nil {
+				n++
+			}
+		}
+		return t, &PartialError{Err: errs[0], Done: n, Total: len(texts), Spent: t.Cost}
+	}
+	t.Texts = make([]string, len(done))
+	for i, x := range done {
+		t.Texts[i] = *x
+	}
+	return t, nil
 }
 
-// translateBatch translates texts[lo:hi], retrying once on an invalid answer.
+// SubtitleProgress is how far a running translation is, in lines.
+type SubtitleProgress struct {
+	mu    sync.Mutex
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
+func progressKey(w SubtitleWork) string {
+	return fmt.Sprintf("%s/%d/%s", w.RatingKey, w.ReferenceID, w.TargetLang)
+}
+
+// RunningSubtitle reports a running translation of an item's reference into
+// lang (ok false when none is running).
+func (s *Service) RunningSubtitle(ratingKey string, referenceID int, lang string) (done, total int, ok bool) {
+	v, ok := s.running.Load(progressKey(SubtitleWork{RatingKey: ratingKey, ReferenceID: referenceID, TargetLang: lang}))
+	if !ok {
+		return 0, 0, false
+	}
+	p := v.(*SubtitleProgress)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.Done, p.Total, true
+}
+
+// missingBatches returns the first index of each batch with a line not
+// translated yet.
+func missingBatches(done []*string) []int {
+	var out []int
+	for lo := 0; lo < len(done); lo += SubtitleBatch {
+		if slices.Contains(done[lo:min(lo+SubtitleBatch, len(done))], nil) {
+			out = append(out, lo)
+		}
+	}
+	return out
+}
+
+// maxLeftOut is how many lines of a batch may still be missing after the
+// retry: they are kept empty (the studio flags empty lines) rather than
+// failing the batch. A sentence split over two cues is often answered on one.
+func maxLeftOut(n int) int { return max(2, n/10) }
+
+// translateBatch translates texts[lo:hi]. An invalid answer is retried once;
+// when lines were left out, the retry names them.
 func translateBatch(ctx context.Context, c *Client, model, sys string, texts []string, lo, hi int) ([]string, float64, string, error) {
 	req := ChatRequest{Model: model, Temperature: ptr(0.2), MaxTokens: 8000,
 		Messages: []Message{{Role: "system", Content: sys}, {Role: "user", Content: batchMessage(texts, lo, hi)}}}
 	var cost float64
 	var bad error
-	for range 2 {
+	for attempt := range 2 {
 		res, err := c.Chat(ctx, req)
 		if err != nil {
 			return nil, cost, "", err
 		}
 		cost += res.Cost
-		got, err := parseNumbered(res.Text, lo, hi)
-		if err == nil {
+		got, missing, err := parseNumbered(res.Text, lo, hi)
+		switch {
+		case err != nil:
+			bad = err
+		case len(missing) == 0, attempt == 1 && len(missing) <= maxLeftOut(hi-lo):
 			return got, cost, res.Model, nil
+		default:
+			bad = fmt.Errorf("%s missing", plural(missing))
+			req.Messages = append(req.Messages[:2:2], Message{Role: "assistant", Content: res.Text},
+				Message{Role: "user", Content: fmt.Sprintf("You left out %s. Answer again with every number from %d to %d, "+
+					"each with its own part of the text, even when a sentence runs over several cues.", plural(missing), lo+1, hi)})
 		}
-		bad = err
 	}
 	return nil, cost, "", &AnswerError{fmt.Sprintf("the model's translation of cues %d–%d was invalid twice (%v): try again or pick another model", lo+1, hi, bad)}
+}
+
+// plural names cue numbers: "cue 52", "cues 52, 53".
+func plural(nums []int) string {
+	parts := make([]string, len(nums))
+	for i, n := range nums {
+		parts[i] = strconv.Itoa(n)
+	}
+	if len(nums) == 1 {
+		return "cue " + parts[0]
+	}
+	return "cues " + strings.Join(parts, ", ")
 }
 
 type numbered struct {
@@ -224,29 +341,28 @@ func plainJSON(v any) string {
 	return strings.TrimSpace(b.String())
 }
 
-// parseNumbered reads a {"<n>": "<text>"} answer that must hold exactly the
-// numbers lo+1..hi.
-func parseNumbered(answer string, lo, hi int) ([]string, error) {
+// parseNumbered reads a {"<n>": "<text>"} answer for the numbers lo+1..hi:
+// the texts (empty for a missing number) and the missing numbers. Other keys
+// (a line the model split or added) are dropped.
+func parseNumbered(answer string, lo, hi int) ([]string, []int, error) {
 	answer = strings.TrimSpace(answer)
 	if i, j := strings.Index(answer, "{"), strings.LastIndex(answer, "}"); i >= 0 && j > i {
 		answer = answer[i : j+1] // drop a ```json fence or a sentence around it
 	}
 	var m map[string]string
 	if err := json.Unmarshal([]byte(answer), &m); err != nil {
-		return nil, errors.New("not a JSON object of texts")
+		return nil, nil, errors.New("not a JSON object of texts")
 	}
 	out := make([]string, hi-lo)
+	var missing []int
 	for i := lo; i < hi; i++ {
 		t, ok := m[strconv.Itoa(i+1)]
 		if !ok {
-			return nil, fmt.Errorf("cue %d is missing", i+1)
+			missing = append(missing, i+1)
 		}
 		out[i-lo] = strings.TrimSpace(t)
 	}
-	if len(m) != hi-lo {
-		return nil, fmt.Errorf("%d texts for %d cues", len(m), hi-lo)
-	}
-	return out, nil
+	return out, missing, nil
 }
 
 // conventions are a language's subtitle rules beyond the common ones.
@@ -283,35 +399,40 @@ func subtitleSystem(w SubtitleWork) string {
 		"professional subtitles: at most 2 lines of at most 42 characters (a line break is \\n), condensing when " +
 		"needed; keep names as they are known in that language; keep sound descriptions and music cues as such " +
 		"(e.g. [door slams], ♪). Answer with a JSON object only, mapping each cue number (as a string) to its " +
-		"translation, one entry per cue to translate and nothing else."
+		"translation, one entry per cue to translate and nothing else. Cues often split a sentence over " +
+		"several numbers (captions wrap mid-sentence): keep that split, each number with its own part of the " +
+		"translated sentence; never move text into another cue nor leave a number out."
 	if c := conventions[w.TargetLang]; c != "" {
 		s += " " + c
 	}
 	return s + "\n\n" + describeWork(w)
 }
 
-func (s *Service) cachedSubtitle(ctx context.Context, w SubtitleWork, model string) (SubtitleTranslation, bool, error) {
-	t := SubtitleTranslation{Model: model, Cached: true}
-	var texts string
-	err := s.db.QueryRowContext(ctx, `SELECT texts, cost, created_at FROM ai_subtitle_translations
+// progress returns the stored texts of a translation (nil: not translated
+// yet) and what it cost so far. A row for another number of lines (the
+// reference changed under the same stream id) starts over.
+func (s *Service) progress(ctx context.Context, w SubtitleWork, model string, n int) ([]*string, float64, error) {
+	var raw string
+	var cost float64
+	err := s.db.QueryRowContext(ctx, `SELECT texts, cost FROM ai_subtitle_translations
 		WHERE rating_key = ? AND reference_id = ? AND lang = ? AND model = ?`,
-		w.RatingKey, w.ReferenceID, w.TargetLang, model).Scan(&texts, &t.Cost, &t.CreatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return t, false, nil
+		w.RatingKey, w.ReferenceID, w.TargetLang, model).Scan(&raw, &cost)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, err
 	}
-	if err != nil {
-		return t, false, err
+	var texts []*string
+	if err != nil || json.Unmarshal([]byte(raw), &texts) != nil || len(texts) != n {
+		return make([]*string, n), 0, nil
 	}
-	return t, true, json.Unmarshal([]byte(texts), &t.Texts)
+	return texts, cost, nil
 }
 
-func (s *Service) saveSubtitle(ctx context.Context, w SubtitleWork, model string, t SubtitleTranslation) error {
-	texts, _ := json.Marshal(t.Texts)
+func (s *Service) saveProgress(ctx context.Context, w SubtitleWork, model string, texts []*string, cost float64) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO ai_subtitle_translations
 			(rating_key, reference_id, lang, model, texts, cost, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(rating_key, reference_id, lang, model) DO UPDATE SET texts = excluded.texts,
 			cost = excluded.cost, created_at = excluded.created_at`,
-		w.RatingKey, w.ReferenceID, w.TargetLang, model, string(texts), t.Cost, t.CreatedAt)
+		w.RatingKey, w.ReferenceID, w.TargetLang, model, plainJSON(texts), cost, s.now().UTC().Format(time.RFC3339))
 	return err
 }
 

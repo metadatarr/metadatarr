@@ -107,7 +107,9 @@ func TestTranslateSubtitleBadAnswerTwice(t *testing.T) {
 	}
 	_, err := e.svc.TranslateSubtitle(context.Background(), work(), []string{"Hello", "Bye"}, false)
 	var ae *ai.AnswerError
-	if !errors.As(err, &ae) || !strings.Contains(ae.Msg, "cues 1–2 was invalid twice") || len(e.f.Chats()) != 2 {
+	var pe *ai.PartialError
+	if !errors.As(err, &ae) || !strings.Contains(ae.Msg, "cues 1–2 was invalid twice") || len(e.f.Chats()) != 2 ||
+		!errors.As(err, &pe) || pe.Done != 0 || pe.Total != 2 || pe.Spent != 0.002 {
 		t.Fatalf("err = %v, chats %d", err, len(e.f.Chats()))
 	}
 }

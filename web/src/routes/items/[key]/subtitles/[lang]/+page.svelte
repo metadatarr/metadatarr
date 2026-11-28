@@ -126,9 +126,28 @@
 		runAI('estimate', async () => {
 			estimate = await api<SubtitleAIEstimate>('GET', `${base}/translate?lang=${lang}&reference=${refChoice}`);
 		});
+	// Lines translated so far while a translation runs (the server counts finished requests).
+	let progress = $state<{ done: number; total: number } | null>(null);
+	const progressPct = $derived(progress ? Math.round((progress.done * 100) / Math.max(progress.total, 1)) : 0);
 	const translateAI = () =>
 		runAI('translate', async () => {
-			const v = await api<SubtitleDraftView>('POST', `${base}/translate`, { lang, reference: refChoice });
+			let v: SubtitleDraftView;
+			const ref = refChoice;
+			const poll = setInterval(async () => {
+				const p = await api<{ running: boolean; done: number; total: number }>(
+					'GET', `${base}/translate/progress?lang=${lang}&reference=${ref}`).catch(() => null);
+				if (p?.running) progress = { done: p.done, total: p.total };
+			}, 1500);
+			try {
+				v = await api<SubtitleDraftView>('POST', `${base}/translate`, { lang, reference: ref });
+			} catch (e) {
+				// The finished batches are kept: show what is left to translate.
+				estimate = await api<SubtitleAIEstimate>('GET', `${base}/translate?lang=${lang}&reference=${ref}`).catch(() => estimate);
+				throw e;
+			} finally {
+				clearInterval(poll);
+				progress = null;
+			}
 			show(v);
 			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
 			aiNote = v.ai?.cached
@@ -551,14 +570,37 @@
 						{aiBusy === 'estimate' ? 'Reading the reference…' : 'Estimate the cost'}
 					</button>
 				{:else}
+					{#if estimate?.merged_from}
+						<p class="mt-2 rounded-lg bg-sun/30 p-2 text-xs" role="status">
+							⚠ The reference is live roll-up captions (a new cue for every word): its {estimate.merged_from.toLocaleString()} cues
+							are merged into {estimateFor.cues.toLocaleString()} whole lines before translating, so each line is sent once.
+						</p>
+					{/if}
 					<p class="mt-2">
-						{estimateFor.cues} lines in {estimateFor.batches} request{estimateFor.batches > 1 ? 's' : ''} to <span class="font-mono">{estimateFor.model}</span>
-						(about {estimateFor.input_tokens.toLocaleString()} tokens in, {estimateFor.output_tokens.toLocaleString()} out):
-						{#if estimateFor.cached}<b>already translated, no cost</b>{:else}<b>about {usd(estimateFor.cost)}</b>{estimateFor.cost < 0 ? ' (the model list has no price for it)' : ''}{/if}.
+						{#if estimateFor.cached}
+							{estimateFor.cues.toLocaleString()} lines: <b>already translated, no cost</b>.
+						{:else}
+							{#if estimateFor.done}{estimateFor.done.toLocaleString()} of {estimateFor.cues.toLocaleString()} lines are already translated from an earlier try; the rest:{:else}{estimateFor.cues.toLocaleString()} lines:{/if}
+							{estimateFor.batches} request{estimateFor.batches > 1 ? 's' : ''} to <span class="font-mono">{estimateFor.model}</span>
+							(about {estimateFor.input_tokens.toLocaleString()} tokens in, {estimateFor.output_tokens.toLocaleString()} out),
+							<b>about {usd(estimateFor.cost)}</b>{estimateFor.cost < 0 ? ' (the model list has no price for it)' : ''}.
+						{/if}
 					</p>
 					<button type="button" class="btn-sticker mt-2 px-2 py-0.5 text-xs font-semibold" onclick={translateAI} disabled={!!aiBusy || busy}>
-						{aiBusy === 'translate' ? 'Translating… (a film takes a minute or two)' : estimateFor.cached ? 'Open the translation' : `Translate (about ${usd(estimateFor.cost)})`}
+						{#if aiBusy === 'translate'}Translating… {estimateFor.batches} request{estimateFor.batches > 1 ? 's' : ''}, 4 at a time{estimateFor.batches > 8 ? ': a few minutes' : ''}
+						{:else if estimateFor.cached}Open the translation
+						{:else}{estimateFor.done ? 'Translate the rest' : 'Translate'} (about {usd(estimateFor.cost)}){/if}
 					</button>
+					{#if aiBusy === 'translate'}
+						<div class="mt-2 h-3 overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-label="Translation progress"
+							aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPct}>
+							<div class="h-full bg-sun transition-[width] duration-500" style="width: {progressPct}%"></div>
+						</div>
+						<p class="mt-1 text-xs text-muted" aria-live="polite">
+							{progress ? `${progress.done.toLocaleString()} of ${progress.total.toLocaleString()} lines (${progressPct} %)` : 'Starting…'}
+							· finished requests are kept even if this stops or you leave the page.
+						</p>
+					{/if}
 				{/if}
 				<p class="mt-1 text-xs text-muted">The model sees the title, synopsis and character names, and only the lines' text: their timing never changes. The draft is labelled AI, and so is the file saved to Plex.</p>
 			</div>

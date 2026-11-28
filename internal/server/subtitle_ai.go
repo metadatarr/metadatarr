@@ -62,25 +62,40 @@ func (s *Server) subtitleWork(ctx context.Context, d checks.ItemDetail, refID in
 	return wk
 }
 
+// translationSrc is what an AI translation starts from.
+type translationSrc struct {
+	ref     []subtitles.Cue // the reference track
+	cues    []subtitles.Cue // what is translated: ref, or its whole lines for roll-up captions
+	refID   int
+	refLang string
+	// mergedFrom is the reference's cue count when it was roll-up captions
+	// merged into whole lines, else 0.
+	mergedFrom int
+}
+
 // translationSource reads the reference to translate (?reference= or the
-// preferred one) and its language.
-func (st *studio) translationSource(ctx context.Context, refID int, lang string) ([]subtitles.Cue, int, string, *apiError) {
-	cues, refID, apiErr := st.readReference(ctx, refID, lang)
+// preferred one) and its language, and merges roll-up captions.
+func (st *studio) translationSource(ctx context.Context, refID int, lang string) (translationSrc, *apiError) {
+	ref, refID, apiErr := st.readReference(ctx, refID, lang)
 	if apiErr != nil {
-		return nil, 0, "", apiErr
+		return translationSrc{}, apiErr
 	}
-	refLang := ""
+	src := translationSrc{ref: ref, refID: refID}
+	var rollUp bool
+	if src.cues, rollUp = subtitles.MergeRollUp(ref); rollUp {
+		src.mergedFrom = len(ref)
+	}
 	if streams, err := st.streams(ctx); err == nil {
 		for _, x := range streams {
 			if x.ID == refID {
-				refLang = x.Language
+				src.refLang = x.Language
 			}
 		}
 	}
-	if refLang == lang {
-		return nil, 0, "", &apiError{http.StatusBadRequest, "the reference is already in " + lang + ": pick a track in another language"}
+	if src.refLang == lang {
+		return src, &apiError{http.StatusBadRequest, "the reference is already in " + lang + ": pick a track in another language"}
 	}
-	return cues, refID, refLang, nil
+	return src, nil
 }
 
 func texts(cues []subtitles.Cue) []string {
@@ -104,17 +119,18 @@ func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "lang must be a two-letter language code and reference a stream id")
 		return
 	}
-	cues, refID, refLang, apiErr := st.translationSource(r.Context(), refID, lang)
+	src, apiErr := st.translationSource(r.Context(), refID, lang)
 	if apiErr != nil {
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	e, err := s.ai.EstimateSubtitle(r.Context(), s.subtitleWork(r.Context(), st.item, refID, refLang, lang), texts(cues))
+	e, err := s.ai.EstimateSubtitle(r.Context(), s.subtitleWork(r.Context(), st.item, src.refID, src.refLang, lang), texts(src.cues))
 	if err != nil {
 		aiError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"estimate": e, "reference_id": refID, "reference_lang": refLang})
+	writeJSON(w, http.StatusOK, map[string]any{"estimate": e, "reference_id": src.refID, "reference_lang": src.refLang,
+		"merged_from": src.mergedFrom})
 }
 
 // handleSubtitleTranslate translates the reference into lang and starts a
@@ -136,22 +152,22 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ctx := r.Context()
-	ref, refID, refLang, apiErr := st.translationSource(ctx, body.Reference, body.Lang)
+	src, apiErr := st.translationSource(ctx, body.Reference, body.Lang)
 	if apiErr != nil {
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	t, err := s.ai.TranslateSubtitle(ctx, s.subtitleWork(ctx, st.item, refID, refLang, body.Lang), texts(ref), body.Regenerate)
+	t, err := s.ai.TranslateSubtitle(ctx, s.subtitleWork(ctx, st.item, src.refID, src.refLang, body.Lang), texts(src.cues), body.Regenerate)
 	if err != nil {
 		aiError(w, err)
 		return
 	}
-	cues := slices.Clone(ref)
+	cues := slices.Clone(src.cues)
 	for i := range cues {
 		cues[i].Text = t.Texts[i]
 	}
-	d := subtitles.Draft{RatingKey: st.item.RatingKey, Lang: body.Lang, ReferenceID: refID, Reference: ref,
-		Source: aiSourcePrefix + " (" + t.Model + ") of track #" + strconv.Itoa(refID),
+	d := subtitles.Draft{RatingKey: st.item.RatingKey, Lang: body.Lang, ReferenceID: src.refID, Reference: src.ref,
+		Source: aiSourcePrefix + " (" + t.Model + ") of track #" + strconv.Itoa(src.refID),
 		Raw:    cues, Cues: slices.Clone(cues), Fit: subtitles.Fit{Ratio: 1, Segments: []subtitles.Segment{}}}
 	if err := s.subtitles.Create(ctx, &d); err != nil {
 		slog.Error("create subtitle draft", "err", err)
@@ -159,7 +175,7 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	v := st.view(d)
-	v["ai"] = t
+	v["ai"], v["merged_from"] = t, src.mergedFrom
 	writeJSON(w, http.StatusCreated, v)
 }
 
@@ -240,4 +256,22 @@ func flagMismatches(d subtitles.Draft, rep *subtitles.Report) {
 			rep.Issues[subtitles.IssueMeaning]++
 		}
 	}
+}
+
+// handleSubtitleTranslateProgress answers how far a running translation of
+// the item's reference (?reference=, ?lang=) is: {"running", "done", "total"}
+// in lines. It reads memory only (no Plex request), for a progress bar.
+func (s *Server) handleSubtitleTranslateProgress(w http.ResponseWriter, r *http.Request) {
+	if s.ai == nil {
+		writeError(w, http.StatusConflict, "AI assist is not available")
+		return
+	}
+	lang := r.URL.Query().Get("lang")
+	refID, err := strconv.Atoi(r.URL.Query().Get("reference"))
+	if !langParam.MatchString(lang) || err != nil {
+		writeError(w, http.StatusBadRequest, "lang must be a two-letter language code and reference a stream id")
+		return
+	}
+	done, total, running := s.ai.RunningSubtitle(r.PathValue("key"), refID, lang)
+	writeJSON(w, http.StatusOK, map[string]any{"running": running, "done": done, "total": total})
 }

@@ -173,3 +173,53 @@ func TestSubtitleStudioAIWithoutKey(t *testing.T) {
 		t.Errorf("translate without key = %d %s", r.Code, r.Body)
 	}
 }
+
+// A roll-up caption reference (a cue per word) is merged into whole lines
+// before it is estimated and translated (#20).
+func TestSubtitleTranslateRollUp(t *testing.T) {
+	e := configured(t)
+	seedSubtitles(e)
+	var cues []subtitles.Cue
+	at, prev := 1000, ""
+	for k := range 60 {
+		words := strings.Fields(fmt.Sprintf("line %d goes here", k))
+		for w := range words {
+			text := strings.Join(words[:w+1], " ")
+			if prev != "" {
+				text = prev + "\n" + text
+			}
+			d := 40
+			if w == len(words)-1 {
+				d = 900 // the full line stays up
+			}
+			cues = append(cues, subtitles.Cue{Start: at, End: at + d, Text: text})
+			at += d
+		}
+		prev = strings.Join(words, " ")
+	}
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key"}`)
+	e.scanAll()
+	e.ai.Reply = fakeSubtitleModel
+
+	var est struct {
+		Estimate   ai.SubtitleEstimate `json:"estimate"`
+		MergedFrom int                 `json:"merged_from"`
+	}
+	r := e.do(http.MethodGet, "/api/items/101/subtitles/translate?lang=fr&reference=11", "")
+	r.decode(t, &est)
+	if r.Code != http.StatusOK || est.MergedFrom != 240 || est.Estimate.Cues != 60 || est.Estimate.Batches != 2 {
+		t.Fatalf("estimate = %d %+v", r.Code, est)
+	}
+	var tr struct {
+		draftResponse
+		MergedFrom int `json:"merged_from"`
+	}
+	r = e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr","reference":11}`)
+	r.decode(t, &tr)
+	c := tr.Draft.Cues
+	if r.Code != http.StatusCreated || tr.MergedFrom != 240 || len(c) != 60 || c[1].Text != "FR line 1 goes here" ||
+		c[1].Start != cues[4].Start || c[1].End != cues[7].End || len(tr.Draft.Reference) != 240 {
+		t.Fatalf("translate = %d merged %d, %d cues, cue 1 %+v", r.Code, tr.MergedFrom, len(c), c[min(1, len(c)-1)])
+	}
+}

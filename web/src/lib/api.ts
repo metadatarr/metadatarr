@@ -455,14 +455,17 @@ export type SubtitleDraftView = {
 	// there is a reference) and whether Plex changed the timing at all.
 	plex_sync?: { plex: number; ours?: number; changed: boolean };
 	ai?: { model: string; cost: number; cached: boolean; created_at: string }; // an AI translation (#20)
+	merged_from?: number; // the reference's cue count when roll-up captions were merged into lines (0: not)
 	match?: { checked: number; mismatches: number; model: string; cost: number }; // an AI match check
 };
 // The expected size and cost of an AI translation of the reference (#20);
 // cost -1: the model's price is unknown; cached: already translated, free.
 export type SubtitleAIEstimate = {
-	estimate: { model: string; cues: number; batches: number; input_tokens: number; output_tokens: number; cost: number; cached: boolean };
+	// done: lines an earlier, interrupted try translated (the sizes and cost are for the rest).
+	estimate: { model: string; cues: number; batches: number; input_tokens: number; output_tokens: number; cost: number; done: number; cached: boolean };
 	reference_id: number;
 	reference_lang: string;
+	merged_from: number; // the reference's cue count when it was roll-up captions merged into lines, else 0
 };
 // A subtitle to try (#108): from Plex's own search or OpenSubtitles.com.
 export type SubtitleCandidate = {
