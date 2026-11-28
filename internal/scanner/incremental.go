@@ -139,7 +139,8 @@ func (m *Manager) updateLoop(ctx context.Context) {
 	}
 }
 
-// UpdateItem rescans one top-level item of a library (with a show's seasons),
+// UpdateItem rescans one top-level item of a library (with a show's seasons
+// and episodes),
 // links it to TMDB, looks it up on fanart.tv and recomputes its checks. The
 // library must have been scanned once. It returns ErrRunning while a full scan
 // runs.
@@ -197,6 +198,11 @@ func (m *Manager) UpdateItem(ctx context.Context, libraryKey, ratingKey string) 
 		for _, s := range seasons {
 			if s.Type == "season" {
 				rows = append(rows, toMeasuredRow(s, full.RatingKey))
+				eps, err := episodeRows(ctx, pms, libraryKey, s.RatingKey)
+				if err != nil {
+					return err
+				}
+				rows = append(rows, eps...)
 			}
 		}
 	}

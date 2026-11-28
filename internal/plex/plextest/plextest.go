@@ -163,8 +163,8 @@ type PMS struct {
 	sections    []plex.Section
 	items       map[string][]plex.Metadata // section key -> full metadata of movies/shows
 	collections map[string][]plex.Metadata // section key -> full metadata of collections
-	children    map[string][]plex.Metadata // show rating key -> seasons
-	byKey       map[string]plex.Metadata   // rating key -> full metadata (items and collections)
+	children    map[string][]plex.Metadata // show -> seasons, season -> episodes (full metadata)
+	byKey       map[string]plex.Metadata   // rating key -> full metadata (items, collections, children)
 	failItem    string
 	images      map[string]plex.Size            // image path -> size served
 	photos      map[string][]byte               // image path -> bytes served by the photo transcoder
@@ -312,7 +312,7 @@ func (p *PMS) SetItems(sectionKey string, items ...plex.Metadata) {
 // reindexLocked rebuilds byKey; callers hold p.mu.
 func (p *PMS) reindexLocked() {
 	p.byKey = map[string]plex.Metadata{}
-	for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+	for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
 		for _, list := range group {
 			for _, m := range list {
 				p.byKey[m.RatingKey] = m
@@ -329,11 +329,12 @@ func (p *PMS) SetCollections(sectionKey string, items ...plex.Metadata) {
 	p.reindexLocked()
 }
 
-// SetChildren sets the seasons of a show.
-func (p *PMS) SetChildren(showKey string, seasons ...plex.Metadata) {
+// SetChildren sets the seasons of a show, or the episodes of a season.
+func (p *PMS) SetChildren(parentKey string, children ...plex.Metadata) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.children[showKey] = seasons
+	p.children[parentKey] = children
+	p.reindexLocked()
 }
 
 // SetImage makes the server serve a PNG of the given size at path (e.g.
@@ -482,7 +483,7 @@ func (p *PMS) edit(w http.ResponseWriter, r *http.Request, fn func(m *plex.Metad
 		http.NotFound(w, r)
 		return
 	}
-	for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+	for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
 		for _, list := range group {
 			for i := range list {
 				if list[i].RatingKey == key {
@@ -622,7 +623,7 @@ func (p *PMS) SetAutoSynced(streamID int, text string) {
 
 // streams calls fn on every stream of every item.
 func (p *PMS) eachStream(fn func(m *plex.Metadata, part *plex.Part, st *plex.Stream)) {
-	for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+	for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
 		for _, list := range group {
 			for i := range list {
 				for mi := range list[i].Media {
@@ -795,7 +796,7 @@ func (p *PMS) landDownloadsLocked() {
 		p.nextStream++
 		id := p.nextStream
 		p.fetching[id] = &pendingFile{d.result.Text, p.DownloadFileReads}
-		for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+		for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
 			for _, list := range group {
 				for i := range list {
 					if list[i].RatingKey != d.ratingKey || len(list[i].Media) == 0 || len(list[i].Media[0].Part) == 0 {
@@ -828,7 +829,7 @@ func (p *PMS) fetchFilesLocked() {
 			p.subtitles[id] = []byte(f.text)
 			continue
 		}
-		for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+		for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
 			for _, list := range group {
 				for i := range list {
 					for j := range list[i].Media {

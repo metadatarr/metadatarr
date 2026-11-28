@@ -45,7 +45,7 @@ func TestDetail(t *testing.T) {
 	if !reflect.DeepEqual(d.TMDB.Languages, []string{"de", "en", "fr"}) {
 		t.Errorf("tmdb languages = %v", d.TMDB.Languages)
 	}
-	if d.Score == nil || len(d.Checks) != 12 {
+	if d.Score == nil || len(d.Checks) != 14 {
 		t.Fatalf("score %v, %d checks", d.Score, len(d.Checks))
 	}
 	results := map[string]Result{}

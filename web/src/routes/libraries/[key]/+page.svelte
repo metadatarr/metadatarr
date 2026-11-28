@@ -4,6 +4,7 @@
 	import { tick, untrack } from 'svelte';
 	import {
 		api,
+		episodeCode,
 		minText,
 		scoreClass,
 		sizeText,
@@ -17,7 +18,7 @@
 	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 
-	type Kind = 'movie' | 'show' | 'season' | 'collection';
+	type Kind = 'movie' | 'show' | 'season' | 'episode' | 'collection';
 	type Sort = 'title' | '-title' | 'score' | '-score';
 
 	const PAGE = 100;
@@ -85,6 +86,7 @@
 			? [
 					{ value: 'show', label: 'Shows' },
 					{ value: 'season', label: 'Seasons' },
+					{ value: 'episode', label: 'Episodes' },
 					{ value: 'collection', label: 'Collections' }
 				]
 			: [
@@ -122,6 +124,8 @@
 		background_resolution: 'Backdrop res',
 		logo_resolution: 'Logo res',
 		has_summary: 'Summary',
+		has_thumb: 'Thumb',
+		generic_title: 'Ep. title',
 		has_tagline: 'Tagline',
 		title_in_target_lang: 'Title lang',
 		summary_in_target_lang: 'Summary lang',
@@ -304,7 +308,9 @@
 	}
 
 	function itemTitle(it: HealthItem): string {
-		return it.type === 'season' ? `${it.parent_title} · ${it.title || `Season ${it.season_index}`}` : it.title;
+		if (it.type === 'season') return `${it.parent_title} · ${it.title || `Season ${it.season_index}`}`;
+		if (it.type === 'episode') return `${it.parent_title} · ${episodeCode(it)} · ${it.title}`;
+		return it.title;
 	}
 
 	const scoreText = (s: number | null) => (s === null ? '—' : `${Math.round(s)}%`);

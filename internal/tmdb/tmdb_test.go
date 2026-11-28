@@ -298,3 +298,64 @@ func TestTVDBID(t *testing.T) {
 		}
 	}
 }
+
+func TestEpisodesLinkedThroughSeason(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.db.Exec(`UPDATE libraries SET language = 'fr-FR' WHERE key = '2'`); err != nil {
+		t.Fatal(err)
+	}
+	e.fake.Add(tmdbtest.Entry{Kind: "tv", ID: 70523, Title: "Dark", Year: 2017, Language: "de"})
+	e.fake.AddSeason(70523, 1)
+	e.fake.AddEpisodes(70523, 1,
+		tmdb.Episode{Number: 1, AirDate: "2017-12-01", Translations: []tmdb.Translation{
+			{Language: "en", Title: "Secrets", Overview: "A boy vanishes."},
+			{Language: "de", Title: "Geheimnisse", Overview: "Ein Junge verschwindet."},
+			{Language: "fr", Title: "Secrets", Overview: "Un garçon disparaît."}}},
+		tmdb.Episode{Number: 2, Translations: []tmdb.Translation{{Language: "en", Title: "Lies"}}}, // no fr/de: placeholders
+	)
+	e.item(t, "201", "2", "show", "Dark", 2017, "tmdb://70523")
+	e.season(t, "2011", "201", 1)
+	for key, n := range map[string]int{"20111": 1, "20112": 2, "20113": 3} {
+		if _, err := e.db.Exec(`INSERT INTO items (rating_key, library_key, parent_key, type, season_index, episode_index,
+			scan_id, scanned_at) VALUES (?, '2', '2011', 'episode', 1, ?, 1, 'now')`, key, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := e.link(t)
+	if p.total.Load() != 5 || p.done.Load() != 5 {
+		t.Errorf("progress = %d/%d, want 5/5", p.done.Load(), p.total.Load())
+	}
+	if v := e.get(t, "20112"); v.Link.Status != "linked" || v.Link.Kind != "episode" || v.Link.EpisodeNumber != 2 ||
+		v.Link.URL != "https://www.themoviedb.org/tv/70523/season/1/episode/2" {
+		t.Errorf("episode 2 link = %+v", v.Link)
+	}
+	if v := e.get(t, "20113"); v.Link.Status != "unmatched" {
+		t.Errorf("episode 3 (not on TMDB) link = %+v", v.Link)
+	}
+
+	// The season caches its episodes in English, the library language (fr)
+	// and the show's original language (de), without TMDB's placeholders.
+	var raw string
+	if err := e.db.QueryRow(`SELECT episodes FROM tmdb_entities WHERE kind = 'season' AND tmdb_id = 70523`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var eps []tmdb.Episode
+	_ = json.Unmarshal([]byte(raw), &eps)
+	if len(eps) != 2 || len(eps[0].Translations) != 3 || eps[0].AirDate != "2017-12-01" || len(eps[1].Translations) != 1 {
+		t.Errorf("cached episodes = %s", raw)
+	}
+	if n := e.fake.Count("/3/tv/70523/season/1"); n != 3 {
+		t.Errorf("season requests = %d, want 3 (en, de, fr)", n)
+	}
+}
+
+func TestGenericTitle(t *testing.T) {
+	for s, want := range map[string]bool{
+		"Episode 5": true, "Épisode 12": true, "Ep. 05": true, "Folge 3": true, "7": true, "S01E05": true, "第5話": true,
+		"Pilot": false, "Episode 5: The Return": false, "Chapter One: The Vanishing": false, "": false, "2001": true,
+	} {
+		if got := tmdb.GenericTitle(s); got != want {
+			t.Errorf("GenericTitle(%q) = %v, want %v", s, got, want)
+		}
+	}
+}

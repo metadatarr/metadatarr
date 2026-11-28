@@ -101,7 +101,7 @@ considered is not needed.
 | Plex type | TMDB entity | Depth |
 |---|---|---|
 | Movie | `movie` | item |
-| TV Show | `tv` | show + seasons (episodes ignored in v1) |
+| TV Show | `tv` | show + seasons + episodes (#7) |
 | Collection | `collection` | item |
 
 ## 6. TMDB linking
@@ -118,6 +118,17 @@ token is configured, it is skipped and the scan explains why.
       With no result at all → `unmatched`.
 2. **Seasons** inherit their show's link (`/tv/{id}/season/{n}`). They are
    `unmatched` if the show isn't linked or TMDB doesn't have that season.
+   **Episodes** (#7) inherit their season's link (kind `episode`, source
+   `parent`, by episode number): `unmatched` if the season isn't linked or
+   TMDB's season has no episode with that number. Linking them makes no
+   request: the season's fetch lists its episodes and is cached with it
+   (`tmdb_entities.episodes`: number, air date, still, title and overview per
+   language). The episodes are read in English (TMDB's default) and, one more
+   request per language, in the target language of every TV library and the
+   show's original language. TMDB answers a missing translation with a
+   placeholder title ("Episode 5", "Épisode 5") and no overview: those are not
+   stored. A target language added later reaches a cached season when it
+   expires (7 days).
 3. **Manual matches:** the user can confirm a candidate or search TMDB and
    pick any result. Manual links (source `manual`) are never replaced by
    automatic linking. "Reset to automatic" removes the manual link.
@@ -206,7 +217,7 @@ For each item (and season, for shows):
     comparing with TMDB's translations (see `title_in_target_lang` and
     `summary_in_target_lang` below).
   - *Audio tracks* and *subtitles:* languages present in the media streams
-    (movies; episodes are not scanned in v1).
+    (movies and episodes).
   - *Artwork language:* **Plex does not expose which language its poster or
     logo is in**, only whether one exists, neither for the current image nor
     for the ones it offers (`/clearLogos`, below). So no Plex-side check is possible.
@@ -244,7 +255,7 @@ enough data to decide). n/a checks don't count.
 
 | Check | Applies to | Default | Rule |
 |---|---|---|---|
-| `tmdb_linked` | all | on, 3 | linked to TMDB (auto or manual) |
+| `tmdb_linked` | all, episodes included | on, 3 | linked to TMDB (auto or manual; episodes through their season) |
 | `has_poster` | all | on, 3 | `coverPoster` image or a `thumb` |
 | `has_background` | movie, show, collection | on, 2 | `background` image or `art` |
 | `has_logo` | movie, show, collection | on, 2 | `clearLogo` image |
@@ -252,13 +263,26 @@ enough data to decide). n/a checks don't count.
 | `poster_resolution` | all | on, 1, warning | poster ≥ 1000×1500 (see below) |
 | `background_resolution` | movie, show, collection | on, 1, warning | background ≥ 1920×1080 |
 | `logo_resolution` | movie, show, collection | on, 1, warning | logo ≥ 800 px wide |
-| `has_summary` | movie, show, collection | on, 2 | non-empty summary |
+| `has_summary` | movie, show, collection, episode | on, 2 | non-empty summary |
+| `has_thumb` | episode | on, 1 | a `thumb` (the episode's still) |
+| `generic_title` | episode | on, 2 | fails when the title is a placeholder (`Episode 5`, `Épisode 5`, `Ep. 5`, `S01E05`, a bare number) while TMDB has a real title in the target language; n/a without one |
 | `has_tagline` | movie | on, 1 | non-empty tagline |
-| `title_in_target_lang` | movie, show, collection | on, 2 | see below |
-| `summary_in_target_lang` | movie, show, collection | on, 2 | see below |
-| `audio_target_lang` | movie | on, 2 | an audio track in the target language |
+| `title_in_target_lang` | movie, show, collection, episode | on, 2 | see below |
+| `summary_in_target_lang` | movie, show, collection, episode | on, 2 | see below |
+| `audio_target_lang` | movie, episode | on, 2 | an audio track in the target language |
 | `audio_original_lang` | movie | off, 1 | an audio track in TMDB's original language |
-| `subtitle_target_lang` | movie | off, 1 | a subtitle track in the target language |
+| `subtitle_target_lang` | movie, episode | off, 1 | a subtitle track in the target language |
+
+"All" means movie, show, season and collection; checks on artwork other than
+the thumbnail do not apply to episodes. An episode's text checks compare with
+the TMDB episode's title and overview (cached with the season, §6).
+
+**Missing episodes** (#7): for each linked season, the episodes TMDB has and
+Plex doesn't, by episode number. Specials (season 0) and episodes not aired
+yet (or without an air date) are left out. A season's detail page lists them
+(number, title in the target language, else English, air date); a show's
+detail page shows the count, in total and per season. A season TMDB has but
+Plex doesn't is not counted.
 
 **Text in the target language:** the check fails only when (a) TMDB has the
 text in the target language, (b) the Plex text differs from it, and (c) the
@@ -291,7 +315,7 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   checks, from 0 to 100 % with one decimal. It is empty if no enabled check applies.
 - **When results are computed:** at the end of every scan, after a
   configuration change, after a target-language change, and after a manual
-  TMDB match (the item and its seasons).
+  TMDB match (the item, its seasons and episodes).
 - Every list can be filtered by failing check(s), library, type (seasons
   included), link status and score bucket (`full` 100 %, `high` 80–99 %,
   `mid` 50–79 %, `low` < 50 %, `none`), and sorted by title or score in
@@ -343,7 +367,9 @@ buckets, and it is the default tab.
   a missing-logo summary card.
 - **Library page** (#38): a metadata completion matrix.
   - **Tabs per item type:** Films | Collections (movie libraries), Shows |
-    Seasons | Collections (TV libraries), each with its count.
+    Seasons | Episodes | Collections (TV libraries), each with its count.
+    Episodes are listed by show, season and episode number, titled
+    "Show · S01E05 · Title"; the title filter also matches the show.
   - **Table** (≥ 768 px): poster thumbnail, title (year), score, one column per
     enabled check that applies to the tab's type (✓ pass, ✗ fail, – n/a, told
     apart by icon and label, not only colour), and "Open in TMDB" (TMDB
@@ -363,9 +389,13 @@ buckets, and it is the default tab.
   - The browser also remembers that list state and the scroll position per
     library (`localStorage`, `metadatarr.library.{key}`). Opening a library
     without URL params (or reloading it) restores them; a URL with params wins.
-- **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side:
+- **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side.
+  A show lists its seasons (with missing-episode counts), a season its
+  episodes and missing episodes (§8), an episode is titled "S01E05 · Title"
+  and compared with the TMDB episode's text (title and summary only, no
+  manual match):
   - **artwork:** poster, background, logo and square background (seasons:
-    poster only), as Plex has them (through the image proxy), with their size
+    poster only; episodes: their thumbnail only, without TMDB candidates), as Plex has them (through the image proxy), with their size
     and the low-resolution warning and its "Use the suggestion". Nothing else:
     clicking an image opens the **artwork dialog** (#82):
     - the selected image large (Plex's by default), with its source,
@@ -722,7 +752,12 @@ retried with backoff.
     record (`/library/metadata/{key}`) is then fetched, 4 at a time. The full
     record is the only place with the artwork types (`Image`), the GUIDs and the
     audio and subtitle streams.
-  - Shows: their seasons (`/children`). Episodes are not read in v1.
+  - Shows: their seasons (`/children`), and each season's episodes
+    (`/library/metadata/{season}/children`) with each episode's full record
+    (one request per episode: the listing has no streams). Stored per
+    episode: title, summary, thumbnail, air date, season and episode number,
+    and audio and subtitle streams. Episode images are not measured. This
+    makes a TV library scan cost about one request per episode.
   - Movies, shows and collections **without a logo**: the logos Plex offers
     (`/clearLogos`, read-only, #51), stored as `plex_logos`. Fetching them
     during the scan, rather than on demand, lets the missing-logo view sort

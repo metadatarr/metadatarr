@@ -1,5 +1,5 @@
-// Package scanner takes a snapshot of Plex libraries (movies, shows and
-// their seasons, collections) into SQLite. Scans run in the background, one
+// Package scanner takes a snapshot of Plex libraries (movies, shows with
+// their seasons and episodes, collections) into SQLite. Scans run in the background, one
 // at a time, and report progress.
 package scanner
 
@@ -467,6 +467,11 @@ func (m *Manager) scanLibrary(ctx context.Context, r *run, lib plex.Section, pms
 			for _, s := range seasons {
 				if s.Type == "season" {
 					rows = append(rows, toMeasuredRow(ctx, s, full.RatingKey))
+					eps, err := episodeRows(ctx, pms, lib.Key, s.RatingKey)
+					if err != nil {
+						return nil, err
+					}
+					rows = append(rows, eps...)
 				}
 			}
 		}
@@ -488,6 +493,28 @@ func (m *Manager) scanLibrary(ctx context.Context, r *run, lib plex.Section, pms
 		return []row{toMeasuredRow(ctx, full, "")}, nil
 	}
 	return m.paged(ctx, r, lib.Key, collections, fetchCollection)
+}
+
+// episodeRows reads a season's episodes, each with its full record (the
+// listing has no streams). Episode images are not measured: no check uses
+// their size.
+func episodeRows(ctx context.Context, pms *plex.PMS, libKey, seasonKey string) ([]row, error) {
+	eps, err := pms.Children(ctx, seasonKey)
+	if err != nil {
+		return nil, err
+	}
+	var rows []row
+	for _, ep := range eps {
+		if ep.Type != "episode" {
+			continue
+		}
+		full, err := pms.Item(ctx, ep.RatingKey)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, toRow(full, libKey, seasonKey))
+	}
+	return rows, nil
 }
 
 // storedSizes returns the measured image sizes of the items matching where,
@@ -637,7 +664,7 @@ type row struct {
 	Title, OriginalTitle, SortTitle, Summary, Tagline        string
 	Year                                                     int
 	OriginallyAvailable, ContentRating, Studio               string
-	SeasonIndex                                              int
+	SeasonIndex, EpisodeIndex                                int // an episode's season number in SeasonIndex
 	Thumb, Art                                               string
 	Genres, GUIDs, Images, AudioLanguages, SubtitleLanguages []string
 	SubtitleEmbedded, SubtitleExternal                       []string                      // full (not forced) tracks by kind
@@ -668,8 +695,11 @@ func toRow(md plex.Metadata, libKey, parentKey string) row {
 		ContentRating: md.ContentRating, Studio: md.Studio, Thumb: md.Thumb, Art: md.Art,
 		AddedAt: md.AddedAt, UpdatedAt: md.UpdatedAt,
 	}
-	if md.Type == "season" {
+	switch md.Type {
+	case "season":
 		r.SeasonIndex = md.Index
+	case "episode":
+		r.SeasonIndex, r.EpisodeIndex = md.ParentIndex, md.Index
 	}
 	var genres, guids, images, audio, subs, embedded, external []string
 	for _, g := range md.Genre {
@@ -753,14 +783,15 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	defer func() { _ = tx.Rollback() }()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO items (rating_key, library_key, parent_key, type, guid, title,
 		original_title, sort_title, summary, tagline, year, originally_available, content_rating, studio,
-		season_index, thumb, art, genres, guids, images, image_urls, image_sizes, plex_logos, audio_languages, subtitle_languages,
+		season_index, episode_index, thumb, art, genres, guids, images, image_urls, image_sizes, plex_logos, audio_languages, subtitle_languages,
 		subtitle_embedded, subtitle_external, plex_added_at, plex_updated_at, scan_id, scanned_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(rating_key) DO UPDATE SET library_key = excluded.library_key, parent_key = excluded.parent_key,
 			type = excluded.type, guid = excluded.guid, title = excluded.title, original_title = excluded.original_title,
 			sort_title = excluded.sort_title, summary = excluded.summary, tagline = excluded.tagline, year = excluded.year,
 			originally_available = excluded.originally_available, content_rating = excluded.content_rating,
-			studio = excluded.studio, season_index = excluded.season_index, thumb = excluded.thumb, art = excluded.art,
+			studio = excluded.studio, season_index = excluded.season_index,
+			episode_index = excluded.episode_index, thumb = excluded.thumb, art = excluded.art,
 			genres = excluded.genres, guids = excluded.guids, images = excluded.images, image_urls = excluded.image_urls,
 			image_sizes = excluded.image_sizes, plex_logos = excluded.plex_logos,
 			audio_languages = excluded.audio_languages, subtitle_languages = excluded.subtitle_languages,
@@ -775,7 +806,7 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	for _, r := range rows {
 		if _, err := stmt.ExecContext(ctx, r.RatingKey, r.LibraryKey, r.ParentKey, r.Type, r.GUID, r.Title,
 			r.OriginalTitle, r.SortTitle, r.Summary, r.Tagline, r.Year, r.OriginallyAvailable, r.ContentRating,
-			r.Studio, r.SeasonIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images), toJSONMap(r.ImageURLs), sizesJSON(r.ImageSizes), optionsJSON(r.PlexLogos),
+			r.Studio, r.SeasonIndex, r.EpisodeIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images), toJSONMap(r.ImageURLs), sizesJSON(r.ImageSizes), optionsJSON(r.PlexLogos),
 			toJSON(r.AudioLanguages), toJSON(r.SubtitleLanguages),
 			toJSON(r.SubtitleEmbedded), toJSON(r.SubtitleExternal), r.AddedAt, r.UpdatedAt, scanID, ts); err != nil {
 			return fmt.Errorf("save item %s: %w", r.RatingKey, err)

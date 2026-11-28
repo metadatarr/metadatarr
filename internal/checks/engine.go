@@ -188,14 +188,35 @@ func (e *Engine) Recompute(ctx context.Context, libraryKeys []string) error {
 	return e.recompute(ctx, `i.library_key IN (?`+strings.Repeat(",?", len(libraryKeys)-1)+`)`, toAny(libraryKeys))
 }
 
-// RecomputeItems evaluates the given items and their children (a show's seasons).
+// RecomputeItems evaluates the given items and their descendants (a show's
+// seasons and episodes).
 func (e *Engine) RecomputeItems(ctx context.Context, ratingKeys []string) error {
 	if len(ratingKeys) == 0 {
 		return nil
 	}
 	ph := `(?` + strings.Repeat(",?", len(ratingKeys)-1) + `)`
-	args := append(toAny(ratingKeys), toAny(ratingKeys)...)
-	return e.recompute(ctx, `(i.rating_key IN `+ph+` OR i.parent_key IN `+ph+`)`, args)
+	args := slices.Concat(toAny(ratingKeys), toAny(ratingKeys), toAny(ratingKeys))
+	return e.recompute(ctx, `(i.rating_key IN `+ph+` OR i.parent_key IN `+ph+
+		` OR i.parent_key IN (SELECT rating_key FROM items WHERE parent_key IN `+ph+`))`, args)
+}
+
+// entityJoin joins the cached TMDB entity of link t: an episode's is its
+// season's (which caches the episodes).
+const entityJoin = `LEFT JOIN tmdb_entities en ON t.status = 'linked'
+	AND en.kind = CASE t.tmdb_kind WHEN 'episode' THEN 'season' ELSE t.tmdb_kind END
+	AND en.tmdb_id = t.tmdb_id AND en.season_number = t.season_number`
+
+// episodeTranslations returns the translations of one episode of a season's
+// cached episodes (JSON), or nil.
+func episodeTranslations(episodesJSON string, number int) []tmdb.Translation {
+	var eps []tmdb.Episode
+	_ = json.Unmarshal([]byte(episodesJSON), &eps)
+	for _, ep := range eps {
+		if ep.Number == number {
+			return ep.Translations
+		}
+	}
+	return nil
 }
 
 func toAny(s []string) []any {
@@ -231,12 +252,12 @@ func (e *Engine) recompute(ctx context.Context, where string, args []any) error 
 
 	rows, err := e.db.QueryContext(ctx, `SELECT i.rating_key, i.type, i.title, i.original_title, i.summary, i.tagline,
 			i.thumb, i.art, i.images, i.image_sizes, i.audio_languages, i.subtitle_languages, l.language, l.target_language,
-			COALESCE(t.status, ''), en.original_title, en.original_language, en.translations
+			COALESCE(t.status, ''), COALESCE(t.episode_number, 0), en.original_title, en.original_language,
+			en.translations, en.episodes
 		FROM items i
 		JOIN libraries l ON l.key = i.library_key
 		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
-		LEFT JOIN tmdb_entities en ON t.status = 'linked' AND en.kind = t.tmdb_kind
-			AND en.tmdb_id = t.tmdb_id AND en.season_number = t.season_number
+		`+entityJoin+`
 		WHERE `+where, args...)
 	if err != nil {
 		return err
@@ -245,9 +266,11 @@ func (e *Engine) recompute(ctx context.Context, where string, args []any) error 
 	for rows.Next() {
 		var in Input
 		var key, images, sizes, audio, subs, libLang, target, status string
-		var eTitle, eLang, eTrans sql.NullString
+		var episode int
+		var eTitle, eLang, eTrans, eEpisodes sql.NullString
 		if err := rows.Scan(&key, &in.Type, &in.Title, &in.OriginalTitle, &in.Summary, &in.Tagline, &in.Thumb,
-			&in.Art, &images, &sizes, &audio, &subs, &libLang, &target, &status, &eTitle, &eLang, &eTrans); err != nil {
+			&in.Art, &images, &sizes, &audio, &subs, &libLang, &target, &status, &episode, &eTitle, &eLang,
+			&eTrans, &eEpisodes); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -261,7 +284,10 @@ func (e *Engine) recompute(ctx context.Context, where string, args []any) error 
 			in.TargetLanguage = NormLang(libLang)
 		}
 		in.Linked = status == tmdb.StatusLinked
-		if in.Linked && eTitle.Valid {
+		switch {
+		case in.Linked && eTitle.Valid && in.Type == "episode":
+			in.Entity = &tmdb.Entity{Translations: episodeTranslations(eEpisodes.String, episode)}
+		case in.Linked && eTitle.Valid:
 			ent := &tmdb.Entity{OriginalTitle: eTitle.String, OriginalLanguage: eLang.String}
 			_ = json.Unmarshal([]byte(eTrans.String), &ent.Translations)
 			in.Entity = ent

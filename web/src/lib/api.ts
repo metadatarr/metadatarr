@@ -147,9 +147,11 @@ export type Candidate = {
 
 export type LinkStatus = 'linked' | 'suggested' | 'unmatched' | 'pending';
 
+export type ItemType = 'movie' | 'show' | 'season' | 'collection' | 'episode';
+
 export type ItemView = {
 	rating_key: string;
-	type: 'movie' | 'show' | 'season' | 'collection';
+	type: ItemType;
 	title: string;
 	year: number;
 	link: {
@@ -157,6 +159,7 @@ export type ItemView = {
 		source: string;
 		kind?: string;
 		id?: number;
+		episode_number?: number;
 		url?: string;
 		candidates?: Candidate[];
 	};
@@ -205,8 +208,10 @@ export const minText = (r: Resolution) =>
 export type HealthItem = ItemView & {
 	library_key: string;
 	scanned_at: string;
-	parent_title?: string;
-	season_index?: number;
+	parent_title?: string; // the show, for seasons and episodes
+	season_index?: number; // an episode's season number
+	episode_index?: number;
+	missing_episodes?: number; // seasons in a show's detail: aired TMDB episodes not in Plex
 	score: number | null;
 	failing: string[];
 	results: Record<string, 'pass' | 'fail'>; // per enabled check; absent: n/a
@@ -317,7 +322,7 @@ export type ItemDetail = {
 	rating_key: string;
 	library_key: string;
 	library_title: string;
-	type: 'movie' | 'show' | 'season' | 'collection';
+	type: ItemType;
 	title: string;
 	original_title: string;
 	sort_title: string;
@@ -327,7 +332,8 @@ export type ItemDetail = {
 	originally_available: string;
 	content_rating: string;
 	studio: string;
-	season_index: number;
+	season_index: number; // an episode's season number
+	episode_index: number;
 	genres: string[];
 	guids: string[];
 	images: string[];
@@ -364,7 +370,16 @@ export type ItemDetail = {
 	score: number | null;
 	checks: CheckResult[];
 	seasons?: HealthItem[];
+	episodes?: HealthItem[]; // a season's
+	missing_episodes?: MissingEpisode[]; // a season's aired TMDB episodes not in Plex
+	missing_count?: number; // seasons and shows
 };
+
+export type MissingEpisode = { season: number; number: number; title: string; air_date: string };
+
+// "S01E05": an episode's number in its show.
+export const episodeCode = (it: { season_index?: number; episode_index?: number }) =>
+	`S${String(it.season_index ?? 0).padStart(2, '0')}E${String(it.episode_index ?? 0).padStart(2, '0')}`;
 
 export type LibraryHealth = {
 	average_score: number | null;

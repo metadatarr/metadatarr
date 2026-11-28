@@ -35,10 +35,11 @@ type Fake struct {
 	Token string
 
 	mu      sync.Mutex
-	entries map[string]Entry        // "kind/id"
-	seasons map[string][]tmdb.Image // "tvID/n" -> images
-	finds   map[string]string       // external id -> "kind/id"
-	limit   int                     // answer 429 to the next N requests
+	entries map[string]Entry          // "kind/id"
+	seasons map[string][]tmdb.Image   // "tvID/n" -> images
+	eps     map[string][]tmdb.Episode // "tvID/n" -> episodes, text per language
+	finds   map[string]string         // external id -> "kind/id"
+	limit   int                       // answer 429 to the next N requests
 	// Requests counts requests per path (without query).
 	Requests map[string]int
 }
@@ -46,7 +47,7 @@ type Fake struct {
 // New starts a fake TMDB accepting token; it is closed when the test ends.
 func New(t *testing.T, token string) *Fake {
 	t.Helper()
-	f := &Fake{Token: token, entries: map[string]Entry{}, seasons: map[string][]tmdb.Image{},
+	f := &Fake{Token: token, entries: map[string]Entry{}, seasons: map[string][]tmdb.Image{}, eps: map[string][]tmdb.Episode{},
 		finds: map[string]string{}, Requests: map[string]int{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
@@ -74,6 +75,15 @@ func (f *Fake) AddSeason(tvID int64, n int, images ...tmdb.Image) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seasons[fmt.Sprintf("%d/%d", tvID, n)] = images
+}
+
+// AddEpisodes sets the episodes of a registered season. Each translation is
+// served for its language ("en" without a language parameter); a missing one
+// answers TMDB's placeholder title ("Episode N") and no overview.
+func (f *Fake) AddEpisodes(tvID int64, n int, eps ...tmdb.Episode) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.eps[fmt.Sprintf("%d/%d", tvID, n)] = eps
 }
 
 // AddFind maps an external ID (IMDb "tt…" or TVDB number) to an entry.
@@ -186,7 +196,23 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		write(w, map[string]any{"name": "Season " + parts[3], "air_date": "2020-01-01", "images": rawImages(imgs)})
+		lang := q.Get("language")
+		if lang == "" {
+			lang = "en"
+		}
+		episodes := []any{}
+		for _, ep := range f.eps[parts[1]+"/"+parts[3]] {
+			name, overview := fmt.Sprintf("Episode %d", ep.Number), ""
+			for _, t := range ep.Translations {
+				if t.Language == lang {
+					name, overview = t.Title, t.Overview
+				}
+			}
+			episodes = append(episodes, map[string]any{"episode_number": ep.Number, "name": name,
+				"overview": overview, "air_date": ep.AirDate, "still_path": ep.StillPath})
+		}
+		write(w, map[string]any{"name": "Season " + parts[3], "air_date": "2020-01-01", "images": rawImages(imgs),
+			"episodes": episodes})
 	case len(parts) >= 2:
 		e, ok := f.entries[parts[0]+"/"+parts[1]]
 		if !ok {

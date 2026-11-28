@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -290,7 +291,25 @@ type Entity struct {
 	Year             int           `json:"year"`
 	Images           []Image       `json:"images"`
 	Translations     []Translation `json:"translations"`
+	Episodes         []Episode     `json:"episodes,omitempty"` // seasons only
 }
+
+// Episode is one episode of a TMDB season, with its title and overview in
+// each fetched language.
+type Episode struct {
+	Number       int           `json:"number"`
+	AirDate      string        `json:"air_date"` // YYYY-MM-DD, "" if unknown
+	StillPath    string        `json:"still_path"`
+	Translations []Translation `json:"translations"`
+}
+
+// genericTitle matches placeholder episode titles: "Episode 5", "Épisode 5",
+// "Ep. 05", "5", "S01E05", "第5話".
+var genericTitle = regexp.MustCompile(`(?i)^\s*(?:(?:\p{L}+\.?\s*)?\d+|s\d+\s*e\d+|第\s*\d+\s*[話话集回])\s*$`)
+
+// GenericTitle reports whether an episode title is a placeholder that only
+// carries the episode number.
+func GenericTitle(s string) bool { return genericTitle.MatchString(s) }
 
 type rawImage struct {
 	FilePath    string  `json:"file_path"`
@@ -396,19 +415,62 @@ func (c *Client) Collection(ctx context.Context, id int64) (Entity, error) {
 		Images: imgs.images(), Translations: trs.translations()}, nil
 }
 
-// Season fetches a show season with its images.
-func (c *Client) Season(ctx context.Context, tvID int64, number int) (Entity, error) {
-	var out struct {
-		Name    string    `json:"name"`
-		AirDate string    `json:"air_date"`
-		Images  rawImages `json:"images"`
-	}
-	q := url.Values{"append_to_response": {"images"}}
-	if err := c.get(ctx, fmt.Sprintf("/3/tv/%d/season/%d", tvID, number), q, &out); err != nil {
+type rawSeason struct {
+	Name     string    `json:"name"`
+	AirDate  string    `json:"air_date"`
+	Images   rawImages `json:"images"`
+	Episodes []struct {
+		EpisodeNumber int    `json:"episode_number"`
+		Name          string `json:"name"`
+		Overview      string `json:"overview"`
+		AirDate       string `json:"air_date"`
+		StillPath     string `json:"still_path"`
+	} `json:"episodes"`
+}
+
+// Season fetches a show season with its images and episodes. The episodes'
+// titles and overviews are read in English (TMDB's default) and in each of
+// langs (ISO 639-1), one request per language. TMDB answers a missing
+// translation with a placeholder title ("Episode 5") and no overview: those
+// are left out.
+func (c *Client) Season(ctx context.Context, tvID int64, number int, langs ...string) (Entity, error) {
+	path := fmt.Sprintf("/3/tv/%d/season/%d", tvID, number)
+	var out rawSeason
+	if err := c.get(ctx, path, url.Values{"append_to_response": {"images"}}, &out); err != nil {
 		return Entity{}, err
 	}
-	return Entity{Kind: "season", ID: tvID, SeasonNumber: number, Title: out.Name, Year: yearOf(out.AirDate),
-		Images: out.Images.images(), Translations: []Translation{}}, nil
+	e := Entity{Kind: "season", ID: tvID, SeasonNumber: number, Title: out.Name, Year: yearOf(out.AirDate),
+		Images: out.Images.images(), Translations: []Translation{}, Episodes: []Episode{}}
+	pos := map[int]int{}
+	add := func(lang string, s rawSeason) {
+		for _, ep := range s.Episodes {
+			i, ok := pos[ep.EpisodeNumber]
+			if !ok {
+				i, pos[ep.EpisodeNumber] = len(e.Episodes), len(e.Episodes)
+				e.Episodes = append(e.Episodes, Episode{Number: ep.EpisodeNumber, AirDate: ep.AirDate,
+					StillPath: ep.StillPath, Translations: []Translation{}})
+			}
+			tr := Translation{Language: lang, Overview: strings.TrimSpace(ep.Overview)}
+			if !GenericTitle(ep.Name) {
+				tr.Title = strings.TrimSpace(ep.Name)
+			}
+			if tr.Title != "" || tr.Overview != "" {
+				e.Episodes[i].Translations = append(e.Episodes[i].Translations, tr)
+			}
+		}
+	}
+	add("en", out)
+	for _, lang := range langs {
+		if lang == "en" {
+			continue
+		}
+		var tr rawSeason
+		if err := c.get(ctx, path, url.Values{"language": {lang}}, &tr); err != nil {
+			return Entity{}, err
+		}
+		add(lang, tr)
+	}
+	return e, nil
 }
 
 // Fetch fetches any entity kind.
@@ -451,9 +513,12 @@ func ImageURL(filePath, size string) string {
 	return ImageBase + size + filePath
 }
 
-// URL is the public TMDB page of an entity.
-func URL(kind string, id int64, season int) string {
+// URL is the public TMDB page of an entity (season and episode numbers only
+// count for those kinds).
+func URL(kind string, id int64, season, episode int) string {
 	switch kind {
+	case "episode":
+		return fmt.Sprintf("https://www.themoviedb.org/tv/%d/season/%d/episode/%d", id, season, episode)
 	case "season":
 		return fmt.Sprintf("https://www.themoviedb.org/tv/%d/season/%d", id, season)
 	default:

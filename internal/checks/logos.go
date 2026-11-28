@@ -367,7 +367,7 @@ func (e *Engine) MissingLogos(ctx context.Context, f LogoFilter) (LogoReport, er
 			l.Status = tmdb.StatusPending
 		}
 		if linked {
-			l.URL = tmdb.URL(l.Kind, l.ID, -1)
+			l.URL = tmdb.URL(l.Kind, l.ID, -1, 0)
 		}
 		if fanartFound {
 			it.Fanart = &FanartRef{Kind: fanartKind, ID: fanartID, URL: fanart.PageURL(fanartKind, fanartID)}

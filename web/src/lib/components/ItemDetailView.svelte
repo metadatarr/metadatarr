@@ -1,6 +1,7 @@
 <script lang="ts">
 	import {
 		api,
+		episodeCode,
 		logoBody,
 		minText,
 		scoreClass,
@@ -120,7 +121,16 @@
 		}
 	}
 
-	const typeLabel: Record<string, string> = { movie: 'Movie', show: 'TV show', season: 'Season', collection: 'Collection' };
+	const typeLabel: Record<string, string> = {
+		movie: 'Movie',
+		show: 'TV show',
+		season: 'Season',
+		episode: 'Episode',
+		collection: 'Collection'
+	};
+	// Seasons and episodes: title and summary only, one image (poster / thumbnail), no manual match.
+	const child = $derived(item?.type === 'season' || item?.type === 'episode');
+	const scoreText = (s: number | null) => (s === null ? '—' : `${Math.round(s)}%`);
 	const resultIcon = { pass: '✓', fail: '✗', na: '–' };
 	const resultClass = { pass: 'text-ok', fail: 'text-danger', na: 'text-muted' };
 	const warned = (c: { result: string; severity?: string }) => c.result === 'fail' && c.severity === 'warning';
@@ -135,7 +145,7 @@
 					{ key: 'summary', label: 'Summary', plex: item.summary, tmdb: target?.overview ?? '' },
 					{ key: 'tagline', label: 'Tagline', plex: item.tagline, tmdb: target?.tagline ?? '' },
 					{ key: 'year', label: 'Year', plex: item.year ? String(item.year) : '', tmdb: item.tmdb?.year ? String(item.tmdb.year) : '' }
-				].filter((r) => item?.type !== 'season' || r.label === 'Title' || r.label === 'Summary')
+				].filter((r) => !child || r.label === 'Title' || r.label === 'Summary')
 			: []
 	);
 
@@ -146,7 +156,11 @@
 					{ label: 'Background', plexKind: 'background', has: item.has_background, tmdbType: 'backdrop', box: 'aspect-video', width: 'w-72' },
 					{ label: 'Logo', plexKind: 'logo', has: item.has_logo, preview: item.logo_preview, tmdbType: 'logo', box: 'aspect-[5/2]', width: 'w-72' },
 					{ label: 'Square background', plexKind: 'square', has: item.has_square_art, box: 'aspect-square', width: 'w-40' }
-				] as (Art & { width: string })[]).filter((a) => item?.type !== 'season' || a.plexKind === 'poster')
+				] as (Art & { width: string })[])
+					.filter((a) => !child || a.plexKind === 'poster')
+					.map((a) =>
+						item?.type === 'episode' ? { ...a, label: 'Thumbnail', box: 'aspect-video', width: 'w-72' } : a
+					)
 			: []
 	);
 
@@ -167,7 +181,13 @@
 <div class="mt-2 flex flex-wrap items-start justify-between gap-4">
 	<div>
 		<h1 class="text-3xl font-bold">
-			{item.type === 'season' ? item.title || `Season ${item.season_index}` : item.title}
+			{#if item.type === 'season'}
+				{item.title || `Season ${item.season_index}`}
+			{:else if item.type === 'episode'}
+				<span class="font-normal text-muted">{episodeCode(item)}</span> {item.title}
+			{:else}
+				{item.title}
+			{/if}
 			{#if item.year}<span class="font-normal text-muted">({item.year})</span>{/if}
 		</h1>
 		<p class="mt-1 text-sm text-muted">
@@ -194,7 +214,7 @@
 		<span class="text-ink">not linked yet</span>
 	{/if}
 	<PlexLink ratingKey={item.rating_key} type={item.type} />
-	{#if item.type !== 'season'}
+	{#if !child}
 		<button class="ml-auto btn-sticker bg-card text-ink px-2.5 py-1"
 			onclick={() => (matching = !matching)}>
 			{matching ? 'Close' : item.link.status === 'linked' ? 'Change match' : 'Match'}
@@ -418,6 +438,11 @@
 {#if item.seasons}
 	<section class="mt-6">
 		<h2 class="text-lg font-semibold">Seasons</h2>
+		{#if item.missing_count}
+			<p class="mt-1 text-sm text-warn">
+				{item.missing_count} aired episode{item.missing_count > 1 ? 's' : ''} on TMDB missing from Plex (specials not counted).
+			</p>
+		{/if}
 		{#if item.seasons.length === 0}
 			<p class="mt-2 text-sm text-muted">No season scanned.</p>
 		{:else}
@@ -429,9 +454,49 @@
 								{s.score === null ? '—' : `${Math.round(s.score)}%`}
 							</span>
 							<span class="flex-1 font-medium">{s.title || `Season ${s.season_index}`}</span>
+							{#if s.missing_episodes}<span class="text-xs text-warn">{s.missing_episodes} missing</span>{/if}
 							<span class="text-xs text-muted">{s.failing.length ? `${s.failing.length} failing` : 'all good'}</span>
 							<span class="text-xs {s.link.status === 'linked' ? 'text-ok' : 'text-muted'}">{s.link.status}</span>
 						</a>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
+{/if}
+
+<!-- Episodes -->
+{#if item.episodes}
+	<section class="mt-6">
+		<h2 class="text-lg font-semibold">Episodes</h2>
+		{#if item.episodes.length === 0}
+			<p class="mt-2 text-sm text-muted">No episode scanned.</p>
+		{:else}
+			<ul class="mt-3 card-sticker divide-y-2 divide-line overflow-hidden">
+				{#each item.episodes as ep (ep.rating_key)}
+					<li>
+						<a href="/items/{ep.rating_key}" class="flex items-center gap-3 p-3 hover:bg-paper">
+							<span class="w-12 shrink-0 rounded-full px-1.5 py-0.5 text-center text-xs font-semibold {scoreClass(ep.score)}">
+								{scoreText(ep.score)}
+							</span>
+							<span class="w-14 shrink-0 text-xs text-muted">{episodeCode(ep)}</span>
+							<span class="flex-1 font-medium">{ep.title}</span>
+							<span class="text-xs text-muted">{ep.failing.length ? `${ep.failing.length} failing` : 'all good'}</span>
+							<span class="text-xs {ep.link.status === 'linked' ? 'text-ok' : 'text-muted'}">{ep.link.status}</span>
+						</a>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if item.missing_episodes?.length}
+			<h3 class="mt-4 font-semibold">Missing from Plex</h3>
+			<p class="mt-1 text-xs text-muted">Aired episodes TMDB has for this season and Plex doesn't.</p>
+			<ul class="mt-2 card-sticker divide-y-2 divide-line overflow-hidden text-sm">
+				{#each item.missing_episodes as m (m.number)}
+					<li class="flex items-center gap-3 p-3">
+						<span class="w-14 shrink-0 text-xs text-muted">{episodeCode({ season_index: m.season, episode_index: m.number })}</span>
+						<span class="flex-1">{m.title || '(no title on TMDB)'}</span>
+						<span class="text-xs text-muted">{m.air_date}</span>
 					</li>
 				{/each}
 			</ul>

@@ -197,7 +197,8 @@ func TestAudioAndSubtitleLanguages(t *testing.T) {
 		{"english only", Input{Type: "movie", TargetLanguage: "fr", AudioLanguages: []string{"en"}}, Fail},
 		{"audio unknown", Input{Type: "movie", TargetLanguage: "fr"}, NA},
 		{"no target", Input{Type: "movie", AudioLanguages: []string{"en"}}, NA},
-		{"show n/a (episodes not scanned)", Input{Type: "show", TargetLanguage: "fr", AudioLanguages: []string{"en"}}, NA},
+		{"show n/a (its episodes have the tracks)", Input{Type: "show", TargetLanguage: "fr", AudioLanguages: []string{"en"}}, NA},
+		{"episode", Input{Type: "episode", TargetLanguage: "fr", AudioLanguages: []string{"en"}}, Fail},
 	})
 	run(t, "audio_original_lang", cases{
 		{"original audio", Input{Type: "movie", AudioLanguages: []string{"fr", "en"}, Entity: matrix}, Pass},
@@ -209,6 +210,37 @@ func TestAudioAndSubtitleLanguages(t *testing.T) {
 		{"no subtitles", Input{Type: "movie", TargetLanguage: "fr"}, Fail},
 		{"no target", Input{Type: "movie"}, NA},
 	})
+}
+
+func TestEpisodeChecks(t *testing.T) {
+	// An episode's entity holds the TMDB episode's translations.
+	ep := &tmdb.Entity{Translations: []tmdb.Translation{
+		{Language: "en", Title: "Secrets", Overview: "A boy vanishes."},
+		{Language: "fr", Title: "Les Secrets", Overview: "Un garçon disparaît."},
+	}}
+	enOnly := &tmdb.Entity{Translations: []tmdb.Translation{{Language: "en", Title: "Secrets"}}}
+	run(t, "has_thumb", cases{
+		{"thumbnail", Input{Type: "episode", Thumb: "/library/metadata/1/thumb/1"}, Pass},
+		{"none", Input{Type: "episode"}, Fail},
+		{"movie n/a", Input{Type: "movie"}, NA},
+	})
+	run(t, "generic_title", cases{
+		{"real title", Input{Type: "episode", Title: "Secrets", TargetLanguage: "fr"}, Pass},
+		{"placeholder, TMDB has one", Input{Type: "episode", Title: "Épisode 1", TargetLanguage: "fr", Entity: ep}, Fail},
+		{"placeholder, TMDB has none in target", Input{Type: "episode", Title: "Épisode 1", TargetLanguage: "fr", Entity: enOnly}, NA},
+		{"placeholder, not linked", Input{Type: "episode", Title: "Episode 1", TargetLanguage: "en"}, NA},
+		{"movie n/a", Input{Type: "movie", Title: "9"}, NA},
+	})
+	run(t, "title_in_target_lang", cases{
+		{"english title in a french library", Input{Type: "episode", Title: "Secrets!", TargetLanguage: "fr", Entity: ep}, Fail},
+		{"french title", Input{Type: "episode", Title: "Les secrets", TargetLanguage: "fr", Entity: ep}, Pass},
+	})
+	run(t, "summary_in_target_lang", cases{
+		{"english summary", Input{Type: "episode", Summary: "A boy vanishes.", TargetLanguage: "fr", Entity: ep}, Fail},
+	})
+	run(t, "has_summary", cases{{"empty", Input{Type: "episode"}, Fail}})
+	run(t, "tmdb_linked", cases{{"through its season", Input{Type: "episode", Linked: true}, Pass}})
+	run(t, "has_poster", cases{{"episodes have thumbnails instead", Input{Type: "episode"}, NA}})
 }
 
 func TestCatalogIsConsistent(t *testing.T) {

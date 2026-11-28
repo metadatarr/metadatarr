@@ -34,13 +34,13 @@ type ItemView struct {
 }
 
 const itemColumns = `i.rating_key, i.type, i.title, i.year, COALESCE(t.status, ''), COALESCE(t.source, ''),
-	COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0), COALESCE(t.season_number, -1), COALESCE(t.candidates, '[]')`
+	COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0), COALESCE(t.season_number, -1), COALESCE(t.episode_number, 0), COALESCE(t.candidates, '[]')`
 
 func scanItem(sc interface{ Scan(...any) error }) (ItemView, error) {
 	var v ItemView
 	var cands string
 	if err := sc.Scan(&v.RatingKey, &v.Type, &v.Title, &v.Year, &v.Link.Status, &v.Link.Source,
-		&v.Link.Kind, &v.Link.ID, &v.Link.SeasonNumber, &cands); err != nil {
+		&v.Link.Kind, &v.Link.ID, &v.Link.SeasonNumber, &v.Link.EpisodeNumber, &cands); err != nil {
 		return ItemView{}, err
 	}
 	if v.Link.Status == "" {
@@ -50,7 +50,7 @@ func scanItem(sc interface{ Scan(...any) error }) (ItemView, error) {
 		_ = json.Unmarshal([]byte(cands), &v.Link.Candidates)
 	}
 	if v.Link.Status == StatusLinked {
-		v.Link.URL = URL(v.Link.Kind, v.Link.ID, v.Link.SeasonNumber)
+		v.Link.URL = URL(v.Link.Kind, v.Link.ID, v.Link.SeasonNumber, v.Link.EpisodeNumber)
 	}
 	return v, nil
 }

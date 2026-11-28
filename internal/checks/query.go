@@ -20,18 +20,22 @@ var ErrInvalidFilter = errors.New("invalid filter")
 
 // Item is an item with its TMDB link and health.
 type Item struct {
-	RatingKey   string            `json:"rating_key"`
-	LibraryKey  string            `json:"library_key"`
-	Type        string            `json:"type"`
-	Title       string            `json:"title"`
-	Year        int               `json:"year"`
-	ScannedAt   string            `json:"scanned_at"`             // busts the cached thumbnail after an edit
-	ParentTitle string            `json:"parent_title,omitempty"` // show title, for seasons
-	SeasonIndex int               `json:"season_index,omitempty"`
-	Link        tmdb.LinkView     `json:"link"`
-	Score       *float64          `json:"score"` // nil: not computed or no applicable check
-	Failing     []string          `json:"failing"`
-	Results     map[string]Result `json:"results"` // pass | fail per enabled check; absent: n/a
+	RatingKey   string `json:"rating_key"`
+	LibraryKey  string `json:"library_key"`
+	Type        string `json:"type"`
+	Title       string `json:"title"`
+	Year        int    `json:"year"`
+	ScannedAt   string `json:"scanned_at"`             // busts the cached thumbnail after an edit
+	ParentTitle string `json:"parent_title,omitempty"` // show title, for seasons and episodes
+	SeasonIndex int    `json:"season_index,omitempty"` // an episode's season number
+	// EpisodeIndex is an episode's number; Missing counts a season's episodes
+	// that TMDB has and Plex doesn't (aired, specials excluded), in show details.
+	EpisodeIndex int               `json:"episode_index,omitempty"`
+	Missing      int               `json:"missing_episodes,omitempty"`
+	Link         tmdb.LinkView     `json:"link"`
+	Score        *float64          `json:"score"` // nil: not computed or no applicable check
+	Failing      []string          `json:"failing"`
+	Results      map[string]Result `json:"results"` // pass | fail per enabled check; absent: n/a
 	// Resolution describes the low-resolution images (failing resolution
 	// checks), per kind: poster, background, logo.
 	Resolution map[string]Resolution `json:"resolution,omitempty"`
@@ -64,12 +68,12 @@ const scoreBucket = `CASE WHEN h.score IS NULL THEN 'none' WHEN h.score >= 100 T
 	WHEN h.score >= 80 THEN 'high' WHEN h.score >= 50 THEN 'mid' ELSE 'low' END`
 
 // Filter selects items. Empty fields do not filter. Type "" means movies,
-// shows and collections (not seasons). Failing lists check IDs that must all
+// shows and collections (not seasons or episodes). Failing lists check IDs that must all
 // fail. Score is a ScoreBuckets entry. Sort is "title" (default), "score"
 // (worst first), or either prefixed with "-" to reverse it.
 type Filter struct {
 	Library string
-	Parent  string // a show's rating key: its seasons
+	Parent  string // a show's rating key: its seasons; a season's: its episodes
 	Type    string
 	Link    string
 	Failing []string
@@ -94,7 +98,7 @@ func (f Filter) where() (string, []any, error) {
 	switch f.Type {
 	case "":
 		conds = append(conds, `i.type IN ('movie', 'show', 'collection')`)
-	case "movie", "show", "season", "collection":
+	case "movie", "show", "season", "collection", "episode":
 		conds = append(conds, `i.type = ?`)
 		args = append(args, f.Type)
 	default:
@@ -127,14 +131,20 @@ func (f Filter) where() (string, []any, error) {
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
-		conds = append(conds, `(i.title LIKE ? ESCAPE '\' OR i.original_title LIKE ? ESCAPE '\' OR p.title LIKE ? ESCAPE '\')`)
-		args = append(args, like, like, like)
+		conds = append(conds, `(i.title LIKE ? ESCAPE '\' OR i.original_title LIKE ? ESCAPE '\' OR p.title LIKE ? ESCAPE '\'
+			OR gp.title LIKE ? ESCAPE '\')`)
+		args = append(args, like, like, like, like)
 	}
 	return strings.Join(conds, " AND "), args, nil
 }
 
+// showTitle is the show of a season (its parent) or of an episode (its
+// grandparent), ” for other items.
+const showTitle = `COALESCE(CASE WHEN i.type = 'episode' THEN gp.title ELSE p.title END, '')`
+
 const fromItems = ` FROM items i
 	LEFT JOIN items p ON p.rating_key = i.parent_key
+	LEFT JOIN items gp ON i.type = 'episode' AND gp.rating_key = p.parent_key
 	LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
 	LEFT JOIN item_health h ON h.rating_key = i.rating_key`
 
@@ -149,8 +159,8 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 		return nil, 0, err
 	}
 
-	byTitle := `COALESCE(p.title, '') %[1]s, COALESCE(NULLIF(i.sort_title, ''), i.title) COLLATE NOCASE %[1]s,
-		i.season_index %[1]s, i.rating_key %[1]s`
+	byTitle := showTitle + ` COLLATE NOCASE %[1]s, i.season_index %[1]s, i.episode_index %[1]s,
+		COALESCE(NULLIF(i.sort_title, ''), i.title) COLLATE NOCASE %[1]s, i.rating_key %[1]s`
 	order := fmt.Sprintf(byTitle, "ASC")
 	switch f.Sort {
 	case "", "title":
@@ -172,9 +182,9 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 		limit = 100
 	}
 	rows, err := e.db.QueryContext(ctx, `SELECT i.rating_key, i.library_key, i.type, i.title, i.year, i.scanned_at,
-			COALESCE(p.title, ''), i.season_index,
+			`+showTitle+`, i.season_index, i.episode_index,
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
-			COALESCE(t.season_number, -1), COALESCE(t.candidates, '[]'), h.score,
+			COALESCE(t.season_number, -1), COALESCE(t.episode_number, 0), COALESCE(t.candidates, '[]'), h.score,
 			(SELECT COALESCE(group_concat(c.check_id || ':' || c.result), '') FROM item_checks c
 				WHERE c.rating_key = i.rating_key),
 			i.image_sizes, COALESCE(NULLIF(l.target_language, ''), l.language), `+lowResImages+
@@ -191,7 +201,8 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 		var score sql.NullFloat64
 		l := &it.Link
 		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.Type, &it.Title, &it.Year, &it.ScannedAt, &it.ParentTitle,
-			&it.SeasonIndex, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score, &results,
+			&it.SeasonIndex, &it.EpisodeIndex, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &l.EpisodeNumber,
+			&cands, &score, &results,
 			&sizes, &lang, &tmdbJSON, &fanartJSON); err != nil {
 			return nil, 0, err
 		}
@@ -202,7 +213,7 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 			_ = json.Unmarshal([]byte(cands), &l.Candidates)
 		}
 		if l.Status == tmdb.StatusLinked {
-			l.URL = tmdb.URL(l.Kind, l.ID, l.SeasonNumber)
+			l.URL = tmdb.URL(l.Kind, l.ID, l.SeasonNumber, l.EpisodeNumber)
 		}
 		if score.Valid {
 			s := score.Float64
@@ -264,8 +275,8 @@ type Summary struct {
 	Links             map[string]int        `json:"links"`              // top-level items per link status
 	AverageScore      *float64              `json:"average_score"`      // over scored top-level items
 	Scored            int                   `json:"scored"`
-	Failing           map[string]int        `json:"failing"` // items (seasons included) failing each check
-	Types             map[string]TypeCounts `json:"types"`   // per item type, seasons included
+	Failing           map[string]int        `json:"failing"` // items (seasons and episodes included) failing each check
+	Types             map[string]TypeCounts `json:"types"`   // per item type, seasons and episodes included
 }
 
 // TypeCounts counts one item type's items, per link status and score bucket.
@@ -313,7 +324,7 @@ func (e *Engine) LibrarySummary(ctx context.Context, libraryKey string) (Summary
 		tc.Links[st] += n
 		tc.Scores[bucket] += n
 		s.Types[typ] = tc
-		if typ != "season" {
+		if typ != "season" && typ != "episode" {
 			s.Links[st] += n
 		}
 	}
