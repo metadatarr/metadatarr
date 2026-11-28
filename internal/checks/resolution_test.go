@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/fanart"
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/fanart"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
 // resolutionEnv: movie 101 has a small poster (680x1000) and an HD

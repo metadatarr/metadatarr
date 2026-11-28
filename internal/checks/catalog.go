@@ -5,8 +5,8 @@ package checks
 import (
 	"slices"
 
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
 // Result of one check on one item.

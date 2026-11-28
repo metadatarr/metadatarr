@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/vince5678/metadatarr/internal/scanner"
-	"github.com/vince5678/metadatarr/internal/webhook"
+	"github.com/metadatarr/metadatarr/internal/scanner"
+	"github.com/metadatarr/metadatarr/internal/webhook"
 )
 
 // Webhook rate limits: requests with the right secret, and with a wrong one.

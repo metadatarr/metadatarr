@@ -1,6 +1,6 @@
 VERSION ?= dev
-IMAGE   ?= ghcr.io/vince5678/metadatarr
-LDFLAGS := -s -w -X github.com/vince5678/metadatarr/internal/version.Version=$(VERSION)
+IMAGE   ?= ghcr.io/metadatarr/metadatarr
+LDFLAGS := -s -w -X github.com/metadatarr/metadatarr/internal/version.Version=$(VERSION)
 
 .PHONY: all web build run test lint docker
 

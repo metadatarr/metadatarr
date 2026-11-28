@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/ai"
-	"github.com/vince5678/metadatarr/internal/ai/aitest"
-	"github.com/vince5678/metadatarr/internal/secret"
-	"github.com/vince5678/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/ai/aitest"
+	"github.com/metadatarr/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/store"
 )
 
 const key = "sk-or-test-key"

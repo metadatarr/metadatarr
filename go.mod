@@ -1,4 +1,4 @@
-module github.com/vince5678/metadatarr
+module github.com/metadatarr/metadatarr
 
 go 1.26.0
 

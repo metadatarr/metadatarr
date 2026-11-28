@@ -6,7 +6,7 @@ body:
     id: version
     attributes:
       label: Metadatarr version
-      description: Shown in the UI, or `docker run --rm ghcr.io/vince5678/metadatarr version`
+      description: Shown in the UI, or `docker run --rm ghcr.io/metadatarr/metadatarr version`
     validations:
       required: true
   - type: input

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/secret"
-	"github.com/vince5678/metadatarr/internal/version"
+	"github.com/metadatarr/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/version"
 )
 
 // Default endpoints.

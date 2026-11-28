@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/store"
-	"github.com/vince5678/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
 type env struct {

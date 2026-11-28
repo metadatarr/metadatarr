@@ -4,7 +4,7 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/vince5678/metadatarr/internal/settings"
+	"github.com/metadatarr/metadatarr/internal/settings"
 )
 
 // SettingsConfig reads the AI configuration from the settings.

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // KeysFunc returns the configured API key and optional personal client key.

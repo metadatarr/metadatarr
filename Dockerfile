@@ -21,9 +21,9 @@ ARG VERSION=dev COMMIT=none DATE=unknown
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
     go build -trimpath -tags timetzdata \
       -ldflags "-s -w \
-        -X github.com/vince5678/metadatarr/internal/version.Version=${VERSION} \
-        -X github.com/vince5678/metadatarr/internal/version.Commit=${COMMIT} \
-        -X github.com/vince5678/metadatarr/internal/version.Date=${DATE}" \
+        -X github.com/metadatarr/metadatarr/internal/version.Version=${VERSION} \
+        -X github.com/metadatarr/metadatarr/internal/version.Commit=${COMMIT} \
+        -X github.com/metadatarr/metadatarr/internal/version.Date=${DATE}" \
       -o /out/metadatarr ./cmd/metadatarr \
  && mkdir -p /out/config
 

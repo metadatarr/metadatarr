@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/plex"
 )
 
 func TestPlexLogos(t *testing.T) {

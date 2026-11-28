@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/vince5678/metadatarr/internal/auth"
-	"github.com/vince5678/metadatarr/internal/checks"
-	"github.com/vince5678/metadatarr/internal/scanner"
+	"github.com/metadatarr/metadatarr/internal/auth"
+	"github.com/metadatarr/metadatarr/internal/checks"
+	"github.com/metadatarr/metadatarr/internal/scanner"
 )
 
 func (s *Server) handleLibraries(w http.ResponseWriter, r *http.Request) {

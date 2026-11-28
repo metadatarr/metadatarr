@@ -17,7 +17,7 @@ import (
 )
 
 // RepoURL is the project's GitHub repository.
-const RepoURL = "https://github.com/vince5678/metadatarr"
+const RepoURL = "https://github.com/metadatarr/metadatarr"
 
 //go:embed releases.jsonl
 var embedded []byte

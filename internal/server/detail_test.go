@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/plex"
 )
 
 func TestItemDetailAndDashboardOverHTTP(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/vince5678/metadatarr/internal/checks"
+	"github.com/metadatarr/metadatarr/internal/checks"
 )
 
 func (s *Server) handleListChecks(w http.ResponseWriter, r *http.Request) {

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/opensubtitles"
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/subtitles"
+	"github.com/metadatarr/metadatarr/internal/opensubtitles"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
 // Subtitle studio sources (#108): Plex's own subtitle search and

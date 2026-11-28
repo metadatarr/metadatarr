@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/opensubtitles"
-	"github.com/vince5678/metadatarr/internal/opensubtitles/opensubtitlestest"
-	"github.com/vince5678/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/opensubtitles"
+	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
+	"github.com/metadatarr/metadatarr/internal/store"
 )
 
 func TestHash(t *testing.T) {
