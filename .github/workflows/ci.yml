@@ -64,3 +64,22 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Trivy can't scan a multi-arch build that isn't loaded, so load amd64 alone (cache hit).
+      - name: Load amd64 image for scanning
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: metadatarr:ci
+          cache-from: type=gha
+      - name: Trivy image scan
+        if: github.event_name == 'pull_request'
+        # Pinned by SHA (v0.36.0): action tags are mutable.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: metadatarr:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
