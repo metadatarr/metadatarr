@@ -389,6 +389,12 @@
 	const chipScore = (s: SubtitleStream) => (s.id in scores ? `${scores[s.id]} %` : '—');
 	// Selecting a track reopens its draft, or makes one (aligned to the reference when there is one).
 	async function pick(s: SubtitleStream) {
+		if (chosen === s.id) {
+			// Clicking the open chip closes it (its edits are saved to the draft first).
+			await flush();
+			view = null;
+			return;
+		}
 		const d = info?.drafts.find((x) => x.plex_stream_id === s.id || x.source === `Plex track #${s.id}`);
 		if (d) await open(d.id);
 		else await upload(s.id);
@@ -566,7 +572,7 @@
 					{#each externals as s (s.id)}
 						<span class="inline-flex overflow-hidden rounded-full border-2 border-line {chosen === s.id ? 'bg-sun text-on-fill' : 'bg-card'}">
 							<button type="button" class="px-2 py-0.5 disabled:opacity-60" aria-pressed={chosen === s.id} disabled={busy}
-								title="{s.title || s.codec}{s.selected ? ' · selected in Plex' : ''}: open it in the timeline" onclick={() => pick(s)}>
+								title="{s.title || s.codec}{s.selected ? ' · selected in Plex' : ''}: {chosen === s.id ? 'close it' : 'open it in the timeline'}" onclick={() => pick(s)}>
 								{chipName(s)}
 								<span class={s.id in scores ? (scores[s.id] < (info?.threshold ?? 80) ? 'text-danger' : 'text-ok') : 'opacity-70'}>({chipScore(s)})</span>
 							</button>
