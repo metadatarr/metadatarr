@@ -156,8 +156,15 @@ func TestSubtitleCandidates(t *testing.T) {
 
 	// Plex too slow: a clear timeout.
 	e.pms.DownloadReads = 1000
-	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + plexKey}); r.Code != http.StatusGatewayTimeout {
+	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + plexKey}); r.Code != http.StatusGatewayTimeout ||
+		!strings.Contains(r.Body, "has not added this subtitle yet") {
 		t.Errorf("slow Plex download = %d %s", r.Code, r.Body)
+	}
+	// Listed but its file not served yet.
+	e.pms.DownloadReads, e.pms.DownloadFileReads = 0, 1000
+	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + plexKey}); r.Code != http.StatusGatewayTimeout ||
+		!strings.Contains(r.Body, "open its chip") {
+		t.Errorf("slow Plex file = %d %s", r.Code, r.Body)
 	}
 	for _, bad := range []string{"plex:", "opensubtitles:abc", "napster:1"} {
 		if r := e.postDraft(map[string]string{"lang": "fr", "candidate": bad}); r.Code != http.StatusBadRequest {

@@ -306,8 +306,13 @@ func (s *Server) downloadFromPlex(ctx context.Context, st *studio, key string) (
 			slog.Debug("downloaded subtitle not readable yet", "item", rk, "stream", got.ID, "err", err)
 		}
 		if time.Now().After(deadline) {
+			if got == nil {
+				// Plex lists the stream only once downloaded and reports no failure: slow or failed look the same.
+				return nil, "", 0, &apiError{http.StatusGatewayTimeout,
+					"Plex has not added this subtitle yet: its download may have failed. Try another one, or reload later: if Plex adds it, it shows as a chip at the top"}
+			}
 			return nil, "", 0, &apiError{http.StatusGatewayTimeout,
-				"Plex has not finished downloading the subtitle: reload in a moment and use \"Align this track\""}
+				"Plex has not finished downloading the subtitle: reload in a moment and open its chip at the top"}
 		}
 		t := time.NewTimer(poll)
 		select {
