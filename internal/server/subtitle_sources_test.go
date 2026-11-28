@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/opensubtitles"
-	"github.com/vince5678/metadatarr/internal/opensubtitles/opensubtitlestest"
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/plex/plextest"
-	"github.com/vince5678/metadatarr/internal/subtitles"
+	"github.com/metadatarr/metadatarr/internal/opensubtitles"
+	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/plex/plextest"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
 func (e *testEnv) postDraft(fields map[string]string) response {

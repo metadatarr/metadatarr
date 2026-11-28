@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // Plex metadata type numbers used by /library/sections/{key}/all?type=N.

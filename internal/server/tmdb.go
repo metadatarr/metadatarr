@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/vince5678/metadatarr/internal/secret"
-	"github.com/vince5678/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
 // writeTMDBError maps TMDB/linking errors to HTTP responses.

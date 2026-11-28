@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/ai"
-	"github.com/vince5678/metadatarr/internal/ai/aitest"
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/tmdb"
-	"github.com/vince5678/metadatarr/internal/tmdb/tmdbtest"
+	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/ai/aitest"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
 )
 
 const plexLogo = "/library/metadata/101/clearLogo/1"

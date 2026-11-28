@@ -9,8 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/subtitles"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
 // Text subtitle tracks embedded in the media file (#110), read through

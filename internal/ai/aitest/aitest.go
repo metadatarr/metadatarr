@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/ai"
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // Answer is what the fake model replies.

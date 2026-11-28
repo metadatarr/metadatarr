@@ -43,7 +43,7 @@ considered is not needed.
 ## 3. Deployment model
 
 - Self-hosted, **single user**, runs next to Plex (like the *arr apps).
-- One Docker image published to **GHCR**: `ghcr.io/vince5678/metadatarr`.
+- One Docker image published to **GHCR**: `ghcr.io/metadatarr/metadatarr`.
 - Architectures: `linux/amd64`, `linux/arm64`, `linux/arm/v7`.
 - Image size: as small as possible: a static Go binary on `scratch` (target < 25 MB).
 - State: a local **SQLite** database in the `/config` volume (pure-Go driver, no CGO).

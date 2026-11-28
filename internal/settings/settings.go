@@ -21,7 +21,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // Source tells where a setting's effective value comes from.

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/subtitles"
-	"github.com/vince5678/metadatarr/internal/tmdb"
-	"github.com/vince5678/metadatarr/internal/tmdb/tmdbtest"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
 )
 
 // TestDevHarness serves the built UI (web/build) and the API backed by a fake

@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-const body0140 = "## [0.14.0](https://github.com/vince5678/metadatarr/compare/v0.13.1...v0.14.0) (2026-11-22)\n\n" +
+const body0140 = "## [0.14.0](https://github.com/metadatarr/metadatarr/compare/v0.13.1...v0.14.0) (2026-11-22)\n\n" +
 	"### Features\n\n" +
-	"* **checks:** warn about low-resolution artwork ([#60](https://github.com/vince5678/metadatarr/issues/60)) ([ee835e2](https://github.com/vince5678/metadatarr/commit/ee835e2fc71e)), closes [#59](https://github.com/vince5678/metadatarr/issues/59)\n\n" +
+	"* **checks:** warn about low-resolution artwork ([#60](https://github.com/metadatarr/metadatarr/issues/60)) ([ee835e2](https://github.com/metadatarr/metadatarr/commit/ee835e2fc71e)), closes [#59](https://github.com/metadatarr/metadatarr/issues/59)\n\n" +
 	"### Bug Fixes\n\n" +
-	"* look up fanart.tv logos for collections ([#56](https://github.com/vince5678/metadatarr/issues/56)) ([d75f1c0](https://github.com/vince5678/metadatarr/commit/d75f1c0))\n"
+	"* look up fanart.tv logos for collections ([#56](https://github.com/metadatarr/metadatarr/issues/56)) ([d75f1c0](https://github.com/metadatarr/metadatarr/commit/d75f1c0))\n"
 
 func TestParseChange(t *testing.T) {
 	tests := []struct {

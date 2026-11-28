@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="web/static/favicon.svg" alt="Metadatarr logo" width="120">
+</p>
+
 # Metadatarr
 
 Audit your **Plex** library metadata against **TMDB**.
@@ -9,7 +13,7 @@ missing audio or subtitle languages, and more. For each gap it tells you whether
 TMDB has what's missing.
 
 > 🚧 Early development. See the [spec](docs/SPEC.md) and the
-> [issues](https://github.com/vince5678/metadatarr/issues) for the roadmap.
+> [issues](https://github.com/metadatarr/metadatarr/issues) for the roadmap.
 
 ## Highlights (planned for v1)
 
@@ -28,7 +32,7 @@ docker run -d --name metadatarr \
   -p 8787:8787 \
   -v ./config:/config \
   -e TMDB_TOKEN=<your TMDB API read access token> \
-  ghcr.io/vince5678/metadatarr:latest
+  ghcr.io/metadatarr/metadatarr:latest
 ```
 
 Then open http://localhost:8787 and sign in with the Plex account that **owns**

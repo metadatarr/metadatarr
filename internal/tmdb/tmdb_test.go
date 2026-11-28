@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/secret"
-	"github.com/vince5678/metadatarr/internal/store"
-	"github.com/vince5678/metadatarr/internal/tmdb"
-	"github.com/vince5678/metadatarr/internal/tmdb/tmdbtest"
+	"github.com/metadatarr/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
 )
 
 const token = "tmdb-token"

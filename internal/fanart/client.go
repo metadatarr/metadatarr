@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // DefaultBaseURL is the fanart.tv API root.

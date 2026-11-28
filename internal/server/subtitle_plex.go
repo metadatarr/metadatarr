@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/plex"
 )
 
 // "Plex sync" (#114): a track re-timed by Plex from its voice-activity

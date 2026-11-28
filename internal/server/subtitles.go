@@ -14,11 +14,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/vince5678/metadatarr/internal/auth"
-	"github.com/vince5678/metadatarr/internal/checks"
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/settings"
-	"github.com/vince5678/metadatarr/internal/subtitles"
+	"github.com/metadatarr/metadatarr/internal/auth"
+	"github.com/metadatarr/metadatarr/internal/checks"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/settings"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
 // Subtitle studio (#105). Reads go through Plex's stream route, or the part

@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/ai"
-	"github.com/vince5678/metadatarr/internal/auth"
-	"github.com/vince5678/metadatarr/internal/checks"
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/auth"
+	"github.com/metadatarr/metadatarr/internal/checks"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
 // maxSourceLogo bounds a downloaded source logo.

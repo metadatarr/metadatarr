@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/store"
-	"github.com/vince5678/metadatarr/internal/webhook/webhooktest"
+	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/webhook/webhooktest"
 )
 
 func request(t *testing.T, payload, thumb []byte) *http.Request {

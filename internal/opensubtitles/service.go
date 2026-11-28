@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/settings"
+	"github.com/metadatarr/metadatarr/internal/settings"
 )
 
 // ConfigFunc returns the configured key and login.

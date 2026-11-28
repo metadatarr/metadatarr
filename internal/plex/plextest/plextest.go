@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/plex"
 )
 
 // PlexTV is a fake plex.tv.

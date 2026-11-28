@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // Errors.
@@ -116,7 +116,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 			req.Header.Set("Content-Type", "application/json")
 		}
 		// OpenRouter's app attribution headers (no user data).
-		req.Header.Set("HTTP-Referer", "https://github.com/vince5678/metadatarr")
+		req.Header.Set("HTTP-Referer", "https://github.com/metadatarr/metadatarr")
 		req.Header.Set("X-Title", "Metadatarr")
 
 		resp, err := c.HTTP.Do(req)

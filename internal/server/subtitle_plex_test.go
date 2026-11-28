@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/subtitles"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
 // seedPlexSync: movie 101 with an image track (13), an optional English

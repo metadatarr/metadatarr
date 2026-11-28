@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // SetupError is a request the configuration or the item cannot serve (no

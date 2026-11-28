@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/vince5678/metadatarr/internal/ai"
-	"github.com/vince5678/metadatarr/internal/checks"
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/checks"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // handleAIStatus tells the UI whether AI drafts are available.
