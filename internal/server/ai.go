@@ -37,9 +37,12 @@ func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 // never contain the key: it only travels in a request header.
 func aiError(w http.ResponseWriter, err error) {
 	var se *ai.SetupError
+	var ae *ai.AnswerError
 	switch {
 	case errors.As(err, &se):
 		writeError(w, http.StatusConflict, se.Msg)
+	case errors.As(err, &ae):
+		writeError(w, http.StatusBadGateway, ae.Msg)
 	case errors.Is(err, ai.ErrNoKey):
 		writeError(w, http.StatusConflict, "no OpenRouter API key configured")
 	case errors.Is(err, ai.ErrUnauthorized), errors.Is(err, ai.ErrNoCredits):

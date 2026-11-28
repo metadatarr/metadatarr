@@ -68,7 +68,10 @@
 			empty: 'Same as Translation' },
 		{ key: 'logo', setting: 'ai_model_logo', label: 'Logos',
 			help: 'Redraws a logo larger or in your language, or designs one from the poster, as a transparent PNG. Only models that take and return images are listed. About $0.04 per logo with Gemini 2.5 Flash Image.',
-			empty: 'Off', emptyValue: 'off' }
+			empty: 'Off', emptyValue: 'off' },
+		{ key: 'subtitle', setting: 'ai_model_subtitle', label: 'Subtitles',
+			help: 'Subtitle studio: translates a reference subtitle (about 30 requests of 50 lines for a film; the studio shows the cost first) and checks that a subtitle matches the film.',
+			empty: 'Same as Translation' }
 	];
 
 	async function loadModels(refresh = false) {

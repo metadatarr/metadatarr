@@ -91,6 +91,7 @@ func TestDevHarness(t *testing.T) {
 		episode("20122", 2, 2, "Les Sombres", "Jonas voyage.", true, "de", "fr"))
 
 	e.tmdb.Add(tmdbtest.Entry{Kind: "tv", ID: 70523, Title: "Dark", Year: 2017, Language: "de",
+		Characters:   []string{"Jonas Kahnwald", "Martha Nielsen", "Ulrich Nielsen"},
 		Translations: []tmdb.Translation{{Language: "fr", Region: "FR", Title: "Dark", Overview: "Un enfant disparaît à Winden."}}})
 	tr := func(en, enOverview, fr, frOverview string) []tmdb.Translation {
 		return []tmdb.Translation{{Language: "en", Title: en, Overview: enOverview}, {Language: "fr", Title: fr, Overview: frOverview}}
@@ -117,7 +118,9 @@ func TestDevHarness(t *testing.T) {
 		}
 		e.pms.SetSubtitleText(30000+k, string(subtitles.FormatSRT(track(1, 300, off, "Bonjour"))))
 	}
-	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
+	// AI (#20): a fake OpenRouter that translates ("FR …") and runs match checks.
+	e.ai.Reply = fakeSubtitleModel
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key"}`)
 	e.scanAll()
 
 	u, _ := url.Parse(e.srv.URL)

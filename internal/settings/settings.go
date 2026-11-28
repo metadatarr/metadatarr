@@ -63,6 +63,7 @@ const (
 	KeyAIModelWeb        = "ai_model_web"
 	KeyAIModelDraft      = "ai_model_draft"
 	KeyAIModelLogo       = "ai_model_logo"
+	KeyAIModelSubtitle   = "ai_model_subtitle"
 	KeyAIWebSearch       = "ai_web_search"
 	KeyAIWebMaxResults   = "ai_web_max_results"
 
@@ -147,6 +148,12 @@ var Definitions = []Definition{
 		Env:         "METADATARR_AI_MODEL_LOGO",
 		Default:     "google/gemini-2.5-flash-image",
 		Description: "Image model for AI logos: redraws a logo larger or in another language, or from the poster (takes and returns an image). off turns AI logos off.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIModelSubtitle,
+		Env:         "METADATARR_AI_MODEL_SUBTITLE",
+		Description: "Subtitle studio: model that translates a reference subtitle and checks that a subtitle matches the film. Empty = same as the translation model.",
 		Options:     OptionsAIModels,
 	},
 	{

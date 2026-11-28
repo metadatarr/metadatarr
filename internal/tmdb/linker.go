@@ -519,15 +519,19 @@ func (l *Linker) SaveEntity(ctx context.Context, e Entity) error {
 	if e.Episodes != nil {
 		eps, _ = json.Marshal(e.Episodes)
 	}
+	chars := []byte("[]")
+	if len(e.Characters) > 0 {
+		chars, _ = json.Marshal(e.Characters)
+	}
 	_, err := l.db.ExecContext(ctx, `INSERT INTO tmdb_entities (kind, tmdb_id, season_number, title, original_title,
-			original_language, year, images, translations, episodes, fetched_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			original_language, year, images, translations, episodes, characters, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(kind, tmdb_id, season_number) DO UPDATE SET title = excluded.title,
 			original_title = excluded.original_title, original_language = excluded.original_language,
 			year = excluded.year, images = excluded.images, translations = excluded.translations,
-			episodes = excluded.episodes, fetched_at = excluded.fetched_at`,
+			episodes = excluded.episodes, characters = excluded.characters, fetched_at = excluded.fetched_at`,
 		e.Kind, e.ID, e.SeasonNumber, e.Title, e.OriginalTitle, e.OriginalLanguage, e.Year,
-		string(imgs), string(trs), string(eps), l.now().UTC().Format(time.RFC3339))
+		string(imgs), string(trs), string(eps), string(chars), l.now().UTC().Format(time.RFC3339))
 	return err
 }
 
@@ -546,4 +550,20 @@ func (l *Linker) saveLink(ctx context.Context, ratingKey string, link Link) erro
 		ratingKey, link.Status, link.Source, link.Kind, link.ID, link.SeasonNumber, link.EpisodeNumber, string(cj),
 		l.now().UTC().Format(time.RFC3339))
 	return err
+}
+
+// Characters returns the cached main character names of a movie or show
+// (kind movie or tv), none when it isn't cached.
+func (l *Linker) Characters(ctx context.Context, kind string, id int64) ([]string, error) {
+	var raw string
+	err := l.db.QueryRowContext(ctx, `SELECT characters FROM tmdb_entities WHERE kind = ? AND tmdb_id = ? AND season_number = -1`,
+		kind, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	return out, json.Unmarshal([]byte(raw), &out)
 }

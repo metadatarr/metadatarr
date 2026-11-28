@@ -57,6 +57,7 @@ admin, and from then on only it can sign in.
 | `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` | Model that writes a description from a web search |
 | `METADATARR_AI_MODEL_DRAFT` | same as translation | Model for drafts from the metadata only |
 | `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image` | Image model for AI logos: upscaled, translated or from the poster (`off` to disable) |
+| `METADATARR_AI_MODEL_SUBTITLE` | same as translation | Subtitle studio: model that translates a reference subtitle and checks a subtitle matches the film |
 | `METADATARR_SUBTITLE_REFERENCE_LANGS` | `en` | Subtitle studio: reference track languages, in order of preference |
 | `METADATARR_SUBTITLE_SYNC_THRESHOLD` | `80` | Subtitle studio: sync quality (0-100) below which saving needs an override |
 | `METADATARR_OPENSUBTITLES_API_KEY` | — | Optional OpenSubtitles.com API key: subtitle studio candidates by file hash |

@@ -17,6 +17,7 @@ const (
 	IssueChars     = "chars"     // a line longer than MaxLineChars
 	IssueSpeed     = "speed"     // more than MaxCPS characters per second
 	IssueUnmatched = "unmatched" // overlaps no reference cue (an extra line, not a sound description)
+	IssueMeaning   = "meaning"   // the AI match check says it doesn't mean what the reference says (#20)
 )
 
 // Subtitle conventions checked per cue.
