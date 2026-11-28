@@ -174,10 +174,15 @@ type PMS struct {
 	nextStream  int
 	searchable  map[string][]SearchResult // "ratingKey/lang" -> what Plex's subtitle search lists
 	pending     []pendingDownload
-	partData    map[int][]byte // part id -> file bytes served (with Range) at the part key
+	fetching    map[int]*pendingFile // downloaded stream id -> its file, not served yet
+	partData    map[int][]byte       // part id -> file bytes served (with Range) at the part key
 	// DownloadReads is how many item reads a subtitle download takes to
 	// appear (Plex downloads asynchronously); 0 = at once.
 	DownloadReads int
+	// DownloadFileReads is how many more item reads a landed download's file
+	// takes to be served (404 until then, as PMS 1.43 does). A result with no
+	// Text never gets a file: its stream is removed instead (a failed download).
+	DownloadFileReads int
 	// Uploads are the images uploaded as a request body (posters, arts, clearLogos).
 	Uploads []Upload
 	// ImageRequests counts image requests (/library/metadata/{key}/{kind}/{id}).
@@ -223,7 +228,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
 		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}, photos: map[string][]byte{},
 		options: map[string][]plex.ArtworkOption{}, subtitles: map[int][]byte{}, synced: map[int][]byte{}, nextStream: 9000,
-		searchable: map[string][]SearchResult{}, partData: map[int][]byte{}}
+		searchable: map[string][]SearchResult{}, partData: map[int][]byte{}, fetching: map[int]*pendingFile{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"MediaContainer": map[string]any{
@@ -749,6 +754,11 @@ func (p *PMS) searchSubtitles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"MediaContainer": map[string]any{"size": len(list), "Stream": list}})
 }
 
+type pendingFile struct {
+	text  string
+	reads int
+}
+
 type pendingDownload struct {
 	ratingKey, lang string
 	result          SearchResult
@@ -774,8 +784,10 @@ func (p *PMS) downloadSubtitle(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "no such subtitle", http.StatusNotFound)
 }
 
-// landDownloadsLocked adds the downloads that are due; callers hold p.mu.
+// landDownloadsLocked adds the downloads that are due, then serves (or, when
+// the download failed, removes) the files that are due; callers hold p.mu.
 func (p *PMS) landDownloadsLocked() {
+	defer p.fetchFilesLocked()
 	keep := p.pending[:0]
 	for _, d := range p.pending {
 		if d.reads > 0 {
@@ -785,7 +797,7 @@ func (p *PMS) landDownloadsLocked() {
 		}
 		p.nextStream++
 		id := p.nextStream
-		p.subtitles[id] = []byte(d.result.Text)
+		p.fetching[id] = &pendingFile{d.result.Text, p.DownloadFileReads}
 		for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
 			for _, list := range group {
 				for i := range list {
@@ -805,6 +817,33 @@ func (p *PMS) landDownloadsLocked() {
 		}
 	}
 	p.pending = keep
+	p.reindexLocked()
+}
+
+func (p *PMS) fetchFilesLocked() {
+	for id, f := range p.fetching {
+		if f.reads > 0 {
+			f.reads--
+			continue
+		}
+		delete(p.fetching, id)
+		if f.text != "" {
+			p.subtitles[id] = []byte(f.text)
+			continue
+		}
+		for _, group := range []map[string][]plex.Metadata{p.items, p.collections} {
+			for _, list := range group {
+				for i := range list {
+					for j := range list[i].Media {
+						for k := range list[i].Media[j].Part {
+							part := &list[i].Media[j].Part[k]
+							part.Stream = slices.DeleteFunc(part.Stream, func(st plex.Stream) bool { return st.ID == id })
+						}
+					}
+				}
+			}
+		}
+	}
 	p.reindexLocked()
 }
 

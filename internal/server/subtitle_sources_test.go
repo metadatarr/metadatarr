@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,8 +122,9 @@ func TestSubtitleCandidates(t *testing.T) {
 		t.Fatalf("draft from OpenSubtitles = %d %s", r.Code, r.Body[:min(len(r.Body), 300)])
 	}
 
-	// Plex's candidate: Plex downloads it asynchronously; the selection comes back to 12.
-	e.pms.DownloadReads = 2
+	// Plex's candidate: Plex downloads it asynchronously, and lists the stream
+	// before its file can be read (#122); the selection comes back to 12.
+	e.pms.DownloadReads, e.pms.DownloadFileReads = 2, 2
 	r = e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + plexKey})
 	d.DownloadsLeft = nil
 	r.decode(t, &d)
@@ -136,6 +138,20 @@ func TestSubtitleCandidates(t *testing.T) {
 		if !strings.Contains(writes, want) {
 			t.Errorf("writes lack %q:\n%s", want, writes)
 		}
+	}
+
+	// Plex's own download fails: the stream disappears, the selection comes back.
+	broken := "/library/metadata/101/subtitles/os-404"
+	e.pms.SetSearchResults("101", "fr", plextest.SearchResult{
+		SubtitleResult: plex.SubtitleResult{Key: plexKey, ProviderTitle: "OpenSubtitles", Title: "The.Matrix.1999.720p", Score: 40}, Text: "1"},
+		plextest.SearchResult{SubtitleResult: plex.SubtitleResult{Key: broken, ProviderTitle: "OpenSubtitles", Title: "Gone", Score: 1}})
+	before := len(e.pms.Writes())
+	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + broken}); r.Code != http.StatusBadGateway ||
+		!strings.Contains(r.Body, "could not download this subtitle") {
+		t.Errorf("failed Plex download = %d %s", r.Code, r.Body)
+	}
+	if w := e.pms.Writes()[before:]; !slices.Contains(w, "PUT /library/parts/501?allParts=1&subtitleStreamID=12") {
+		t.Errorf("selection not restored after a failed download: %v", w)
 	}
 
 	// Plex too slow: a clear timeout.

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -260,8 +261,9 @@ func (s *Server) fetchCandidate(ctx context.Context, st *studio, candidate strin
 }
 
 // downloadFromPlex makes Plex download one of its search results (a Plex
-// write, on the user's click), waits for the new stream, puts the subtitle
-// selection back and reads the file.
+// write, on the user's click), waits until the new stream's file can be read
+// (Plex lists the stream before it has fetched the file: 404 until then), then
+// puts the subtitle selection back.
 func (s *Server) downloadFromPlex(ctx context.Context, st *studio, key string) ([]byte, string, int, *apiError) {
 	rk := st.item.RatingKey
 	before, err := st.pms.Item(ctx, rk)
@@ -274,40 +276,47 @@ func (s *Server) downloadFromPlex(ctx context.Context, st *studio, key string) (
 		slog.Warn("plex subtitle download", "item", rk, "err", err)
 		return nil, "", 0, &apiError{http.StatusBadGateway, "Plex could not download the subtitle"}
 	}
+	// Restored once Plex is done or has failed, also on timeout or cancel.
+	defer func() {
+		ctx := context.WithoutCancel(ctx)
+		sel.restore(ctx, st.pms, rk)
+		if err := s.scanner.RefreshItem(ctx, rk); err != nil {
+			slog.Warn("refresh item after subtitle download", "item", rk, "err", err)
+		}
+		if err := s.checks.RecomputeItems(ctx, []string{rk}); err != nil {
+			slog.Error("recompute item checks", "item", rk, "err", err)
+		}
+	}()
 	deadline := time.Now().Add(s.plexDownloadWait)
 	poll := min(time.Second, s.plexDownloadWait/20)
 	var got *subtitleStream
-	for got == nil {
+	for {
 		if m, err := st.pms.Item(ctx, rk); err != nil {
 			slog.Warn("re-read item after subtitle download", "item", rk, "err", err)
-		} else {
+		} else if got == nil {
 			got = sel.newStream(m)
+		} else if !slices.ContainsFunc(subtitleStreams(m), func(x subtitleStream) bool { return x.ID == got.ID }) {
+			// Plex drops the stream when its own download fails.
+			slog.Warn("downloaded subtitle disappeared", "item", rk, "stream", got.ID)
+			return nil, "", 0, &apiError{http.StatusBadGateway, "Plex could not download this subtitle: try another one"}
 		}
-		if got == nil && time.Now().After(deadline) {
+		if got != nil {
+			data, err := st.pms.SubtitleText(ctx, got.ID)
+			if err == nil {
+				return data, "Plex search: " + cmp.Or(got.Title, "stream #"+strconv.Itoa(got.ID)), got.ID, nil
+			}
+			slog.Debug("downloaded subtitle not readable yet", "item", rk, "stream", got.ID, "err", err)
+		}
+		if time.Now().After(deadline) {
 			return nil, "", 0, &apiError{http.StatusGatewayTimeout,
 				"Plex has not finished downloading the subtitle: reload in a moment and use \"Align this track\""}
 		}
-		if got == nil {
-			t := time.NewTimer(poll)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return nil, "", 0, &apiError{http.StatusGatewayTimeout, "cancelled"}
-			case <-t.C:
-			}
+		t := time.NewTimer(poll)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, "", 0, &apiError{http.StatusGatewayTimeout, "cancelled"}
+		case <-t.C:
 		}
 	}
-	sel.restore(ctx, st.pms, rk)
-	if err := s.scanner.RefreshItem(ctx, rk); err != nil {
-		slog.Warn("refresh item after subtitle download", "item", rk, "err", err)
-	}
-	if err := s.checks.RecomputeItems(ctx, []string{rk}); err != nil {
-		slog.Error("recompute item checks", "item", rk, "err", err)
-	}
-	data, err := st.pms.SubtitleText(ctx, got.ID)
-	if err != nil {
-		slog.Warn("read downloaded subtitle", "item", rk, "stream", got.ID, "err", err)
-		return nil, "", 0, &apiError{http.StatusBadGateway, "Plex could not serve the downloaded subtitle"}
-	}
-	return data, "Plex search: " + cmp.Or(got.Title, "stream #"+strconv.Itoa(got.ID)), got.ID, nil
 }
