@@ -594,7 +594,7 @@
 						<span class="inline-flex overflow-hidden rounded-full border-2 border-line {chosen === s.id ? 'bg-sun text-on-fill' : 'bg-card'}">
 							<button type="button" class="px-2 py-0.5 disabled:opacity-60" aria-pressed={chosen === s.id} disabled={busy}
 								title="{s.title || s.codec}{s.selected ? ' · selected in Plex' : ''}: {chosen === s.id ? 'close it' : 'open it in the timeline'}" onclick={() => pick(s)}>
-								{#if s.selected}<span class="mr-0.5 rounded-full bg-line px-1.5 text-xs font-semibold text-paper" title="Selected in Plex">▶ Plex</span>{/if}
+								{#if s.selected}<span class="mr-0.5 rounded-full bg-ink px-1.5 text-xs font-semibold text-card" title="Selected in Plex">▶ Plex</span>{/if}
 								{chipName(s)}
 								<span class={chosen === s.id ? 'font-semibold' : s.id in scores ? (scores[s.id] < (info?.threshold ?? 80) ? 'text-danger' : 'text-ok') : 'opacity-70'}>({chipScore(s)})</span>
 							</button>
@@ -631,11 +631,14 @@
 					{#if view.length.reason}<p class="mt-1 text-xs">{view.length.reason}</p>{/if}
 				{:else}
 					<p class="rounded-lg px-3 py-1 text-lg font-bold badge-sticker {view.poor ? 'bg-cherry' : 'bg-grass'}">
-						{view.poor ? '⚠' : '✓'} Sync quality {report.score} %, {quality}
+						{view.poor ? '⚠' : '✓'} {view.draft.fit?.segments?.length ? 'After alignment' : 'Sync quality'} {report.score} %, {quality}
 					</p>
 					<p class="mt-1 text-xs text-muted">
 						{Math.round(report.coverage * 100)} % of reference speech covered · {Math.round(report.matched * 100)} % of lines matched
 					</p>
+					{#if chosen && chosen in scores && scores[chosen] !== report.score}
+						<p class="mt-1 text-xs">The track in Plex scores {scores[chosen]} % as it is{view.draft.saved_at ? '' : ': save this draft to apply the re-timing'}.</p>
+					{/if}
 				{/if}
 				<p class="mt-1 text-sm">
 					{#if view.draft.saved_at}✓ Saved to Plex {new Date(view.draft.saved_at).toLocaleString()}{dirty || undo.length ? ' · edited since' : ''}
