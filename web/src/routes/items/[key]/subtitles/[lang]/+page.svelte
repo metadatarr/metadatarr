@@ -395,7 +395,8 @@
 			view = null;
 			return;
 		}
-		const d = info?.drafts.find((x) => x.plex_stream_id === s.id || x.source === `Plex track #${s.id}`);
+		// A draft made from this track but saved as another one belongs to that other chip.
+		const d = info?.drafts.find((x) => x.plex_stream_id === s.id || (!x.plex_stream_id && x.source === `Plex track #${s.id}`));
 		if (d) await open(d.id);
 		else await upload(s.id);
 	}
@@ -574,7 +575,7 @@
 							<button type="button" class="px-2 py-0.5 disabled:opacity-60" aria-pressed={chosen === s.id} disabled={busy}
 								title="{s.title || s.codec}{s.selected ? ' · selected in Plex' : ''}: {chosen === s.id ? 'close it' : 'open it in the timeline'}" onclick={() => pick(s)}>
 								{chipName(s)}
-								<span class={s.id in scores ? (scores[s.id] < (info?.threshold ?? 80) ? 'text-danger' : 'text-ok') : 'opacity-70'}>({chipScore(s)})</span>
+								<span class={chosen === s.id ? 'font-semibold' : s.id in scores ? (scores[s.id] < (info?.threshold ?? 80) ? 'text-danger' : 'text-ok') : 'opacity-70'}>({chipScore(s)})</span>
 							</button>
 							<button type="button" class="border-l-2 border-line px-1.5 hover:bg-cherry/30" disabled={busy}
 								aria-label="Delete {chipName(s)} ({chipScore(s)}) from Plex" title="Delete from Plex" onclick={() => askDelete(s)}>🗑</button>
