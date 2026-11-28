@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"mime/multipart"
@@ -219,11 +220,12 @@ func TestSubtitleSyncOverview(t *testing.T) {
 	}
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1",
-		movie("101", "A desync", en(11, "/library/streams/11"), fr(21, "/library/streams/21", false), fr(22, "/library/streams/22", true)),
+		movie("101", "A desync", plex.Stream{ID: 1, StreamType: 2, LanguageCode: "eng"}, en(11, "/library/streams/11"), fr(21, "/library/streams/21", false), fr(22, "/library/streams/22", true)),
 		movie("102", "B missing", en(12, "/library/streams/12")),
 		movie("103", "C embedded", en(13, "/library/streams/13"), fr(23, "", false)),
 		movie("104", "D in sync", en(14, "/library/streams/14"), fr(24, "/library/streams/24", false)),
-		movie("105", "E no reference", fr(25, "/library/streams/25", false)))
+		movie("105", "E no reference", fr(25, "/library/streams/25", false)),
+		movie("106", "F images only", plex.Stream{ID: 16, StreamType: 3, Codec: "pgs", LanguageCode: "eng"}))
 	ref := track(1, 300, 0, "Hello")
 	for _, id := range []int{11, 12, 13, 14} {
 		e.pms.SetSubtitleText(id, string(subtitles.FormatSRT(ref)))
@@ -240,14 +242,23 @@ func TestSubtitleSyncOverview(t *testing.T) {
 			RatingKey string               `json:"rating_key"`
 			Lang      string               `json:"lang"`
 			HasLang   bool                 `json:"has_lang"`
+			Audio     []string             `json:"audio"`
+			Embedded  []string             `json:"embedded"`
+			External  []string             `json:"external"`
+			Source    string               `json:"source"`
 			Check     *subtitles.SyncCheck `json:"check"`
 		} `json:"items"`
 		Threshold int `json:"threshold"`
 	}
 	var o overview
 	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
-	if len(o.Items) != 5 || o.Threshold != 80 || o.Items[1].HasLang || !o.Items[0].HasLang || o.Items[0].Check != nil {
+	if len(o.Items) != 6 || o.Threshold != 80 || o.Items[1].HasLang || !o.Items[0].HasLang || o.Items[0].Check != nil {
 		t.Fatalf("overview before checks = %+v", o)
+	}
+	// The forced track 22 is not listed; the embedded fr track of 103 scores 100 % unread.
+	if a, c := o.Items[0], o.Items[2]; fmt.Sprint(a.Audio, a.Embedded, a.External) != "[en] [] [en fr]" ||
+		fmt.Sprint(c.Embedded, c.External) != "[fr] [en]" || c.Source != "embedded" || c.Check == nil || c.Check.Score != 100 {
+		t.Errorf("track kinds = %+v / %+v", a, c)
 	}
 
 	want := map[string]struct {
@@ -258,9 +269,10 @@ func TestSubtitleSyncOverview(t *testing.T) {
 	}{
 		"101": {subtitles.SyncChecked, 21, true, true}, // the forced track 22 is skipped
 		"102": {subtitles.SyncMissing, 0, true, false},
-		"103": {subtitles.SyncNotExternal, 0, true, false},
+		"103": {subtitles.SyncChecked, 23, false, true}, // embedded: 100 %, not read
 		"104": {subtitles.SyncChecked, 24, false, true},
 		"105": {subtitles.SyncNoReference, 25, true, false},
+		"106": {subtitles.SyncMissing, 0, true, false},
 	}
 	for key, w := range want {
 		var res struct {
@@ -275,7 +287,16 @@ func TestSubtitleSyncOverview(t *testing.T) {
 		}
 	}
 	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
-	if o.Items[0].Check == nil || o.Items[0].Check.Fit != "-4.0 s" {
+	// 102 has no fr subtitle but an English text track to time a new one against.
+	if c := o.Items[1].Check; c == nil || c.Status != subtitles.SyncMissing || c.ReferenceLang != "en" || c.Fit != "" {
+		t.Errorf("missing check: %+v", c)
+	}
+	if c := o.Items[5].Check; c == nil || c.Status != subtitles.SyncMissing || c.Fit != subtitles.FitNoReference {
+		t.Errorf("missing check, image subtitles only: %+v", c)
+	}
+	if o.Items[0].Check == nil || o.Items[0].Check.Fit != "-4.0 s" || o.Items[0].Source != "external" ||
+		o.Items[0].Check.ReferenceLang != "en" || o.Items[0].Check.ReferenceKind != "external" ||
+		o.Items[2].Check == nil || o.Items[2].Check.StreamID != 23 || o.Items[2].Source != "embedded" {
 		t.Errorf("overview after checks: %+v", o.Items[0].Check)
 	}
 	if n := len(e.pms.Writes()); n != 0 {
@@ -300,13 +321,35 @@ func TestSubtitleSyncOverview(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated || d.Draft.Source != "Plex track #21" || d.Analysis.Score < 95 {
 		t.Fatalf("draft from track = %d %+v", resp.StatusCode, d.Draft.Source)
 	}
-	// Saving it drops the stale check.
+	// Saving it measures the sync again, on the new (newest) track.
 	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+d.Draft.ID+"/save", `{}`); r.Code != http.StatusOK {
 		t.Fatalf("save = %d %s", r.Code, r.Body)
 	}
 	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
-	if o.Items[0].Check != nil {
-		t.Errorf("check kept after save: %+v", o.Items[0].Check)
+	if c := o.Items[0].Check; c == nil || c.StreamID <= 22 || c.Score < 95 || o.Items[0].Source != "external" {
+		t.Errorf("check after save: %+v", c)
+	}
+
+	// A movie that had no subtitle: saving one measures it at once.
+	buf.Reset()
+	mw = multipart.NewWriter(&buf)
+	_ = mw.WriteField("lang", "fr")
+	fw, _ := mw.CreateFormFile("file", "b.srt")
+	_, _ = fw.Write(subtitles.FormatSRT(track(1, 300, 0, "Bonjour")))
+	_ = mw.Close()
+	req, _ = http.NewRequest(http.MethodPost, e.srv.URL+"/api/items/102/subtitles/drafts", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if resp, err = e.c.Do(req); err != nil {
+		t.Fatal(err)
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&d)
+	_ = resp.Body.Close()
+	if r := e.do(http.MethodPost, "/api/items/102/subtitles/drafts/"+d.Draft.ID+"/save", `{}`); r.Code != http.StatusOK {
+		t.Fatalf("save on 102 = %d %s", r.Code, r.Body)
+	}
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if c := o.Items[1].Check; c == nil || c.Status != subtitles.SyncChecked || c.Score < 95 {
+		t.Errorf("check after saving on a movie with no subtitle: %+v", c)
 	}
 }
 

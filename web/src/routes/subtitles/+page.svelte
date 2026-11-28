@@ -1,11 +1,15 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import Mascot from '#lib/components/Mascot.svelte';
+	import { flag, langName } from '#lib/flags.ts';
 	import { api, type SubtitleOverviewRow, type SyncCheck } from '#lib/api.ts';
 
 	// Subtitle studio overview (#105): every movie, whether it has a subtitle in
 	// its library's language, and how well that subtitle is synced with the
-	// reference track. Only external tracks are scored; checks run on a click.
-	type State = 'missing' | 'desync' | 'unchecked' | 'synced' | 'not_evaluated' | 'error';
+	// reference track. An embedded library-language subtitle counts as 100 %;
+	// external ones are scored, from a click.
+	// missing_audio: no subtitle, but the audio is in the library language (a warning, not an issue).
+	type State = 'missing' | 'missing_audio' | 'desync' | 'unchecked' | 'synced' | 'no_reference' | 'forced_only' | 'error';
 	type Tab = 'attention' | State | 'all';
 
 	let rows = $state<SubtitleOverviewRow[]>([]);
@@ -33,39 +37,41 @@
 
 	function stateOf(r: SubtitleOverviewRow): State {
 		const c = r.check;
-		if (!r.has_lang && (!c || c.status === 'missing')) return 'missing';
+		if (!r.has_lang && (!c || c.status === 'missing')) return r.audio.includes(r.lang) ? 'missing_audio' : 'missing';
 		if (!c) return 'unchecked';
 		switch (c.status) {
 			case 'checked':
 				return c.score < threshold ? 'desync' : 'synced';
 			case 'missing':
-				return 'missing';
+				return r.audio.includes(r.lang) ? 'missing_audio' : 'missing';
 			case 'error':
 				return 'error';
+			case 'no_reference':
+				return 'no_reference';
 			default:
-				return 'not_evaluated';
+				return 'forced_only';
 		}
 	}
-	const attention: State[] = ['missing', 'desync', 'unchecked', 'error'];
+	const attention: State[] = ['missing', 'desync', 'unchecked', 'no_reference', 'error'];
 	const inLibrary = $derived(rows.filter((r) => !library || r.library_key === library));
-	const counts = $derived(
-		inLibrary.reduce((acc, r) => ((acc[stateOf(r)] = (acc[stateOf(r)] ?? 0) + 1), acc), {} as Record<State, number>)
-	);
 	const tabs = $derived<{ value: Tab; label: string; hint: string }[]>([
-		{ value: 'attention', label: 'Needs attention', hint: 'Missing, out of sync, unchecked or failed' },
-		{ value: 'missing', label: 'Missing', hint: 'No subtitle in the library language' },
-		{ value: 'desync', label: 'Out of sync', hint: `External subtitle scoring below ${threshold} %` },
-		{ value: 'unchecked', label: 'Unchecked', hint: 'Has a subtitle in the library language, not checked yet' },
-		{ value: 'synced', label: 'In sync', hint: `External subtitle scoring ${threshold} % or more` },
-		{ value: 'not_evaluated', label: 'Not evaluated', hint: 'Embedded, image or forced only, or no reference track' },
-		{ value: 'all', label: 'All', hint: 'Every movie' }
+		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, no reference to measure it with, or the measure failed.' },
+		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language: add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
+		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
+		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was never measured. Click Check: it reads the subtitle and a reference from Plex.' },
+		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more.` },
+		{ value: 'no_reference', label: 'No reference', hint: 'Has an external subtitle, but no text subtitle in another language to measure it against (image subtitles like PGS cannot be read). Add one in Plex, e.g. an English .srt, then check again.' },
+		{ value: 'forced_only', label: 'Forced only', hint: 'The only subtitle in the library language is forced (a few lines, for foreign dialogue): there is no full subtitle to measure.' },
+		{ value: 'all', label: 'All', hint: 'Every movie.' }
 	]);
-	const tabCount = (t: Tab) =>
-		t === 'all' ? inLibrary.length : t === 'attention' ? attention.reduce((n, s) => n + (counts[s] ?? 0), 0) : (counts[t] ?? 0);
+	// The No subtitle tab also lists the warnings.
+	const inTab = (s: State, t: Tab) =>
+		t === 'all' || (t === 'attention' ? attention.includes(s) : s === t || (t === 'missing' && s === 'missing_audio'));
+	const tabCount = (t: Tab) => inLibrary.filter((r) => inTab(stateOf(r), t)).length;
 	const libraries = $derived([...new Map(rows.map((r) => [r.library_key, r.library_title])).entries()]);
 	const shown = $derived(
 		inLibrary
-			.filter((r) => tab === 'all' || (tab === 'attention' ? attention.includes(stateOf(r)) : stateOf(r) === tab))
+			.filter((r) => inTab(stateOf(r), tab))
 			.filter((r) => !query || r.title.toLowerCase().includes(query.toLowerCase()))
 			.toSorted((a, b) => (sort === 'score' ? rank(a) - rank(b) : 0) || a.title.localeCompare(b.title))
 	);
@@ -73,6 +79,7 @@
 	function rank(r: SubtitleOverviewRow) {
 		const s = stateOf(r);
 		if (s === 'missing') return -1;
+		if (s === 'missing_audio') return 250;
 		if (s === 'desync' || s === 'synced') return r.check!.score;
 		return s === 'error' ? 200 : s === 'unchecked' ? 300 : 400;
 	}
@@ -96,7 +103,10 @@
 			api<{ check: SyncCheck }>('POST', `/api/items/${key}/subtitles/sync`)
 				.then((r) => {
 					const row = rows.find((x) => x.rating_key === key);
-					if (row) row.check = r.check;
+					if (row) {
+						row.check = r.check;
+						row.source = r.check.status !== 'checked' ? '' : r.check.fit === 'embedded' ? 'embedded' : 'external';
+					}
 				})
 				.catch((e) => (error = `${rows.find((x) => x.rating_key === key)?.title ?? key}: ${(e as Error).message}`))
 				.finally(() => {
@@ -109,20 +119,34 @@
 		}
 	}
 	const stop = () => ((total -= queue.length), (queue = []));
-	const toCheck = $derived(shown.filter((r) => stateOf(r) === 'unchecked').map((r) => r.rating_key));
+	// To check: sync never measured, or no subtitle and not yet known whether a new one has a reference.
+	const isMissing = (s: State) => s === 'missing' || s === 'missing_audio';
+	const noRef = (r: SubtitleOverviewRow) => r.check?.status === 'missing' && r.check.fit === 'no_reference';
+	const needsCheck = (r: SubtitleOverviewRow) =>
+		stateOf(r) === 'unchecked' || (isMissing(stateOf(r)) && !r.check?.reference_kind && !noRef(r));
+	const toCheck = $derived(shown.filter(needsCheck).map((r) => r.rating_key));
 
 	const badge: Record<State, { icon: string; label: string; cls: string }> = {
-		missing: { icon: '✗', label: 'Missing', cls: 'bg-cherry' },
+		missing: { icon: '✗', label: 'No subtitle', cls: 'bg-cherry' },
+		missing_audio: { icon: '!', label: 'No subtitle', cls: 'bg-sun text-on-fill' },
 		desync: { icon: '⚠', label: 'Out of sync', cls: 'bg-cherry' },
-		unchecked: { icon: '?', label: 'Unchecked', cls: 'bg-paper text-ink' },
+		unchecked: { icon: '?', label: 'Not measured', cls: 'bg-paper text-ink' },
 		synced: { icon: '✓', label: 'In sync', cls: 'bg-grass' },
-		not_evaluated: { icon: '–', label: 'Not evaluated', cls: 'bg-paper text-ink' },
-		error: { icon: '!', label: 'Check failed', cls: 'bg-sun' }
+		no_reference: { icon: '?', label: 'No reference', cls: 'bg-sun text-on-fill' },
+		forced_only: { icon: '–', label: 'Forced only', cls: 'bg-paper text-ink' },
+		error: { icon: '!', label: 'Measure failed', cls: 'bg-sun text-on-fill' }
 	};
-	const why: Record<string, string> = {
-		not_external: 'image, forced or unreadable only',
-		no_reference: 'no readable reference track'
-	};
+	type Kind = 'audio' | 'embedded' | 'external';
+	const isRef = (r: SubtitleOverviewRow, kind: Kind, l: string) =>
+		r.check?.status === 'checked' && r.check.reference_kind === kind && r.check.reference_lang === l;
+	// The library language and the reference first, then the rest; at most 4
+	// shown so a long list stays narrow.
+	function ordered(r: SubtitleOverviewRow, kind: Kind) {
+		const weight = (l: string) => (l === r.lang ? 0 : isRef(r, kind, l) ? 1 : 2);
+		const all = r[kind].toSorted((a, b) => weight(a) - weight(b));
+		return { shown: all.slice(0, 4), hidden: all.slice(4) };
+	}
+
 </script>
 
 <svelte:head><title>Subtitle studio · Metadatarr</title></svelte:head>
@@ -130,8 +154,8 @@
 <h1 class="text-3xl font-bold">Subtitle studio</h1>
 <p class="mt-2 max-w-2xl text-muted">
 	Movies without a subtitle in their library's language, and how well their external subtitle is synced with
-	the reference track (English by default). Embedded and image subtitles can't be read through Plex, so they
-	aren't scored. A subtitle scoring below {threshold} % is out of sync; the studio can re-time it.
+	the reference track (English by default). An embedded subtitle in the library language is part of the file,
+	so it counts as 100 %. A subtitle scoring below {threshold} % is out of sync; the studio can re-time it.
 </p>
 
 <div class="mt-6 flex flex-wrap items-center gap-2 text-sm">
@@ -151,7 +175,7 @@
 		{:else}
 			<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={!toCheck.length} onclick={() => check(toCheck)}
 				title="Reads each subtitle and its reference from Plex (read only)">
-				{toCheck.length ? `Check sync of ${toCheck.length} unchecked` : 'All checked'}
+				{toCheck.length ? `Check ${toCheck.length} not measured` : 'All checked'}
 			</button>
 		{/if}
 	</span>
@@ -165,6 +189,7 @@
 		</button>
 	{/each}
 </div>
+<p class="mt-2 text-sm text-muted">{tabs.find((t) => t.value === tab)?.hint}</p>
 
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
 
@@ -178,12 +203,19 @@
 		<p class="mt-2 text-lg font-semibold">Nothing in this group</p>
 	</div>
 {:else}
-	<div class="mt-4 overflow-x-auto card-sticker">
+	<p class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+		<span><span class="rounded border border-line bg-sun px-1 py-0.5 font-bold text-on-fill">{flag('fr')}</span> scored track (library language)</span>
+		<span><span class="rounded border border-dashed border-current px-1 py-0.5">{flag('en')}</span> reference track it is compared with</span>
+		<span>An embedded subtitle is in sync by design: 100 %, no reference.</span>
+	</p>
+	<div class="mt-2 overflow-x-auto card-sticker">
 		<table class="w-full text-sm">
 			<thead class="text-left text-xs text-muted">
 				<tr>
 					<th class="p-2">Title</th>
-					<th class="p-2">Subtitle</th>
+					<th class="p-2">Audio</th>
+					<th class="p-2">Embedded subs</th>
+					<th class="p-2">External subs</th>
 					<th class="p-2">Sync quality</th>
 					<th class="hidden p-2 md:table-cell">After auto-alignment</th>
 					<th class="p-2"><span class="sr-only">Actions</span></th>
@@ -193,38 +225,58 @@
 				{#each shown.slice(0, limit) as r (r.rating_key)}
 					{@const s = stateOf(r)}
 					{@const c = r.check}
-					<tr class="border-t-2 border-line/15 align-middle">
+					{@const studio = `/items/${r.rating_key}/subtitles/${r.lang}?from=subtitles`}
+					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5"
+						onclick={(e) => !(e.target as Element).closest('a, button') && goto(studio)}>
 						<td class="p-2">
 							<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
 							<span class="text-muted">{r.year || ''}</span>
 							{#if !library && libraries.length > 1}<span class="block text-xs text-muted">{r.library_title}</span>{/if}
 						</td>
+						{#each ['audio', 'embedded', 'external'] as const as kind (kind)}
+							{@const list = ordered(r, kind)}
+							<td class="p-2">
+								<span class="flex max-w-32 flex-wrap gap-1 text-sm">
+									{#each list.shown as l (l)}
+										{@const scored = l === r.lang && r.source === kind}
+										{@const ref = isRef(r, kind, l)}
+										<span class="rounded border px-1 py-0.5
+											{scored ? 'border-line bg-sun font-bold text-on-fill' : ref ? 'border-dashed border-current' : 'border-transparent'}
+											{scored || ref || l === r.lang ? '' : 'opacity-60'}"
+											title="{langName(l)} ({l}){scored ? ' · scored track' : ref ? ' · reference track the score compares with' : ''}">{flag(l)}</span>
+									{:else}<span class="text-muted">—</span>{/each}
+									{#if list.hidden.length}<span class="px-1 py-0.5 text-muted" title={list.hidden.join(', ')}>+{list.hidden.length}</span>{/if}
+								</span>
+								{#if r.source === kind && c?.stream_title}<span class="block max-w-32 truncate text-xs text-muted" title={c.stream_title}>{c.stream_title}</span>{/if}
+							</td>
+						{/each}
 						<td class="p-2">
-							<span class="font-mono">{r.lang}</span>
-							{#if c?.stream_title}<span class="block max-w-48 truncate text-xs text-muted" title={c.stream_title}>{c.stream_title}</span>{/if}
-						</td>
-						<td class="p-2">
-							<span class="badge-sticker inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[s].cls}">
-								{badge[s].icon} {s === 'desync' || s === 'synced' ? `${c!.score} %` : badge[s].label}
-							</span>
-							{#if s === 'not_evaluated' && c}<span class="block text-xs text-muted">{why[c.status] ?? ''}</span>{/if}
+							<a href={studio} aria-label="Open the {r.lang} subtitle of {r.title} in the studio"
+								class="badge-sticker inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[s].cls}">
+								{badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : badge[s].label}
+							</a>
+							{#if isMissing(s)}
+								{#if s === 'missing_audio'}<span class="block text-xs text-muted">{flag(r.lang)} audio: a warning only</span>{/if}
+								{#if noRef(r)}<span class="block text-xs text-muted">no text subtitle to time a new one against</span>{/if}
+							{:else if s === 'no_reference'}<span class="block text-xs text-muted">add a text subtitle in another language</span>
+							{:else if r.source === 'embedded'}<span class="block text-xs text-muted">embedded: in sync by design</span>
+							{:else if r.source === 'external'}<span class="block text-xs text-muted">
+								external {flag(r.lang)} vs {c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}</span>{/if}
 						</td>
 						<td class="hidden p-2 md:table-cell">
-							{#if c?.status === 'checked'}
+							{#if r.source === 'embedded'}<span class="text-muted">—</span>
+							{:else if c?.status === 'checked'}
 								<span class={c.aligned_score >= threshold ? 'text-ok' : 'text-danger'}>{c.aligned_score} %</span>
 								<span class="block text-xs text-muted">{c.fit}</span>
 							{:else}<span class="text-muted">—</span>{/if}
 						</td>
 						<td class="p-2 text-right whitespace-nowrap">
-							{#if s !== 'missing'}
+							{#if r.source !== 'embedded'}
 								<button type="button" class="rounded border border-line px-2 py-0.5 text-xs disabled:opacity-50"
 									disabled={running.has(r.rating_key) || queue.includes(r.rating_key)} onclick={() => check([r.rating_key])}>
 									{running.has(r.rating_key) ? 'Checking…' : c ? 'Re-check' : 'Check'}
 								</button>
 							{/if}
-							<a href="/items/{r.rating_key}/subtitles/{r.lang}" class="btn-sticker ml-1 inline-block px-2 py-0.5 text-xs font-semibold">
-								{s === 'missing' ? 'Add' : s === 'desync' ? 'Fix' : 'Open'} in studio
-							</a>
 						</td>
 					</tr>
 				{/each}

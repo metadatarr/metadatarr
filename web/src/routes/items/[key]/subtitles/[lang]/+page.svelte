@@ -329,8 +329,13 @@
 <svelte:head><title>Subtitle studio{item ? ` · ${item.title}` : ''}</title></svelte:head>
 
 <nav class="flex flex-wrap items-center gap-x-3 text-sm text-muted" aria-label="Breadcrumb">
-	<a href="/items/{key}" class="btn-sticker bg-card text-ink px-2.5 py-0.5 text-ink">← {item?.title ?? 'Item'}</a>
-	<span>Subtitle studio</span>
+	{#if page.url.searchParams.get('from') === 'subtitles'}
+		<a href="/subtitles" class="btn-sticker bg-card text-ink px-2.5 py-0.5 text-ink">← Subtitle studio</a>
+		<span>{item?.title ?? ''}</span>
+	{:else}
+		<a href="/items/{key}" class="btn-sticker bg-card text-ink px-2.5 py-0.5 text-ink">← {item?.title ?? 'Item'}</a>
+		<span>Subtitle studio</span>
+	{/if}
 </nav>
 
 {#if error}<p class="mt-3 text-danger" role="alert">{error}</p>{/if}

@@ -2,6 +2,9 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"strconv"
@@ -45,41 +48,61 @@ func TestEmbeddedSubtitles(t *testing.T) {
 		t.Fatalf("subtitles = %+v", info)
 	}
 
-	check := func(key string) (response, subtitles.SyncCheck) {
-		var c struct {
-			Check subtitles.SyncCheck `json:"check"`
-		}
-		r := e.do(http.MethodPost, "/api/items/"+key+"/subtitles/sync", "")
-		if r.Code == http.StatusOK {
-			r.decode(t, &c)
-		}
-		return r, c.Check
+	// An embedded target-language track counts as 100 %: the check reads nothing.
+	e.pms.SetPartData(60, nil)
+	var c struct {
+		Check subtitles.SyncCheck `json:"check"`
 	}
-	r, c := check("101")
-	if r.Code != http.StatusOK || c.Status != subtitles.SyncChecked || c.StreamID != 602 || c.ReferenceID != 601 || c.Score < 95 {
-		t.Fatalf("indexed check = %d %s", r.Code, r.Body)
+	r := e.do(http.MethodPost, "/api/items/101/subtitles/sync", "")
+	r.decode(t, &c)
+	if r.Code != http.StatusOK || c.Check.Fit != subtitles.FitEmbedded || c.Check.StreamID != 602 || c.Check.Score != 100 {
+		t.Fatalf("embedded check = %d %s", r.Code, r.Body)
+	}
+	e.pms.SetPartData(60, mkv)
+
+	// A draft from the embedded track, scored against the embedded reference.
+	draft := func(key, stream string) (int, string, draftResponse) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("lang", "fr")
+		_ = mw.WriteField("stream", stream)
+		_ = mw.Close()
+		req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/items/"+key+"/subtitles/drafts", &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		resp, err := e.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(resp.Body)
+		var d draftResponse
+		_ = json.Unmarshal(body, &d)
+		return resp.StatusCode, string(body), d
+	}
+	if code, body, d := draft("101", "602"); code != http.StatusCreated || d.Analysis.Score < 95 {
+		t.Fatalf("indexed draft = %d %s", code, body)
 	}
 	// Cached: the file isn't read again.
 	e.pms.SetPartData(60, nil)
-	if r, c := check("101"); r.Code != http.StatusOK || c.Status != subtitles.SyncChecked {
-		t.Fatalf("cached check = %d %s", r.Code, r.Body)
+	if code, body, _ := draft("101", "602"); code != http.StatusCreated {
+		t.Fatalf("cached draft = %d %s", code, body)
 	}
 
-	// Not indexed: 409 with the progress while the whole file is read, then checked.
-	if r, _ := check("102"); r.Code != http.StatusConflict || !strings.Contains(r.Body, "whole file") {
-		t.Fatalf("unindexed check = %d %s", r.Code, r.Body)
+	// Not indexed: 409 with the progress while the whole file is read, then created.
+	if code, body, _ := draft("102", "702"); code != http.StatusConflict || !strings.Contains(body, "whole file") {
+		t.Fatalf("unindexed draft = %d %s", code, body)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		r, c := check("102")
-		if r.Code == http.StatusOK {
-			if c.Status != subtitles.SyncChecked || c.Score < 95 {
-				t.Fatalf("check after the full read = %+v", c)
+		code, body, d := draft("102", "702")
+		if code == http.StatusCreated {
+			if d.Analysis.Score < 95 {
+				t.Fatalf("draft after the full read = %+v", d.Analysis)
 			}
 			break
 		}
-		if r.Code != http.StatusConflict || time.Now().After(deadline) {
-			t.Fatalf("check during the full read = %d %s", r.Code, r.Body)
+		if code != http.StatusConflict || time.Now().After(deadline) {
+			t.Fatalf("draft during the full read = %d %s", code, body)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

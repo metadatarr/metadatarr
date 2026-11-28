@@ -640,6 +640,7 @@ type row struct {
 	SeasonIndex                                              int
 	Thumb, Art                                               string
 	Genres, GUIDs, Images, AudioLanguages, SubtitleLanguages []string
+	SubtitleEmbedded, SubtitleExternal                       []string                      // full (not forced) tracks by kind
 	ImageURLs                                                map[string]string             // type -> Plex URL
 	ImageSizes                                               map[string]plex.MeasuredImage // poster|background|logo
 	PlexLogos                                                []plex.ArtworkOption          // logos Plex offers (items without one)
@@ -670,7 +671,7 @@ func toRow(md plex.Metadata, libKey, parentKey string) row {
 	if md.Type == "season" {
 		r.SeasonIndex = md.Index
 	}
-	var genres, guids, images, audio, subs []string
+	var genres, guids, images, audio, subs, embedded, external []string
 	for _, g := range md.Genre {
 		genres = append(genres, g.Tag)
 	}
@@ -698,12 +699,20 @@ func toRow(md plex.Metadata, libKey, parentKey string) row {
 					audio = append(audio, lang)
 				case 3:
 					subs = append(subs, lang)
+					switch {
+					case st.Forced:
+					case st.Key != "": // sidecar or downloaded
+						external = append(external, lang)
+					default:
+						embedded = append(embedded, lang)
+					}
 				}
 			}
 		}
 	}
 	r.Genres, r.GUIDs, r.Images = uniqueSorted(genres), uniqueSorted(guids), uniqueSorted(images)
 	r.AudioLanguages, r.SubtitleLanguages = uniqueSorted(audio), uniqueSorted(subs)
+	r.SubtitleEmbedded, r.SubtitleExternal = uniqueSorted(embedded), uniqueSorted(external)
 	return r
 }
 
@@ -745,8 +754,8 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO items (rating_key, library_key, parent_key, type, guid, title,
 		original_title, sort_title, summary, tagline, year, originally_available, content_rating, studio,
 		season_index, thumb, art, genres, guids, images, image_urls, image_sizes, plex_logos, audio_languages, subtitle_languages,
-		plex_added_at, plex_updated_at, scan_id, scanned_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		subtitle_embedded, subtitle_external, plex_added_at, plex_updated_at, scan_id, scanned_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(rating_key) DO UPDATE SET library_key = excluded.library_key, parent_key = excluded.parent_key,
 			type = excluded.type, guid = excluded.guid, title = excluded.title, original_title = excluded.original_title,
 			sort_title = excluded.sort_title, summary = excluded.summary, tagline = excluded.tagline, year = excluded.year,
@@ -755,6 +764,7 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 			genres = excluded.genres, guids = excluded.guids, images = excluded.images, image_urls = excluded.image_urls,
 			image_sizes = excluded.image_sizes, plex_logos = excluded.plex_logos,
 			audio_languages = excluded.audio_languages, subtitle_languages = excluded.subtitle_languages,
+			subtitle_embedded = excluded.subtitle_embedded, subtitle_external = excluded.subtitle_external,
 			plex_added_at = excluded.plex_added_at, plex_updated_at = excluded.plex_updated_at,
 			scan_id = excluded.scan_id, scanned_at = excluded.scanned_at`)
 	if err != nil {
@@ -766,7 +776,8 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 		if _, err := stmt.ExecContext(ctx, r.RatingKey, r.LibraryKey, r.ParentKey, r.Type, r.GUID, r.Title,
 			r.OriginalTitle, r.SortTitle, r.Summary, r.Tagline, r.Year, r.OriginallyAvailable, r.ContentRating,
 			r.Studio, r.SeasonIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images), toJSONMap(r.ImageURLs), sizesJSON(r.ImageSizes), optionsJSON(r.PlexLogos),
-			toJSON(r.AudioLanguages), toJSON(r.SubtitleLanguages), r.AddedAt, r.UpdatedAt, scanID, ts); err != nil {
+			toJSON(r.AudioLanguages), toJSON(r.SubtitleLanguages),
+			toJSON(r.SubtitleEmbedded), toJSON(r.SubtitleExternal), r.AddedAt, r.UpdatedAt, scanID, ts); err != nil {
 			return fmt.Errorf("save item %s: %w", r.RatingKey, err)
 		}
 	}

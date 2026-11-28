@@ -475,6 +475,8 @@ export type SyncCheck = {
 	stream_id: number;
 	stream_title: string;
 	reference_id: number;
+	reference_lang: string; // '' for checks stored before it was recorded
+	reference_kind: '' | 'embedded' | 'external' | 'image';
 	score: number; // as is
 	aligned_score: number; // after auto-alignment
 	fit: string;
@@ -488,6 +490,10 @@ export type SubtitleOverviewRow = {
 	library_title: string;
 	lang: string;
 	has_lang: boolean; // the last scan saw a subtitle in lang
+	audio: string[]; // languages of the audio tracks
+	embedded: string[]; // languages of the full (not forced) embedded tracks
+	external: string[]; // and of the external ones
+	source: '' | 'embedded' | 'external'; // the kind of track check was scored on
 	scanned_at: string;
 	check: SyncCheck | null;
 };

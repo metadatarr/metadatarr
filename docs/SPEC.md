@@ -474,19 +474,32 @@ translation and episodes come later.
 
 - **Overview** (nav "Subtitle studio", `/subtitles`): every movie of the
   movie libraries, with its subtitle status in the library's language:
-  *Missing* (the scan saw no subtitle in that language), *Unchecked*,
+  *No subtitle* (the scan saw no subtitle in that language; only a warning,
+  left out of "Needs attention", when an audio track is in that language; a
+  check there records whether a new subtitle has a reference to be timed
+  against, and the row says when it has none), *Not measured yet*,
   *Out of sync* (sync quality below `subtitle_sync_threshold`), *In sync*,
-  *Not evaluated* (only image or forced tracks, embedded in a container other
-  than MKV/MP4, or no readable reference track) or *Check failed*. "Needs attention" (missing, out of sync,
-  unchecked, failed) is the default tab; "worst first" sorts missing, then by
-  score. External and embedded text tracks are scored; forced tracks are skipped (they
-  cover little speech by design) and the selected track is preferred.
+  *No reference* (no text subtitle in another language to measure against:
+  add one in Plex), *Forced only* or *Measure failed*; the selected tab's meaning is written under the tabs. Each row lists the movie's **audio** languages and the
+  languages of its full (not forced) **embedded** and **external** subtitle
+  tracks, which the scan records (#131), shown as flags (the language's main
+  country; the code when there is none, the name on hover): the scored track is highlighted, the
+  reference it is compared with outlined, at most four per list (library
+  language and reference first, "+N" for the rest). Sync quality is
+  always measured for the library language. "Needs attention" (missing, out of sync,
+  unchecked, no reference, failed) is the default tab; "worst first" sorts missing, then by
+  score. An **embedded** library-language subtitle (text or image) is muxed
+  with the video, so it counts as **100 %** with no read (#131). Otherwise the
+  external track is scored; forced tracks are skipped (they cover little
+  speech by design) and the selected track is preferred.
   Checks only read, and only on a click ("Check sync of N unchecked", two at
   a time, or one row): each reads the subtitle and its reference from Plex
   and stores the score as is, the score after auto-alignment and the fit
   (`subtitle_sync`, one row per item). Saving a subtitle from the studio
-  drops the item's check; a check that found no subtitle is ignored once a
-  scan sees one. "Fix in studio" opens the studio, where the existing track
+  measures the item's sync again (#131: the selected external track, else the
+  newest, i.e. the one just saved; the check is dropped if Plex can't serve it yet); a check that found no subtitle is ignored once a
+  scan sees one. A click on a row opens the studio (#130), whose back button
+  then returns to the overview; there the existing track
   can be re-timed ("Align this track": a draft from the Plex track).
 - **Reference:** the item's text tracks, external ones read live from Plex,
   embedded ones out of the file (§7, cached). The default follows

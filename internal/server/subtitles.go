@@ -564,10 +564,12 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		newID := 0
+		var streams []subtitleStream
 		if after, err := pms.Item(ctx, d.RatingKey); err != nil {
 			slog.Warn("re-read item after subtitle upload", "item", d.RatingKey, "err", err)
 		} else {
-			for _, x := range subtitleStreams(after) {
+			streams = subtitleStreams(after)
+			for _, x := range streams {
 				if !known[x.ID] && newID == 0 {
 					newID = x.ID
 				}
@@ -576,7 +578,13 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 		if err := s.subtitles.MarkSaved(ctx, &d, newID); err != nil {
 			slog.Error("mark subtitle draft saved", "err", err)
 		}
-		if err := s.subtitles.ForgetSync(ctx, d.RatingKey); err != nil {
+		// The subtitles changed: measure the sync again (only reads). If that
+		// can't be done now, drop the stale check (the item shows as not measured).
+		if c, apiErr := s.measureSync(ctx, st, streams); streams != nil && apiErr == nil && c.Status != subtitles.SyncError {
+			if err := s.subtitles.SaveSync(ctx, d.RatingKey, &c); err != nil {
+				slog.Error("save subtitle sync check", "err", err)
+			}
+		} else if err := s.subtitles.ForgetSync(ctx, d.RatingKey); err != nil {
 			slog.Error("forget subtitle sync check", "err", err)
 		}
 		return nil
@@ -599,10 +607,11 @@ func (s *Server) handleSubtitleOverview(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "threshold": threshold})
 }
 
-// handleCheckSubtitleSync scores a movie's readable target-language subtitle
+// handleCheckSubtitleSync scores a movie's external target-language subtitle
 // against its reference track, as is and after auto-alignment, and stores
 // the result. Forced tracks are skipped (they cover little speech by design);
-// the selected track is preferred. It only reads from Plex.
+// the selected track is preferred, else the newest. A full embedded target-language track
+// counts as 100 % without a read. It only reads from Plex.
 func (s *Server) handleCheckSubtitleSync(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.openStudio(w, r)
 	if !ok {
@@ -619,26 +628,10 @@ func (s *Server) handleCheckSubtitleSync(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadGateway, "could not read the item from Plex")
 		return
 	}
-	c := subtitles.SyncCheck{Lang: st.item.TargetLanguage, Status: subtitles.SyncMissing}
-	var target *subtitleStream
-	for i, x := range streams {
-		if x.Language != c.Lang {
-			continue
-		}
-		c.Status = subtitles.SyncNotExternal
-		if x.Readable && !x.Forced && (target == nil || (x.Selected && !target.Selected)) {
-			target = &streams[i]
-		}
-	}
-	if target != nil {
-		c.StreamID, c.StreamTitle = target.ID, target.Title
-		c.Status = subtitles.SyncNoReference
-		if c.ReferenceID = pickReference(streams, st.prefs, c.Lang); c.ReferenceID != 0 {
-			if apiErr := s.scoreSync(ctx, st, streams, &c); apiErr != nil && apiErr.status == http.StatusConflict {
-				writeError(w, apiErr.status, apiErr.msg) // a whole-file read is running: nothing to store yet
-				return
-			}
-		}
+	c, apiErr := s.measureSync(ctx, st, streams)
+	if apiErr != nil && apiErr.status == http.StatusConflict {
+		writeError(w, apiErr.status, apiErr.msg) // a whole-file read is running: nothing to store yet
+		return
 	}
 	if err := s.subtitles.SaveSync(ctx, st.item.RatingKey, &c); err != nil {
 		slog.Error("save subtitle sync check", "err", err)
@@ -646,6 +639,55 @@ func (s *Server) handleCheckSubtitleSync(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"check": c})
+}
+
+// measureSync measures the sync of the target-language subtitle among streams
+// (see handleCheckSubtitleSync). A 409 apiError means a whole-file read of an
+// embedded reference is running: the check is not final.
+func (s *Server) measureSync(ctx context.Context, st *studio, streams []subtitleStream) (subtitles.SyncCheck, *apiError) {
+	c := subtitles.SyncCheck{Lang: st.item.TargetLanguage, Status: subtitles.SyncMissing}
+	var target *subtitleStream
+	for i, x := range streams {
+		if x.Language != c.Lang {
+			continue
+		}
+		if c.Status == subtitles.SyncMissing {
+			c.Status = subtitles.SyncNotExternal
+		}
+		if !x.Forced && x.Kind != "external" && c.Fit == "" {
+			c = subtitles.EmbeddedCheck(c.Lang, x.ID, x.Title)
+		}
+		// The selected track first (Plex plays it), else the newest (a just-saved fix).
+		if x.Kind == "external" && !x.Forced && (target == nil || (x.Selected && !target.Selected) ||
+			(x.Selected == target.Selected && x.ID > target.ID)) {
+			target = &streams[i]
+		}
+	}
+	if c.Fit == subtitles.FitEmbedded {
+		target = nil
+	}
+	if c.Status == subtitles.SyncMissing { // can a new subtitle be timed?
+		c.Fit = subtitles.FitNoReference
+		ref := pickReference(streams, st.prefs, c.Lang)
+		for _, x := range streams {
+			if ref != 0 && x.ID == ref {
+				c.ReferenceID, c.ReferenceLang, c.ReferenceKind, c.Fit = x.ID, x.Language, x.Kind, ""
+			}
+		}
+	}
+	if target != nil {
+		c.StreamID, c.StreamTitle = target.ID, target.Title
+		c.Status = subtitles.SyncNoReference
+		if c.ReferenceID = pickReference(streams, st.prefs, c.Lang); c.ReferenceID != 0 {
+			for _, x := range streams {
+				if x.ID == c.ReferenceID {
+					c.ReferenceLang, c.ReferenceKind = x.Language, x.Kind
+				}
+			}
+			return c, s.scoreSync(ctx, st, streams, &c)
+		}
+	}
+	return c, nil
 }
 
 func (s *Server) scoreSync(ctx context.Context, st *studio, streams []subtitleStream, c *subtitles.SyncCheck) *apiError {
