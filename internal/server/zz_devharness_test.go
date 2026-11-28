@@ -46,9 +46,14 @@ func TestDevHarness(t *testing.T) {
 		movie("103", "Casablanca", 1942, st(13, "en", true), st(23, "fr", false)),
 		movie("104", "Dune", 2021, st(14, "en", true), st(24, "fr", true)),
 		movie("105", "Heat", 1995, st(25, "fr", true)),
-		movie("106", "Inception", 2010, st(16, "en", true), st(26, "fr", true)))
+		movie("106", "Inception", 2010, st(16, "en", true), st(26, "fr", true)),
+		eldorado(st(17, "en", true), st(27, "fr", true), st(28, "fr", true)),
+		// #37: no readable reference, only image tracks.
+		movie("108", "Metropolis", 1927, plex.Stream{ID: 18, StreamType: 3, Codec: "pgs", LanguageTag: "en"}))
 	ref := track(1, 300, 0, "Hello")
-	for _, id := range []int{11, 12, 13, 14, 16} {
+	e.pms.SetSubtitleText(27, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour"))))
+	e.pms.SetSubtitleText(28, string(subtitles.FormatSRT(track(7, 300, 0, "Salut"))))
+	for _, id := range []int{11, 12, 13, 14, 16, 17} {
 		e.pms.SetSubtitleText(id, string(subtitles.FormatSRT(ref)))
 	}
 	for id, off := range map[int]int{21: 4000, 24: 0, 25: 0, 26: 1200} {
@@ -152,4 +157,15 @@ func TestDevHarness(t *testing.T) {
 		_, _ = io.Copy(w, resp.Body)
 	}))
 	t.Fatal(err)
+}
+
+// eldorado (#37): two French sidecars (one in sync, one from another release),
+// an English one, and French PGS tracks in the file, full and forced.
+func eldorado(streams ...plex.Stream) plex.Metadata {
+	streams = append(streams,
+		plex.Stream{ID: 37, StreamType: 3, Codec: "pgs", LanguageTag: "fr"},
+		plex.Stream{ID: 38, StreamType: 3, Codec: "pgs", LanguageTag: "fr", Forced: true},
+		plex.Stream{StreamType: 2, LanguageTag: "fr"}, plex.Stream{StreamType: 2, LanguageTag: "en"})
+	return plex.Metadata{RatingKey: "107", Type: "movie", Title: "La Route d'El Dorado", Year: 2000,
+		Media: []plex.Media{{Part: []plex.Part{{ID: 507, File: "/movies/La Route d'El Dorado (2000)/La.Route.d.El.Dorado.2000.1080p.mkv", Stream: streams}}}}}
 }
