@@ -56,6 +56,9 @@ func New(t *testing.T, apiKey, username, password string) *Fake {
 	mux.HandleFunc("GET /api/v1/subtitles", f.api(f.search))
 	mux.HandleFunc("POST /api/v1/download", f.api(f.download))
 	mux.HandleFunc("GET /api/v1/infos/user", f.api(f.user))
+	mux.HandleFunc("GET /api/v1/infos/formats", f.api(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"output_formats": []string{"srt"}}})
+	}))
 	mux.HandleFunc("GET /files/{id}", f.file)
 	f.Server = httptest.NewServer(mux)
 	t.Cleanup(f.Close)

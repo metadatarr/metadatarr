@@ -111,6 +111,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}", s.requireSession(s.handleGetScan))
 	mux.HandleFunc("POST /api/tmdb/test", s.requireSession(s.handleTMDBTest))
 	mux.HandleFunc("POST /api/fanart/test", s.requireSession(s.handleFanartTest))
+	mux.HandleFunc("POST /api/opensubtitles/test", s.requireSession(s.handleOpenSubtitlesTest))
 	mux.HandleFunc("GET /api/items/{key}/tmdb/search", s.requireSession(s.handleItemSearch))
 	mux.HandleFunc("PUT /api/items/{key}/tmdb", s.requireSession(s.handleSetLink))
 	mux.HandleFunc("DELETE /api/items/{key}/tmdb", s.requireSession(s.handleClearLink))

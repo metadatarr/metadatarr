@@ -368,6 +368,16 @@ func (c *Client) Quota(ctx context.Context) (*Quota, error) {
 	return &Quota{Allowed: res.Data.Allowed, Remaining: res.Data.Remaining, ResetTime: res.Data.ResetTime}, nil
 }
 
+// Validate checks the API key, and the login when one is set (then it
+// returns the quota).
+func (c *Client) Validate(ctx context.Context) (*Quota, error) {
+	if c.LoggedIn() {
+		return c.Quota(ctx)
+	}
+	var out struct{}
+	return nil, c.do(ctx, http.MethodGet, "/infos/formats", nil, nil, &out, false)
+}
+
 // HashChunk is how much of each end of the file the hash reads.
 const HashChunk = 64 << 10
 
