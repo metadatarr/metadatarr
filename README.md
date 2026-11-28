@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="web/static/favicon.svg" alt="Metadatarr logo" width="120">
+</p>
+
 # Metadatarr
 
 Audit your **Plex** library metadata against **TMDB**.
