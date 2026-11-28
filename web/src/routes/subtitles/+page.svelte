@@ -19,16 +19,18 @@
 	let error = $state<string | null>(null);
 	let loading = $state(true);
 	// The filters survive navigating to an item and back (this browser tab only).
-	type Filters = { library: string; tab: Tab; query: string; sort: 'score' | 'best' | 'title'; audio: string };
+	type Filters = { library: string; tab: Tab; query: string; sort: 'score' | 'best' | 'title'; audio: string; foreignEmbedded: boolean };
 	const saved: Partial<Filters> = JSON.parse(sessionStorage.getItem('subtitles.filters') ?? '{}');
 	let library = $state(saved.library ?? '');
 	let tab = $state<Tab>(saved.tab ?? 'attention');
 	let query = $state(saved.query ?? '');
 	let sort = $state<Filters['sort']>(saved.sort ?? 'score');
 	let audio = $state(saved.audio ?? '');
+	// Only items with embedded subtitles, none of them in the library language.
+	let foreignEmbedded = $state(saved.foreignEmbedded ?? false);
 	let limit = $state(100);
 	$effect(() => {
-		const f: Filters = { library, tab, query, sort, audio };
+		const f: Filters = { library, tab, query, sort, audio, foreignEmbedded };
 		sessionStorage.setItem('subtitles.filters', JSON.stringify(f));
 	});
 
@@ -63,7 +65,8 @@
 		}
 	}
 	const attention: State[] = ['missing', 'desync', 'unchecked', 'no_reference', 'error'];
-	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio))));
+	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio)) &&
+			(!foreignEmbedded || (r.embedded.length > 0 && !r.embedded.includes(r.lang)))));
 	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
 	const tabs = $derived<{ value: Tab; label: string; hint: string }[]>([
 		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, no reference to measure it with, or the measure failed.' },
@@ -272,6 +275,9 @@
 		<option value="">Any audio</option>
 		{#each audioLangs as l (l)}<option value={l}>{flag(l)} {langName(l)}</option>{/each}
 	</select>
+	<label class="flex items-center gap-1.5" title="Items whose file has subtitles, but none in the library language">
+		<input type="checkbox" bind:checked={foreignEmbedded} onchange={() => (limit = 100)} /> Embedded subs, none in the library language
+	</label>
 	<select bind:value={sort} aria-label="Sort" class="input-sticker px-2 py-1.5">
 		<option value="score">Worst sync first</option>
 		<option value="best">Best sync first</option>
