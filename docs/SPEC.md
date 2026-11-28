@@ -477,6 +477,9 @@ buckets, and it is the default tab.
     to 30 s for the new stream, then restores the previous subtitle
     selection. The raw download's stream id is recorded on the draft
     (`raw_stream_id`); it stays in Plex until deletion lands (#113).
+  - "Fix missing subtitles…" (#38, below): the review list's "Apply" and
+    "Apply all ≥ 80 %" call the save route above once per draft, after an
+    in-page confirmation. The prepare phase never writes to Plex.
   - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
     metadata refresh keeps it. The item is then re-read from Plex, its checks
     recomputed, and the updated detail returned.
@@ -616,6 +619,34 @@ the source of an **AI translation** (#20).
     name (word overlap, in tenths), then frame rate (same as the video stream,
     unknown, different), then downloads (Plex: score).
   - After a poor sync, "Try the next one" takes the next candidate in one click.
+- **Fix missing subtitles** (#38, `/subtitles/batch`): "Fix missing
+  subtitles…" on the *No subtitle* tab sends the rows the filters show
+  (library, search) to `POST /api/subtitles/batch` `{"keys": [...]}`; items
+  that have a subtitle by now are left out. One job at a time, in the
+  background, one item at a time, **read-only for Plex**:
+  - needs OpenSubtitles.com (`409` otherwise). Plex's own search is **not**
+    used here: Plex only hands over a result's file by attaching it to the
+    item (a write), so its candidates stay a studio action;
+  - per item: the reference track (as in the studio; a whole-file read of an
+    embedded one is waited for, up to 30 min), the OpenSubtitles search,
+    ranked as in the studio, then up to **3** downloads, best first, each
+    aligned and scored, until one reaches `subtitle_sync_threshold`. Only the
+    best is kept, as a studio draft;
+  - each item ends *ready* (draft ≥ threshold), *poor* (best draft below it,
+    "best of 3 candidates scores 62 %, below 80 %"), or *skipped* with a
+    reason: no readable reference ("can't verify the sync"), no candidate,
+    already has a subtitle, Plex or OpenSubtitles unreachable;
+  - when the download quota runs out the item stays pending and the job is
+    *paused* until the account's reset time (else the next midnight UTC):
+    "Paused: quota resets at HH:MM", "Resume now" (`POST /api/subtitles/batch/resume`)
+    retries at once. Progress is in SQLite (`subtitle_batch`,
+    `subtitle_batch_items`, the downloads tried per item), so a restart resumes it;
+  - the review list (`GET /api/subtitles/batch`, polled): poster, title,
+    release and source, sync %, the reason, a link to the studio (it opens the
+    newest draft); a checkbox per *ready* row (all checked), "Apply all ≥ 80 %"
+    and a per-row "Apply" (see "Editing in Plex"). A *poor* draft is applied
+    from the studio, with its override. `DELETE /api/subtitles/batch` stops
+    the job and clears the list (the drafts stay).
 - **Plex sync** (#114, only reads): once Plex has run its voice-activity
   analysis (`hasVoiceActivity` on the Media), it marks the tracks it can
   re-time `canAutoSync` (external text tracks only, not embedded or image
@@ -665,6 +696,7 @@ the source of an **AI translation** (#20).
   - `POST …/drafts/{id}/align` `{"reference_id"}`: re-align the original file (replaces edits).
   - `POST …/drafts/{id}/save` `{"forced", "hearing_impaired", "select", "override"}`: upload to Plex (see "Editing in Plex").
   - `GET …/drafts/{id}/file`: the draft as SRT.
+  - `GET|POST|DELETE /api/subtitles/batch`, `POST /api/subtitles/batch/resume`: the batch fix (above).
 
 ### AI assist (#67)
 
