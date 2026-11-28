@@ -90,6 +90,7 @@ type ItemDetail struct {
 	TargetLanguage    string                `json:"target_language"`
 	ScannedAt         string                `json:"scanned_at"`
 	Parent            *Ref                  `json:"parent,omitempty"`
+	Show              *Ref                  `json:"show,omitempty"` // an episode's show (its parent is the season)
 	Link              tmdb.LinkView         `json:"link"`
 	TMDB              *TMDBSide             `json:"tmdb"`
 	Fanart            *FanartSide           `json:"fanart"` // nil until a scan looked the item up on fanart.tv
@@ -125,7 +126,7 @@ func unmarshalList(raw string) []string {
 func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, error) {
 	var d ItemDetail
 	var genres, guids, images, imageURLs, audio, subs, libLang, target, cands string
-	var parentKey, parentTitle, thumb, art, sizes, plexLogos string
+	var parentKey, parentTitle, showKey, showTitle, thumb, art, sizes, plexLogos string
 	var score sql.NullFloat64
 	var eTitle, eOrigTitle, eLang, eImages, eTrans, eEpisodes, eFetched sql.NullString
 	var eYear sql.NullInt64
@@ -134,6 +135,7 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 			i.sort_title, i.summary, i.tagline, i.year, i.originally_available, i.content_rating, i.studio,
 			i.season_index, i.episode_index, i.genres, i.guids, i.images, i.image_urls, i.image_sizes, i.thumb, i.art, i.audio_languages,
 			i.subtitle_languages, i.scanned_at, lib.language, lib.target_language, i.parent_key, COALESCE(p.title, ''),
+			COALESCE(gp.rating_key, ''), COALESCE(gp.title, ''),
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
 			COALESCE(t.season_number, -1), COALESCE(t.episode_number, 0), COALESCE(t.candidates, '[]'), h.score,
 			en.title, en.original_title, en.original_language, en.year, en.images, en.translations, en.episodes,
@@ -141,6 +143,7 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 		FROM items i
 		JOIN libraries lib ON lib.key = i.library_key
 		LEFT JOIN items p ON p.rating_key = i.parent_key
+		LEFT JOIN items gp ON i.type = 'episode' AND gp.rating_key = p.parent_key
 		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
 		LEFT JOIN item_health h ON h.rating_key = i.rating_key
 		`+entityJoin+`
@@ -148,7 +151,7 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 		&d.RatingKey, &d.LibraryKey, &d.LibraryTitle, &d.Type, &d.Title, &d.OriginalTitle, &d.SortTitle,
 		&d.Summary, &d.Tagline, &d.Year, &d.OriginallyAvailable, &d.ContentRating, &d.Studio, &d.SeasonIndex,
 		&d.EpisodeIndex, &genres, &guids, &images, &imageURLs, &sizes, &thumb, &art, &audio, &subs, &d.ScannedAt, &libLang, &target,
-		&parentKey, &parentTitle, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &l.EpisodeNumber, &cands, &score,
+		&parentKey, &parentTitle, &showKey, &showTitle, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &l.EpisodeNumber, &cands, &score,
 		&eTitle, &eOrigTitle, &eLang, &eYear, &eImages, &eTrans, &eEpisodes, &eFetched, &plexLogos)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ItemDetail{}, ErrItemNotFound
@@ -175,6 +178,9 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 	}
 	if parentKey != "" {
 		d.Parent = &Ref{RatingKey: parentKey, Title: parentTitle}
+	}
+	if showKey != "" {
+		d.Show = &Ref{RatingKey: showKey, Title: showTitle}
 	}
 	if score.Valid {
 		s := score.Float64

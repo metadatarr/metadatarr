@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -222,6 +223,7 @@ func (st *studio) readTrackOf(ctx context.Context, streams []subtitleStream, id 
 // view is a draft as the API returns it, with its live analysis.
 func (st *studio) view(d subtitles.Draft) map[string]any {
 	rep := subtitles.Analyze(d.Reference, d.Cues)
+	flagMismatches(d, &rep)
 	return map[string]any{"draft": d, "analysis": rep, "fit_label": d.Fit.Label(),
 		"threshold": st.threshold, "poor": rep.Score < st.threshold}
 }
@@ -476,7 +478,7 @@ var unsafeName = regexp.MustCompile(`[^\pL\pN _'()&,!-]+`)
 // subtitleName is the file name sent to Plex, which takes the last tag before
 // ".srt" as the language: the flags go in the name ("The Matrix (forced,
 // SDH).fr.srt"), since a ".sdh" tag would read as Southern Kurdish (#128).
-func subtitleName(title, lang string, forced, sdh bool) string {
+func subtitleName(title, lang string, forced, sdh, aiMade bool) string {
 	name := cmp.Or(strings.TrimSpace(unsafeName.ReplaceAllString(title, " ")), "Subtitle")
 	var flags []string
 	if forced {
@@ -485,10 +487,21 @@ func subtitleName(title, lang string, forced, sdh bool) string {
 	if sdh {
 		flags = append(flags, "SDH")
 	}
+	if aiMade {
+		flags = append(flags, "AI")
+	}
 	if len(flags) > 0 {
 		name += " (" + strings.Join(flags, ", ") + ")"
 	}
 	return name + "." + lang + ".srt"
+}
+
+// fileTitle names the subtitle file: the title, or "Show S01E05" for an episode.
+func (st *studio) fileTitle() string {
+	if st.item.Type == "episode" && st.item.Show != nil {
+		return fmt.Sprintf("%s S%02dE%02d", st.item.Show.Title, st.item.SeasonIndex, st.item.EpisodeIndex)
+	}
+	return st.item.Title
 }
 
 // handleSubtitleFile downloads the draft as SRT.
@@ -497,7 +510,7 @@ func (s *Server) handleSubtitleFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	name := subtitleName(st.item.Title, d.Lang, false, false)
+	name := subtitleName(st.fileTitle(), d.Lang, false, false, strings.HasPrefix(d.Source, aiSourcePrefix))
 	w.Header().Set("Content-Type", "application/x-subrip; charset=utf-8")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	_, _ = w.Write(subtitles.FormatSRT(d.Cues))
@@ -531,7 +544,7 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "sync quality "+strconv.Itoa(rep.Score)+" % is below "+strconv.Itoa(st.threshold)+" %: confirm to save anyway")
 		return
 	}
-	name := subtitleName(st.item.Title, d.Lang, body.Forced, body.HearingImpaired)
+	name := subtitleName(st.fileTitle(), d.Lang, body.Forced, body.HearingImpaired, strings.HasPrefix(d.Source, aiSourcePrefix))
 	s.writeToPlex(w, r, func(pms *plex.PMS) error {
 		ctx := r.Context()
 		before, err := pms.Item(ctx, d.RatingKey)
@@ -591,7 +604,7 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleSubtitleOverview lists every movie with whether it has a subtitle in
+// handleSubtitleOverview lists every movie and episode with whether it has a subtitle in
 // its library's language and the last sync check of that subtitle.
 func (s *Server) handleSubtitleOverview(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.subtitles.Overview(r.Context(), checks.NormLang)
@@ -607,7 +620,7 @@ func (s *Server) handleSubtitleOverview(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "threshold": threshold})
 }
 
-// handleCheckSubtitleSync scores a movie's external target-language subtitle
+// handleCheckSubtitleSync scores a movie's or an episode's external target-language subtitle
 // against its reference track, as is and after auto-alignment, and stores
 // the result. Forced tracks are skipped (they cover little speech by design);
 // the selected track is preferred, else the newest. A full embedded target-language track
@@ -617,8 +630,8 @@ func (s *Server) handleCheckSubtitleSync(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if st.item.Type != "movie" || st.item.TargetLanguage == "" {
-		writeError(w, http.StatusBadRequest, "only movies in a library with a target language are checked")
+	if (st.item.Type != "movie" && st.item.Type != "episode") || st.item.TargetLanguage == "" {
+		writeError(w, http.StatusBadRequest, "only movies and episodes in a library with a target language are checked")
 		return
 	}
 	ctx := r.Context()

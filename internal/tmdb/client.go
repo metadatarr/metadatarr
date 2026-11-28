@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -292,6 +293,41 @@ type Entity struct {
 	Images           []Image       `json:"images"`
 	Translations     []Translation `json:"translations"`
 	Episodes         []Episode     `json:"episodes,omitempty"` // seasons only
+	// Characters are the main characters' names, top-billed first (movies and
+	// shows; for AI subtitle translation, #20).
+	Characters []string `json:"characters,omitempty"`
+}
+
+// maxCharacters is how many top-billed character names are kept.
+const maxCharacters = 15
+
+type rawCredits struct {
+	Cast []struct {
+		Character string `json:"character"`
+		Roles     []struct {
+			Character string `json:"character"`
+		} `json:"roles"` // aggregate_credits (shows)
+	} `json:"cast"`
+}
+
+// characters returns the distinct character names of the top-billed cast.
+func (rc rawCredits) characters() []string {
+	out := []string{}
+	for _, c := range rc.Cast {
+		name := c.Character
+		if name == "" && len(c.Roles) > 0 {
+			name = c.Roles[0].Character
+		}
+		// "Jonas Kahnwald (young)" / "Himself": keep the name, drop the note.
+		name, _, _ = strings.Cut(name, " (")
+		if name = strings.TrimSpace(name); name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+		if len(out) == maxCharacters {
+			break
+		}
+	}
+	return out
 }
 
 // Episode is one episode of a TMDB season, with its title and overview in
@@ -384,15 +420,22 @@ func (c *Client) withAppends(ctx context.Context, kind string, id int64) (Entity
 		OriginalLanguage string          `json:"original_language"`
 		Images           rawImages       `json:"images"`
 		Translations     rawTranslations `json:"translations"`
+		Credits          rawCredits      `json:"credits"`
+		AggregateCredits rawCredits      `json:"aggregate_credits"`
 	}
-	q := url.Values{"append_to_response": {"images,translations"}}
+	credits := "credits"
+	if kind == "tv" {
+		credits = "aggregate_credits" // every season's cast, not only the last one's
+	}
+	q := url.Values{"append_to_response": {"images,translations," + credits}}
 	if err := c.get(ctx, fmt.Sprintf("/3/%s/%d", kind, id), q, &out); err != nil {
 		return Entity{}, err
 	}
 	r := out.result()
 	return Entity{Kind: kind, ID: id, SeasonNumber: -1, Title: r.Title, OriginalTitle: r.OriginalName,
 		OriginalLanguage: out.OriginalLanguage, Year: r.Year,
-		Images: out.Images.images(), Translations: out.Translations.translations()}, nil
+		Images: out.Images.images(), Translations: out.Translations.translations(),
+		Characters: append(out.Credits.characters(), out.AggregateCredits.characters()...)}, nil
 }
 
 // Collection fetches a collection with its images and translations

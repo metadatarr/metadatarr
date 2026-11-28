@@ -376,3 +376,99 @@ func TestSubtitleSaveRestoresPartWithoutSubtitles(t *testing.T) {
 		t.Errorf("selection on part 501 not undone:\n%s", w)
 	}
 }
+
+// Episodes (#21): listed by show and season, sync-checked, and saved like movies.
+func TestSubtitleStudioEpisodes(t *testing.T) {
+	e := configured(t)
+	en := func(id int) plex.Stream {
+		return plex.Stream{ID: id, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: fmt.Sprintf("/library/streams/%d", id)}
+	}
+	episode := func(key, title string, index int, streams ...plex.Stream) plex.Metadata {
+		return plex.Metadata{RatingKey: key, Type: "episode", Title: title, Index: index, ParentIndex: 1,
+			Media: []plex.Media{{Part: []plex.Part{{ID: 600 + index, Stream: streams}}}}}
+	}
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "Zodiac"})
+	e.pms.AddSection(plex.Section{Key: "2", Type: "show", Title: "Séries", Language: "fr-FR"})
+	e.pms.SetItems("2", plex.Metadata{RatingKey: "201", Type: "show", Title: "Dark"})
+	e.pms.SetChildren("201", plex.Metadata{RatingKey: "2011", Type: "season", Title: "Season 1", Index: 1})
+	e.pms.SetChildren("2011",
+		episode("20112", "Lies", 2, en(12)),
+		episode("20111", "Secrets", 1, en(11), plex.Stream{ID: 21, StreamType: 3, Codec: "srt", LanguageTag: "fr", Key: "/library/streams/21"}))
+	ref := track(1, 300, 0, "Hello")
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(ref)))
+	e.pms.SetSubtitleText(12, string(subtitles.FormatSRT(ref)))
+	e.pms.SetSubtitleText(21, string(subtitles.FormatSRT(track(1, 300, 4000, "Bonjour"))))
+	if st := e.scanAll(); st.Scan.Status != "completed" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+
+	var o struct {
+		Items []subtitles.OverviewRow `json:"items"`
+	}
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	var got []string
+	for _, r := range o.Items {
+		got = append(got, fmt.Sprintf("%s %s %s/%s S%dE%d %v", r.RatingKey, r.Type, r.ShowKey, r.SeasonKey, r.SeasonIndex, r.EpisodeIndex, r.HasLang))
+	}
+	// By show (or title), then season and episode number.
+	if want := "[20111 episode 201/2011 S1E1 true 20112 episode 201/2011 S1E2 false 101 movie / S0E0 false]"; fmt.Sprint(got) != want {
+		t.Fatalf("overview = %v, want %s", got, want)
+	}
+	if o.Items[0].ShowTitle != "Dark" {
+		t.Errorf("show title = %q", o.Items[0].ShowTitle)
+	}
+
+	var res struct {
+		Check subtitles.SyncCheck `json:"check"`
+	}
+	r := e.do(http.MethodPost, "/api/items/20111/subtitles/sync", "")
+	r.decode(t, &res)
+	if r.Code != http.StatusOK || res.Check.Status != subtitles.SyncChecked || res.Check.StreamID != 21 ||
+		res.Check.Score >= 80 || res.Check.AlignedScore < 95 {
+		t.Fatalf("episode sync check = %d %+v", r.Code, res.Check)
+	}
+
+	var detail struct {
+		Item struct {
+			Parent *struct {
+				RatingKey string `json:"rating_key"`
+			} `json:"parent"`
+			Show *struct{ RatingKey, Title string } `json:"show"`
+		} `json:"item"`
+	}
+	e.do(http.MethodGet, "/api/items/20112", "").decode(t, &detail)
+	if detail.Item.Parent == nil || detail.Item.Parent.RatingKey != "2011" || detail.Item.Show == nil || detail.Item.Show.Title != "Dark" {
+		t.Errorf("episode detail parent/show = %+v", detail.Item)
+	}
+
+	// Studio on the episode with no French subtitle: draft, then save, named after the show.
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("lang", "fr")
+	fw, _ := mw.CreateFormFile("file", "dark.srt")
+	_, _ = fw.Write(subtitles.FormatSRT(track(1, 300, 2500, "Bonjour")))
+	_ = mw.Close()
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/items/20112/subtitles/drafts", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := e.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d draftResponse
+	_ = json.NewDecoder(resp.Body).Decode(&d)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || d.Draft.ReferenceID != 12 || d.Analysis.Score < 95 {
+		t.Fatalf("episode draft = %d ref %d score %d", resp.StatusCode, d.Draft.ReferenceID, d.Analysis.Score)
+	}
+	if r := e.do(http.MethodPost, "/api/items/20112/subtitles/drafts/"+d.Draft.ID+"/save", `{}`); r.Code != http.StatusOK {
+		t.Fatalf("episode save = %d %s", r.Code, r.Body)
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "POST /library/metadata/20112/subtitles?format=srt&title=Dark+S01E02.fr.srt") {
+		t.Errorf("episode upload:\n%s", w)
+	}
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if c := o.Items[1].Check; c == nil || c.Status != subtitles.SyncChecked || c.Score < 95 {
+		t.Errorf("episode check after save: %+v", c)
+	}
+}

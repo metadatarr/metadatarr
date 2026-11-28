@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/secret"
@@ -20,12 +21,18 @@ type SetupError struct{ Msg string }
 
 func (e *SetupError) Error() string { return e.Msg }
 
+// AnswerError is a model answer that could not be used (e.g. invalid JSON
+// twice). Its message is meant for the user.
+type AnswerError struct{ Msg string }
+
+func (e *AnswerError) Error() string { return e.Msg }
+
 // Config is the AI configuration, read from settings on every call.
 type Config struct {
 	BaseURL string
 	APIKey  secret.String
 	// Models maps a case (CaseTranslate, ...) to its model ID. An empty
-	// draft model means "same as translation".
+	// draft or subtitle model means "same as translation".
 	Models        map[string]string
 	WebSearch     bool
 	WebMaxResults int
@@ -39,7 +46,7 @@ func (c Config) Model(cs string) string {
 	if m := c.Models[cs]; m != "" {
 		return m
 	}
-	if cs == CaseDraft {
+	if cs == CaseDraft || cs == CaseSubtitle {
 		return c.Models[CaseTranslate]
 	}
 	return ""
@@ -60,6 +67,8 @@ type Service struct {
 	// ModelsMaxAge is how long the model list stays cached.
 	ModelsMaxAge time.Duration
 	now          func() time.Time
+	// running holds the progress of the subtitle translations under way.
+	running sync.Map
 }
 
 // NewService returns a Service using the real API.

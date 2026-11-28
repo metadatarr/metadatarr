@@ -70,7 +70,11 @@ func TestDevHarness(t *testing.T) {
 		if thumb {
 			m.Thumb = "/library/metadata/" + key + "/thumb/1"
 		}
-		streams := []plex.Stream{st(30000+n+10*season, "fr", true)}
+		// An English reference on every episode (#21); French on all but S01E02.
+		streams := []plex.Stream{st(40000+n+10*season, "en", true)}
+		if season != 1 || n != 2 {
+			streams = append(streams, st(30000+n+10*season, "fr", true))
+		}
 		for _, a := range audio {
 			streams = append(streams, plex.Stream{StreamType: 2, LanguageTag: a})
 		}
@@ -87,6 +91,7 @@ func TestDevHarness(t *testing.T) {
 		episode("20122", 2, 2, "Les Sombres", "Jonas voyage.", true, "de", "fr"))
 
 	e.tmdb.Add(tmdbtest.Entry{Kind: "tv", ID: 70523, Title: "Dark", Year: 2017, Language: "de",
+		Characters:   []string{"Jonas Kahnwald", "Martha Nielsen", "Ulrich Nielsen"},
 		Translations: []tmdb.Translation{{Language: "fr", Region: "FR", Title: "Dark", Overview: "Un enfant disparaît à Winden."}}})
 	tr := func(en, enOverview, fr, frOverview string) []tmdb.Translation {
 		return []tmdb.Translation{{Language: "en", Title: en, Overview: enOverview}, {Language: "fr", Title: fr, Overview: frOverview}}
@@ -104,7 +109,18 @@ func TestDevHarness(t *testing.T) {
 		tmdb.Episode{Number: 1, AirDate: "2019-06-21", Translations: tr("Beginnings and Endings", "", "Débuts et fins", "")},
 		tmdb.Episode{Number: 2, AirDate: "2019-06-21", Translations: tr("Dark Matter", "", "Les Sombres", "")},
 		tmdb.Episode{Number: 3, AirDate: "2019-06-21", Translations: tr("Ghosts", "", "Fantômes", "")}) // missing from Plex
-	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
+	// Episode subtitles (#21): S01E01 4 s late, S02E01 in sync, the rest 1.5 s late.
+	for _, k := range []int{1, 11, 12, 13, 21, 22} {
+		e.pms.SetSubtitleText(40000+k, string(subtitles.FormatSRT(ref)))
+		off := map[int]int{11: 4000, 21: 0}[k]
+		if k != 11 && k != 21 {
+			off = 1500
+		}
+		e.pms.SetSubtitleText(30000+k, string(subtitles.FormatSRT(track(1, 300, off, "Bonjour"))))
+	}
+	// AI (#20): a fake OpenRouter that translates ("FR …") and runs match checks.
+	e.ai.Reply = fakeSubtitleModel
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key"}`)
 	e.scanAll()
 
 	u, _ := url.Parse(e.srv.URL)

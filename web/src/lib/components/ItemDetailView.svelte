@@ -384,7 +384,7 @@
 </dialog>
 
 <!-- Languages -->
-{#if item.type === 'movie'}
+{#if item.type === 'movie' || item.type === 'episode'}
 	<section class="mt-6">
 		<h2 class="text-lg font-semibold">Audio & subtitles</h2>
 		<dl class="mt-3 grid grid-cols-[8rem_1fr] gap-y-2 text-sm">

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,7 +27,8 @@ type Entry struct {
 	Language     string
 	Images       []tmdb.Image
 	Translations []tmdb.Translation
-	TVDBID       int64 // shows: answered by /3/tv/{id}/external_ids (0: none)
+	TVDBID       int64    // shows: answered by /3/tv/{id}/external_ids (0: none)
+	Characters   []string // served as credits (movies) or aggregate_credits (shows)
 }
 
 // Fake is a fake TMDB API.
@@ -236,6 +238,19 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(q.Get("append_to_response"), "images") {
 				out["images"] = rawImages(e.Images)
 				out["translations"] = rawTranslations(e.Translations)
+			}
+			cast := []any{}
+			for _, c := range e.Characters {
+				if e.Kind == "tv" {
+					cast = append(cast, map[string]any{"roles": []any{map[string]any{"character": c}}})
+				} else {
+					cast = append(cast, map[string]any{"character": c})
+				}
+			}
+			for _, a := range []string{"credits", "aggregate_credits"} {
+				if slices.Contains(strings.Split(q.Get("append_to_response"), ","), a) {
+					out[a] = map[string]any{"cast": cast}
+				}
 			}
 			write(w, out)
 		default:

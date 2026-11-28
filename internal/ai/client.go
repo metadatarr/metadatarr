@@ -214,16 +214,17 @@ const (
 	CaseWeb       = "web"
 	CaseDraft     = "draft"
 	CaseLogo      = "logo"
+	CaseSubtitle  = "subtitle" // subtitle translation and match check (#20)
 )
 
 // Cases are the model cases, in Settings order.
-var Cases = []string{CaseTranslate, CaseWeb, CaseDraft, CaseLogo}
+var Cases = []string{CaseTranslate, CaseWeb, CaseDraft, CaseLogo, CaseSubtitle}
 
 // Fits reports whether the model can serve a case. A model whose list entry
 // has no modalities is assumed to be a text model.
 func (m Model) Fits(c string) bool {
 	switch c {
-	case CaseTranslate, CaseWeb, CaseDraft:
+	case CaseTranslate, CaseWeb, CaseDraft, CaseSubtitle:
 		out := m.Architecture.OutputModalities
 		// Image generators that also answer in text stay out of the text lists.
 		return len(out) == 0 || (slices.Contains(out, "text") && !slices.Contains(out, "image"))

@@ -79,7 +79,7 @@ export type Setting = {
 };
 
 // AI assist (OpenRouter).
-export type AICase = 'translate' | 'web' | 'draft' | 'logo';
+export type AICase = 'translate' | 'web' | 'draft' | 'logo' | 'subtitle';
 
 export type AIStatus = { configured: boolean; web_search: boolean; models?: Record<AICase, string> };
 
@@ -349,6 +349,7 @@ export type ItemDetail = {
 	target_language: string;
 	scanned_at: string;
 	parent?: { rating_key: string; title: string };
+	show?: { rating_key: string; title: string }; // an episode's show (parent is its season)
 	link: ItemView['link'];
 	tmdb: {
 		kind: string;
@@ -429,6 +430,8 @@ export type SubtitleDraft = {
 	fit: SubtitleFit;
 	plex_stream_id: number;
 	raw_stream_id: number; // Plex's raw download, for a draft from its own search
+	ai_mismatches: string[]; // line texts the AI match check flagged (#20)
+	ai_checked_at: string; // '' = never checked
 	saved_at: string;
 	created_at: string;
 	updated_at: string;
@@ -451,6 +454,20 @@ export type SubtitleDraftView = {
 	// Set when the draft was made with Plex sync (#114): its score, ours (when
 	// there is a reference) and whether Plex changed the timing at all.
 	plex_sync?: { plex: number; ours?: number; changed: boolean };
+	ai?: { model: string; cost: number; cached: boolean; created_at: string }; // an AI translation (#20)
+	merged_from?: number; // the reference's cue count when roll-up captions were merged into lines (0: not)
+	lyrics?: number; // lines of song lyrics (♪) kept as they are, not translated
+	match?: { checked: number; mismatches: number; model: string; cost: number }; // an AI match check
+};
+// The expected size and cost of an AI translation of the reference (#20);
+// cost -1: the model's price is unknown; cached: already translated, free.
+export type SubtitleAIEstimate = {
+	// done: lines an earlier, interrupted try translated (the sizes and cost are for the rest).
+	estimate: { model: string; cues: number; batches: number; input_tokens: number; output_tokens: number; cost: number; done: number; cached: boolean };
+	reference_id: number;
+	reference_lang: string;
+	merged_from: number; // the reference's cue count when it was roll-up captions merged into lines, else 0
+	lyrics: number; // lines of song lyrics (♪) kept as they are: estimate.cues counts the others
 };
 // A subtitle to try (#108): from Plex's own search or OpenSubtitles.com.
 export type SubtitleCandidate = {
@@ -499,8 +516,15 @@ export type SyncCheck = {
 };
 export type SubtitleOverviewRow = {
 	rating_key: string;
+	type: 'movie' | 'episode';
 	title: string;
 	year: number;
+	// An episode's show and season (absent for movies).
+	show_key?: string;
+	show_title?: string;
+	season_key?: string;
+	season_index?: number;
+	episode_index?: number;
 	library_key: string;
 	library_title: string;
 	lang: string;
