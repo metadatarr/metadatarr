@@ -51,7 +51,7 @@
 		const parts =
 			l.type === 'movie'
 				? [plural(c.movie ?? 0, 'movie')]
-				: [plural(c.show ?? 0, 'show'), plural(c.season ?? 0, 'season')];
+				: [plural(c.show ?? 0, 'show'), plural(c.season ?? 0, 'season'), plural(c.episode ?? 0, 'episode')];
 		if (c.collection) parts.push(plural(c.collection, 'collection'));
 		return parts.join(' · ');
 	}

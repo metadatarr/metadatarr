@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,15 +98,18 @@ type item struct {
 
 // Link is the stored link of one item.
 type Link struct {
-	Status       string   `json:"status"`
-	Source       string   `json:"source"`
-	Kind         string   `json:"kind,omitempty"`
-	ID           int64    `json:"id,omitempty"`
-	SeasonNumber int      `json:"season_number"`
-	Candidates   []Result `json:"candidates,omitempty"`
+	Status       string `json:"status"`
+	Source       string `json:"source"`
+	Kind         string `json:"kind,omitempty"`
+	ID           int64  `json:"id,omitempty"`
+	SeasonNumber int    `json:"season_number"`
+	// EpisodeNumber is the TMDB episode of kind "episode" (linked through
+	// the season entity, which caches the episodes).
+	EpisodeNumber int      `json:"episode_number,omitempty"`
+	Candidates    []Result `json:"candidates,omitempty"`
 }
 
-// Link links every movie, show (and its seasons) and collection of the given
+// Link links every movie, show (with its seasons and episodes) and collection of the given
 // libraries. Manual links are kept; only their cached entity is refreshed.
 func (l *Linker) Link(ctx context.Context, libraryKeys []string, p Progress) error {
 	c, err := l.Client(ctx)
@@ -117,13 +121,13 @@ func (l *Linker) Link(ctx context.Context, libraryKeys []string, p Progress) err
 	if err != nil {
 		return err
 	}
-	var seasonCount int64
+	var childCount int64
 	ph := placeholders(len(libraryKeys))
-	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE type = 'season' AND library_key IN (`+ph+`)`,
-		anys(libraryKeys)...).Scan(&seasonCount); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE type IN ('season', 'episode')
+		AND library_key IN (`+ph+`)`, anys(libraryKeys)...).Scan(&childCount); err != nil {
 		return err
 	}
-	p.SetTotal(int64(len(items)) + seasonCount)
+	p.SetTotal(int64(len(items)) + childCount)
 
 	if err := l.parallel(ctx, len(items), func(i int) error {
 		err := l.linkItem(ctx, c, items[i])
@@ -132,7 +136,10 @@ func (l *Linker) Link(ctx context.Context, libraryKeys []string, p Progress) err
 	}); err != nil {
 		return err
 	}
-	return l.linkSeasons(ctx, c, `s.library_key IN (`+ph+`)`, anys(libraryKeys), p)
+	if err := l.linkSeasons(ctx, c, `s.library_key IN (`+ph+`)`, anys(libraryKeys), p); err != nil {
+		return err
+	}
+	return l.linkEpisodes(ctx, `e.library_key IN (`+ph+`)`, anys(libraryKeys), p)
 }
 
 // LinkItems links the given movies, shows (and their seasons) and
@@ -153,7 +160,11 @@ func (l *Linker) LinkItems(ctx context.Context, ratingKeys []string) error {
 	if err := l.parallel(ctx, len(items), func(i int) error { return l.linkItem(ctx, c, items[i]) }); err != nil {
 		return err
 	}
-	return l.linkSeasons(ctx, c, `s.parent_key IN (`+ph+`)`, anys(ratingKeys), noProgress{})
+	if err := l.linkSeasons(ctx, c, `s.parent_key IN (`+ph+`)`, anys(ratingKeys), noProgress{}); err != nil {
+		return err
+	}
+	return l.linkEpisodes(ctx, `e.parent_key IN (SELECT rating_key FROM items WHERE parent_key IN (`+ph+`))`,
+		anys(ratingKeys), noProgress{})
 }
 
 type noProgress struct{}
@@ -383,6 +394,95 @@ func (l *Linker) linkSeasons(ctx context.Context, c *Client, where string, args 
 	})
 }
 
+// linkEpisodes links each episode matching where (on items e) to the episode
+// of its season's cached TMDB entity. It makes no request: the season fetch
+// cached the episodes.
+func (l *Linker) linkEpisodes(ctx context.Context, where string, args []any, p Progress) error {
+	rows, err := l.db.QueryContext(ctx, `SELECT e.rating_key, e.episode_index, COALESCE(t.tmdb_id, 0),
+			COALESCE(t.season_number, -1), COALESCE(en.episodes, '[]')
+		FROM items e
+		LEFT JOIN tmdb_links t ON t.rating_key = e.parent_key AND t.status = 'linked' AND t.tmdb_kind = 'season'
+		LEFT JOIN tmdb_entities en ON en.kind = 'season' AND en.tmdb_id = t.tmdb_id AND en.season_number = t.season_number
+		WHERE e.type = 'episode' AND `+where+`
+		ORDER BY e.rating_key`, args...)
+	if err != nil {
+		return err
+	}
+	type episode struct {
+		key    string
+		number int
+		tvID   int64
+		season int
+		known  map[int]bool // episode numbers TMDB has in the season
+	}
+	var eps []episode
+	numbers := map[string]map[int]bool{} // episodes JSON -> episode numbers, parsed once per season
+	for rows.Next() {
+		var e episode
+		var raw string
+		if err := rows.Scan(&e.key, &e.number, &e.tvID, &e.season, &raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if _, ok := numbers[raw]; !ok {
+			var list []Episode
+			_ = json.Unmarshal([]byte(raw), &list)
+			numbers[raw] = map[int]bool{}
+			for _, x := range list {
+				numbers[raw][x.Number] = true
+			}
+		}
+		e.known = numbers[raw]
+		eps = append(eps, e)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, e := range eps {
+		link := Link{Status: StatusUnmatched, Source: SourceParent, SeasonNumber: -1}
+		if e.tvID > 0 && e.number > 0 && e.known[e.number] {
+			link = Link{Status: StatusLinked, Source: SourceParent, Kind: "episode", ID: e.tvID,
+				SeasonNumber: e.season, EpisodeNumber: e.number}
+		}
+		if err := l.saveLink(ctx, e.key, link); err != nil {
+			return err
+		}
+		p.Add(1)
+	}
+	return ctx.Err()
+}
+
+// seasonLanguages returns the languages to fetch a show's episodes in, besides
+// English: the target language of every show library and the show's original
+// language (ISO 639-1).
+//
+// shortcut: a language added later (a new target language) reaches cached
+// seasons only when they expire (MaxAge); refresh on a language change if
+// that turns out to matter.
+func (l *Linker) seasonLanguages(ctx context.Context, tvID int64) ([]string, error) {
+	rows, err := l.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(target_language, ''), language) FROM libraries
+			WHERE type = 'show'
+		UNION SELECT original_language FROM tmdb_entities WHERE kind = 'tv' AND tmdb_id = ?`, tvID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var lang string
+		if err := rows.Scan(&lang); err != nil {
+			return nil, err
+		}
+		lang, _, _ = strings.Cut(strings.ToLower(strings.ReplaceAll(lang, "_", "-")), "-") // fr-FR -> fr
+		if len(lang) == 2 && lang != "en" && !slices.Contains(out, lang) {
+			out = append(out, lang)
+		}
+	}
+	slices.Sort(out)
+	return out, rows.Err()
+}
+
 // ensureEntity fetches and caches an entity unless a fresh copy exists.
 func (l *Linker) ensureEntity(ctx context.Context, c *Client, kind string, id int64, season int) (bool, error) {
 	var fetched string
@@ -395,7 +495,16 @@ func (l *Linker) ensureEntity(ctx context.Context, c *Client, kind string, id in
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	e, err := c.Fetch(ctx, kind, id, season)
+	var e Entity
+	if kind == "season" {
+		langs, lerr := l.seasonLanguages(ctx, id)
+		if lerr != nil {
+			return false, lerr
+		}
+		e, err = c.Season(ctx, id, season, langs...)
+	} else {
+		e, err = c.Fetch(ctx, kind, id, season)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -406,15 +515,19 @@ func (l *Linker) ensureEntity(ctx context.Context, c *Client, kind string, id in
 func (l *Linker) SaveEntity(ctx context.Context, e Entity) error {
 	imgs, _ := json.Marshal(e.Images)
 	trs, _ := json.Marshal(e.Translations)
+	eps := []byte("[]")
+	if e.Episodes != nil {
+		eps, _ = json.Marshal(e.Episodes)
+	}
 	_, err := l.db.ExecContext(ctx, `INSERT INTO tmdb_entities (kind, tmdb_id, season_number, title, original_title,
-			original_language, year, images, translations, fetched_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			original_language, year, images, translations, episodes, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(kind, tmdb_id, season_number) DO UPDATE SET title = excluded.title,
 			original_title = excluded.original_title, original_language = excluded.original_language,
 			year = excluded.year, images = excluded.images, translations = excluded.translations,
-			fetched_at = excluded.fetched_at`,
+			episodes = excluded.episodes, fetched_at = excluded.fetched_at`,
 		e.Kind, e.ID, e.SeasonNumber, e.Title, e.OriginalTitle, e.OriginalLanguage, e.Year,
-		string(imgs), string(trs), l.now().UTC().Format(time.RFC3339))
+		string(imgs), string(trs), string(eps), l.now().UTC().Format(time.RFC3339))
 	return err
 }
 
@@ -425,12 +538,12 @@ func (l *Linker) saveLink(ctx context.Context, ratingKey string, link Link) erro
 	}
 	cj, _ := json.Marshal(cands)
 	_, err := l.db.ExecContext(ctx, `INSERT INTO tmdb_links (rating_key, status, source, tmdb_kind, tmdb_id,
-			season_number, candidates, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			season_number, episode_number, candidates, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(rating_key) DO UPDATE SET status = excluded.status, source = excluded.source,
 			tmdb_kind = excluded.tmdb_kind, tmdb_id = excluded.tmdb_id, season_number = excluded.season_number,
-			candidates = excluded.candidates, updated_at = excluded.updated_at`,
-		ratingKey, link.Status, link.Source, link.Kind, link.ID, link.SeasonNumber, string(cj),
+			episode_number = excluded.episode_number, candidates = excluded.candidates, updated_at = excluded.updated_at`,
+		ratingKey, link.Status, link.Source, link.Kind, link.ID, link.SeasonNumber, link.EpisodeNumber, string(cj),
 		l.now().UTC().Format(time.RFC3339))
 	return err
 }

@@ -70,7 +70,8 @@ type ItemDetail struct {
 	OriginallyAvailable string   `json:"originally_available"`
 	ContentRating       string   `json:"content_rating"`
 	Studio              string   `json:"studio"`
-	SeasonIndex         int      `json:"season_index"`
+	SeasonIndex         int      `json:"season_index"`  // an episode's season number
+	EpisodeIndex        int      `json:"episode_index"` // episodes only
 	Genres              []string `json:"genres"`
 	GUIDs               []string `json:"guids"`
 	Images              []string `json:"images"`
@@ -98,6 +99,19 @@ type ItemDetail struct {
 	Score     *float64        `json:"score"`
 	Checks    []CheckResult   `json:"checks"`
 	Seasons   []Item          `json:"seasons,omitempty"`
+	// Episodes are a season's episodes; MissingEpisodes those TMDB has and
+	// Plex doesn't (aired, specials excluded): a season's list, a show's count.
+	Episodes        []Item           `json:"episodes,omitempty"`
+	MissingEpisodes []MissingEpisode `json:"missing_episodes,omitempty"`
+	MissingCount    int              `json:"missing_count,omitempty"`
+}
+
+// MissingEpisode is an episode that TMDB has and Plex doesn't.
+type MissingEpisode struct {
+	Season  int    `json:"season"`
+	Number  int    `json:"number"`
+	Title   string `json:"title"`
+	AirDate string `json:"air_date"`
 }
 
 func unmarshalList(raw string) []string {
@@ -113,30 +127,29 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 	var genres, guids, images, imageURLs, audio, subs, libLang, target, cands string
 	var parentKey, parentTitle, thumb, art, sizes, plexLogos string
 	var score sql.NullFloat64
-	var eTitle, eOrigTitle, eLang, eImages, eTrans, eFetched sql.NullString
+	var eTitle, eOrigTitle, eLang, eImages, eTrans, eEpisodes, eFetched sql.NullString
 	var eYear sql.NullInt64
 	l := &d.Link
 	err := e.db.QueryRowContext(ctx, `SELECT i.rating_key, i.library_key, lib.title, i.type, i.title, i.original_title,
 			i.sort_title, i.summary, i.tagline, i.year, i.originally_available, i.content_rating, i.studio,
-			i.season_index, i.genres, i.guids, i.images, i.image_urls, i.image_sizes, i.thumb, i.art, i.audio_languages,
+			i.season_index, i.episode_index, i.genres, i.guids, i.images, i.image_urls, i.image_sizes, i.thumb, i.art, i.audio_languages,
 			i.subtitle_languages, i.scanned_at, lib.language, lib.target_language, i.parent_key, COALESCE(p.title, ''),
 			COALESCE(t.status, ''), COALESCE(t.source, ''), COALESCE(t.tmdb_kind, ''), COALESCE(t.tmdb_id, 0),
-			COALESCE(t.season_number, -1), COALESCE(t.candidates, '[]'), h.score,
-			en.title, en.original_title, en.original_language, en.year, en.images, en.translations, en.fetched_at,
-			i.plex_logos
+			COALESCE(t.season_number, -1), COALESCE(t.episode_number, 0), COALESCE(t.candidates, '[]'), h.score,
+			en.title, en.original_title, en.original_language, en.year, en.images, en.translations, en.episodes,
+			en.fetched_at, i.plex_logos
 		FROM items i
 		JOIN libraries lib ON lib.key = i.library_key
 		LEFT JOIN items p ON p.rating_key = i.parent_key
 		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
 		LEFT JOIN item_health h ON h.rating_key = i.rating_key
-		LEFT JOIN tmdb_entities en ON t.status = 'linked' AND en.kind = t.tmdb_kind
-			AND en.tmdb_id = t.tmdb_id AND en.season_number = t.season_number
+		`+entityJoin+`
 		WHERE i.rating_key = ?`, ratingKey).Scan(
 		&d.RatingKey, &d.LibraryKey, &d.LibraryTitle, &d.Type, &d.Title, &d.OriginalTitle, &d.SortTitle,
 		&d.Summary, &d.Tagline, &d.Year, &d.OriginallyAvailable, &d.ContentRating, &d.Studio, &d.SeasonIndex,
-		&genres, &guids, &images, &imageURLs, &sizes, &thumb, &art, &audio, &subs, &d.ScannedAt, &libLang, &target,
-		&parentKey, &parentTitle, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &cands, &score,
-		&eTitle, &eOrigTitle, &eLang, &eYear, &eImages, &eTrans, &eFetched, &plexLogos)
+		&d.EpisodeIndex, &genres, &guids, &images, &imageURLs, &sizes, &thumb, &art, &audio, &subs, &d.ScannedAt, &libLang, &target,
+		&parentKey, &parentTitle, &l.Status, &l.Source, &l.Kind, &l.ID, &l.SeasonNumber, &l.EpisodeNumber, &cands, &score,
+		&eTitle, &eOrigTitle, &eLang, &eYear, &eImages, &eTrans, &eEpisodes, &eFetched, &plexLogos)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ItemDetail{}, ErrItemNotFound
 	}
@@ -175,8 +188,15 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 		_ = json.Unmarshal([]byte(cands), &l.Candidates)
 	}
 	if l.Status == tmdb.StatusLinked {
-		l.URL = tmdb.URL(l.Kind, l.ID, l.SeasonNumber)
-		if eFetched.Valid {
+		l.URL = tmdb.URL(l.Kind, l.ID, l.SeasonNumber, l.EpisodeNumber)
+		switch {
+		case eFetched.Valid && d.Type == "episode":
+			// The season's images are not the episode's: only its text.
+			trs := episodeTranslations(eEpisodes.String, l.EpisodeNumber)
+			raw, _ := json.Marshal(trs)
+			d.TMDB = tmdbSide(l, episodeTitle(trs, d.TargetLanguage), "", "", 0, "[]", string(raw),
+				eFetched.String, d.TargetLanguage)
+		case eFetched.Valid:
 			d.TMDB = tmdbSide(l, eTitle.String, eOrigTitle.String, eLang.String, int(eYear.Int64),
 				eImages.String, eTrans.String, eFetched.String, d.TargetLanguage)
 		}
@@ -203,12 +223,86 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 		fanartLogos = d.Fanart.Logos
 	}
 	d.Resolution = resolutions(d.ImageSizes, applicableMinSizes(views, d.Type), tmdbImgs, fanartLogos, d.TargetLanguage, true)
-	if d.Type == "show" {
+	switch d.Type {
+	case "show":
 		if d.Seasons, _, err = e.Items(ctx, Filter{Parent: ratingKey, Type: "season", Limit: 500}); err != nil {
 			return ItemDetail{}, err
 		}
+		missing, err := e.missingEpisodes(ctx, `s.parent_key = ?`, ratingKey, d.TargetLanguage)
+		if err != nil {
+			return ItemDetail{}, err
+		}
+		for i := range d.Seasons {
+			d.Seasons[i].Missing = len(missing[d.Seasons[i].RatingKey])
+			d.MissingCount += d.Seasons[i].Missing
+		}
+	case "season":
+		if d.Episodes, _, err = e.Items(ctx, Filter{Parent: ratingKey, Type: "episode", Limit: 500}); err != nil {
+			return ItemDetail{}, err
+		}
+		missing, err := e.missingEpisodes(ctx, `s.rating_key = ?`, ratingKey, d.TargetLanguage)
+		if err != nil {
+			return ItemDetail{}, err
+		}
+		d.MissingEpisodes = missing[ratingKey]
+		d.MissingCount = len(d.MissingEpisodes)
 	}
 	return d, nil
+}
+
+// episodeTitle is an episode's TMDB title in the target language, else in
+// English, else in any language.
+func episodeTitle(trs []tmdb.Translation, target string) string {
+	best, rank := "", 3
+	for _, t := range trs {
+		r := 2
+		switch NormLang(t.Language) {
+		case target:
+			r = 0
+		case "en":
+			r = 1
+		}
+		if t.Title != "" && r < rank {
+			best, rank = t.Title, r
+		}
+	}
+	return best
+}
+
+// missingEpisodes lists, per season rating key, the episodes that the linked
+// seasons matching where (on items s) have on TMDB but not in Plex. Specials
+// (season 0) and episodes not aired yet (or without an air date) are left out.
+func (e *Engine) missingEpisodes(ctx context.Context, where string, arg any, target string) (map[string][]MissingEpisode, error) {
+	rows, err := e.db.QueryContext(ctx, `SELECT s.rating_key, s.season_index, en.episodes,
+			(SELECT json_group_array(x.episode_index) FROM items x WHERE x.parent_key = s.rating_key AND x.type = 'episode')
+		FROM items s
+		JOIN tmdb_links t ON t.rating_key = s.rating_key AND t.status = 'linked' AND t.tmdb_kind = 'season'
+		JOIN tmdb_entities en ON en.kind = 'season' AND en.tmdb_id = t.tmdb_id AND en.season_number = t.season_number
+		WHERE s.type = 'season' AND s.season_index > 0 AND `+where, arg)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	today := e.now().UTC().Format("2006-01-02")
+	out := map[string][]MissingEpisode{}
+	for rows.Next() {
+		var key, episodes, have string
+		var season int
+		if err := rows.Scan(&key, &season, &episodes, &have); err != nil {
+			return nil, err
+		}
+		var eps []tmdb.Episode
+		var inPlex []int
+		_ = json.Unmarshal([]byte(episodes), &eps)
+		_ = json.Unmarshal([]byte(have), &inPlex)
+		for _, ep := range eps {
+			if ep.Number > 0 && ep.AirDate != "" && ep.AirDate <= today && !slices.Contains(inPlex, ep.Number) {
+				out[key] = append(out[key], MissingEpisode{Season: season, Number: ep.Number,
+					Title: episodeTitle(ep.Translations, target), AirDate: ep.AirDate})
+			}
+		}
+	}
+	return out, rows.Err()
 }
 
 func tmdbSide(l *tmdb.LinkView, title, origTitle, origLang string, year int, imagesJSON, transJSON, fetched, target string) *TMDBSide {

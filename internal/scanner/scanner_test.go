@@ -212,6 +212,54 @@ func TestFullScan(t *testing.T) {
 	}
 }
 
+func TestEpisodes(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	ep := func(key string, n int, title string) plex.Metadata {
+		return plex.Metadata{RatingKey: key, Type: "episode", Title: title, Index: n, ParentIndex: 1,
+			Summary: "S", Thumb: "/library/metadata/" + key + "/thumb/1", OriginallyAvailableAt: "2017-12-01",
+			Media: []plex.Media{{Part: []plex.Part{{Stream: []plex.Stream{
+				{StreamType: 2, LanguageTag: "de"}, {StreamType: 3, LanguageTag: "en", Key: "/library/streams/9"}}}}}}}
+	}
+	e.pms.SetChildren("2011", ep("20111", 1, "Secrets"), ep("20112", 2, "Lies"))
+	if s := e.scanAndWait(t, "2"); s.Status != StatusCompleted {
+		t.Fatalf("scan = %+v", s)
+	}
+	var parent, title, aired, thumb string
+	var season, episode int
+	if err := e.db.QueryRow(`SELECT parent_key, title, season_index, episode_index, originally_available, thumb
+		FROM items WHERE rating_key = '20112' AND type = 'episode'`).Scan(&parent, &title, &season, &episode, &aired, &thumb); err != nil {
+		t.Fatal(err)
+	}
+	if parent != "2011" || title != "Lies" || season != 1 || episode != 2 || aired != "2017-12-01" || thumb == "" {
+		t.Errorf("episode = %s %q S%dE%d %s %s", parent, title, season, episode, aired, thumb)
+	}
+	// Streams come from each episode's full record.
+	if got := e.jsonCol(t, "20111", "audio_languages"); !reflect.DeepEqual(got, []string{"de"}) {
+		t.Errorf("audio = %v", got)
+	}
+	if got := e.jsonCol(t, "20111", "subtitle_external"); !reflect.DeepEqual(got, []string{"en"}) {
+		t.Errorf("external subtitles = %v", got)
+	}
+
+	// A failed scan wipes nothing; a successful one removes deleted episodes.
+	e.pms.SetChildren("2011", ep("20111", 1, "Secrets"))
+	e.pms.FailItem("20111")
+	if s := e.scanAndWait(t, "2"); s.Status != StatusFailed {
+		t.Fatalf("scan = %+v, want failed", s)
+	}
+	if n := e.count(t, "type = 'episode'"); n != 2 {
+		t.Errorf("episodes after failed scan = %d, want 2", n)
+	}
+	e.pms.FailItem("")
+	if s := e.scanAndWait(t, "2"); s.Status != StatusCompleted {
+		t.Fatalf("scan = %+v", s)
+	}
+	if n := e.count(t, "type = 'episode'"); n != 1 {
+		t.Errorf("episodes after rescan = %d, want 1", n)
+	}
+}
+
 func TestRescanUpdatesAndRemoves(t *testing.T) {
 	e := newEnv(t)
 	e.seed()

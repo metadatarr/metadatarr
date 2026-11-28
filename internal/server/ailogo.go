@@ -194,8 +194,8 @@ func (s *Server) handleAILogo(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if d.Type == "season" {
-		writeError(w, http.StatusBadRequest, "seasons have no logo")
+	if d.Type == "season" || d.Type == "episode" {
+		writeError(w, http.StatusBadRequest, "seasons and episodes have no logo")
 		return
 	}
 	if body.Source == "" {

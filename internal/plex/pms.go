@@ -126,7 +126,8 @@ type Metadata struct {
 	Studio                string  `json:"studio"`
 	Thumb                 string  `json:"thumb"`
 	Art                   string  `json:"art"`
-	Index                 int     `json:"index"`
+	Index                 int     `json:"index"`       // season or episode number
+	ParentIndex           int     `json:"parentIndex"` // an episode's season number
 	AddedAt               int64   `json:"addedAt"`
 	UpdatedAt             int64   `json:"updatedAt"`
 	Genre                 []Tag   `json:"Genre"`
@@ -240,7 +241,7 @@ func (p *PMS) Item(ctx context.Context, ratingKey string) (Metadata, error) {
 	return mc.MediaContainer.Metadata[0], nil
 }
 
-// Children returns the children of an item (the seasons of a show).
+// Children returns the children of an item (a show's seasons, a season's episodes).
 func (p *PMS) Children(ctx context.Context, ratingKey string) ([]Metadata, error) {
 	mc, err := p.get(ctx, "/library/metadata/"+url.PathEscape(ratingKey)+"/children", nil)
 	if err != nil {

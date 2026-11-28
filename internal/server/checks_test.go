@@ -92,7 +92,7 @@ func TestChecksFlowOverHTTP(t *testing.T) {
 		t.Errorf("tmdb_linked still failing after manual link: %+v", items)
 	}
 
-	for _, q := range []string{"type=episode", "failing=nope", "sort=random", "link=bogus"} {
+	for _, q := range []string{"type=trailer", "failing=nope", "sort=random", "link=bogus"} {
 		if r := e.do(http.MethodGet, "/api/items?"+q, ""); r.Code != http.StatusBadRequest {
 			t.Errorf("items?%s = %d", q, r.Code)
 		}

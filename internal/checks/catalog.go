@@ -22,7 +22,7 @@ const (
 
 // Input is everything a check may look at for one item.
 type Input struct {
-	Type              string // movie | show | season | collection
+	Type              string // movie | show | season | collection | episode
 	Title             string
 	OriginalTitle     string
 	Summary           string
@@ -37,8 +37,10 @@ type Input struct {
 	ImageSizes map[string]plex.Size // measured Plex poster, background, logo; absent: unknown
 	MinSizes   map[string]plex.Size // configured minimum size per image kind; absent: default
 
-	Linked bool         // TMDB link status == linked
-	Entity *tmdb.Entity // cached TMDB entity, nil if not linked or not cached
+	Linked bool // TMDB link status == linked
+	// Entity is the cached TMDB entity, nil if not linked or not cached. For an
+	// episode: its translations only (from the season's cached episodes).
+	Entity *tmdb.Entity
 }
 
 // Check is one entry of the catalog.
@@ -67,9 +69,13 @@ func (c Check) Evaluate(in Input) Result {
 }
 
 var (
-	allTypes  = []string{"movie", "show", "season", "collection"}
-	topLevel  = []string{"movie", "show", "collection"}
-	movieOnly = []string{"movie"}
+	allTypes    = []string{"movie", "show", "season", "collection"}
+	topLevel    = []string{"movie", "show", "collection"}
+	movieOnly   = []string{"movie"}
+	linkable    = []string{"movie", "show", "season", "collection", "episode"}
+	textual     = []string{"movie", "show", "collection", "episode"} // title and summary
+	playable    = []string{"movie", "episode"}                       // audio and subtitle tracks
+	episodeOnly = []string{"episode"}
 )
 
 func passIf(ok bool) Result {
@@ -83,8 +89,8 @@ func passIf(ok bool) Result {
 var Catalog = []Check{
 	{
 		ID: "tmdb_linked", Name: "Linked to TMDB",
-		Description: "The item is linked to a TMDB entry (automatically or manually).",
-		AppliesTo:   allTypes, DefaultEnabled: true, DefaultWeight: 3,
+		Description: "The item is linked to a TMDB entry (automatically or manually; episodes through their season).",
+		AppliesTo:   linkable, DefaultEnabled: true, DefaultWeight: 3,
 		eval: func(in Input) Result { return passIf(in.Linked) },
 	},
 	{
@@ -138,8 +144,21 @@ var Catalog = []Check{
 	{
 		ID: "has_summary", Name: "Has a summary",
 		Description: "The summary is not empty.",
-		AppliesTo:   topLevel, DefaultEnabled: true, DefaultWeight: 2,
+		AppliesTo:   textual, DefaultEnabled: true, DefaultWeight: 2,
 		eval: func(in Input) Result { return passIf(normText(in.Summary) != "") },
+	},
+	{
+		ID: "has_thumb", Name: "Has a thumbnail",
+		Description: "Plex has a thumbnail (still) for the episode.",
+		AppliesTo:   episodeOnly, DefaultEnabled: true, DefaultWeight: 1,
+		eval: func(in Input) Result { return passIf(in.Thumb != "") },
+	},
+	{
+		ID: "generic_title", Name: "Real episode title",
+		Description: "Fails when the episode title is a placeholder such as \"Episode 5\" while TMDB has a real " +
+			"title in the library language. Needs a TMDB link.",
+		AppliesTo: episodeOnly, DefaultEnabled: true, DefaultWeight: 2,
+		eval: genericEpisodeTitle,
 	},
 	{
 		ID: "has_tagline", Name: "Has a tagline",
@@ -151,20 +170,20 @@ var Catalog = []Check{
 		ID: "title_in_target_lang", Name: "Title in the library language",
 		Description: "Fails when the Plex title is TMDB's title in another language instead of the " +
 			"library language. Needs a TMDB link.",
-		AppliesTo: topLevel, DefaultEnabled: true, DefaultWeight: 2,
+		AppliesTo: textual, DefaultEnabled: true, DefaultWeight: 2,
 		eval: titleInTargetLang,
 	},
 	{
 		ID: "summary_in_target_lang", Name: "Summary in the library language",
 		Description: "Fails when the Plex summary is TMDB's summary in another language instead of the " +
 			"library language. Needs a TMDB link.",
-		AppliesTo: topLevel, DefaultEnabled: true, DefaultWeight: 2,
+		AppliesTo: textual, DefaultEnabled: true, DefaultWeight: 2,
 		eval: summaryInTargetLang,
 	},
 	{
 		ID: "audio_target_lang", Name: "Audio in the library language",
 		Description: "At least one audio track is in the library language.",
-		AppliesTo:   movieOnly, DefaultEnabled: true, DefaultWeight: 2,
+		AppliesTo:   playable, DefaultEnabled: true, DefaultWeight: 2,
 		eval: func(in Input) Result {
 			if in.TargetLanguage == "" || len(in.AudioLanguages) == 0 {
 				return NA
@@ -186,7 +205,7 @@ var Catalog = []Check{
 	{
 		ID: "subtitle_target_lang", Name: "Subtitles in the library language",
 		Description: "At least one subtitle track is in the library language.",
-		AppliesTo:   movieOnly, DefaultEnabled: false, DefaultWeight: 1,
+		AppliesTo:   playable, DefaultEnabled: false, DefaultWeight: 1,
 		eval: func(in Input) Result {
 			if in.TargetLanguage == "" {
 				return NA
@@ -259,4 +278,21 @@ func summaryInTargetLang(in Input) Result {
 		return NA
 	}
 	return inTargetLang(in, in.Summary, texts(in.Entity, func(t tmdb.Translation) string { return t.Overview }, ""))
+}
+
+// genericEpisodeTitle fails a placeholder title ("Episode 5") when TMDB has a
+// real title in the target language; without one it cannot decide.
+func genericEpisodeTitle(in Input) Result {
+	if !tmdb.GenericTitle(in.Title) {
+		return Pass
+	}
+	if in.Entity == nil || in.TargetLanguage == "" {
+		return NA
+	}
+	for _, t := range in.Entity.Translations {
+		if NormLang(t.Language) == in.TargetLanguage && normText(t.Title) != "" && !tmdb.GenericTitle(t.Title) {
+			return Fail
+		}
+	}
+	return NA
 }

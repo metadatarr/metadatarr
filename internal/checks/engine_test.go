@@ -267,7 +267,7 @@ func TestItemsFiltersAndSummary(t *testing.T) {
 		t.Errorf("season = %+v", seasons[0])
 	}
 
-	for _, f := range []Filter{{Type: "episode"}, {Link: "bogus"}, {Failing: []string{"nope"}}, {Sort: "random"}, {Score: "50"}} {
+	for _, f := range []Filter{{Type: "trailer"}, {Link: "bogus"}, {Failing: []string{"nope"}}, {Sort: "random"}, {Score: "50"}} {
 		if _, _, err := e.e.Items(e.ctx, f); !errors.Is(err, ErrInvalidFilter) {
 			t.Errorf("Items(%+v) err = %v", f, err)
 		}
@@ -311,5 +311,90 @@ func TestRecomputeItemsAndCascade(t *testing.T) {
 		(SELECT COUNT(*) FROM item_health WHERE rating_key = '101')`).Scan(&n)
 	if n != 0 {
 		t.Error("results not deleted with the item")
+	}
+}
+
+func TestEpisodes(t *testing.T) {
+	e := newEnv(t)
+	e.exec(t, `UPDATE libraries SET target_language = 'fr' WHERE key = '2'`)
+	e.item(t, row{key: "201", lib: "2", typ: "show", title: "Dark"})
+	e.item(t, row{key: "2011", lib: "2", parent: "201", typ: "season", title: "Season 1", season: 1})
+	e.item(t, row{key: "2010", lib: "2", parent: "201", typ: "season", title: "Specials", season: 0})
+	ep := func(key, parent, title string, season, n int) {
+		e.exec(t, `INSERT INTO items (rating_key, library_key, parent_key, type, title, season_index, episode_index,
+			scan_id, scanned_at) VALUES (?, '2', ?, 'episode', ?, ?, ?, 1, 'now')`, key, parent, title, season, n)
+	}
+	ep("20112", "2011", "Lies", 1, 2)
+	ep("20111", "2011", "Épisode 1", 1, 1)
+	ep("20101", "2010", "Making of", 0, 1)
+	tr := func(en, fr string) []tmdb.Translation {
+		return []tmdb.Translation{{Language: "en", Title: en}, {Language: "fr", Title: fr}}
+	}
+	e.link(t, "2011", "season", 70523, 1, nil)
+	e.exec(t, `INSERT INTO tmdb_entities (kind, tmdb_id, season_number, episodes, fetched_at) VALUES ('season', 70523, 1, ?, 'now')`,
+		js([]tmdb.Episode{
+			{Number: 1, AirDate: "2017-12-01", Translations: tr("Secrets", "Secrets")},
+			{Number: 2, AirDate: "2017-12-01", Translations: tr("Lies", "Mensonges")},
+			{Number: 3, AirDate: "2017-12-01", Translations: tr("Past and Present", "Passé et présent")}, // missing
+			{Number: 4, AirDate: "2999-01-01"},                                                           // not aired
+			{Number: 5},                                                                                  // no air date
+		}))
+	for key, n := range map[string]int{"20111": 1, "20112": 2} {
+		e.exec(t, `INSERT INTO tmdb_links (rating_key, status, source, tmdb_kind, tmdb_id, season_number, episode_number,
+			updated_at) VALUES (?, 'linked', 'parent', 'episode', 70523, 1, ?, 'now')`, key, n)
+	}
+	if err := e.e.RecomputeItems(e.ctx, []string{"201"}); err != nil {
+		t.Fatal(err)
+	}
+	// Checks reach the show's grandchildren, with the TMDB episode's text.
+	if r := e.results(t, "20111"); r["generic_title"] != "fail" || r["tmdb_linked"] != "pass" || r["has_thumb"] != "fail" {
+		t.Errorf("episode 1 results = %v", r)
+	}
+	if r := e.results(t, "20112"); r["title_in_target_lang"] != "fail" || r["generic_title"] != "pass" {
+		t.Errorf("episode 2 results = %v", r)
+	}
+
+	// Listed by show, season and episode number.
+	items, total, err := e.e.Items(e.ctx, Filter{Library: "2", Type: "episode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range items {
+		got = append(got, it.RatingKey)
+		if it.ParentTitle != "Dark" {
+			t.Errorf("%s parent title = %q, want the show", it.RatingKey, it.ParentTitle)
+		}
+	}
+	if total != 3 || !reflect.DeepEqual(got, []string{"20101", "20111", "20112"}) {
+		t.Errorf("episodes = %v (%d)", got, total)
+	}
+	if items, _, _ := e.e.Items(e.ctx, Filter{Type: "episode", Query: "dark"}); len(items) != 3 {
+		t.Errorf("search by show title found %d episodes", len(items))
+	}
+
+	d, err := e.e.Detail(e.ctx, "2011")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Episodes) != 2 || d.MissingCount != 1 || len(d.MissingEpisodes) != 1 ||
+		d.MissingEpisodes[0] != (MissingEpisode{Season: 1, Number: 3, Title: "Passé et présent", AirDate: "2017-12-01"}) {
+		t.Errorf("season: %d episodes, missing %+v", len(d.Episodes), d.MissingEpisodes)
+	}
+	show, err := e.e.Detail(e.ctx, "201")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if show.MissingCount != 1 {
+		t.Errorf("show missing = %d, want 1 (specials excluded)", show.MissingCount)
+	}
+	epd, err := e.e.Detail(e.ctx, "20112")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if epd.Parent == nil || epd.Parent.RatingKey != "2011" || epd.EpisodeIndex != 2 || epd.TMDB == nil ||
+		epd.TMDB.Title != "Mensonges" || epd.TMDB.ImageCounts["poster"] != 0 ||
+		epd.Link.URL != "https://www.themoviedb.org/tv/70523/season/1/episode/2" {
+		t.Errorf("episode detail = parent %+v, E%d, tmdb %+v, link %+v", epd.Parent, epd.EpisodeIndex, epd.TMDB, epd.Link)
 	}
 }

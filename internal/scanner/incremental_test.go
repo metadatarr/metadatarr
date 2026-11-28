@@ -53,6 +53,7 @@ func TestUpdateItem(t *testing.T) {
 		plex.Metadata{RatingKey: "2012", Type: "season", Title: "Season 2", Index: 2},
 		plex.Metadata{RatingKey: "2013", Type: "season", Title: "Season 3", Index: 3},
 	)
+	e.pms.SetChildren("2013", plex.Metadata{RatingKey: "20131", Type: "episode", Title: "Deja-vu", Index: 1, ParentIndex: 3})
 	linker, fan, checker := &stubLinker{}, &stubFanart{}, &stubChecker{}
 	e.m.Linker, e.m.Fanart, e.m.Checker = linker, fan, checker
 
@@ -63,7 +64,7 @@ func TestUpdateItem(t *testing.T) {
 		wantChecked    bool
 	}{
 		{"new movie", "1", "104", false, []string{"104"}, true},
-		{"show with a new season", "2", "201", false, []string{"201", "2013"}, true},
+		{"show with a new season", "2", "201", false, []string{"201", "2013", "20131"}, true},
 		{"item of another type is skipped", "1", "201", false, nil, false},
 		{"unknown library is skipped", "9", "104", false, nil, false},
 		{"item gone from Plex", "1", "999", true, nil, false},

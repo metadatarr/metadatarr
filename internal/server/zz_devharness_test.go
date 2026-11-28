@@ -10,10 +10,13 @@ import (
 
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
 )
 
 // TestDevHarness serves the built UI (web/build) and the API backed by a fake
-// Plex with six movies, signed in, for trying the subtitle studio by hand:
+// Plex with six movies (for trying the subtitle studio by hand) and a TV show
+// with episodes linked to a fake TMDB, signed in:
 //
 //	make web && PORT=8788 DEV_HARNESS=1 go test -run DevHarness -timeout 0 ./internal/server
 func TestDevHarness(t *testing.T) {
@@ -52,6 +55,56 @@ func TestDevHarness(t *testing.T) {
 		e.pms.SetSubtitleText(id, string(subtitles.FormatSRT(track(1, 300, off, "Bonjour"))))
 	}
 	e.pms.SetAutoSynced(21, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour"))))
+
+	// A French TV library (#7): Dark, linked to the fake TMDB, whose episodes
+	// fail the episode checks in different ways and miss a few TMDB episodes.
+	e.pms.AddSection(plex.Section{Key: "2", Type: "show", Title: "Séries", Language: "fr-FR"})
+	e.pms.SetItems("2", plex.Metadata{RatingKey: "201", Type: "show", Title: "Dark", Year: 2017,
+		Summary: "Un enfant disparaît à Winden.", Guids: []plex.GUID{{ID: "tmdb://70523"}}})
+	e.pms.SetChildren("201",
+		plex.Metadata{RatingKey: "2010", Type: "season", Title: "Specials", Index: 0},
+		plex.Metadata{RatingKey: "2011", Type: "season", Title: "Saison 1", Index: 1},
+		plex.Metadata{RatingKey: "2012", Type: "season", Title: "Saison 2", Index: 2})
+	episode := func(key string, season, n int, title, summary string, thumb bool, audio ...string) plex.Metadata {
+		m := plex.Metadata{RatingKey: key, Type: "episode", Title: title, Summary: summary, Index: n, ParentIndex: season}
+		if thumb {
+			m.Thumb = "/library/metadata/" + key + "/thumb/1"
+		}
+		streams := []plex.Stream{st(30000+n+10*season, "fr", true)}
+		for _, a := range audio {
+			streams = append(streams, plex.Stream{StreamType: 2, LanguageTag: a})
+		}
+		m.Media = []plex.Media{{Part: []plex.Part{{ID: 600, Stream: streams}}}}
+		return m
+	}
+	e.pms.SetChildren("2010", episode("20101", 0, 1, "Making of", "", false, "de"))
+	e.pms.SetChildren("2011",
+		episode("20111", 1, 1, "Secrets", "A boy vanishes in Winden.", true, "de", "fr"), // English text
+		episode("20112", 1, 2, "Épisode 2", "", true, "de"),                              // placeholder, no summary, no French audio
+		episode("20113", 1, 3, "Passé et présent", "Ulrich enquête.", false, "de", "fr")) // no thumbnail
+	e.pms.SetChildren("2012",
+		episode("20121", 2, 1, "Débuts et fins", "Six mois plus tard.", true, "de", "fr"),
+		episode("20122", 2, 2, "Les Sombres", "Jonas voyage.", true, "de", "fr"))
+
+	e.tmdb.Add(tmdbtest.Entry{Kind: "tv", ID: 70523, Title: "Dark", Year: 2017, Language: "de",
+		Translations: []tmdb.Translation{{Language: "fr", Region: "FR", Title: "Dark", Overview: "Un enfant disparaît à Winden."}}})
+	tr := func(en, enOverview, fr, frOverview string) []tmdb.Translation {
+		return []tmdb.Translation{{Language: "en", Title: en, Overview: enOverview}, {Language: "fr", Title: fr, Overview: frOverview}}
+	}
+	e.tmdb.AddSeason(70523, 1)
+	e.tmdb.AddEpisodes(70523, 1,
+		tmdb.Episode{Number: 1, AirDate: "2017-12-01", Translations: tr("Secrets", "A boy vanishes in Winden.", "Les Secrets", "Un garçon disparaît à Winden.")},
+		tmdb.Episode{Number: 2, AirDate: "2017-12-01", Translations: tr("Lies", "", "Mensonges", "Jonas ment.")},
+		tmdb.Episode{Number: 3, AirDate: "2017-12-01", Translations: tr("Past and Present", "", "Passé et présent", "Ulrich enquête.")},
+		tmdb.Episode{Number: 4, AirDate: "2017-12-01", Translations: tr("Double Lives", "", "Doubles vies", "")}, // missing from Plex
+		tmdb.Episode{Number: 5, AirDate: "2017-12-01", Translations: tr("Truths", "", "Vérités", "")},            // missing from Plex
+		tmdb.Episode{Number: 6, AirDate: "2999-01-01", Translations: tr("Sic Mundus", "", "Sic Mundus", "")})     // not aired: not missing
+	e.tmdb.AddSeason(70523, 2)
+	e.tmdb.AddEpisodes(70523, 2,
+		tmdb.Episode{Number: 1, AirDate: "2019-06-21", Translations: tr("Beginnings and Endings", "", "Débuts et fins", "")},
+		tmdb.Episode{Number: 2, AirDate: "2019-06-21", Translations: tr("Dark Matter", "", "Les Sombres", "")},
+		tmdb.Episode{Number: 3, AirDate: "2019-06-21", Translations: tr("Ghosts", "", "Fantômes", "")}) // missing from Plex
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
 	e.scanAll()
 
 	u, _ := url.Parse(e.srv.URL)
