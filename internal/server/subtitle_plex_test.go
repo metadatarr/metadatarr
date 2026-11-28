@@ -2,6 +2,8 @@ package server
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/metadatarr/metadatarr/internal/plex"
@@ -20,7 +22,7 @@ func seedPlexSync(t *testing.T, analysed, reference bool) *testEnv {
 	}
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999,
-		Media: []plex.Media{{ID: 401, HasVoiceActivity: analysed, Part: []plex.Part{{ID: 501, Stream: streams}}}}})
+		Media: []plex.Media{{ID: 401, HasVoiceActivity: analysed, Part: []plex.Part{{ID: 501, File: `D:\Films\The.Matrix.1999.mkv`, Stream: streams}}}}})
 	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(track(1, 300, 0, "Hello"))))
 	e.pms.SetSubtitleText(14, string(subtitles.FormatSRT(track(1, 300, 2500, "Bonjour"))))
 	if analysed {
@@ -83,8 +85,60 @@ func TestSubtitlePlexSyncWithoutReference(t *testing.T) {
 		d.Draft.Reference == nil || d.Draft.Cues[0].Start != 3000 {
 		t.Fatalf("plex sync = %d %s", r.Code, r.Body)
 	}
-	if r := e.postDraft(map[string]string{"lang": "fr", "stream": "14"}); r.Code != http.StatusConflict {
-		t.Errorf("our alignment without reference = %d, want 409", r.Code)
+	// Without Plex sync, nothing to align against: the track is kept as is.
+	r = e.postDraft(map[string]string{"lang": "fr", "stream": "14"})
+	r.decode(t, &d)
+	if r.Code != http.StatusCreated || d.Draft.ReferenceID != 0 || len(d.Draft.Fit.Segments) != 0 ||
+		!slices.Equal(d.Draft.Cues, d.Draft.Raw) {
+		t.Errorf("draft without reference = %d %s", r.Code, r.Body)
+	}
+}
+
+// The studio's chips: each external French track scored against the
+// reference; an external track can be deleted from Plex, never an image or
+// embedded one.
+func TestSubtitleScoresAndDeleteStream(t *testing.T) {
+	e := seedPlexSync(t, false, true)
+	var sc struct {
+		ReferenceID int            `json:"reference_id"`
+		Scores      map[string]int `json:"scores"`
+	}
+	r := e.do(http.MethodGet, "/api/items/101/subtitles/scores?lang=fr", "")
+	r.decode(t, &sc)
+	if r.Code != http.StatusOK || sc.ReferenceID != 11 || len(sc.Scores) != 1 || sc.Scores["14"] <= 0 || sc.Scores["14"] >= 95 {
+		t.Errorf("scores = %d %s", r.Code, r.Body)
+	}
+
+	for _, tc := range []struct {
+		id   string
+		want int
+	}{
+		{"x", http.StatusBadRequest},
+		{"13", http.StatusBadRequest}, // image, part of the file
+		{"999", http.StatusNotFound},
+		{"14", http.StatusOK},
+		{"14", http.StatusNotFound}, // gone
+	} {
+		if r := e.do(http.MethodDelete, "/api/items/101/subtitles/streams/"+tc.id, ""); r.Code != tc.want {
+			t.Errorf("delete %s = %d %s, want %d", tc.id, r.Code, r.Body, tc.want)
+		}
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); w != "DELETE /library/streams/14" {
+		t.Errorf("writes = %q", w)
+	}
+	var info struct {
+		Streams []subtitleStream `json:"streams"`
+		Files   []string         `json:"files"`
+	}
+	e.do(http.MethodGet, "/api/items/101/subtitles", "").decode(t, &info)
+	if len(info.Streams) != 2 || slices.ContainsFunc(info.Streams, func(x subtitleStream) bool { return x.ID == 14 }) {
+		t.Errorf("streams after delete = %+v", info.Streams)
+	}
+	if !slices.Equal(info.Files, []string{"The.Matrix.1999.mkv"}) {
+		t.Errorf("files = %q, want the name only", info.Files)
+	}
+	if r := newEnv(t).do(http.MethodDelete, "/api/items/101/subtitles/streams/14", ""); r.Code != http.StatusUnauthorized {
+		t.Errorf("delete without a session = %d, want 401", r.Code)
 	}
 }
 
