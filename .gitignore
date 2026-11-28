@@ -21,3 +21,6 @@ web/build/*
 
 # Claude Code
 .claude/worktrees/
+
+# Local process ID file from background runs
+/pid
