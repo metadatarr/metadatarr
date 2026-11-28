@@ -555,8 +555,12 @@ the source of an **AI translation** (#20).
   dimmed flags whose hover gives the reason they can't be used. **Without a
   readable reference** (#37) only "Upload your own file" and "Find a
   subtitle" are offered, with one line saying why (no AI translation, no
-  re-timing): a draft is then kept **as is** (no alignment, score 0, saving
-  needs the override), and candidates rank on hash and file name only. A Matroska file whose `Cues`
+  re-timing): a draft is then kept **as is** (no alignment) and judged on the
+  **film's length** instead of a sync score (`subtitles.CheckLength`, the
+  Plex duration stored on the draft as `film_ms`): its last line must end no
+  more than a minute after the film and not before 70 % of it (end credits).
+  A draft failing it is poor and saving needs the override. Candidates rank
+  on hash and file name only. A Matroska file whose `Cues`
   don't list its subtitle blocks is read whole, once, in the background, one
   file at a time: the studio and the sync check answer `409` with the
   progress until it is done, and the track list shows it.

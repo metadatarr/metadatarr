@@ -22,7 +22,7 @@ func seedPlexSync(t *testing.T, analysed, reference bool) *testEnv {
 	}
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999,
-		Media: []plex.Media{{ID: 401, HasVoiceActivity: analysed, Part: []plex.Part{{ID: 501, File: `D:\Films\The.Matrix.1999.mkv`, Stream: streams}}}}})
+		Media: []plex.Media{{ID: 401, HasVoiceActivity: analysed, Duration: filmMS(14), Part: []plex.Part{{ID: 501, File: `D:\Films\The.Matrix.1999.mkv`, Stream: streams}}}}})
 	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(track(1, 300, 0, "Hello"))))
 	e.pms.SetSubtitleText(14, string(subtitles.FormatSRT(track(1, 300, 2500, "Bonjour"))))
 	if analysed {
@@ -33,6 +33,9 @@ func seedPlexSync(t *testing.T, analysed, reference bool) *testEnv {
 	}
 	return e
 }
+
+// filmMS: the fixture film lasts 5 min past track 14's last line.
+func filmMS(int) int { c := track(1, 300, 2500, ""); return c[len(c)-1].End + 300_000 }
 
 type plexSyncResponse struct {
 	draftResponse
@@ -91,6 +94,29 @@ func TestSubtitlePlexSyncWithoutReference(t *testing.T) {
 	if r.Code != http.StatusCreated || d.Draft.ReferenceID != 0 || len(d.Draft.Fit.Segments) != 0 ||
 		!slices.Equal(d.Draft.Cues, d.Draft.Raw) {
 		t.Errorf("draft without reference = %d %s", r.Code, r.Body)
+	}
+	// It is judged on the film's length instead of a sync score.
+	var lv struct {
+		Poor   bool                   `json:"poor"`
+		Length *subtitles.LengthCheck `json:"length"`
+		Draft  subtitles.Draft        `json:"draft"`
+	}
+	r.decode(t, &lv)
+	if lv.Length == nil || !lv.Length.OK || lv.Poor || lv.Length.Film != filmMS(14) {
+		t.Errorf("length check = %s", r.Body)
+	}
+	// A film far longer than the subtitle: poor, and saving needs the override.
+	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999,
+		Media: []plex.Media{{ID: 401, Duration: 3 * filmMS(14), Part: []plex.Part{{ID: 501, File: `D:\Films\The.Matrix.1999.mkv`,
+			Stream: []plex.Stream{{ID: 14, StreamType: 3, Codec: "srt", LanguageTag: "fr", Key: "/library/streams/14"}}}}}}})
+	r = e.postDraft(map[string]string{"lang": "fr", "stream": "14"})
+	r.decode(t, &lv)
+	if lv.Length == nil || lv.Length.OK || !lv.Poor {
+		t.Fatalf("short subtitle = %s", r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+lv.Draft.ID+"/save", `{}`); r.Code != http.StatusConflict ||
+		!strings.Contains(r.Body, "length check") {
+		t.Errorf("save without override = %d %s", r.Code, r.Body)
 	}
 }
 

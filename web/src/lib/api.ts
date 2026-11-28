@@ -450,6 +450,8 @@ export type SubtitleDraftView = {
 	fit_label: string;
 	threshold: number;
 	poor: boolean;
+	// Set when there is no reference: the subtitle is judged on the film's length instead (ms).
+	length?: { last_end: number; film: number; ok: boolean; reason?: string };
 	downloads_left?: number; // OpenSubtitles.com quota left after this download
 	// Set when the draft was made with Plex sync (#114): its score, ours (when
 	// there is a reference) and whether Plex changed the timing at all.

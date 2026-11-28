@@ -583,12 +583,22 @@
 		</div>
 		{#if view && report}
 			<div class="text-right" aria-live="polite">
-				<p class="rounded-lg px-3 py-1 text-lg font-bold badge-sticker {view.poor ? 'bg-cherry' : 'bg-grass'}">
-					{view.poor ? '⚠' : '✓'} Sync quality {report.score} %, {quality}
-				</p>
-				<p class="mt-1 text-xs text-muted">
-					{Math.round(report.coverage * 100)} % of reference speech covered · {Math.round(report.matched * 100)} % of lines matched
-				</p>
+				{#if view.length}
+					<p class="rounded-lg px-3 py-1 text-lg font-bold badge-sticker {view.poor ? 'bg-cherry' : 'bg-grass'}">
+						{view.poor ? '⚠ Length doesn\'t match the film' : '✓ Length matches the film'}
+					</p>
+					<p class="mt-1 text-xs text-muted">
+						Last line at {clock(view.length.last_end)}{view.length.film ? ` of ${clock(view.length.film)}` : ''} · no reference, so no sync score
+					</p>
+					{#if view.length.reason}<p class="mt-1 text-xs">{view.length.reason}</p>{/if}
+				{:else}
+					<p class="rounded-lg px-3 py-1 text-lg font-bold badge-sticker {view.poor ? 'bg-cherry' : 'bg-grass'}">
+						{view.poor ? '⚠' : '✓'} Sync quality {report.score} %, {quality}
+					</p>
+					<p class="mt-1 text-xs text-muted">
+						{Math.round(report.coverage * 100)} % of reference speech covered · {Math.round(report.matched * 100)} % of lines matched
+					</p>
+				{/if}
 				<p class="mt-1 text-sm">
 					{#if view.draft.saved_at}✓ Saved to Plex {new Date(view.draft.saved_at).toLocaleString()}{dirty || undo.length ? ' · edited since' : ''}
 					{:else}Not saved yet{/if}
@@ -638,7 +648,7 @@
 				{#if !found.opensubtitles}<p class="mt-1 text-xs text-muted">Add an OpenSubtitles.com API key in Settings to search it too, by file hash.</p>{/if}
 				{#if next}
 					<p class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-sun/30 p-2" role="status">
-						Poor sync with this one.
+						{view?.length ? 'Its length doesn\'t match the film.' : 'Poor sync with this one.'}
 						<button type="button" class="btn-sticker px-2 py-0.5 text-xs" disabled={busy} onclick={() => tryCandidate(tried + 1)}>Try the next one: {next.release || next.id}</button>
 					</p>
 				{/if}
@@ -878,7 +888,7 @@
 			<label class="flex items-center gap-2"><input type="checkbox" bind:checked={opts.select} /> Make it the selected subtitle in Plex</label>
 			{#if view.poor}
 				<label class="flex items-center gap-2 font-semibold text-danger">
-					<input type="checkbox" bind:checked={opts.override} /> Sync is below {view.threshold} %: save anyway
+					<input type="checkbox" bind:checked={opts.override} /> {view.length ? 'Length doesn\'t match the film' : `Sync is below ${view.threshold} %`}: save anyway
 				</label>
 			{/if}
 		</fieldset>

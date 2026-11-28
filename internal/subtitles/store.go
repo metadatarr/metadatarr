@@ -28,6 +28,9 @@ type Draft struct {
 	// RawStreamID is the stream Plex downloaded for a draft from its own
 	// subtitle search (0 otherwise); it stays in Plex until deleted (#113).
 	RawStreamID int `json:"raw_stream_id"`
+	// FilmMS is the film's length (ms) for a draft with no reference: it is
+	// checked against it instead (CheckLength); 0 = unknown.
+	FilmMS int `json:"film_ms"`
 	// AIMismatches are the cue texts the AI match check said don't mean what
 	// the reference says (#20); AICheckedAt is when it ran ("" = never).
 	AIMismatches []string `json:"ai_mismatches"`
@@ -58,20 +61,20 @@ func (s *Store) Create(ctx context.Context, d *Draft) error {
 	}
 	ref, raw, cues, fit := mustJSON(d.Reference), mustJSON(d.Raw), mustJSON(d.Cues), mustJSON(d.Fit)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO subtitle_drafts
-		(id, rating_key, lang, source, reference_id, reference, raw, cues, fit, raw_stream_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.RatingKey, d.Lang, d.Source, d.ReferenceID, ref, raw, cues, fit, d.RawStreamID, d.CreatedAt, d.UpdatedAt)
+		(id, rating_key, lang, source, reference_id, reference, raw, cues, fit, raw_stream_id, film_ms, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.RatingKey, d.Lang, d.Source, d.ReferenceID, ref, raw, cues, fit, d.RawStreamID, d.FilmMS, d.CreatedAt, d.UpdatedAt)
 	return err
 }
 
-const draftCols = `id, rating_key, lang, source, reference_id, reference, raw, cues, fit, plex_stream_id, raw_stream_id,
+const draftCols = `id, rating_key, lang, source, reference_id, reference, raw, cues, fit, plex_stream_id, raw_stream_id, film_ms,
 	ai_mismatches, ai_checked_at, saved_at, created_at, updated_at`
 
 func scanDraft(row interface{ Scan(...any) error }, withCues bool) (Draft, error) {
 	var d Draft
 	var ref, raw, cues, fit, mismatches string
 	if err := row.Scan(&d.ID, &d.RatingKey, &d.Lang, &d.Source, &d.ReferenceID, &ref, &raw, &cues, &fit,
-		&d.PlexStreamID, &d.RawStreamID, &mismatches, &d.AICheckedAt, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		&d.PlexStreamID, &d.RawStreamID, &d.FilmMS, &mismatches, &d.AICheckedAt, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
 		return d, err
 	}
 	err := errors.Join(json.Unmarshal([]byte(fit), &d.Fit), json.Unmarshal([]byte(mismatches), &d.AIMismatches))

@@ -234,8 +234,27 @@ func (st *studio) readTrackOf(ctx context.Context, streams []subtitleStream, id 
 func (st *studio) view(d subtitles.Draft) map[string]any {
 	rep := subtitles.Analyze(d.Reference, d.Cues)
 	flagMismatches(d, &rep)
-	return map[string]any{"draft": d, "analysis": rep, "fit_label": d.Fit.Label(),
+	v := map[string]any{"draft": d, "analysis": rep, "fit_label": d.Fit.Label(),
 		"threshold": st.threshold, "poor": rep.Score < st.threshold}
+	if d.ReferenceID == 0 { // nothing to time against: judged on the film's length
+		lc := subtitles.CheckLength(d.Cues, d.FilmMS)
+		v["length"], v["poor"] = lc, !lc.OK
+	}
+	return v
+}
+
+// filmLength is the item's longest version (ms), 0 when Plex can't say.
+func (st *studio) filmLength(ctx context.Context) int {
+	m, err := st.pms.Item(ctx, st.item.RatingKey)
+	if err != nil {
+		slog.Warn("film length", "item", st.item.RatingKey, "err", err)
+		return 0
+	}
+	ms := 0
+	for _, x := range m.Media {
+		ms = max(ms, x.Duration)
+	}
+	return ms
 }
 
 // handleSubtitles lists the item's subtitle tracks, the default reference,
@@ -382,6 +401,9 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 	}
 	d := subtitles.Draft{RatingKey: st.item.RatingKey, Lang: lang, Source: source, ReferenceID: refID,
 		Reference: ref, Raw: raw, Cues: cues, Fit: fit, RawStreamID: rawStreamID}
+	if noRef {
+		d.FilmMS = st.filmLength(r.Context())
+	}
 	if err := s.subtitles.Create(r.Context(), &d); err != nil {
 		slog.Error("create subtitle draft", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not store the draft")
@@ -411,6 +433,10 @@ func (s *Server) draft(w http.ResponseWriter, r *http.Request) (*studio, subtitl
 		slog.Error("read subtitle draft", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not read the draft")
 		return nil, d, false
+	}
+	if d.ReferenceID == 0 && d.FilmMS == 0 {
+		// shortcut: not stored back, so drafts made before film_ms cost one Plex read per request; fine while they are few.
+		d.FilmMS = st.filmLength(r.Context())
 	}
 	return st, d, true
 }
@@ -562,7 +588,12 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "the draft has no cues")
 		return
 	}
-	if rep := subtitles.Analyze(d.Reference, d.Cues); rep.Score < st.threshold && !body.Override {
+	if d.ReferenceID == 0 {
+		if lc := subtitles.CheckLength(d.Cues, d.FilmMS); !lc.OK && !body.Override {
+			writeError(w, http.StatusConflict, "length check failed: "+lc.Reason+": confirm to save anyway")
+			return
+		}
+	} else if rep := subtitles.Analyze(d.Reference, d.Cues); rep.Score < st.threshold && !body.Override {
 		writeError(w, http.StatusConflict, "sync quality "+strconv.Itoa(rep.Score)+" % is below "+strconv.Itoa(st.threshold)+" %: confirm to save anyway")
 		return
 	}

@@ -106,6 +106,7 @@ type Media struct {
 	// HasVoiceActivity is set once Plex has run voice-activity analysis
 	// (needed by AutoSyncedSubtitle).
 	HasVoiceActivity bool   `json:"hasVoiceActivity"`
+	Duration         int    `json:"duration"` // ms
 	Part             []Part `json:"Part"`
 }
 
