@@ -290,7 +290,9 @@
 	let saveError = $state<string | null>(null);
 	let saved = $state(false);
 	const fileName = $derived(
-		`${(item?.title ?? 'Subtitle').replace(/[^\p{L}\p{N} _'()&,!-]+/gu, ' ').trim() || 'Subtitle'}.${lang}${opts.forced ? '.forced' : ''}${opts.hearing_impaired ? '.sdh' : ''}.srt`
+		`${(item?.title ?? 'Subtitle').replace(/[^\p{L}\p{N} _'()&,!-]+/gu, ' ').trim() || 'Subtitle'}${
+			opts.forced || opts.hearing_impaired ? ` (${[opts.forced && 'forced', opts.hearing_impaired && 'SDH'].filter(Boolean).join(', ')})` : ''
+		}.${lang}.srt`
 	);
 	async function openSave() {
 		await flush();

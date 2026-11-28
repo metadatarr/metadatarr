@@ -473,18 +473,22 @@ func (s *Server) handleDeleteSubtitleDraft(w http.ResponseWriter, r *http.Reques
 
 var unsafeName = regexp.MustCompile(`[^\pL\pN _'()&,!-]+`)
 
-// subtitleName is the file name sent to Plex, which guesses the language
-// and flags from it: "The Matrix.fr.forced.srt".
+// subtitleName is the file name sent to Plex, which takes the last tag before
+// ".srt" as the language: the flags go in the name ("The Matrix (forced,
+// SDH).fr.srt"), since a ".sdh" tag would read as Southern Kurdish (#128).
 func subtitleName(title, lang string, forced, sdh bool) string {
-	name := strings.TrimSpace(unsafeName.ReplaceAllString(title, " "))
-	name = cmp.Or(name, "Subtitle") + "." + lang
+	name := cmp.Or(strings.TrimSpace(unsafeName.ReplaceAllString(title, " ")), "Subtitle")
+	var flags []string
 	if forced {
-		name += ".forced"
+		flags = append(flags, "forced")
 	}
 	if sdh {
-		name += ".sdh"
+		flags = append(flags, "SDH")
 	}
-	return name + ".srt"
+	if len(flags) > 0 {
+		name += " (" + strings.Join(flags, ", ") + ")"
+	}
+	return name + "." + lang + ".srt"
 }
 
 // handleSubtitleFile downloads the draft as SRT.

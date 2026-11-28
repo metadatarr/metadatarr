@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -139,6 +140,21 @@ func TestSubtitleStudio(t *testing.T) {
 	if d.Draft.PlexStreamID == 0 || d.Draft.SavedAt == "" ||
 		e.pms.SubtitleText(d.Draft.PlexStreamID) != string(subtitles.FormatSRT(d.Draft.Cues)) {
 		t.Errorf("saved draft = stream %d at %q", d.Draft.PlexStreamID, d.Draft.SavedAt)
+	}
+
+	// Saved again as forced and SDH: the flags go before the language, which
+	// Plex reads from the last tag (".sdh" would be Southern Kurdish, #128).
+	if r := e.do(http.MethodPost, base+"/save", `{"forced":true,"hearing_impaired":true}`); r.Code != http.StatusOK {
+		t.Fatalf("save forced SDH = %d %s", r.Code, r.Body)
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "title=The+Matrix+%28forced%2C+SDH%29.fr.srt") {
+		t.Errorf("no forced SDH upload in:\n%s", w)
+	}
+	var listed struct{ Streams []subtitleStream }
+	e.do(http.MethodGet, base, "").decode(t, &d)
+	e.do(http.MethodGet, "/api/items/101/subtitles?lang=fr", "").decode(t, &listed)
+	if i := slices.IndexFunc(listed.Streams, func(x subtitleStream) bool { return x.ID == d.Draft.PlexStreamID }); i < 0 || listed.Streams[i].Language != "fr" {
+		t.Errorf("forced SDH stream %d not in French: %+v", d.Draft.PlexStreamID, listed.Streams)
 	}
 
 	// Another film's subtitle: poor sync, saved only with override.

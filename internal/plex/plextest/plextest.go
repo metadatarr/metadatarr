@@ -677,14 +677,11 @@ func (p *PMS) uploadSubtitle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	// PMS 1.43 takes the last tag before the extension as the language, even
+	// "forced" or "sdh" ("sdh" is Southern Kurdish), and sets no flag from them.
 	lang := ""
 	if parts := strings.Split(q.Get("title"), "."); len(parts) >= 3 {
 		lang = parts[len(parts)-2]
-		for _, f := range []string{"forced", "sdh"} {
-			if lang == f && len(parts) >= 4 {
-				lang = parts[len(parts)-3]
-			}
-		}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
