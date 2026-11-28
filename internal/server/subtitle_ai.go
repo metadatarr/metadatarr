@@ -71,6 +71,29 @@ type translationSrc struct {
 	// mergedFrom is the reference's cue count when it was roll-up captions
 	// merged into whole lines, else 0.
 	mergedFrom int
+	lyrics     []bool // per cue: song lyrics (♪), kept as they are
+}
+
+// toTranslate returns the texts sent to the model: every cue but lyrics.
+func (src translationSrc) toTranslate() []string {
+	var out []string
+	for i, c := range src.cues {
+		if !src.lyrics[i] {
+			out = append(out, c.Text)
+		}
+	}
+	return out
+}
+
+// lyricCount is how many cues are kept as they are.
+func (src translationSrc) lyricCount() int {
+	n := 0
+	for _, l := range src.lyrics {
+		if l {
+			n++
+		}
+	}
+	return n
 }
 
 // translationSource reads the reference to translate (?reference= or the
@@ -85,6 +108,7 @@ func (st *studio) translationSource(ctx context.Context, refID int, lang string)
 	if src.cues, rollUp = subtitles.MergeRollUp(ref); rollUp {
 		src.mergedFrom = len(ref)
 	}
+	src.lyrics = subtitles.Lyrics(src.cues)
 	if streams, err := st.streams(ctx); err == nil {
 		for _, x := range streams {
 			if x.ID == refID {
@@ -96,14 +120,6 @@ func (st *studio) translationSource(ctx context.Context, refID int, lang string)
 		return src, &apiError{http.StatusBadRequest, "the reference is already in " + lang + ": pick a track in another language"}
 	}
 	return src, nil
-}
-
-func texts(cues []subtitles.Cue) []string {
-	out := make([]string, len(cues))
-	for i, c := range cues {
-		out[i] = c.Text
-	}
-	return out
 }
 
 // handleSubtitleTranslateEstimate answers the expected cost of translating
@@ -124,13 +140,13 @@ func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	e, err := s.ai.EstimateSubtitle(r.Context(), s.subtitleWork(r.Context(), st.item, src.refID, src.refLang, lang), texts(src.cues))
+	e, err := s.ai.EstimateSubtitle(r.Context(), s.subtitleWork(r.Context(), st.item, src.refID, src.refLang, lang), src.toTranslate())
 	if err != nil {
 		aiError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"estimate": e, "reference_id": src.refID, "reference_lang": src.refLang,
-		"merged_from": src.mergedFrom})
+		"merged_from": src.mergedFrom, "lyrics": src.lyricCount()})
 }
 
 // handleSubtitleTranslate translates the reference into lang and starts a
@@ -157,14 +173,18 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	t, err := s.ai.TranslateSubtitle(ctx, s.subtitleWork(ctx, st.item, src.refID, src.refLang, body.Lang), texts(src.cues), body.Regenerate)
+	t, err := s.ai.TranslateSubtitle(ctx, s.subtitleWork(ctx, st.item, src.refID, src.refLang, body.Lang), src.toTranslate(), body.Regenerate)
 	if err != nil {
 		aiError(w, err)
 		return
 	}
 	cues := slices.Clone(src.cues)
+	next := t.Texts
 	for i := range cues {
-		cues[i].Text = t.Texts[i]
+		if src.lyrics[i] {
+			continue // lyrics stay as they are
+		}
+		cues[i].Text, next = next[0], next[1:]
 	}
 	d := subtitles.Draft{RatingKey: st.item.RatingKey, Lang: body.Lang, ReferenceID: src.refID, Reference: src.ref,
 		Source: aiSourcePrefix + " (" + t.Model + ") of track #" + strconv.Itoa(src.refID),
@@ -175,7 +195,7 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	v := st.view(d)
-	v["ai"], v["merged_from"] = t, src.mergedFrom
+	v["ai"], v["merged_from"], v["lyrics"] = t, src.mergedFrom, src.lyricCount()
 	writeJSON(w, http.StatusCreated, v)
 }
 

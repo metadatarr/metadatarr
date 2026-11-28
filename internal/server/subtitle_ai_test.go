@@ -223,3 +223,44 @@ func TestSubtitleTranslateRollUp(t *testing.T) {
 		t.Fatalf("translate = %d merged %d, %d cues, cue 1 %+v", r.Code, tr.MergedFrom, len(c), c[min(1, len(c)-1)])
 	}
 }
+
+// Song lyrics (♪, also wrapped over several cues) are kept as they are: never
+// sent to the model, nor counted in the estimate (#20).
+func TestSubtitleTranslateKeepsLyrics(t *testing.T) {
+	e := configured(t)
+	seedSubtitles(e)
+	var cues []subtitles.Cue
+	for k := range 20 {
+		at := 1000 + k*4000
+		texts := []string{fmt.Sprintf("Hello number %d", k), "♪ SING A LONG SONG AND", fmt.Sprintf("ALONG WITH ME %d ♪", k)}
+		for j, x := range texts {
+			cues = append(cues, subtitles.Cue{Start: at + j*1200, End: at + j*1200 + 1000, Text: x})
+		}
+	}
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key"}`)
+	e.scanAll()
+	e.ai.Reply = fakeSubtitleModel
+
+	var est struct {
+		Estimate ai.SubtitleEstimate `json:"estimate"`
+		Lyrics   int                 `json:"lyrics"`
+	}
+	e.do(http.MethodGet, "/api/items/101/subtitles/translate?lang=fr&reference=11", "").decode(t, &est)
+	if est.Lyrics != 40 || est.Estimate.Cues != 20 {
+		t.Fatalf("estimate = %+v", est)
+	}
+	var tr draftResponse
+	r := e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr","reference":11}`)
+	r.decode(t, &tr)
+	c := tr.Draft.Cues
+	if r.Code != http.StatusCreated || len(c) != 60 || c[0].Text != "FR Hello number 0" ||
+		c[1].Text != "♪ SING A LONG SONG AND" || c[2].Text != "ALONG WITH ME 0 ♪" || c[3].Text != "FR Hello number 1" {
+		t.Fatalf("translate = %d %d cues %q", r.Code, len(c), []string{c[0].Text, c[1].Text, c[2].Text, c[3].Text})
+	}
+	for _, ch := range e.ai.Chats() {
+		if strings.Contains(ch.Messages[1].Content, "SING") || strings.Contains(ch.Messages[1].Content, "ALONG") {
+			t.Fatalf("lyrics sent to the model: %.200s", ch.Messages[1].Content)
+		}
+	}
+}

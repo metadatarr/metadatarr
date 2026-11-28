@@ -571,7 +571,12 @@ the source of an **AI translation** (#20).
   becomes one cue with the new line, from its first word to the end of that
   screen, without the line that scrolled up. The studio says so ("7,754 cues
   merged into 1,437 whole lines"); the draft keeps the original track as
-  its reference. The prompt gives the title and year (show and SxxEyy for an
+  its reference.
+  **Song lyrics are not translated**: a line with ♪ or ♫, or one that goes
+  on with a lyric wrapped over several cues (the line before has words after
+  its last note, within 2 s), is kept as it is in the draft and never sent to
+  the model; the estimate counts only the other lines and the studio says
+  how many lyric lines are kept. The prompt gives the title and year (show and SxxEyy for an
   episode), the synopsis (Plex's, else TMDB's) and the main character names
   (TMDB credits, `aggregate_credits` for shows, fetched with the entity
   during scans and cached in `tmdb_entities.characters`), the subtitle rules

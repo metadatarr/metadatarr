@@ -456,6 +456,7 @@ export type SubtitleDraftView = {
 	plex_sync?: { plex: number; ours?: number; changed: boolean };
 	ai?: { model: string; cost: number; cached: boolean; created_at: string }; // an AI translation (#20)
 	merged_from?: number; // the reference's cue count when roll-up captions were merged into lines (0: not)
+	lyrics?: number; // lines of song lyrics (♪) kept as they are, not translated
 	match?: { checked: number; mismatches: number; model: string; cost: number }; // an AI match check
 };
 // The expected size and cost of an AI translation of the reference (#20);
@@ -466,6 +467,7 @@ export type SubtitleAIEstimate = {
 	reference_id: number;
 	reference_lang: string;
 	merged_from: number; // the reference's cue count when it was roll-up captions merged into lines, else 0
+	lyrics: number; // lines of song lyrics (♪) kept as they are: estimate.cues counts the others
 };
 // A subtitle to try (#108): from Plex's own search or OpenSubtitles.com.
 export type SubtitleCandidate = {

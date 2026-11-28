@@ -573,11 +573,19 @@
 					{#if estimate?.merged_from}
 						<p class="mt-2 rounded-lg bg-sun/30 p-2 text-xs" role="status">
 							⚠ The reference is live roll-up captions (a new cue for every word): its {estimate.merged_from.toLocaleString()} cues
-							are merged into {estimateFor.cues.toLocaleString()} whole lines before translating, so each line is sent once.
+							are merged into {(estimateFor.cues + estimate.lyrics).toLocaleString()} whole lines before translating, so each line is sent once.
+						</p>
+					{/if}
+					{#if estimate?.lyrics}
+						<p class="mt-2 text-xs">
+							♪ {estimate.lyrics.toLocaleString()} lines of song lyrics are kept as they are: only the
+							{estimateFor.cues.toLocaleString()} lines of speech are translated.
 						</p>
 					{/if}
 					<p class="mt-2">
-						{#if estimateFor.cached}
+						{#if !estimateFor.cues}
+							Only lyrics: <b>nothing to translate, no cost</b>.
+						{:else if estimateFor.cached}
 							{estimateFor.cues.toLocaleString()} lines: <b>already translated, no cost</b>.
 						{:else}
 							{#if estimateFor.done}{estimateFor.done.toLocaleString()} of {estimateFor.cues.toLocaleString()} lines are already translated from an earlier try; the rest:{:else}{estimateFor.cues.toLocaleString()} lines:{/if}
@@ -588,7 +596,7 @@
 					</p>
 					<button type="button" class="btn-sticker mt-2 px-2 py-0.5 text-xs font-semibold" onclick={translateAI} disabled={!!aiBusy || busy}>
 						{#if aiBusy === 'translate'}Translating… {estimateFor.batches} request{estimateFor.batches > 1 ? 's' : ''}, 4 at a time{estimateFor.batches > 8 ? ': a few minutes' : ''}
-						{:else if estimateFor.cached}Open the translation
+						{:else if estimateFor.cached || !estimateFor.cues}Open the translation
 						{:else}{estimateFor.done ? 'Translate the rest' : 'Translate'} (about {usd(estimateFor.cost)}){/if}
 					</button>
 					{#if aiBusy === 'translate'}

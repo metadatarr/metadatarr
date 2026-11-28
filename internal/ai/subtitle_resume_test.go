@@ -85,7 +85,8 @@ func TestTranslateSubtitleCancelledKeepsBatches(t *testing.T) {
 	e.f.Reply = func(req ai.ChatRequest) aitest.Answer {
 		if strings.Contains(req.Messages[1].Content, "numbers 51 to 60") {
 			time.Sleep(200 * time.Millisecond) // the first batch (run alongside) has its answer
-			cancel()                           // then the second one is cut off
+			cancel()                           // then the second one is cut off,
+			time.Sleep(time.Second)            // and never answers before the client gives up
 		}
 		return ok(req)
 	}
