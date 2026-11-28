@@ -18,11 +18,19 @@
 	let threshold = $state(80);
 	let error = $state<string | null>(null);
 	let loading = $state(true);
-	let library = $state('');
-	let tab = $state<Tab>('attention');
-	let query = $state('');
-	let sort = $state<'title' | 'score'>('score');
+	// The filters survive navigating to an item and back (this browser tab only).
+	type Filters = { library: string; tab: Tab; query: string; sort: 'score' | 'best' | 'title'; audio: string };
+	const saved: Partial<Filters> = JSON.parse(sessionStorage.getItem('subtitles.filters') ?? '{}');
+	let library = $state(saved.library ?? '');
+	let tab = $state<Tab>(saved.tab ?? 'attention');
+	let query = $state(saved.query ?? '');
+	let sort = $state<Filters['sort']>(saved.sort ?? 'score');
+	let audio = $state(saved.audio ?? '');
 	let limit = $state(100);
+	$effect(() => {
+		const f: Filters = { library, tab, query, sort, audio };
+		sessionStorage.setItem('subtitles.filters', JSON.stringify(f));
+	});
 
 	async function load() {
 		try {
@@ -55,7 +63,8 @@
 		}
 	}
 	const attention: State[] = ['missing', 'desync', 'unchecked', 'no_reference', 'error'];
-	const inLibrary = $derived(rows.filter((r) => !library || r.library_key === library));
+	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio))));
+	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
 	const tabs = $derived<{ value: Tab; label: string; hint: string }[]>([
 		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, no reference to measure it with, or the measure failed.' },
 		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language: add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
@@ -87,7 +96,7 @@
 			.filter((r) => inTab(stateOf(r), tab))
 			.filter((r) => !query || matches(r, query.toLowerCase()))
 			.toSorted((a, b) => groupRank.get(groupOf(a))! - groupRank.get(groupOf(b))! ||
-				(sort === 'score' ? rank(a) - rank(b) : 0) || order.get(a.rating_key)! - order.get(b.rating_key)!)
+				(sort === 'score' ? rank(a) - rank(b) : sort === 'best' ? best(a) - best(b) : 0) || order.get(a.rating_key)! - order.get(b.rating_key)!)
 	);
 	const visible = $derived(shown.slice(0, limit));
 	// Worst first: missing, then by score, then unchecked and the rest.
@@ -98,6 +107,11 @@
 		if (s === 'desync' || s === 'synced') return r.check!.score;
 		return s === 'error' ? 200 : s === 'unchecked' ? 300 : 400;
 	}
+	// Best first: the measured ones by score, highest first, then the rest worst first.
+	const best = (r: SubtitleOverviewRow) => {
+		const s = stateOf(r);
+		return s === 'desync' || s === 'synced' ? -r.check!.score : 1000 + rank(r);
+	};
 
 	// Checks: two at a time, from a click; each one reads two tracks from Plex.
 	let queue = $state<string[]>([]);
@@ -254,8 +268,13 @@
 		{#each libraries as [key, title] (key)}<option value={key}>{title}</option>{/each}
 	</select>
 	<input bind:value={query} type="search" placeholder="Search a title or show" aria-label="Search a title or show" class="input-sticker px-2 py-1.5" />
+	<select bind:value={audio} aria-label="Audio language" class="input-sticker px-2 py-1.5" onchange={() => (limit = 100)}>
+		<option value="">Any audio</option>
+		{#each audioLangs as l (l)}<option value={l}>{flag(l)} {langName(l)}</option>{/each}
+	</select>
 	<select bind:value={sort} aria-label="Sort" class="input-sticker px-2 py-1.5">
-		<option value="score">Worst first</option>
+		<option value="score">Worst sync first</option>
+		<option value="best">Best sync first</option>
 		<option value="title">Title</option>
 	</select>
 	<span class="ml-auto flex items-center gap-2">
@@ -316,7 +335,11 @@
 				<tr>
 					<th class="p-2">Title</th>
 					{#each kinds as k (k.kind)}<th class="p-2">{k.label}</th>{/each}
-					<th class="p-2">Sync quality</th>
+					<th class="p-2" aria-sort={sort === 'score' ? 'ascending' : sort === 'best' ? 'descending' : 'none'}>
+						<button type="button" class="hover:underline" title="Sort by sync quality" onclick={() => (sort = sort === 'score' ? 'best' : 'score')}>
+							Sync quality {sort === 'score' ? '↑' : sort === 'best' ? '↓' : ''}
+						</button>
+					</th>
 					<th class="p-2">After auto-alignment</th>
 					<th class="p-2"><span class="sr-only">Actions</span></th>
 				</tr>
