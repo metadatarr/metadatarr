@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -180,5 +181,32 @@ func TestSubtitlePlexSyncNotAnalysed(t *testing.T) {
 	e := seedPlexSync(t, false, true)
 	if r := e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"}); r.Code != http.StatusConflict {
 		t.Errorf("plex sync without analysis = %d %s, want 409", r.Code, r.Body)
+	}
+}
+
+// Write it by hand: the reference's timing with empty lines; only written lines reach Plex.
+func TestSubtitleBlankDraft(t *testing.T) {
+	e := seedPlexSync(t, false, true)
+	var d draftResponse
+	r := e.postDraft(map[string]string{"lang": "fr", "blank": "1"})
+	r.decode(t, &d)
+	if r.Code != http.StatusCreated || d.Draft.ReferenceID != 11 || len(d.Draft.Cues) != len(d.Draft.Reference) ||
+		d.Draft.Cues[0].Start != d.Draft.Reference[0].Start || d.Draft.Cues[0].Text != "" {
+		t.Fatalf("blank draft = %d %.300s", r.Code, r.Body)
+	}
+	cues := d.Draft.Cues
+	cues[0].Text = "Bonjour"
+	body, _ := json.Marshal(map[string]any{"cues": cues})
+	base := "/api/items/101/subtitles/drafts/" + d.Draft.ID
+	if r := e.do(http.MethodPatch, base, string(body)); r.Code != http.StatusOK {
+		t.Fatalf("edit = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodGet, base+"/file", ""); r.Code != http.StatusOK || strings.Count(r.Body, "-->") != 1 || !strings.Contains(r.Body, "Bonjour") {
+		t.Errorf("file = %d %q", r.Code, r.Body)
+	}
+	// Without a reference there is no timing to start from.
+	e = seedPlexSync(t, false, false)
+	if r := e.postDraft(map[string]string{"lang": "fr", "blank": "1"}); r.Code != http.StatusConflict {
+		t.Errorf("blank without reference = %d %s", r.Code, r.Body)
 	}
 }

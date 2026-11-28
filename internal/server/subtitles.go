@@ -326,9 +326,13 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 	lang, candidate := r.FormValue("lang"), r.FormValue("candidate")
 	refID, refErr := strconv.Atoi(cmp.Or(r.FormValue("reference"), "0"))
 	streamID, streamErr := strconv.Atoi(cmp.Or(r.FormValue("stream"), "0"))
-	plexSync := r.FormValue("plex_sync") == "1"
+	plexSync, blank := r.FormValue("plex_sync") == "1", r.FormValue("blank") == "1"
 	if !langParam.MatchString(lang) || refErr != nil || streamErr != nil || (plexSync && streamID == 0) {
 		writeError(w, http.StatusBadRequest, fields)
+		return
+	}
+	if blank {
+		s.createBlankDraft(w, r, lang, refID)
 		return
 	}
 	var data []byte
@@ -420,6 +424,32 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 		v["plex_sync"] = compare
 	}
 	writeJSON(w, http.StatusCreated, v)
+}
+
+// createBlankDraft starts a draft to write by hand (blank=1): the reference's
+// timing with empty lines, filled in the studio; empty ones are never saved.
+func (s *Server) createBlankDraft(w http.ResponseWriter, r *http.Request, lang string, refID int) {
+	st, ok := s.openStudio(w, r)
+	if !ok {
+		return
+	}
+	ref, refID, apiErr := st.readReference(r.Context(), refID, lang)
+	if apiErr != nil {
+		writeError(w, apiErr.status, apiErr.msg)
+		return
+	}
+	cues := make([]subtitles.Cue, len(ref))
+	for i, c := range ref {
+		cues[i] = subtitles.Cue{Start: c.Start, End: c.End}
+	}
+	d := subtitles.Draft{RatingKey: st.item.RatingKey, Lang: lang, Source: "Written by hand", ReferenceID: refID,
+		Reference: ref, Raw: cues, Cues: slices.Clone(cues), Fit: subtitles.Fit{Ratio: 1, Segments: []subtitles.Segment{}}}
+	if err := s.subtitles.Create(r.Context(), &d); err != nil {
+		slog.Error("create subtitle draft", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not store the draft")
+		return
+	}
+	writeJSON(w, http.StatusCreated, st.view(d))
 }
 
 // draft loads the draft named in the path, answering 404 itself.

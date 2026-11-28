@@ -710,7 +710,11 @@ the source of an **AI translation** (#20).
   which subtitle in the language Plex has selected (external, in the file, or
   none). Drafts no track stands for (an upload, a download, an AI
   translation) are dashed `✎` chips beside them, ✕ discards one; there is no
-  separate drafts list. Then the upload zone; a timeline with a reference lane, a proposed lane and a
+  separate drafts list. With a reference but no subtitle in the language, the
+  studio opens a draft **written by hand** (`blank=1`): the reference's timing
+  with empty lines to fill in, a count of the lines written, and empty lines
+  never saved (`FormatSRT` skips them). "✍ Write it by hand" starts one too.
+  Then the upload zone; a timeline with a reference lane, a proposed lane and a
   faint "Downloaded" lane (the file's own timing) on a shared axis, the
   fit's offsets and cuts drawn on it, matched / missing / extra lines told
   apart by colour *and* dashed borders, zoom, pan and a mini-map; a

@@ -208,8 +208,13 @@ func assText(s string) string {
 // FormatSRT writes cues as an SRT file (UTF-8, CRLF line ends as most players expect).
 func FormatSRT(cues []Cue) []byte {
 	var b bytes.Buffer
-	for i, c := range cues {
-		fmt.Fprintf(&b, "%d\r\n%s --> %s\r\n%s\r\n\r\n", i+1, srtStamp(c.Start), srtStamp(c.End),
+	n := 0
+	for _, c := range cues {
+		if strings.TrimSpace(c.Text) == "" {
+			continue // an empty SRT entry breaks players (e.g. a line not written yet in a hand-made draft)
+		}
+		n++
+		fmt.Fprintf(&b, "%d\r\n%s --> %s\r\n%s\r\n\r\n", n, srtStamp(c.Start), srtStamp(c.End),
 			strings.ReplaceAll(c.Text, "\n", "\r\n"))
 	}
 	return b.Bytes()

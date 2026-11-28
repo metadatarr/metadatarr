@@ -34,6 +34,8 @@
 			]);
 			refChoice = info.reference_id;
 			if (info.drafts.length && !view) await open(info.drafts[0].id);
+			// No subtitle in this language yet, but a reference: start writing it by hand.
+			else if (!view && !info.has_lang && info.reference_id) await upload(undefined, false, true);
 		} catch (e) {
 			error = (e as Error).message;
 		}
@@ -63,14 +65,16 @@
 	// upload starts a draft from a file, a track already in Plex (its id) or a
 	// search candidate ("source:id", downloaded now, on this click).
 	// sync: the track re-timed by Plex's voice-activity data, kept as is.
-	async function upload(file: File | number | string | undefined, sync = false) {
-		if (!file) return;
+	// blank: no file, the reference's timing with empty lines to write by hand.
+	async function upload(file: File | number | string | undefined, sync = false, blank = false) {
+		if (!file && !blank) return;
 		busy = true;
 		error = null;
 		const form = new FormData();
-		if (typeof file === 'number') form.set('stream', String(file));
+		if (blank) form.set('blank', '1');
+		else if (typeof file === 'number') form.set('stream', String(file));
 		else if (typeof file === 'string') form.set('candidate', file);
-		else form.set('file', file);
+		else if (file) form.set('file', file);
 		form.set('lang', lang);
 		if (sync) form.set('plex_sync', '1');
 		if (refChoice) form.set('reference', String(refChoice));
@@ -342,7 +346,10 @@
 	const report = $derived(view?.analysis);
 	const fresh = $derived(!!report && report.cues.length === cues.length);
 	const cueMatched = $derived(cues.map((_, i) => (fresh ? report!.cues[i].match >= 0 : true)));
-	const cueIssues = $derived(cues.map((_, i) => (fresh ? report!.cues[i].issues.filter((x) => x !== 'unmatched').length : 0)));
+	// In a draft written by hand, an empty line is still to write, not an issue.
+	const handMade = $derived(view?.draft.source === 'Written by hand');
+	const realIssues = (l: string[]) => (handMade ? l.filter((x) => x !== 'empty') : l);
+	const cueIssues = $derived(cues.map((_, i) => (fresh ? realIssues(report!.cues[i].issues).filter((x) => x !== 'unmatched').length : 0)));
 	const quality = $derived(
 		!report ? null : report.score >= (view?.threshold ?? 80) ? (report.score >= 90 ? 'Good' : 'Fair') : 'Poor sync'
 	);
@@ -449,7 +456,7 @@
 	const inWin = $derived(
 		cues.flatMap((c, i) => (win.whole || (c.end >= win.start && c.start <= win.end) ? [i] : []))
 	);
-	const issuesOf = (i: number) => (fresh ? report!.cues[i].issues : []);
+	const issuesOf = (i: number) => (fresh ? realIssues(report!.cues[i].issues) : []);
 	const warned = $derived(inWin.filter((i) => issuesOf(i).some(isWarning)));
 	const errored = $derived(inWin.filter((i) => issuesOf(i).some((x) => !isWarning(x))));
 	function draw() {
@@ -636,6 +643,9 @@
 					<p class="mt-1 text-xs text-muted">
 						{Math.round(report.coverage * 100)} % of reference speech covered · {Math.round(report.matched * 100)} % of lines matched
 					</p>
+					{#if handMade}
+						<p class="mt-1 text-xs">{cues.filter((c) => c.text.trim()).length.toLocaleString()} of {cues.length.toLocaleString()} lines written: empty ones are not saved.</p>
+					{/if}
 					{#if chosen && chosen in scores && scores[chosen] !== report.score}
 						<p class="mt-1 text-xs">The track in Plex scores {scores[chosen]} % as it is{view.draft.saved_at ? '' : ': save this draft to apply the re-timing'}.</p>
 					{/if}
@@ -651,6 +661,10 @@
 	<!-- Sources: each opens in a dialog -->
 	<section class="mt-4 flex flex-wrap items-center gap-2 text-sm">
 		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => uploadDialog?.showModal()}>⬆ Upload a file</button>
+		{#if hasRef}
+			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => upload(undefined, false, true)}
+				title="The reference's timing with empty lines: type the translation next to each one. Empty lines are never saved.">✍ Write it by hand</button>
+		{/if}
 		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => (findDialog?.showModal(), found || search())}>🔎 Find a subtitle</button>
 		{#if aiOn && hasRef}
 			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
