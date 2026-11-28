@@ -26,7 +26,8 @@ import (
 // route for tracks embedded in the file (embedded.go); the writes
 // are the upload from handleSaveSubtitle and Plex downloading a picked search
 // result (subtitle_sources.go), each restoring the subtitle selection Plex
-// changes, on an explicit click.
+// changes, and deleting an external track (handleDeleteSubtitleStream), each
+// on an explicit click.
 
 const maxSubtitleFile = 2 << 20
 
@@ -258,8 +259,17 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read the drafts")
 		return
 	}
+	// The media files' names (not their paths), one per version.
+	files := []string{}
+	for _, media := range m.Media {
+		for _, p := range media.Part {
+			if name := p.File[strings.LastIndexAny(p.File, `/\`)+1:]; name != "" && !slices.Contains(files, name) {
+				files = append(files, name)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"lang": lang, "target_language": st.item.TargetLanguage, "streams": streams,
+		"lang": lang, "target_language": st.item.TargetLanguage, "streams": streams, "files": files,
 		"reference_id": pickReference(streams, st.prefs, lang),
 		"has_lang":     slices.ContainsFunc(streams, func(x subtitleStream) bool { return x.Language == lang }),
 		"drafts":       drafts, "threshold": st.threshold,
@@ -333,8 +343,9 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ref, refID, apiErr := st.readReference(r.Context(), refID, lang)
-	if apiErr == errNoReference && synced != nil {
-		ref, apiErr = []subtitles.Cue{}, nil // Plex sync needs none
+	noRef := apiErr == errNoReference
+	if noRef {
+		ref, apiErr = []subtitles.Cue{}, nil // nothing to time against: kept as is
 	}
 	if apiErr != nil {
 		writeError(w, apiErr.status, apiErr.msg)
@@ -355,6 +366,8 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 			ours, _ := subtitles.Align(ref, raw)
 			compare["ours"] = subtitles.Analyze(ref, ours).Score
 		}
+	} else if noRef {
+		cues, fit = slices.Clone(raw), subtitles.Fit{Ratio: 1, Segments: []subtitles.Segment{}}
 	} else {
 		cues, fit = subtitles.Align(ref, raw)
 	}
@@ -591,17 +604,119 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 		if err := s.subtitles.MarkSaved(ctx, &d, newID); err != nil {
 			slog.Error("mark subtitle draft saved", "err", err)
 		}
-		// The subtitles changed: measure the sync again (only reads). If that
-		// can't be done now, drop the stale check (the item shows as not measured).
-		if c, apiErr := s.measureSync(ctx, st, streams); streams != nil && apiErr == nil && c.Status != subtitles.SyncError {
-			if err := s.subtitles.SaveSync(ctx, d.RatingKey, &c); err != nil {
-				slog.Error("save subtitle sync check", "err", err)
-			}
-		} else if err := s.subtitles.ForgetSync(ctx, d.RatingKey); err != nil {
-			slog.Error("forget subtitle sync check", "err", err)
-		}
+		s.remeasureSync(ctx, st, streams)
 		return nil
 	})
+}
+
+// remeasureSync measures the sync again after the item's subtitles changed
+// (only reads). If that can't be done now (streams nil: the item could not be
+// re-read), the stale check is dropped (the item shows as not measured).
+func (s *Server) remeasureSync(ctx context.Context, st *studio, streams []subtitleStream) {
+	key := st.item.RatingKey
+	if c, apiErr := s.measureSync(ctx, st, streams); streams != nil && apiErr == nil && c.Status != subtitles.SyncError {
+		if err := s.subtitles.SaveSync(ctx, key, &c); err != nil {
+			slog.Error("save subtitle sync check", "err", err)
+		}
+	} else if err := s.subtitles.ForgetSync(ctx, key); err != nil {
+		slog.Error("forget subtitle sync check", "err", err)
+	}
+}
+
+// handleDeleteSubtitleStream deletes one of the item's external subtitle
+// tracks from Plex (DELETE /library/streams/{id}), on an explicit click.
+// Embedded tracks are part of the media file and are refused.
+func (s *Server) handleDeleteSubtitleStream(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "stream id must be a number")
+		return
+	}
+	st, ok := s.openStudio(w, r)
+	if !ok {
+		return
+	}
+	streams, err := st.streams(r.Context())
+	if err != nil {
+		slog.Warn("subtitle streams", "item", st.item.RatingKey, "err", err)
+		writeError(w, http.StatusBadGateway, "could not read the item from Plex")
+		return
+	}
+	i := slices.IndexFunc(streams, func(x subtitleStream) bool { return x.ID == id })
+	if i < 0 {
+		writeError(w, http.StatusNotFound, "not one of this item's subtitle tracks")
+		return
+	}
+	if streams[i].Kind != "external" {
+		writeError(w, http.StatusBadRequest, "only external subtitles can be deleted: an embedded track is part of the media file")
+		return
+	}
+	s.writeToPlex(w, r, func(pms *plex.PMS) error {
+		ctx := r.Context()
+		if err := pms.DeleteStream(ctx, id); err != nil {
+			return err
+		}
+		after, err := st.streams(ctx)
+		if err != nil {
+			slog.Warn("re-read item after subtitle delete", "item", st.item.RatingKey, "err", err)
+		}
+		s.remeasureSync(ctx, st, after)
+		return nil
+	})
+}
+
+// handleSubtitleScores scores each external subtitle in ?lang= against the
+// reference (?reference=, default the preferred one), as is: the studio's
+// chips show it. It only reads; 409 when there is no readable reference.
+func (s *Server) handleSubtitleScores(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.openStudio(w, r)
+	if !ok {
+		return
+	}
+	lang := cmp.Or(r.URL.Query().Get("lang"), st.item.TargetLanguage)
+	refID, err := strconv.Atoi(cmp.Or(r.URL.Query().Get("reference"), "0"))
+	if !langParam.MatchString(lang) || err != nil {
+		writeError(w, http.StatusBadRequest, "lang must be a two-letter language code, reference a stream id")
+		return
+	}
+	ctx := r.Context()
+	streams, err := st.streams(ctx)
+	if err != nil {
+		slog.Warn("subtitle streams", "item", st.item.RatingKey, "err", err)
+		writeError(w, http.StatusBadGateway, "could not read the item from Plex")
+		return
+	}
+	if refID == 0 {
+		refID = pickReference(streams, st.prefs, lang)
+	}
+	if refID == 0 {
+		writeError(w, errNoReference.status, errNoReference.msg)
+		return
+	}
+	refData, apiErr := st.readTrackOf(ctx, streams, refID)
+	if apiErr != nil {
+		writeError(w, apiErr.status, apiErr.msg)
+		return
+	}
+	ref, err := subtitles.Parse(refData)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "the reference subtitle has no readable cues")
+		return
+	}
+	scores := map[string]int{}
+	for _, x := range streams {
+		if x.Kind != "external" || x.Language != lang {
+			continue
+		}
+		data, apiErr := st.readTrackOf(ctx, streams, x.ID)
+		if apiErr != nil {
+			continue // left out: the studio shows "—"
+		}
+		if cand, err := subtitles.Parse(data); err == nil {
+			scores[strconv.Itoa(x.ID)] = subtitles.Analyze(ref, cand).Score
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"reference_id": refID, "scores": scores})
 }
 
 // handleSubtitleOverview lists every movie and episode with whether it has a subtitle in

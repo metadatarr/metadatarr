@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Mascot from '#lib/components/Mascot.svelte';
-	import { flag, langName } from '#lib/flags.ts';
+	import TrackFlags from '#lib/components/TrackFlags.svelte';
+	import { flag } from '#lib/flags.ts';
 	import { api, episodeCode, type SubtitleOverviewRow, type SyncCheck } from '#lib/api.ts';
 
 	// Subtitle studio overview (#105, #21): every movie and episode (grouped by
@@ -151,17 +152,81 @@
 		error: { icon: '!', label: 'Measure failed', cls: 'bg-sun text-on-fill' }
 	};
 	type Kind = 'audio' | 'embedded' | 'external';
-	const isRef = (r: SubtitleOverviewRow, kind: Kind, l: string) =>
-		r.check?.status === 'checked' && r.check.reference_kind === kind && r.check.reference_lang === l;
-	// The library language and the reference first, then the rest; at most 4
-	// shown so a long list stays narrow.
-	function ordered(r: SubtitleOverviewRow, kind: Kind) {
-		const weight = (l: string) => (l === r.lang ? 0 : isRef(r, kind, l) ? 1 : 2);
-		const all = r[kind].toSorted((a, b) => weight(a) - weight(b));
-		return { shown: all.slice(0, 4), hidden: all.slice(4) };
-	}
-
+	const kinds: { kind: Kind; label: string }[] = [
+		{ kind: 'audio', label: 'Audio' },
+		{ kind: 'embedded', label: 'Embedded subs' },
+		{ kind: 'external', label: 'External subs' }
+	];
+	const refLang = (r: SubtitleOverviewRow, kind: Kind) =>
+		r.check?.status === 'checked' && r.check.reference_kind === kind ? r.check.reference_lang : '';
+	const studioOf = (r: SubtitleOverviewRow) => `/items/${r.rating_key}/subtitles/${r.lang}?from=subtitles`;
+	const nameOf = (r: SubtitleOverviewRow) => (r.show_title ? `${r.show_title} ${episodeCode(r)}` : r.title);
+	const hideBroken = (e: Event) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden');
 </script>
+
+<!-- An episode shows its show's poster (the episode thumbnail is 16:9). -->
+{#snippet poster(r: SubtitleOverviewRow, cls: string)}
+	<div class="{cls} shrink-0 overflow-hidden rounded border-2 border-line bg-paper">
+		<img src="/api/items/{r.type === 'episode' && r.show_key ? r.show_key : r.rating_key}/image/poster?w=80&v={encodeURIComponent(r.scanned_at)}"
+			alt="" loading="lazy" onerror={hideBroken} class="h-full w-full object-cover" />
+	</div>
+{/snippet}
+
+{#snippet title(r: SubtitleOverviewRow)}
+	{#if r.type === 'episode'}
+		<span class="text-xs text-muted">{episodeCode(r)}</span>
+		<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
+	{:else}
+		<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
+		<span class="text-muted">{r.year || ''}</span>
+		{#if !library && libraries.length > 1}<span class="block text-xs text-muted">{r.library_title}</span>{/if}
+	{/if}
+{/snippet}
+
+{#snippet flags(r: SubtitleOverviewRow, kind: Kind)}
+	<TrackFlags langs={r[kind]} lang={r.lang} scored={r.source === kind} refLang={refLang(r, kind)} />
+{/snippet}
+
+{#snippet sync(r: SubtitleOverviewRow, s: State)}
+	{@const c = r.check}
+	<a href={studioOf(r)} aria-label="Open the {r.lang} subtitle of {nameOf(r)} in the studio"
+		class="badge-sticker inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[s].cls}">
+		{badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : badge[s].label}
+	</a>
+	{#if isMissing(s)}
+		{#if s === 'missing_audio'}<span class="block text-xs text-muted">{flag(r.lang)} audio: a warning only</span>{/if}
+		{#if noRef(r)}<span class="block text-xs text-muted">no text subtitle to time a new one against</span>{/if}
+	{:else if s === 'no_reference'}<span class="block text-xs text-muted">add a text subtitle in another language</span>
+	{:else if r.source === 'embedded'}<span class="block text-xs text-muted">embedded: in sync by design</span>
+	{:else if r.source === 'external'}<span class="block text-xs text-muted">
+		external {flag(r.lang)} vs {c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}</span>{/if}
+	{#if r.source === 'external' && c?.stream_title}<span class="block max-w-48 truncate text-xs text-muted" title={c.stream_title}>{c.stream_title}</span>{/if}
+{/snippet}
+
+{#snippet aligned(r: SubtitleOverviewRow)}
+	{@const c = r.check}
+	<span class={c!.aligned_score >= threshold ? 'text-ok' : 'text-danger'}>{c!.aligned_score} %</span>
+	<span class="block text-xs text-muted">{c!.fit}</span>
+{/snippet}
+
+<!-- No subtitle: nothing to re-check, find one in the studio. -->
+{#snippet action(r: SubtitleOverviewRow, s: State, cls: string)}
+	{#if isMissing(s)}
+		<a href={studioOf(r)} class="{cls} inline-block rounded border border-line px-2 py-0.5 text-center text-xs">Find a subtitle</a>
+	{:else if r.source !== 'embedded'}
+		<button type="button" class="{cls} rounded border border-line px-2 py-0.5 text-xs disabled:opacity-50"
+			disabled={running.has(r.rating_key) || queue.includes(r.rating_key)} onclick={() => check([r.rating_key])}>
+			{running.has(r.rating_key) ? 'Checking…' : r.check ? 'Re-check' : 'Check'}
+		</button>
+	{/if}
+{/snippet}
+
+{#snippet group(r: SubtitleOverviewRow)}
+	<a href="/items/{r.show_key}" class="hover:underline">{r.show_title}</a>
+	<span class="mx-1 text-muted">·</span>
+	<a href="/items/{r.season_key}" class="font-normal hover:underline">{r.season_index ? `Season ${r.season_index}` : 'Specials'}</a>
+	{#if !library && libraries.length > 1}<span class="ml-2 text-xs font-normal text-muted">{r.library_title}</span>{/if}
+{/snippet}
 
 <svelte:head><title>Subtitle studio · Metadatarr</title></svelte:head>
 
@@ -195,7 +260,7 @@
 	</span>
 </div>
 
-<div class="mt-4 flex flex-wrap gap-2" role="tablist">
+<div class="mt-4 hidden flex-wrap gap-2 md:flex" role="tablist">
 	{#each tabs as t (t.value)}
 		<button role="tab" aria-selected={tab === t.value} title={t.hint} class="tab-sticker px-3 py-1 text-sm"
 			onclick={() => ((tab = t.value), (limit = 100))}>
@@ -203,6 +268,9 @@
 		</button>
 	{/each}
 </div>
+<select bind:value={tab} onchange={() => (limit = 100)} aria-label="Group" class="input-sticker mt-4 w-full px-2 py-1.5 text-sm md:hidden">
+	{#each tabs as t (t.value)}<option value={t.value}>{t.label} ({tabCount(t.value)})</option>{/each}
+</select>
 <p class="mt-2 text-sm text-muted">{tabs.find((t) => t.value === tab)?.hint}</p>
 
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
@@ -222,16 +290,14 @@
 		<span><span class="rounded border border-dashed border-current px-1 py-0.5">{flag('en')}</span> reference track it is compared with</span>
 		<span>An embedded subtitle is in sync by design: 100 %, no reference.</span>
 	</p>
-	<div class="mt-2 overflow-x-auto card-sticker">
+	<div class="mt-2 hidden overflow-x-auto card-sticker md:block">
 		<table class="w-full text-sm">
 			<thead class="text-left text-xs text-muted">
 				<tr>
 					<th class="p-2">Title</th>
-					<th class="p-2">Audio</th>
-					<th class="p-2">Embedded subs</th>
-					<th class="p-2">External subs</th>
+					{#each kinds as k (k.kind)}<th class="p-2">{k.label}</th>{/each}
 					<th class="p-2">Sync quality</th>
-					<th class="hidden p-2 md:table-cell">After auto-alignment</th>
+					<th class="p-2">After auto-alignment</th>
 					<th class="p-2"><span class="sr-only">Actions</span></th>
 				</tr>
 			</thead>
@@ -240,78 +306,58 @@
 					{@const s = stateOf(r)}
 					{#if r.type === 'episode' && groupOf(r) !== (i ? groupOf(visible[i - 1]) : '')}
 						<tr class="border-t-2 border-line/15 bg-line/5">
-							<th colspan="7" class="p-2 text-left font-semibold">
-								<a href="/items/{r.show_key}" class="hover:underline">{r.show_title}</a>
-								<span class="mx-1 text-muted">·</span>
-								<a href="/items/{r.season_key}" class="font-normal hover:underline">{r.season_index ? `Season ${r.season_index}` : 'Specials'}</a>
-								{#if !library && libraries.length > 1}<span class="ml-2 text-xs font-normal text-muted">{r.library_title}</span>{/if}
-							</th>
+							<th colspan="7" class="p-2 text-left font-semibold">{@render group(r)}</th>
 						</tr>
 					{/if}
-					{@const c = r.check}
-					{@const studio = `/items/${r.rating_key}/subtitles/${r.lang}?from=subtitles`}
 					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5"
-						onclick={(e) => !(e.target as Element).closest('a, button') && goto(studio)}>
+						onclick={(e) => !(e.target as Element).closest('a, button') && goto(studioOf(r))}>
 						<td class="p-2">
-							{#if r.type === 'episode'}
-								<span class="text-xs text-muted">{episodeCode(r)}</span>
-								<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
-							{:else}
-								<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
-								<span class="text-muted">{r.year || ''}</span>
-								{#if !library && libraries.length > 1}<span class="block text-xs text-muted">{r.library_title}</span>{/if}
-							{/if}
+							<div class="flex items-center gap-3">
+								{@render poster(r, 'h-12 w-8')}
+								<div class="min-w-0">{@render title(r)}</div>
+							</div>
 						</td>
-						{#each ['audio', 'embedded', 'external'] as const as kind (kind)}
-							{@const list = ordered(r, kind)}
-							<td class="p-2">
-								<span class="flex max-w-32 flex-wrap gap-1 text-sm">
-									{#each list.shown as l (l)}
-										{@const scored = l === r.lang && r.source === kind}
-										{@const ref = isRef(r, kind, l)}
-										<span class="rounded border px-1 py-0.5
-											{scored ? 'border-line bg-sun font-bold text-on-fill' : ref ? 'border-dashed border-current' : 'border-transparent'}
-											{scored || ref || l === r.lang ? '' : 'opacity-60'}"
-											title="{langName(l)} ({l}){scored ? ' · scored track' : ref ? ' · reference track the score compares with' : ''}">{flag(l)}</span>
-									{:else}<span class="text-muted">—</span>{/each}
-									{#if list.hidden.length}<span class="px-1 py-0.5 text-muted" title={list.hidden.join(', ')}>+{list.hidden.length}</span>{/if}
-								</span>
-								{#if r.source === kind && c?.stream_title}<span class="block max-w-32 truncate text-xs text-muted" title={c.stream_title}>{c.stream_title}</span>{/if}
-							</td>
-						{/each}
+						{#each kinds as k (k.kind)}<td class="max-w-36 p-2">{@render flags(r, k.kind)}</td>{/each}
+						<td class="p-2">{@render sync(r, s)}</td>
 						<td class="p-2">
-							<a href={studio} aria-label="Open the {r.lang} subtitle of {r.show_title ? `${r.show_title} ${episodeCode(r)}` : r.title} in the studio"
-								class="badge-sticker inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[s].cls}">
-								{badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : badge[s].label}
-							</a>
-							{#if isMissing(s)}
-								{#if s === 'missing_audio'}<span class="block text-xs text-muted">{flag(r.lang)} audio: a warning only</span>{/if}
-								{#if noRef(r)}<span class="block text-xs text-muted">no text subtitle to time a new one against</span>{/if}
-							{:else if s === 'no_reference'}<span class="block text-xs text-muted">add a text subtitle in another language</span>
-							{:else if r.source === 'embedded'}<span class="block text-xs text-muted">embedded: in sync by design</span>
-							{:else if r.source === 'external'}<span class="block text-xs text-muted">
-								external {flag(r.lang)} vs {c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}</span>{/if}
+							{#if r.source !== 'embedded' && r.check?.status === 'checked'}{@render aligned(r)}{:else}<span class="text-muted">—</span>{/if}
 						</td>
-						<td class="hidden p-2 md:table-cell">
-							{#if r.source === 'embedded'}<span class="text-muted">—</span>
-							{:else if c?.status === 'checked'}
-								<span class={c.aligned_score >= threshold ? 'text-ok' : 'text-danger'}>{c.aligned_score} %</span>
-								<span class="block text-xs text-muted">{c.fit}</span>
-							{:else}<span class="text-muted">—</span>{/if}
-						</td>
-						<td class="p-2 text-right whitespace-nowrap">
-							{#if r.source !== 'embedded'}
-								<button type="button" class="rounded border border-line px-2 py-0.5 text-xs disabled:opacity-50"
-									disabled={running.has(r.rating_key) || queue.includes(r.rating_key)} onclick={() => check([r.rating_key])}>
-									{running.has(r.rating_key) ? 'Checking…' : c ? 'Re-check' : 'Check'}
-								</button>
-							{/if}
-						</td>
+						<td class="p-2 text-right whitespace-nowrap">{@render action(r, s, '')}</td>
 					</tr>
 				{/each}
 			</tbody>
 		</table>
 	</div>
+
+	<!-- Cards (below md) -->
+	<ul class="mt-2 space-y-3 md:hidden">
+		{#each visible as r, i (r.rating_key)}
+			{@const s = stateOf(r)}
+			{#if r.type === 'episode' && groupOf(r) !== (i ? groupOf(visible[i - 1]) : '')}
+				<li class="pt-2 text-sm font-semibold">{@render group(r)}</li>
+			{/if}
+			<li>
+				<div role="button" tabindex="0" aria-label="{nameOf(r)}: open in the studio" class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20"
+					onclick={(e) => !(e.target as Element).closest('a, button') && goto(studioOf(r))}
+					onkeydown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), goto(studioOf(r)))}>
+					{@render poster(r, 'h-24 w-16')}
+					<div class="min-w-0 flex-1 space-y-2">
+						<div>{@render title(r)}</div>
+						<div>{@render sync(r, s)}</div>
+						<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+							{#each kinds as k (k.kind)}
+								{#if r[k.kind].length}<span class="flex items-center gap-1">{k.label.replace(' subs', '')} {@render flags(r, k.kind)}</span>{/if}
+							{/each}
+						</div>
+						{#if r.source !== 'embedded' && r.check?.status === 'checked'}
+							<p class="text-xs"><span class="text-muted">After auto-alignment:</span> {@render aligned(r)}</p>
+						{/if}
+						{@render action(r, s, 'w-full py-1.5')}
+					</div>
+				</div>
+			</li>
+		{/each}
+	</ul>
 	{#if shown.length > limit}
 		<button type="button" class="btn-sticker mt-3 bg-card px-3 py-1 text-sm text-ink" onclick={() => (limit += 200)}>
 			Show more ({shown.length - limit} left)

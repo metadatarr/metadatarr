@@ -244,6 +244,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("POST /library/metadata/{key}/{kind}", p.auth(p.uploadArtwork))
 	mux.HandleFunc("POST /library/metadata/{key}/subtitles", p.auth(p.uploadSubtitle))
 	mux.HandleFunc("GET /library/streams/{file}", p.auth(p.streamText))
+	mux.HandleFunc("DELETE /library/streams/{id}", p.auth(p.deleteStream))
 	mux.HandleFunc("GET /library/metadata/{key}/subtitles", p.auth(p.searchSubtitles))
 	mux.HandleFunc("PUT /library/metadata/{key}/subtitles", p.auth(p.downloadSubtitle))
 	mux.HandleFunc("GET /library/parts/{id}/{stamp}/{file}", p.auth(p.partFile))
@@ -829,20 +830,50 @@ func (p *PMS) fetchFilesLocked() {
 			p.subtitles[id] = []byte(f.text)
 			continue
 		}
-		for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
-			for _, list := range group {
-				for i := range list {
-					for j := range list[i].Media {
-						for k := range list[i].Media[j].Part {
-							part := &list[i].Media[j].Part[k]
-							part.Stream = slices.DeleteFunc(part.Stream, func(st plex.Stream) bool { return st.ID == id })
-						}
+		p.removeStreamLocked(id)
+	}
+	p.reindexLocked()
+}
+
+// removeStreamLocked drops a stream from every item.
+func (p *PMS) removeStreamLocked(id int) {
+	for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
+		for _, list := range group {
+			for i := range list {
+				for j := range list[i].Media {
+					for k := range list[i].Media[j].Part {
+						part := &list[i].Media[j].Part[k]
+						part.Stream = slices.DeleteFunc(part.Stream, func(st plex.Stream) bool { return st.ID == id })
 					}
 				}
 			}
 		}
 	}
-	p.reindexLocked()
+}
+
+// deleteStream removes an external (keyed) stream; an embedded one answers
+// 400 (it is part of the file), an unknown id 404.
+func (p *PMS) deleteStream(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.writes = append(p.writes, r.Method+" "+r.URL.Path)
+	found, external := false, false
+	p.eachStream(func(_ *plex.Metadata, _ *plex.Part, st *plex.Stream) {
+		if st.ID == id {
+			found, external = true, st.Key != ""
+		}
+	})
+	switch {
+	case err != nil || (found && !external):
+		http.Error(w, "bad request", http.StatusBadRequest)
+	case !found:
+		http.NotFound(w, r)
+	default:
+		p.removeStreamLocked(id)
+		delete(p.subtitles, id)
+		p.reindexLocked()
+	}
 }
 
 // SetPartData makes the part's key serve data (with HTTP Range, as PMS does).

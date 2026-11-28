@@ -469,14 +469,22 @@ buckets, and it is the default tab.
     (`POST /library/metadata/{key}/subtitles?title=<title>.<lang>[.forced][.sdh].srt&format=srt`),
     then restores the item's previous subtitle selection
     (`PUT /library/parts/{id}?subtitleStreamID=`) unless the user asked to
-    select the new track. The new stream id is recorded on the draft, so a
-    later delete only ever targets streams Metadatarr uploaded.
+    select the new track. The new stream id is recorded on the draft (the studio
+    then selects its chip).
   - `POST /api/items/{key}/subtitles/drafts` with `candidate=plex:<key>`
     (subtitle studio, "Try this one"): makes Plex download one of its own
     search results (`PUT /library/metadata/{key}/subtitles?key=`), waits up
     to 30 s for the new stream, then restores the previous subtitle
     selection. The raw download's stream id is recorded on the draft
-    (`raw_stream_id`); it stays in Plex until deletion lands (#113).
+    (`raw_stream_id`); it stays in Plex until the user deletes it (below).
+  - `DELETE /api/items/{key}/subtitles/streams/{id}` (subtitle studio, 🗑 on
+    an external subtitle chip, after a confirmation, #37): deletes one of the
+    item's **external** subtitle tracks (`DELETE /library/streams/{id}`);
+    embedded and image tracks are part of the media file and are refused
+    (`400`). The sync check is measured again afterwards. A subtitle Plex
+    downloaded or that was uploaded is deleted; a sidecar `.srt` next to the
+    media file may only be hidden by Plex and come back at the next scan
+    (unverified; the confirmation says so).
   - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
     metadata refresh keeps it. The item is then re-read from Plex, its checks
     recomputed, and the updated detail returned.
@@ -530,14 +538,22 @@ the source of an **AI translation** (#20).
   measures the item's sync again (#131: the selected external track, else the
   newest, i.e. the one just saved; the check is dropped if Plex can't serve it yet); a check that found no subtitle is ignored once a
   scan sees one. A click on a row opens the studio (#130), whose back button
-  then returns to the overview; there the existing track
-  can be re-timed ("Align this track": a draft from the Plex track).
+  then returns to the overview. A *No subtitle* row offers "Find a subtitle"
+  (opens the studio) instead of "Re-check" (#37). The overview is as wide as
+  the library page; each row shows the poster (an episode its **show's**
+  poster); below `md` the rows are cards (poster, title, sync badge and its
+  explanation, the flags on one line, "After auto-alignment" only when set, a
+  full-width action) and the tabs a `<select>`.
 - **Reference:** the item's text tracks, external ones read live from Plex,
   embedded ones out of the file (§7, cached). The default follows
   `subtitle_reference_langs` (default `en`): earlier languages first, full
   before forced, then SDH, external before embedded; tracks in the target
   language are skipped. The user can switch and re-align. Image tracks are
-  listed with the reason they can't be used. A Matroska file whose `Cues`
+  dimmed flags whose hover gives the reason they can't be used. **Without a
+  readable reference** (#37) only "Upload your own file" and "Find a
+  subtitle" are offered, with one line saying why (no AI translation, no
+  re-timing): a draft is then kept **as is** (no alignment, score 0, saving
+  needs the override), and candidates rank on hash and file name only. A Matroska file whose `Cues`
   don't list its subtitle blocks is read whole, once, in the background, one
   file at a time: the studio and the sync check answer `409` with the
   progress until it is done, and the track list shows it.
@@ -601,7 +617,8 @@ the source of an **AI translation** (#20).
     servers. Its `score` is shown; it can't tell a hash match. "Try this one"
     makes Plex download the file onto the item (a Plex write, see "Editing in
     Plex"), Metadatarr reads it back, aligns it and creates a draft. The raw
-    download stays in Plex as its own track; the studio says so (removal: #113).
+    download stays in Plex as its own track; the studio says so, and it can
+    be deleted from its chip (#37).
   - **OpenSubtitles.com** (optional): `opensubtitles_api_key`, and
     `opensubtitles_username` / `opensubtitles_password` for a login (all
     secrets; with a login, downloads count on the account and the studio
@@ -644,12 +661,28 @@ the source of an **AI translation** (#20).
 - **Per-line issues:** empty, overlaps the previous line, < 0.8 s or > 7 s on
   screen, more than 2 lines, a line over 42 characters, more than 21
   characters per second, no reference line at that time.
-- **Screen:** header (poster, reference picker, sync quality, saved state);
-  upload zone and drafts; timeline with a reference lane and a proposed lane
-  on a shared axis, an after/before toggle (aligned vs original timing), the
+- **Screen** (as wide as the library page, #37): header (poster, the media
+  file name with a copy button, the audio / embedded / external flags as in
+  the overview, one per language with each track on hover, so a full and a
+  forced track, or two versions of the file, show once; reference picker,
+  sync quality, saved state). The **external subtitles in the target
+  language are chips**, `🇫🇷 French (86 %)`: their score as is against the
+  current reference (`GET …/subtitles/scores`, red below the threshold, `—`
+  when not measured); a click opens the track's draft (made from it the first
+  time), 🗑 deletes it from Plex after a confirmation (see "Editing in
+  Plex"); after a save the new track is the selected chip. Then the upload
+  zone and drafts; a timeline with a reference lane, a proposed lane and a
+  faint "Downloaded" lane (the file's own timing) on a shared axis, the
   fit's offsets and cuts drawn on it, matched / missing / extra lines told
   apart by colour *and* dashed borders, zoom, pan and a mini-map; a
-  side-by-side line list (time, reference text, proposed text, issues).
+  side-by-side line list (time, with the downloaded time and the shift under
+  it when they differ, reference text, proposed text, issues). The list
+  follows the timeline's window ("142 lines between 12:33 and 22:57"): **5
+  random lines** by default, drawn again only when the window or the draft
+  changes or on "🔀 Other lines", "Show all N lines", and the filters
+  *All* / *⚠ Warnings* (no reference line, AI mismatch) / *✕ Errors* (the
+  other issues) with their counts in the window, which list every matching
+  line. A click on a cue in the timeline lists and scrolls to its line.
   Editing: text, start/end timecodes, split, merge, add, delete, drag a block
   (or its edges) on the timeline, arrow keys on a focused block, "shift this
   and every later line", "snap to reference", undo/redo. Edits are saved to
@@ -658,9 +691,11 @@ the source of an **AI translation** (#20).
 - **API** (all behind the session):
   - `GET /api/subtitles`: the overview rows (movies, target language, whether the scan saw it, last check) and the threshold.
   - `POST /api/items/{key}/subtitles/sync`: check one movie (read only), store and return the result.
-  - `GET /api/items/{key}/subtitles?lang=`: tracks, default reference, whether the language exists, drafts; each track says whether Plex can re-time it (`can_auto_sync`).
+  - `GET /api/items/{key}/subtitles?lang=`: tracks, the media files' names (`files`, no path), default reference, whether the language exists, drafts; each track says whether Plex can re-time it (`can_auto_sync`).
+  - `GET /api/items/{key}/subtitles/scores?lang=&reference=`: each external track in `lang` scored as is against the reference (`{"reference_id", "scores": {"<id>": n}}`, read only; `409` without a readable reference).
+  - `DELETE /api/items/{key}/subtitles/streams/{id}`: delete an external track from Plex (see "Editing in Plex"); returns the item detail.
   - `GET /api/items/{key}/subtitles/candidates?lang=`: both sources ranked, each source's error, the movie's release name and fps, whether OpenSubtitles.com is configured, its quota (with a login).
-  - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`; `plex_sync=1` with `stream`: Plex's re-timing, kept as is): get the file (a candidate is downloaded now), parse, read the reference, align, store. An OpenSubtitles download returns `downloads_left`; Plex sync returns `plex_sync` `{"plex", "ours", "changed"}` (scores; `ours` only with a reference).
+  - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`; `plex_sync=1` with `stream`: Plex's re-timing, kept as is): get the file (a candidate is downloaded now), parse, read the reference, align (kept as is when the item has no readable reference), store. An OpenSubtitles download returns `downloads_left`; Plex sync returns `plex_sync` `{"plex", "ours", "changed"}` (scores; `ours` only with a reference).
   - `GET|PATCH|DELETE /api/items/{key}/subtitles/drafts/{id}`: read (with analysis), replace the cues (`{"cues": [...]}`), discard.
   - `POST …/drafts/{id}/align` `{"reference_id"}`: re-align the original file (replaces edits).
   - `POST …/drafts/{id}/save` `{"forced", "hearing_impaired", "select", "override"}`: upload to Plex (see "Editing in Plex").

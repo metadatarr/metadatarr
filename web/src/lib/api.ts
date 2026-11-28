@@ -495,6 +495,7 @@ export type SubtitleInfo = {
 	lang: string;
 	target_language: string;
 	streams: SubtitleStream[];
+	files: string[]; // the media files' names (not paths), one per version
 	reference_id: number;
 	has_lang: boolean;
 	drafts: SubtitleDraft[];

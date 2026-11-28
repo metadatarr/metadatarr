@@ -507,6 +507,13 @@ func (p *PMS) SelectSubtitle(ctx context.Context, partID, streamID int) error {
 		url.Values{"subtitleStreamID": {strconv.Itoa(streamID)}, "allParts": {"1"}})
 }
 
+// DeleteStream removes an external subtitle stream (uploaded or downloaded by
+// Plex) from its item. Embedded streams are part of the media file: callers
+// must not send them. A sidecar file next to the media may only be hidden.
+func (p *PMS) DeleteStream(ctx context.Context, streamID int) error {
+	return p.send(ctx, http.MethodDelete, "/library/streams/"+strconv.Itoa(streamID), nil)
+}
+
 // SubtitleResult is a subtitle Plex's own search found for an item (Plex
 // asks OpenSubtitles through its servers). PMS 1.43.5 sends no perfectMatch.
 type SubtitleResult struct {
