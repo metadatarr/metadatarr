@@ -450,6 +450,8 @@ export type SubtitleDraftView = {
 	fit_label: string;
 	threshold: number;
 	poor: boolean;
+	// Set when there is no reference: the subtitle is judged on the film's length instead (ms).
+	length?: { last_end: number; film: number; ok: boolean; reason?: string };
 	downloads_left?: number; // OpenSubtitles.com quota left after this download
 	// Set when the draft was made with Plex sync (#114): its score, ours (when
 	// there is a reference) and whether Plex changed the timing at all.
@@ -495,6 +497,7 @@ export type SubtitleInfo = {
 	lang: string;
 	target_language: string;
 	streams: SubtitleStream[];
+	files: string[]; // the media files' names (not paths), one per version
 	reference_id: number;
 	has_lang: boolean;
 	drafts: SubtitleDraft[];
@@ -535,4 +538,28 @@ export type SubtitleOverviewRow = {
 	source: '' | 'embedded' | 'external'; // the kind of track check was scored on
 	scanned_at: string;
 	check: SyncCheck | null;
+};
+
+// Batch fix of missing subtitles (#38): drafts prepared in the background,
+// applied to Plex only on a click.
+export type SubtitleBatchItem = {
+	rating_key: string;
+	lang: string;
+	status: 'pending' | 'ready' | 'poor' | 'skipped';
+	reason: string;
+	draft_id: string;
+	release: string;
+	score: number;
+	tried: number;
+	saved_at: string; // the draft was uploaded to Plex ('' = not yet)
+	type: 'movie' | 'episode';
+	title: string;
+	year: number;
+	show_title?: string;
+	season_index?: number;
+	episode_index?: number;
+};
+export type SubtitleBatch = {
+	batch: { state: '' | 'running' | 'paused' | 'done'; paused_until: string; started_at: string; items: SubtitleBatchItem[] };
+	threshold: number;
 };

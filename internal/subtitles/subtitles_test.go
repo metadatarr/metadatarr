@@ -235,3 +235,12 @@ func TestParseDropsAbsurdTimes(t *testing.T) {
 		t.Errorf("only absurd cues: err = %v", err)
 	}
 }
+
+// A line not written yet (a hand-made draft) is left out, and numbering stays continuous.
+func TestFormatSRTSkipsEmptyLines(t *testing.T) {
+	got := string(FormatSRT([]Cue{{Start: 0, End: 1000, Text: "Un"}, {Start: 2000, End: 3000, Text: "  "}, {Start: 4000, End: 5000, Text: "Deux"}}))
+	want := "1\r\n00:00:00,000 --> 00:00:01,000\r\nUn\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,000\r\nDeux\r\n\r\n"
+	if got != want {
+		t.Errorf("FormatSRT = %q", got)
+	}
+}

@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { tick, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { api, ApiError, episodeCode, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraftView, type SubtitleInfo} from '#lib/api.ts';
+	import { api, ApiError, episodeCode, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
+	import { flag, langName } from '#lib/flags.ts';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
+	import TrackFlags from '#lib/components/TrackFlags.svelte';
 
 	// Subtitle studio (#105): a target-language subtitle aligned against a
 	// reference track already in Plex, checked and edited line by line, then
@@ -13,7 +16,10 @@
 	let item = $state<ItemDetail | null>(null);
 	let info = $state<SubtitleInfo | null>(null);
 	let view = $state<SubtitleDraftView | null>(null);
-	let cues = $state<Cue[]>([]);
+	// orig: the line's timing in the downloaded file, shown under its times;
+	// lines added, split or merged have none.
+	type Row = Cue & { orig?: { start: number; end: number } };
+	let cues = $state<Row[]>([]);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let refChoice = $state(0);
@@ -28,6 +34,8 @@
 			]);
 			refChoice = info.reference_id;
 			if (info.drafts.length && !view) await open(info.drafts[0].id);
+			// No subtitle in this language yet, but a reference: start writing it by hand.
+			else if (!view && !info.has_lang && info.reference_id) await upload(undefined, false, true);
 		} catch (e) {
 			error = (e as Error).message;
 		}
@@ -40,7 +48,10 @@
 		view = v;
 		aiNote = null;
 		plexSync = v.plex_sync ?? null;
-		cues = v.draft.cues.map((c) => ({ ...c }));
+		// shortcut: line i of the draft is line i of the file while the counts match (alignment keeps
+		// them); a reopened draft that was split and merged back to the same count pairs approximately.
+		const raw = v.draft.raw.length === v.draft.cues.length ? v.draft.raw : [];
+		cues = v.draft.cues.map((c, i) => ({ ...c, orig: raw[i] && { start: raw[i].start, end: raw[i].end } }));
 		refChoice = v.draft.reference_id;
 		undo = [];
 		redo = [];
@@ -54,14 +65,16 @@
 	// upload starts a draft from a file, a track already in Plex (its id) or a
 	// search candidate ("source:id", downloaded now, on this click).
 	// sync: the track re-timed by Plex's voice-activity data, kept as is.
-	async function upload(file: File | number | string | undefined, sync = false) {
-		if (!file) return;
+	// blank: no file, the reference's timing with empty lines to write by hand.
+	async function upload(file: File | number | string | undefined, sync = false, blank = false) {
+		if (!file && !blank) return;
 		busy = true;
 		error = null;
 		const form = new FormData();
-		if (typeof file === 'number') form.set('stream', String(file));
+		if (blank) form.set('blank', '1');
+		else if (typeof file === 'number') form.set('stream', String(file));
 		else if (typeof file === 'string') form.set('candidate', file);
-		else form.set('file', file);
+		else if (file) form.set('file', file);
 		form.set('lang', lang);
 		if (sync) form.set('plex_sync', '1');
 		if (refChoice) form.set('reference', String(refChoice));
@@ -186,18 +199,18 @@
 	}
 
 	// --- Editing: local, with undo/redo; saved to the draft after a pause ---
-	let undo = $state<Cue[][]>([]);
-	let redo = $state<Cue[][]>([]);
+	let undo = $state<Row[][]>([]);
+	let redo = $state<Row[][]>([]);
 	let dirty = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let saving = $state<Promise<void> | null>(null);
 
-	function commit(next: Cue[]) {
+	function commit(next: Row[]) {
 		undo = [...undo.slice(-199), cues];
 		redo = [];
 		set(next);
 	}
-	function set(next: Cue[]) {
+	function set(next: Row[]) {
 		cues = next.toSorted((a, b) => a.start - b.start);
 		dirty = true;
 		clearTimeout(timer);
@@ -222,7 +235,7 @@
 		if (saving) await saving;
 		if (!dirty || !view) return;
 		dirty = false;
-		const sent = cues;
+		const sent = cues.map(({ start, end, text }) => ({ start, end, text }));
 		saving = api<SubtitleDraftView>('PATCH', `${base}/drafts/${view.draft.id}`, { cues: sent })
 			.then((v) => {
 				// Keep local edits made meanwhile; take the server's analysis.
@@ -248,7 +261,7 @@
 		}
 	}
 
-	const at = (i: number, c: Partial<Cue>) => commit(cues.map((x, j) => (j === i ? { ...x, ...c } : x)));
+	const at = (i: number, c: Partial<Row>) => commit(cues.map((x, j) => (j === i ? { ...x, ...c } : x)));
 	function split(i: number) {
 		const c = cues[i];
 		const mid = Math.round((c.start + c.end) / 2);
@@ -290,10 +303,13 @@
 		const r = view?.draft.reference[m];
 		if (r) at(i, { start: r.start, end: r.end });
 	}
-	function selectCue(i: number) {
+	// A click on the timeline: the selected line is always listed, so its row exists once rendered.
+	async function selectCue(i: number) {
 		selected = i;
+		await tick();
 		document.getElementById(`cue-${i}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 	}
+	const shiftText = (ms: number) => `${ms >= 0 ? '+' : ''}${(ms / 1000).toFixed(1)} s`;
 
 	function stamp(ms: number) {
 		const p = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -330,26 +346,137 @@
 	const report = $derived(view?.analysis);
 	const fresh = $derived(!!report && report.cues.length === cues.length);
 	const cueMatched = $derived(cues.map((_, i) => (fresh ? report!.cues[i].match >= 0 : true)));
-	const cueIssues = $derived(cues.map((_, i) => (fresh ? report!.cues[i].issues.filter((x) => x !== 'unmatched').length : 0)));
+	// In a draft written by hand, an empty line is still to write, not an issue.
+	const handMade = $derived(view?.draft.source === 'Written by hand');
+	const realIssues = (l: string[]) => (handMade ? l.filter((x) => x !== 'empty') : l);
+	const cueIssues = $derived(cues.map((_, i) => (fresh ? realIssues(report!.cues[i].issues).filter((x) => x !== 'unmatched').length : 0)));
 	const quality = $derived(
 		!report ? null : report.score >= (view?.threshold ?? 80) ? (report.score >= 90 ? 'Good' : 'Fair') : 'Poor sync'
 	);
 	const readable = $derived(info?.streams.filter((s) => s.readable && s.language !== lang) ?? []);
-	const existing = $derived(info?.streams.filter((s) => s.readable && s.language === lang) ?? []);
+	const hasRef = $derived(readable.length > 0);
 	const refText = (i: number) => {
 		const m = fresh ? report!.cues[i].match : -1;
 		return m >= 0 ? view!.draft.reference[m].text : '';
 	};
-	let before = $state(false);
-	// Reference line overlapping [start, end] most (Before mode has no server analysis).
-	const refAt = (start: number, end: number) => {
-		let best = 0, text = '';
-		for (const r of view?.draft.reference ?? []) {
-			const ov = Math.min(r.end, end) - Math.max(r.start, start);
-			if (ov > best) [best, text] = [ov, r.text];
-		}
-		return text;
+
+	// --- Tracks: flags (as in the list) and the external subtitles as chips ---
+	const streams = $derived(info?.streams ?? []);
+	const externals = $derived(streams.filter((s) => s.kind === 'external' && s.language === lang));
+	const uniq = (l: string[]) => [...new Set(l.filter(Boolean))];
+	const inFile = $derived(streams.filter((s) => s.kind !== 'external'));
+	const why = (s: SubtitleStream) =>
+		`${s.codec.toUpperCase()}${s.forced ? ' forced' : ''}${s.hearing_impaired ? ' SDH' : ''}${s.kind === 'image' ? ': image subtitle, no OCR' : !s.readable ? ': not readable in this file type' : ''}`;
+	// One flag per language; the hover lists each track (a forced and a full track, or two versions of the file).
+	const notesOf = (list: SubtitleStream[]) => {
+		const out: Record<string, string> = {};
+		for (const l of uniq(list.map((s) => s.language))) out[l] = list.filter((s) => s.language === l).map(why).join('; ');
+		return out;
 	};
+	const refStream = $derived(streams.find((s) => s.id === refChoice));
+	// The track the score is about: the chosen external one, else a full embedded one.
+	const chosen = $derived.by(() => {
+		if (!view) return 0;
+		if (view.draft.plex_stream_id && streams.some((s) => s.id === view!.draft.plex_stream_id)) return view.draft.plex_stream_id;
+		return Number(view.draft.source.match(/^Plex (?:sync of )?track #(\d+)$/)?.[1] ?? 0);
+	});
+	const scoredKind = $derived(
+		chosen ? 'external' : inFile.some((s) => s.language === lang && !s.forced) ? 'embedded' : externals.length ? 'external' : ''
+	);
+	let scores = $state<Record<string, number>>({});
+	$effect(() => {
+		const ref = refChoice;
+		if (!hasRef || !externals.length) return void (scores = {});
+		api<{ scores: Record<string, number> }>('GET', `${base}/scores?lang=${lang}&reference=${ref}`)
+			.then((r) => (scores = r.scores))
+			.catch(() => (scores = {}));
+	});
+	const chipName = (s: SubtitleStream) =>
+		`${flag(s.language)} ${langName(s.language)}${s.forced ? ' forced' : ''}${s.hearing_impaired ? ' SDH' : ''}`;
+	const chipScore = (s: SubtitleStream) => (s.id in scores ? `${scores[s.id]} %` : '—');
+	// Drafts no chip stands for (an uploaded file, a download, an AI translation): chips of their own.
+	const trackOf = (d: SubtitleDraft) =>
+		d.plex_stream_id || Number(d.source.match(/^Plex (?:sync of )?track #(\d+)$/)?.[1] ?? 0);
+	const looseDrafts = $derived(info?.drafts.filter((d) => !externals.some((s) => s.id === trackOf(d))) ?? []);
+	// The subtitle Plex plays in this language now (external or in the file), if any.
+	const onPlex = $derived(streams.find((s) => s.selected && s.language === lang));
+	// Selecting a track reopens its draft, or makes one (aligned to the reference when there is one).
+	async function pick(s: SubtitleStream) {
+		if (chosen === s.id) {
+			// Clicking the open chip closes it (its edits are saved to the draft first).
+			await flush();
+			view = null;
+			return;
+		}
+		// A draft made from this track but saved as another one belongs to that other chip.
+		const d = info?.drafts.find((x) => x.plex_stream_id === s.id || (!x.plex_stream_id && x.source === `Plex track #${s.id}`));
+		if (d) await open(d.id);
+		else await upload(s.id);
+	}
+	let deleteDialog: HTMLDialogElement;
+	let uploadDialog = $state<HTMLDialogElement>();
+	let findDialog = $state<HTMLDialogElement>();
+	let aiDialog = $state<HTMLDialogElement>();
+	// A source's dialog closes once what it made is open in the studio.
+	let lastDraft = '';
+	$effect(() => {
+		const id = view?.draft.id ?? '';
+		if (id && id !== lastDraft) [uploadDialog, findDialog, aiDialog].forEach((d) => d?.close());
+		lastDraft = id;
+	});
+	let toDelete = $state<SubtitleStream | null>(null);
+	let deleteError = $state<string | null>(null);
+	function askDelete(s: SubtitleStream) {
+		toDelete = s;
+		deleteError = null;
+		deleteDialog.showModal();
+	}
+	async function deleteTrack() {
+		if (!toDelete) return;
+		busy = true;
+		try {
+			await api('DELETE', `${base}/streams/${toDelete.id}`);
+			deleteDialog.close();
+			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
+		} catch (e) {
+			deleteError = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+	let copied = $state('');
+	const copy = (name: string) => navigator.clipboard.writeText(name).then(() => (copied = name)).catch(() => {});
+
+	// --- The line list follows the timeline's window: 5 random lines, all of them, or the warnings / errors ---
+	const isWarning = (x: string) => x === 'unmatched' || x === 'meaning';
+	let win = $state({ start: 0, end: 0, whole: true });
+	let filter = $state<'all' | 'warn' | 'error'>('all');
+	let showAll = $state(false);
+	let sample = $state<number[]>([]);
+	const inWin = $derived(
+		cues.flatMap((c, i) => (win.whole || (c.end >= win.start && c.start <= win.end) ? [i] : []))
+	);
+	const issuesOf = (i: number) => (fresh ? realIssues(report!.cues[i].issues) : []);
+	const warned = $derived(inWin.filter((i) => issuesOf(i).some(isWarning)));
+	const errored = $derived(inWin.filter((i) => issuesOf(i).some((x) => !isWarning(x))));
+	function draw() {
+		const pool = [...inWin];
+		for (let i = pool.length - 1; i > 0; i--) {
+			const j = Math.floor(Math.random() * (i + 1));
+			[pool[i], pool[j]] = [pool[j], pool[i]];
+		}
+		sample = pool.slice(0, 5);
+	}
+	// Drawn again only when the window or the draft changes, not on edits.
+	$effect(() => {
+		void [win.start, win.end, win.whole, view?.draft.id];
+		untrack(draw);
+	});
+	const listed = $derived.by(() => {
+		const base = filter === 'warn' ? warned : filter === 'error' ? errored : showAll ? inWin : sample.filter((i) => i < cues.length);
+		return selected !== null && selected < cues.length && !base.includes(selected) ? [...base, selected].toSorted((a, b) => a - b) : base.toSorted((a, b) => a - b);
+	});
+	const clock = (ms: number) => stamp(Math.round(ms)).replace(/,\d+$/, '').replace(/^0:/, '');
 
 	// --- Save to Plex ------------------------------------------------------
 	let saveDialog: HTMLDialogElement;
@@ -428,35 +555,101 @@
 				{#if item.show}{item.show.title} <span class="font-normal text-muted">{episodeCode(item)}</span> {item.title}
 				{:else}{item.title} <span class="font-normal text-muted">{item.year || ''}</span>{/if}
 			</h1>
-			<p class="mt-1 text-sm">
-				New subtitle in <b>{lang}</b>{info.has_lang ? ' (the item already has one)' : ''}, timed against:
-			</p>
-			<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
-				<label class="sr-only" for="ref">Reference track</label>
-				<select id="ref" bind:value={refChoice} class="rounded border-2 border-line bg-card px-2 py-1" disabled={!readable.length}>
-					{#each readable as s (s.id)}
-						<option value={s.id}>{s.language || '??'} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.kind === 'embedded' ? ' · embedded' : ''}{s.reading !== undefined ? ` · reading the file ${s.reading} %` : ''}</option>
-					{:else}<option value={0}>No readable reference track</option>{/each}
-				</select>
-				{#if view && refChoice !== view.draft.reference_id}
-					<button type="button" class="btn-sticker px-2 py-0.5" onclick={realign} disabled={busy}>Re-align against this track (replaces edits)</button>
-				{/if}
-			</div>
-			{#if info.streams.some((s) => !s.readable)}
-				<p class="mt-1 text-xs text-muted">
-					Not usable as a reference:
-					{info.streams.filter((s) => !s.readable).map((s) => `${s.language || '??'} ${s.codec} (${s.kind === 'image' ? 'image subtitle, no OCR' : 'embedded in a file other than MKV or MP4'})`).join(', ')}
+			{#each info.files as f (f)}
+				<p class="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted">
+					<span class="truncate font-mono" title={f}>{f}</span>
+					<button type="button" class="shrink-0 rounded border border-line/40 px-1 hover:text-ink" onclick={() => copy(f)}
+						aria-label="Copy the file name" title="Copy the file name">{copied === f ? '✓ Copied' : '⧉ Copy'}</button>
 				</p>
+			{/each}
+			<!-- The item's tracks, as in the list: the scored track highlighted, the reference outlined -->
+			<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+				<span class="flex items-center gap-1">Audio <TrackFlags langs={item.audio_languages} {lang} limit={8} /></span>
+				<span class="flex items-center gap-1">Embedded subs
+					<TrackFlags langs={uniq(inFile.map((s) => s.language))} {lang} limit={8} scored={scoredKind === 'embedded'}
+						refLang={refStream?.kind === 'embedded' ? refStream.language : ''} notes={notesOf(inFile)}
+						dim={uniq(inFile.map((s) => s.language)).filter((l) => !inFile.some((s) => s.language === l && s.readable))} /></span>
+				<span class="flex items-center gap-1">External subs
+					<TrackFlags langs={uniq(streams.filter((s) => s.kind === 'external').map((s) => s.language))} {lang} limit={8}
+						scored={scoredKind === 'external'} refLang={refStream?.kind === 'external' ? refStream.language : ''}
+						notes={notesOf(streams.filter((s) => s.kind === 'external'))} /></span>
+			</div>
+			{#if hasRef}
+				<div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
+					<label for="ref">New subtitle in <b>{langName(lang)}</b>, timed against</label>
+					<select id="ref" bind:value={refChoice} class="rounded border-2 border-line bg-card px-2 py-1">
+						{#each readable as s (s.id)}
+							<option value={s.id}>{s.language || '??'} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.kind === 'embedded' ? ' · embedded' : ''}{s.reading !== undefined ? ` · reading the file ${s.reading} %` : ''}</option>
+						{/each}
+					</select>
+					{#if view && refChoice !== view.draft.reference_id}
+						<button type="button" class="btn-sticker px-2 py-0.5" onclick={realign} disabled={busy}>Re-align against this track (replaces edits)</button>
+					{/if}
+				</div>
+			{:else}
+				<p class="mt-2 text-sm">
+					No text subtitle to time against: alignment and AI translation need one. Add an English sidecar subtitle in Plex to unlock them.
+				</p>
+			{/if}
+			<p class="mt-2 text-xs text-muted">
+				{#if onPlex}On Plex now: <span class="text-ink">{chipName(onPlex)}</span>{onPlex.kind === 'external' ? ` (${chipScore(onPlex)})` : ', in the file'}
+				{:else}On Plex now: no {langName(lang)} subtitle selected{/if}
+			</p>
+			{#if externals.length || looseDrafts.length}
+				<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="External subtitles in {langName(lang)}">
+					{#each externals as s (s.id)}
+						<span class="inline-flex overflow-hidden rounded-full border-2 border-line {chosen === s.id ? 'bg-sun text-on-fill' : 'bg-card'}">
+							<button type="button" class="px-2 py-0.5 disabled:opacity-60" aria-pressed={chosen === s.id} disabled={busy}
+								title="{s.title || s.codec}{s.selected ? ' · selected in Plex' : ''}: {chosen === s.id ? 'close it' : 'open it in the timeline'}" onclick={() => pick(s)}>
+								{#if s.selected}<span class="mr-0.5 rounded-full bg-ink px-1.5 text-xs font-semibold text-card" title="Selected in Plex">▶ Plex</span>{/if}
+								{chipName(s)}
+								<span class={chosen === s.id ? 'font-semibold' : s.id in scores ? (scores[s.id] < (info?.threshold ?? 80) ? 'text-danger' : 'text-ok') : 'opacity-70'}>({chipScore(s)})</span>
+							</button>
+							<button type="button" class="border-l-2 border-line px-1.5 hover:bg-cherry/30" disabled={busy}
+								aria-label="Delete {chipName(s)} ({chipScore(s)}) from Plex" title="Delete from Plex" onclick={() => askDelete(s)}>🗑</button>
+						</span>
+					{/each}
+					{#each looseDrafts as d (d.id)}
+						<span class="inline-flex overflow-hidden rounded-full border-2 border-dashed border-line {view?.draft.id === d.id ? 'bg-sun text-on-fill' : 'bg-card'}">
+							<button type="button" class="max-w-72 truncate px-2 py-0.5 disabled:opacity-60" aria-pressed={view?.draft.id === d.id} disabled={busy}
+								title="Draft, not in Plex yet: {d.source}" onclick={() => (view?.draft.id === d.id ? flush().then(() => (view = null)) : open(d.id))}>
+								✎ {d.source}
+							</button>
+							<button type="button" class="border-l-2 border-dashed border-line px-1.5 hover:bg-cherry/30" disabled={busy}
+								aria-label="Discard the draft {d.source}" title="Discard this draft (nothing in Plex changes)" onclick={() => discard(d.id)}>✕</button>
+						</span>
+					{/each}
+					{#if chosen && streams.find((s) => s.id === chosen)?.can_auto_sync}
+						<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => upload(chosen, true)}
+							title="Plex re-times the track from its voice-activity analysis of the audio">Plex sync</button>
+					{/if}
+				</div>
 			{/if}
 		</div>
 		{#if view && report}
 			<div class="text-right" aria-live="polite">
-				<p class="rounded-lg px-3 py-1 text-lg font-bold badge-sticker {view.poor ? 'bg-cherry' : 'bg-grass'}">
-					{view.poor ? '⚠' : '✓'} Sync quality {report.score} %, {quality}
-				</p>
-				<p class="mt-1 text-xs text-muted">
-					{Math.round(report.coverage * 100)} % of reference speech covered · {Math.round(report.matched * 100)} % of lines matched
-				</p>
+				{#if view.length}
+					<p class="rounded-lg px-3 py-1 text-lg font-bold badge-sticker {view.poor ? 'bg-cherry' : 'bg-grass'}">
+						{view.poor ? '⚠ Length doesn\'t match the film' : '✓ Length matches the film'}
+					</p>
+					<p class="mt-1 text-xs text-muted">
+						Last line at {clock(view.length.last_end)}{view.length.film ? ` of ${clock(view.length.film)}` : ''} · no reference, so no sync score
+					</p>
+					{#if view.length.reason}<p class="mt-1 text-xs">{view.length.reason}</p>{/if}
+				{:else}
+					<p class="rounded-lg px-3 py-1 text-lg font-bold badge-sticker {view.poor ? 'bg-cherry' : 'bg-grass'}">
+						{view.poor ? '⚠' : '✓'} {view.draft.fit?.segments?.length ? 'After alignment' : 'Sync quality'} {report.score} %, {quality}
+					</p>
+					<p class="mt-1 text-xs text-muted">
+						{Math.round(report.coverage * 100)} % of reference speech covered · {Math.round(report.matched * 100)} % of lines matched
+					</p>
+					{#if handMade}
+						<p class="mt-1 text-xs">{cues.filter((c) => c.text.trim()).length.toLocaleString()} of {cues.length.toLocaleString()} lines written: empty ones are not saved.</p>
+					{/if}
+					{#if chosen && chosen in scores && scores[chosen] !== report.score}
+						<p class="mt-1 text-xs">The track in Plex scores {scores[chosen]} % as it is{view.draft.saved_at ? '' : ': save this draft to apply the re-timing'}.</p>
+					{/if}
+				{/if}
 				<p class="mt-1 text-sm">
 					{#if view.draft.saved_at}✓ Saved to Plex {new Date(view.draft.saved_at).toLocaleString()}{dirty || undo.length ? ' · edited since' : ''}
 					{:else}Not saved yet{/if}
@@ -465,59 +658,46 @@
 		{/if}
 	</header>
 
-	{#if !readable.length}
-		<p class="mt-4 card-sticker p-4 text-sm">
-			This item has no text subtitle to time against: image subtitles (PGS, VobSub) need OCR, and only MKV and MP4 files can have their embedded tracks read.
-			Add a sidecar subtitle (e.g. English) in Plex first{existing.some((s) => s.can_auto_sync) ? ', or use “Plex sync” on a subtitle already in Plex: it times it to the audio' : ''}.
-		</p>
-	{/if}
+	<!-- Sources: each opens in a dialog -->
+	<section class="mt-4 flex flex-wrap items-center gap-2 text-sm">
+		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => uploadDialog?.showModal()}>⬆ Upload a file</button>
+		{#if hasRef}
+			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => upload(undefined, false, true)}
+				title="The reference's timing with empty lines: type the translation next to each one. Empty lines are never saved.">✍ Write it by hand</button>
+		{/if}
+		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => (findDialog?.showModal(), found || search())}>🔎 Find a subtitle</button>
+		{#if aiOn && hasRef}
+			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
+				✨ {aiBusy === 'translate' ? `Translating… ${progressPct} %` : 'Translate with AI'}
+			</button>
+		{/if}
+		{#if next}
+			<p class="flex flex-wrap items-center gap-2 rounded-lg bg-sun/30 p-2" role="status">
+				{view?.length ? 'Its length doesn\'t match the film.' : 'Poor sync with this one.'}
+				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" disabled={busy} onclick={() => tryCandidate(tried + 1)}>Try the next one: {next.release || next.id}</button>
+			</p>
+		{/if}
+	</section>
 
-	<!-- Sources and drafts -->
-	<section class="mt-4 grid gap-4 md:grid-cols-[1fr_1fr]">
+	<dialog bind:this={uploadDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-label="Upload your own file">
+		<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => uploadDialog?.close()}>✕</button>
 		<label
 			class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-3 border-dashed border-line p-5 text-center text-sm {dragOver ? 'bg-sun/30' : 'bg-card'}"
 			ondragover={(e) => (e.preventDefault(), (dragOver = true))}
 			ondragleave={() => (dragOver = false)}
 			ondrop={(e) => (e.preventDefault(), (dragOver = false), upload(e.dataTransfer?.files[0]))}
 		>
-			<span class="font-semibold">{busy ? 'Aligning…' : 'Upload your own file'}</span>
-			<span class="text-muted">Drop or pick a .srt, .ass, .ssa or .vtt (2 MB max). Any encoding; it is aligned to the reference automatically.</span>
-			<input type="file" accept=".srt,.ass,.ssa,.vtt,text/plain" class="sr-only" disabled={busy || !readable.length}
+			<span class="font-semibold">{busy ? (hasRef ? 'Aligning…' : 'Reading…') : 'Upload your own file'}</span>
+			<span class="text-muted">Drop or pick a .srt, .ass, .ssa or .vtt (2 MB max). Any encoding; {hasRef ? 'it is aligned to the reference automatically' : 'saved as is, no automatic alignment'}.</span>
+			<input type="file" accept=".srt,.ass,.ssa,.vtt,text/plain" class="sr-only" disabled={busy}
 				onchange={(e) => upload((e.currentTarget as HTMLInputElement).files?.[0])} />
 		</label>
-		<div class="card-sticker p-3 text-sm">
-			{#if existing.length}
-				<h2 class="font-semibold">Re-time a subtitle already in Plex</h2>
-				<ul class="mt-1 mb-3 space-y-1">
-					{#each existing as s (s.id)}
-						<li class="flex flex-wrap items-center gap-2">
-							<span>{s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.selected ? ' · selected' : ''}</span>
-							<button type="button" class="btn-sticker ml-auto px-2 py-0.5 text-xs" disabled={busy || !readable.length} onclick={() => upload(s.id)}>
-								Align this track
-							</button>
-							{#if s.can_auto_sync}
-								<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => upload(s.id, true)}
-									title="Plex re-times the track from its voice-activity analysis of the audio">Plex sync</button>
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			{/if}
-			<h2 class="font-semibold">Drafts</h2>
-			{#if !info.drafts.length}<p class="mt-1 text-muted">None yet: upload a file or search for one below.</p>{/if}
-			<ul class="mt-1 space-y-1">
-				{#each info.drafts as d (d.id)}
-					<li class="flex flex-wrap items-center gap-2">
-						<button type="button" class="text-link hover:underline {view?.draft.id === d.id ? 'font-bold' : ''}" onclick={() => open(d.id)}>{d.source}</button>
-						<span class="text-xs text-muted">{new Date(d.updated_at).toLocaleString()}{d.saved_at ? ' · saved to Plex' : ''}</span>
-						<button type="button" class="ml-auto text-xs text-danger hover:underline" onclick={() => discard(d.id)}>Discard</button>
-					</li>
-				{/each}
-			</ul>
-		</div>
-		<div class="card-sticker p-3 text-sm md:col-span-2">
+	</dialog>
+
+	<dialog bind:this={findDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-labelledby="find-title">
+		<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => findDialog?.close()}>✕</button>
 			<div class="flex flex-wrap items-center gap-2">
-				<h2 class="font-semibold">Find a subtitle</h2>
+				<h2 id="find-title" class="font-semibold">Find a subtitle</h2>
 				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" onclick={search} disabled={searching || busy}>
 					{searching ? 'Searching…' : found ? 'Search again' : 'Search for subtitles'}
 				</button>
@@ -528,14 +708,8 @@
 			{#if found}
 				{#each Object.entries(found.errors) as [src, msg] (src)}<p class="mt-1 text-danger">{src === 'plex' ? 'Plex' : 'OpenSubtitles.com'}: {msg}</p>{/each}
 				{#if !found.opensubtitles}<p class="mt-1 text-xs text-muted">Add an OpenSubtitles.com API key in Settings to search it too, by file hash.</p>{/if}
-				{#if next}
-					<p class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-sun/30 p-2" role="status">
-						Poor sync with this one.
-						<button type="button" class="btn-sticker px-2 py-0.5 text-xs" disabled={busy} onclick={() => tryCandidate(tried + 1)}>Try the next one: {next.release || next.id}</button>
-					</p>
-				{/if}
 				{#if found.candidates.length}
-					<p class="mt-1 text-xs text-muted">Ranked by file hash match, then how close the release name is to <span class="font-mono">{found.release || 'the file'}</span>{found.fps ? `, frame rate (${found.fps} fps)` : ''}, then downloads. Trying one downloads it.</p>
+					<p class="mt-1 text-xs text-muted">Ranked by file hash match, then how close the release name is to <span class="font-mono">{found.release || 'the file'}</span>{found.fps ? `, frame rate (${found.fps} fps)` : ''}, then downloads{hasRef ? '' : ' (no sync score can be measured without a reference)'}. Trying one downloads it.</p>
 					<table class="mt-2 w-full text-left text-xs">
 						<thead class="text-muted"><tr><th class="py-1">Release</th><th>Source</th><th>Hash</th><th>fps</th><th>Downloads / score</th><th></th></tr></thead>
 						<tbody>
@@ -547,7 +721,7 @@
 									<td class={c.fps_match < 0 ? 'text-danger' : ''}>{c.fps ? c.fps : '—'}</td>
 									<td>{c.source === 'plex' ? `score ${c.downloads}` : c.downloads}</td>
 									<td class="text-right">
-										<button type="button" class="btn-sticker px-2 py-0.5" disabled={busy || !readable.length} onclick={() => tryCandidate(i)}>
+										<button type="button" class="btn-sticker px-2 py-0.5" disabled={busy} onclick={() => tryCandidate(i)}>
 											{busy && tried === i ? 'Downloading…' : 'Try this one'}
 										</button>
 									</td>
@@ -555,18 +729,20 @@
 							{/each}
 						</tbody>
 					</table>
-					<p class="mt-1 text-xs text-muted">A Plex result is downloaded by Plex onto the item and stays there as its own track: delete it in Plex once you have saved yours (automatic removal is planned, #113).</p>
+					<p class="mt-1 text-xs text-muted">A Plex result is downloaded by Plex onto the item and stays there as its own track: once you have saved yours, delete it with 🗑 on its chip.</p>
 				{:else}<p class="mt-1 text-muted">No subtitle found in {lang}.</p>{/if}
 			{/if}
-		</div>
-		{#if aiOn}
-			<div class="card-sticker p-3 text-sm md:col-span-2">
+	</dialog>
+
+	{#if aiOn && hasRef}
+		<dialog bind:this={aiDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-labelledby="ai-title">
+			<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => aiDialog?.close()}>✕</button>
 				<div class="flex flex-wrap items-center gap-2">
-					<h2 class="font-semibold">✨ Translate with AI</h2>
+					<h2 id="ai-title" class="font-semibold">✨ Translate with AI</h2>
 					<span class="text-xs text-muted">The reference track ({readable.find((s) => s.id === refChoice)?.language ?? '—'}) translated into {lang}, line by line, keeping its timing.</span>
 				</div>
 				{#if !estimateFor}
-					<button type="button" class="btn-sticker mt-2 px-2 py-0.5 text-xs" onclick={estimateAI} disabled={!!aiBusy || busy || !readable.length}>
+					<button type="button" class="btn-sticker mt-2 px-2 py-0.5 text-xs" onclick={estimateAI} disabled={!!aiBusy || busy}>
 						{aiBusy === 'estimate' ? 'Reading the reference…' : 'Estimate the cost'}
 					</button>
 				{:else}
@@ -611,24 +787,21 @@
 					{/if}
 				{/if}
 				<p class="mt-1 text-xs text-muted">The model sees the title, synopsis and character names, and only the lines' text: their timing never changes. The draft is labelled AI, and so is the file saved to Plex.</p>
-			</div>
-		{/if}
-	</section>
+		</dialog>
+	{/if}
 
 	{#if view}
 		<!-- Fit and toolbar -->
 		<section class="mt-4 flex flex-wrap items-center gap-2 text-sm">
-			<span class="badge-sticker bg-paper px-2 py-0.5 text-ink">Auto-alignment: {view.fit_label || 'none, kept as Plex timed it'}</span>
-			<div class="flex overflow-hidden rounded-lg border-2 border-line" role="group" aria-label="Timing shown">
-				<button type="button" class="px-2 py-0.5 {before ? 'bg-card' : 'bg-sun text-on-fill'}" aria-pressed={!before} onclick={() => (before = false)}>After</button>
-				<button type="button" class="px-2 py-0.5 {before ? 'bg-sun text-on-fill' : 'bg-card'}" aria-pressed={before} onclick={() => (before = true)}>Before</button>
-			</div>
+			<span class="badge-sticker bg-paper px-2 py-0.5 text-ink">Auto-alignment: {view.fit_label || (view.draft.reference_id ? 'none, kept as Plex timed it' : 'none, no reference')}</span>
 			<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={doUndo} disabled={!undo.length}>↶ Undo</button>
 			<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={doRedo} disabled={!redo.length}>↷ Redo</button>
-			<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={realign} disabled={busy}>Reset to auto-alignment</button>
+			{#if hasRef}
+				<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={realign} disabled={busy}>Reset to auto-alignment</button>
+			{/if}
 			<span class="text-xs text-muted">{dirty || saving ? 'Saving draft…' : 'Draft saved'}</span>
 			<span class="ml-auto flex gap-2">
-				{#if aiOn && !isAIDraft}
+				{#if aiOn && hasRef && !isAIDraft}
 					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={matchAI} disabled={busy || !!aiBusy}
 						title="Sends 40 sampled line pairs (this subtitle and the reference) to the AI model, which says which ones don't mean the same thing. Costs a fraction of a cent.">
 						✨ {aiBusy === 'match' ? 'Checking…' : view.draft.ai_checked_at ? 'Check the film again' : 'Check it matches the film'}
@@ -638,17 +811,19 @@
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={openSave} disabled={busy}>Save to Plex…</button>
 			</span>
 		</section>
-		<details class="mt-2 text-xs text-muted">
-			<summary class="cursor-pointer">How does auto-alignment work?</summary>
-			<p class="mt-1 max-w-3xl">
-				It compares only <em>when</em> lines are on screen, not the words, with the reference track. It first tries the usual
-				frame-rate differences (25, 24, 23.976 fps): a subtitle made for another frame rate drifts further off as the film goes on,
-				so all its times are stretched (“×1.043 (25 → 23.976 fps)”). Then it finds the shift that makes the most speech overlap
-				(“+2.4 s”). When the releases differ (an extra or missing scene), it can cut the subtitle into parts with their own
-				shift (“cut at 41:12”). It can't fix one line placed wrong inside a part, and needs a reference with most of the dialogue.
-				“Before” shows the subtitle as downloaded; the score compares the aligned lines with the reference.
-			</p>
-		</details>
+		{#if hasRef}
+			<details class="mt-2 text-xs text-muted">
+				<summary class="cursor-pointer">How does auto-alignment work?</summary>
+				<p class="mt-1 max-w-3xl">
+					It compares only <em>when</em> lines are on screen, not the words, with the reference track. It first tries the usual
+					frame-rate differences (25, 24, 23.976 fps): a subtitle made for another frame rate drifts further off as the film goes on,
+					so all its times are stretched (“×1.043 (25 → 23.976 fps)”). Then it finds the shift that makes the most speech overlap
+					(“+2.4 s”). When the releases differ (an extra or missing scene), it can cut the subtitle into parts with their own
+					shift (“cut at 41:12”). It can't fix one line placed wrong inside a part, and needs a reference with most of the dialogue.
+					The “Downloaded” lane and the “was …” under each line show the file's own timing; the score compares the aligned lines with the reference.
+				</p>
+			</details>
+		{/if}
 		{#if aiNote}<p class="mt-2 text-sm" role="status">{aiNote}</p>{/if}
 		{#if plexSync}
 			<p class="mt-2 text-sm" role="status">
@@ -658,17 +833,17 @@
 			</p>
 		{/if}
 		{#if saved}<p class="mt-2 text-sm text-ok" role="status">Uploaded to Plex. The item was re-read and its checks updated.</p>{/if}
-		{#if view.draft.raw_stream_id}
-			<p class="mt-2 text-xs text-muted">Plex's raw download of this subtitle (track #{view.draft.raw_stream_id}) stays in Plex next to what you save. Remove it in Plex Web (needs "Allow media deletion"); Metadatarr will do it later (#113).</p>
+		{#if view.draft.raw_stream_id && externals.some((s) => s.id === view!.draft.raw_stream_id)}
+			<p class="mt-2 text-xs text-muted">Plex's raw download of this subtitle (track #{view.draft.raw_stream_id}) stays in Plex next to what you save: delete it with 🗑 on its chip above.</p>
 		{/if}
 
 		<div class="mt-3">
-			<SubtitleTimeline reference={view.draft.reference} {cues} raw={view.draft.raw} {before} fit={view.draft.fit}
+			<SubtitleTimeline reference={view.draft.reference} {cues} raw={view.draft.raw} fit={view.draft.fit}
 				refMatched={view.analysis.ref_matched} {cueMatched} {cueIssues} {selected} onselect={selectCue}
-				onretime={(i, start, end) => at(i, { start, end })} />
+				onretime={(i, start, end) => at(i, { start, end })} onwindow={(w) => (win = w)} />
 		</div>
 
-		{#if !before && selected !== null && cues[selected]}
+		{#if selected !== null && cues[selected]}
 			<div class="sticky top-0 z-10 mt-3 flex flex-wrap items-center gap-2 card-sticker p-2 text-sm">
 				<span class="font-semibold">Line {selected + 1}</span>
 				<label class="flex items-center gap-1">Shift this and every later line by
@@ -679,42 +854,45 @@
 			</div>
 		{/if}
 
-		{#if before}
-			<!-- The subtitle as downloaded, read-only -->
-			<section class="mt-3" aria-label="Lines, original timing">
-				<p class="mb-1 text-xs text-muted">Original timing, before auto-alignment (read-only): switch to After to edit.</p>
-				<div class="hidden grid-cols-[3rem_9rem_1fr_1fr] gap-2 px-2 text-xs font-semibold text-muted md:grid">
-					<span>#</span><span>Time</span><span>Reference at that time</span><span>Proposed</span>
-				</div>
-				<ol class="space-y-1">
-					{#each view.draft.raw as c, i (i)}
-						<li id="cue-{i}" style="content-visibility:auto;contain-intrinsic-size:auto 4rem"
-							class="grid grid-cols-1 gap-2 rounded-lg border-2 p-2 text-sm md:grid-cols-[3rem_9rem_1fr_1fr] {selected === i ? 'border-ink bg-sun/15' : 'border-line/20 bg-card'}">
-							<span class="font-mono text-muted">{i + 1}</span>
-							<span class="font-mono text-xs">{stamp(c.start)}<br />{stamp(c.end)}</span>
-							<p class="whitespace-pre-line text-muted"><span class="text-xs md:hidden">Reference: </span>{refAt(c.start, c.end).replace(/<[^>]+>/g, '') || '—'}</p>
-							<p class="whitespace-pre-line">{c.text.replace(/<[^>]+>/g, '')}</p>
-						</li>
-					{/each}
-				</ol>
-			</section>
-		{:else}
-		<!-- Side-by-side line list -->
+		<!-- Side-by-side line list: the lines in the timeline's window -->
 		<section class="mt-3" aria-label="Lines">
+			<div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
+				<div class="flex overflow-hidden rounded-lg border-2 border-line" role="group" aria-label="Lines shown">
+					<button type="button" class="px-2 py-0.5 {filter === 'all' ? 'bg-sun text-on-fill' : 'bg-card'}" aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>All {inWin.length.toLocaleString()}</button>
+					<button type="button" class="border-l-2 border-line px-2 py-0.5 {filter === 'warn' ? 'bg-sun text-on-fill' : 'bg-card'}" aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>⚠ Warnings {warned.length.toLocaleString()}</button>
+					<button type="button" class="border-l-2 border-line px-2 py-0.5 {filter === 'error' ? 'bg-sun text-on-fill' : 'bg-card'}" aria-pressed={filter === 'error'} onclick={() => (filter = 'error')}>✕ Errors {errored.length.toLocaleString()}</button>
+				</div>
+				<span class="text-xs text-muted" aria-live="polite">
+					{inWin.length.toLocaleString()} line{inWin.length === 1 ? '' : 's'} {win.whole ? 'in the whole film' : `between ${clock(win.start)} and ${clock(win.end)}`}
+					{#if filter === 'all' && !showAll && inWin.length > sample.length}
+						· {sample.length} at random ·
+						<button type="button" class="text-link hover:underline" onclick={() => (showAll = true)}>Show all {inWin.length.toLocaleString()} lines</button>
+						· <button type="button" class="text-link hover:underline" onclick={draw}>🔀 Other lines</button>
+					{:else if filter === 'all' && showAll && inWin.length > 5}
+						· <button type="button" class="text-link hover:underline" onclick={() => ((showAll = false), draw())}>Show 5 at random</button>
+					{/if}
+				</span>
+			</div>
 			<div class="hidden grid-cols-[3rem_9rem_1fr_1fr_8rem] gap-2 px-2 text-xs font-semibold text-muted md:grid">
 				<span>#</span><span>Time</span><span>Reference</span><span>Proposed</span><span></span>
 			</div>
 			<ol class="space-y-1">
-				{#each cues as c, i (i)}
-					{@const issues = fresh ? report!.cues[i].issues : []}
+				{#each listed as i (i)}
+					{@const c = cues[i]}
+					{@const issues = issuesOf(i)}
 					<li id="cue-{i}" style="content-visibility:auto;contain-intrinsic-size:auto 5rem"
 						class="grid grid-cols-1 gap-2 rounded-lg border-2 p-2 text-sm md:grid-cols-[3rem_9rem_1fr_1fr_8rem] {selected === i ? 'border-ink bg-sun/15' : 'border-line/20 bg-card'}">
 						<button type="button" class="text-left font-mono text-muted" onclick={() => (selected = i)} aria-label="Select line {i + 1}">{i + 1}</button>
-						<div class="flex gap-1 md:flex-col">
-							<input aria-label="Line {i + 1} start" class="w-full rounded border border-line/40 bg-paper px-1 font-mono text-xs" value={stamp(c.start)}
-								onchange={(e) => setTime(i, 'start', e.currentTarget.value, e.currentTarget)} onfocus={() => (selected = i)} />
-							<input aria-label="Line {i + 1} end" class="w-full rounded border border-line/40 bg-paper px-1 font-mono text-xs" value={stamp(c.end)}
-								onchange={(e) => setTime(i, 'end', e.currentTarget.value, e.currentTarget)} onfocus={() => (selected = i)} />
+						<div>
+							<div class="flex gap-1 md:flex-col">
+								<input aria-label="Line {i + 1} start" class="w-full rounded border border-line/40 bg-paper px-1 font-mono text-xs" value={stamp(c.start)}
+									onchange={(e) => setTime(i, 'start', e.currentTarget.value, e.currentTarget)} onfocus={() => (selected = i)} />
+								<input aria-label="Line {i + 1} end" class="w-full rounded border border-line/40 bg-paper px-1 font-mono text-xs" value={stamp(c.end)}
+									onchange={(e) => setTime(i, 'end', e.currentTarget.value, e.currentTarget)} onfocus={() => (selected = i)} />
+							</div>
+							{#if c.orig && c.orig.start !== c.start}
+								<span class="mt-0.5 block font-mono text-[10px] whitespace-nowrap text-muted" title="Timing in the downloaded file">was {stamp(c.orig.start).slice(0, -2)} ({shiftText(c.start - c.orig.start)})</span>
+							{/if}
 						</div>
 						<p class="whitespace-pre-line text-muted"><span class="text-xs md:hidden">Reference: </span>{refText(i).replace(/<[^>]+>/g, '') || '—'}</p>
 						<div>
@@ -723,7 +901,7 @@
 							{#if issues.length}
 								<ul class="mt-1 flex flex-wrap gap-1">
 									{#each issues as is (is)}
-										<li class="badge-sticker rounded-full px-1.5 text-xs {is === 'unmatched' || is === 'meaning' ? 'bg-sun' : 'bg-cherry'}">⚠ {issueText[is] ?? is}</li>
+										<li class="badge-sticker rounded-full px-1.5 text-xs {isWarning(is) ? 'bg-sun' : 'bg-cherry'}">{isWarning(is) ? '⚠' : '✕'} {issueText[is] ?? is}</li>
 									{/each}
 								</ul>
 							{/if}
@@ -735,10 +913,11 @@
 							<button type="button" class="rounded border border-line px-1.5 text-danger" onclick={() => remove(i)} title="Delete">Delete</button>
 						</div>
 					</li>
+				{:else}
+					<li class="p-2 text-sm text-muted">{filter === 'all' ? 'No line in this part of the timeline.' : `No ${filter === 'warn' ? 'warning' : 'error'} in this part of the timeline.`}</li>
 				{/each}
 			</ol>
 		</section>
-		{/if}
 		{#if report}
 			<p class="mt-3 text-sm text-muted">
 				Issues: {Object.entries(report.issues).map(([k, n]) => `${issueText[k] ?? k}: ${n}`).join(' · ') || 'none'}
@@ -766,7 +945,7 @@
 			<label class="flex items-center gap-2"><input type="checkbox" bind:checked={opts.select} /> Make it the selected subtitle in Plex</label>
 			{#if view.poor}
 				<label class="flex items-center gap-2 font-semibold text-danger">
-					<input type="checkbox" bind:checked={opts.override} /> Sync is below {view.threshold} %: save anyway
+					<input type="checkbox" bind:checked={opts.override} /> {view.length ? 'Length doesn\'t match the film' : `Sync is below ${view.threshold} %`}: save anyway
 				</label>
 			{/if}
 		</fieldset>
@@ -777,6 +956,22 @@
 			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={save} disabled={busy || (view.poor && !opts.override)}>
 				{busy ? 'Uploading…' : 'Upload to Plex'}
 			</button>
+		</div>
+	{/if}
+</dialog>
+
+<dialog bind:this={deleteDialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="delete-title">
+	{#if toDelete}
+		<h2 id="delete-title" class="text-lg font-semibold">Delete <em>{langName(toDelete.language)}{toDelete.forced ? ' forced' : ''} ({chipScore(toDelete)})</em> from Plex?</h2>
+		<p class="mt-2 text-sm">This can't be undone. <span class="font-mono text-xs break-all">{toDelete.title || toDelete.codec}</span></p>
+		<p class="mt-2 text-xs text-muted">
+			A subtitle Plex downloaded, or one that was uploaded, is deleted. A .srt file sitting next to the media file may only be hidden by Plex
+			and come back at the next library scan: remove that file on disk to get rid of it.
+		</p>
+		{#if deleteError}<p class="mt-2 text-sm text-danger" role="alert">{deleteError}</p>{/if}
+		<div class="mt-4 flex justify-end gap-2">
+			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => deleteDialog.close()}>Cancel</button>
+			<button type="button" class="btn-sticker bg-cherry px-3 py-1 font-semibold" onclick={deleteTrack} disabled={busy}>{busy ? 'Deleting…' : 'Delete from Plex'}</button>
 		</div>
 	{/if}
 </dialog>

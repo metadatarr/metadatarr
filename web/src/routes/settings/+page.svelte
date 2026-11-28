@@ -40,6 +40,27 @@
 		clientKey = '';
 	}
 
+	// OpenSubtitles.com (subtitle studio and batch fix).
+	let osValues = $state<Record<string, string>>({});
+	async function saveOS(changes: Record<string, string | null>, label: string) {
+		await save(changes, label);
+		osValues = {};
+		osResult = null;
+	}
+	let osTesting = $state(false);
+	let osResult = $state<{ ok: boolean; error?: string; logged_in?: boolean; quota?: { allowed: number; remaining: number } | null } | null>(null);
+	async function testOS() {
+		osTesting = true;
+		osResult = null;
+		try {
+			osResult = await api('POST', '/api/opensubtitles/test');
+		} catch (e) {
+			osResult = { ok: false, error: (e as Error).message };
+		} finally {
+			osTesting = false;
+		}
+	}
+
 	// AI assist (OpenRouter).
 	const find = (key: string) => settings?.find((s) => s.key === key);
 	const aiKey = $derived(find('openrouter_api_key'));
@@ -288,6 +309,52 @@
 		{/if}
 	</section>
 
+	<section class="mt-6 max-w-2xl card-sticker p-5">
+		<h2 class="text-lg font-semibold">OpenSubtitles.com <span class="text-sm font-normal text-muted">(optional)</span></h2>
+		<p class="mt-1 text-sm text-muted">
+			A subtitle source for the subtitle studio, downloaded by Metadatarr itself (needed by "Fix missing subtitles").
+			Create an API consumer on
+			<a class="text-link underline" href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener">opensubtitles.com</a>.
+			With your username and password, downloads count against your account's daily quota instead of the small
+			anonymous one. Stored on this server and never shown again.
+		</p>
+
+		{#each [{ key: 'opensubtitles_api_key', label: 'API key', type: 'password' },
+			{ key: 'opensubtitles_username', label: 'Username', type: 'text' },
+			{ key: 'opensubtitles_password', label: 'Password', type: 'password' }] as f (f.key)}
+			{@const st = find(f.key)}
+			<div class="mt-4 text-sm">
+				<span class="font-medium">{f.label}:</span>
+				<span class={st?.is_set ? 'text-ok' : 'text-muted'}>{status(st)}</span>
+			</div>
+			{#if st && !st.read_only}
+				<div class="mt-1 flex flex-wrap gap-2">
+					<input id={f.key} type={f.type} autocomplete="off" aria-label="OpenSubtitles.com {f.label.toLowerCase()}"
+						value={osValues[f.key] ?? ''} oninput={(e) => (osValues[f.key] = e.currentTarget.value)}
+						placeholder={st.is_set ? 'Replace…' : ''}
+						class="min-w-0 flex-1 input-sticker px-3 py-1.5 font-mono text-sm" />
+					<button class="btn-sticker px-3 py-1.5 text-sm" disabled={!osValues[f.key]}
+						onclick={() => saveOS({ [f.key]: osValues[f.key] }, `OpenSubtitles.com ${f.label.toLowerCase()} saved`)}>Save</button>
+					{#if st.is_set && st.source === 'db'}
+						<button class="rounded-xl px-3 py-1.5 text-sm text-danger hover:bg-paper"
+							onclick={() => saveOS({ [f.key]: null }, `OpenSubtitles.com ${f.label.toLowerCase()} removed`)}>Remove</button>
+					{/if}
+				</div>
+			{/if}
+		{/each}
+
+		<button class="mt-4 btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
+			onclick={testOS} disabled={osTesting || !find('opensubtitles_api_key')?.is_set}>
+			{osTesting ? 'Testing…' : 'Test saved settings'}
+		</button>
+		{#if osResult}
+			<p class="mt-3 text-sm {osResult.ok ? 'text-ok' : 'text-danger'}">
+				{#if !osResult.ok}{osResult.error}
+				{:else if osResult.logged_in && osResult.quota}API key and login work: {osResult.quota.remaining} of {osResult.quota.allowed} downloads left today.
+				{:else}API key works (no login: the small anonymous quota applies).{/if}
+			</p>
+		{/if}
+	</section>
 
 	<section class="mt-6 max-w-2xl card-sticker p-5">
 		<h2 class="text-lg font-semibold">AI assist <span class="text-sm font-normal text-muted">(optional, OpenRouter)</span></h2>

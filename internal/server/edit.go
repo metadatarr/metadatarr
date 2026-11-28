@@ -181,7 +181,11 @@ func (s *Server) writeToPlex(w http.ResponseWriter, r *http.Request, write func(
 	}
 	if err := write(pms); err != nil {
 		slog.Warn("write to plex", "item", key, "err", err)
-		writeError(w, http.StatusBadGateway, "Plex refused the change")
+		if ae, ok := errors.AsType[*apiError](err); ok {
+			writeError(w, ae.status, ae.msg)
+		} else {
+			writeError(w, http.StatusBadGateway, "Plex refused the change")
+		}
 		return
 	}
 	if err := s.scanner.RefreshItem(r.Context(), key); err != nil {

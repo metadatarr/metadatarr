@@ -106,6 +106,7 @@ type Media struct {
 	// HasVoiceActivity is set once Plex has run voice-activity analysis
 	// (needed by AutoSyncedSubtitle).
 	HasVoiceActivity bool   `json:"hasVoiceActivity"`
+	Duration         int    `json:"duration"` // ms
 	Part             []Part `json:"Part"`
 }
 
@@ -186,9 +187,15 @@ func (p *PMS) getInto(ctx context.Context, path string, q url.Values, v any) err
 type HTTPError struct {
 	Path   string
 	Status int
+	Body   string // the start of Plex's answer, for the logs (it says why, sometimes)
 }
 
-func (e *HTTPError) Error() string { return fmt.Sprintf("plex server %s: HTTP %d", e.Path, e.Status) }
+func (e *HTTPError) Error() string {
+	if e.Body != "" {
+		return fmt.Sprintf("plex server %s: HTTP %d: %s", e.Path, e.Status, e.Body)
+	}
+	return fmt.Sprintf("plex server %s: HTTP %d", e.Path, e.Status)
+}
 
 // Sections lists the server's libraries.
 func (p *PMS) Sections(ctx context.Context) ([]Section, error) {
@@ -312,12 +319,13 @@ func (p *PMS) sendBody(ctx context.Context, method, path string, q url.Values, b
 		return fmt.Errorf("plex server request %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return ErrUnauthorized
 	case resp.StatusCode >= 300:
-		return fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+		return &HTTPError{Path: path, Status: resp.StatusCode, Body: strings.Join(strings.Fields(string(head)), " ")}
 	}
 	return nil
 }
@@ -505,6 +513,13 @@ func (p *PMS) UploadSubtitle(ctx context.Context, ratingKey, name string, srt []
 func (p *PMS) SelectSubtitle(ctx context.Context, partID, streamID int) error {
 	return p.send(ctx, http.MethodPut, "/library/parts/"+strconv.Itoa(partID),
 		url.Values{"subtitleStreamID": {strconv.Itoa(streamID)}, "allParts": {"1"}})
+}
+
+// DeleteStream removes an external subtitle stream (uploaded or downloaded by
+// Plex) from its item. Embedded streams are part of the media file: callers
+// must not send them. A sidecar file next to the media may only be hidden.
+func (p *PMS) DeleteStream(ctx context.Context, streamID int) error {
+	return p.send(ctx, http.MethodDelete, "/library/streams/"+strconv.Itoa(streamID), nil)
 }
 
 // SubtitleResult is a subtitle Plex's own search found for an item (Plex

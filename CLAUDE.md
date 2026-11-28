@@ -19,7 +19,12 @@ Metadatarr writes to Plex only from the item edit routes
 save route (`internal/server/subtitles.go`: the subtitle upload, then restoring
 the subtitle selection Plex changes) and its "Try this one" on a Plex search
 result (`internal/server/subtitle_sources.go`: `PUT …/subtitles?key=` makes Plex
-download it, then the selection is restored), on an explicit user action. Scans stay
+download it, then the selection is restored) and its deletion of an external subtitle
+(`internal/server/subtitles.go`: `DELETE /library/streams/{id}`, external tracks only,
+after a confirmation), on an explicit user action. The batch fix
+of missing subtitles (`internal/server/subtitle_batch.go`) only prepares drafts in the
+background (read-only for Plex); its review list applies them through that same save
+route, after the user's "Apply" click. Scans stay
 read-only. Do not add other writes unless an issue asks for it.
 
 ## Layout

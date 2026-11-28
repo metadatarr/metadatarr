@@ -24,6 +24,8 @@ type Fake struct {
 	subs []Sub
 	// Remaining is the logged-in user's quota left (Allowed a day).
 	Remaining, Allowed int
+	// ResetTime is when the quota resets (reset_time_utc).
+	ResetTime string
 	// Fail429 makes the next n API requests answer 429.
 	Fail429 int
 	// Requests lists the API requests as "METHOD /path?query".
@@ -48,12 +50,15 @@ type Sub struct {
 // New starts a fake; it is closed when the test ends.
 func New(t *testing.T, apiKey, username, password string) *Fake {
 	t.Helper()
-	f := &Fake{APIKey: apiKey, Username: username, Password: password, Remaining: 20, Allowed: 20}
+	f := &Fake{APIKey: apiKey, Username: username, Password: password, Remaining: 20, Allowed: 20, ResetTime: "2026-11-27T00:00:00.000Z"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/login", f.api(f.login))
 	mux.HandleFunc("GET /api/v1/subtitles", f.api(f.search))
 	mux.HandleFunc("POST /api/v1/download", f.api(f.download))
 	mux.HandleFunc("GET /api/v1/infos/user", f.api(f.user))
+	mux.HandleFunc("GET /api/v1/infos/formats", f.api(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"output_formats": []string{"srt"}}})
+	}))
 	mux.HandleFunc("GET /files/{id}", f.file)
 	f.Server = httptest.NewServer(mux)
 	t.Cleanup(f.Close)
@@ -73,6 +78,13 @@ func (f *Fake) Add(s ...Sub) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.subs = append(f.subs, s...)
+}
+
+// SetQuota sets Remaining and ResetTime while requests may run.
+func (f *Fake) SetQuota(remaining int, reset string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Remaining, f.ResetTime = remaining, reset
 }
 
 // RequestsSoFar returns Requests.
@@ -192,7 +204,7 @@ func (f *Fake) user(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"allowed_downloads": f.Allowed,
-		"remaining_downloads": f.Remaining, "reset_time_utc": "2026-11-27T00:00:00.000Z"}})
+		"remaining_downloads": f.Remaining, "reset_time_utc": f.ResetTime}})
 }
 
 func (f *Fake) file(w http.ResponseWriter, r *http.Request) {

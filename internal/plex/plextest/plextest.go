@@ -159,23 +159,24 @@ type PMS struct {
 	MachineID string
 	Token     string
 
-	mu          sync.Mutex
-	sections    []plex.Section
-	items       map[string][]plex.Metadata // section key -> full metadata of movies/shows
-	collections map[string][]plex.Metadata // section key -> full metadata of collections
-	children    map[string][]plex.Metadata // show -> seasons, season -> episodes (full metadata)
-	byKey       map[string]plex.Metadata   // rating key -> full metadata (items, collections, children)
-	failItem    string
-	images      map[string]plex.Size            // image path -> size served
-	photos      map[string][]byte               // image path -> bytes served by the photo transcoder
-	options     map[string][]plex.ArtworkOption // "ratingKey/endpoint" -> listed artwork options
-	subtitles   map[int][]byte                  // stream id -> text served by /library/streams/{id}.srt
-	synced      map[int][]byte                  // stream id -> text served with autoAdjustSubtitle=1
-	nextStream  int
-	searchable  map[string][]SearchResult // "ratingKey/lang" -> what Plex's subtitle search lists
-	pending     []pendingDownload
-	fetching    map[int]*pendingFile // downloaded stream id -> its file, not served yet
-	partData    map[int][]byte       // part id -> file bytes served (with Range) at the part key
+	mu           sync.Mutex
+	sections     []plex.Section
+	items        map[string][]plex.Metadata // section key -> full metadata of movies/shows
+	collections  map[string][]plex.Metadata // section key -> full metadata of collections
+	children     map[string][]plex.Metadata // show -> seasons, season -> episodes (full metadata)
+	byKey        map[string]plex.Metadata   // rating key -> full metadata (items, collections, children)
+	failItem     string
+	deleteStatus int
+	images       map[string]plex.Size            // image path -> size served
+	photos       map[string][]byte               // image path -> bytes served by the photo transcoder
+	options      map[string][]plex.ArtworkOption // "ratingKey/endpoint" -> listed artwork options
+	subtitles    map[int][]byte                  // stream id -> text served by /library/streams/{id}.srt
+	synced       map[int][]byte                  // stream id -> text served with autoAdjustSubtitle=1
+	nextStream   int
+	searchable   map[string][]SearchResult // "ratingKey/lang" -> what Plex's subtitle search lists
+	pending      []pendingDownload
+	fetching     map[int]*pendingFile // downloaded stream id -> its file, not served yet
+	partData     map[int][]byte       // part id -> file bytes served (with Range) at the part key
 	// DownloadReads is how many item reads a subtitle download takes to
 	// appear (Plex downloads asynchronously); 0 = at once.
 	DownloadReads int
@@ -244,6 +245,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("POST /library/metadata/{key}/{kind}", p.auth(p.uploadArtwork))
 	mux.HandleFunc("POST /library/metadata/{key}/subtitles", p.auth(p.uploadSubtitle))
 	mux.HandleFunc("GET /library/streams/{file}", p.auth(p.streamText))
+	mux.HandleFunc("DELETE /library/streams/{id}", p.auth(p.deleteStream))
 	mux.HandleFunc("GET /library/metadata/{key}/subtitles", p.auth(p.searchSubtitles))
 	mux.HandleFunc("PUT /library/metadata/{key}/subtitles", p.auth(p.downloadSubtitle))
 	mux.HandleFunc("GET /library/parts/{id}/{stamp}/{file}", p.auth(p.partFile))
@@ -372,6 +374,14 @@ func PNGHeader(width, height int) []byte {
 	b.Write(ihdr)
 	_ = binary.Write(&b, binary.BigEndian, crc32.ChecksumIEEE(ihdr))
 	return b.Bytes()
+}
+
+// SetDeleteStatus makes DELETE /library/streams/{id} answer status (0 = normal):
+// 403 when "Allow media deletion" is off, 500 when Plex can't remove the file.
+func (p *PMS) SetDeleteStatus(status int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.deleteStatus = status
 }
 
 // FailItem makes /library/metadata/{ratingKey} answer HTTP 500.
@@ -829,20 +839,52 @@ func (p *PMS) fetchFilesLocked() {
 			p.subtitles[id] = []byte(f.text)
 			continue
 		}
-		for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
-			for _, list := range group {
-				for i := range list {
-					for j := range list[i].Media {
-						for k := range list[i].Media[j].Part {
-							part := &list[i].Media[j].Part[k]
-							part.Stream = slices.DeleteFunc(part.Stream, func(st plex.Stream) bool { return st.ID == id })
-						}
+		p.removeStreamLocked(id)
+	}
+	p.reindexLocked()
+}
+
+// removeStreamLocked drops a stream from every item.
+func (p *PMS) removeStreamLocked(id int) {
+	for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
+		for _, list := range group {
+			for i := range list {
+				for j := range list[i].Media {
+					for k := range list[i].Media[j].Part {
+						part := &list[i].Media[j].Part[k]
+						part.Stream = slices.DeleteFunc(part.Stream, func(st plex.Stream) bool { return st.ID == id })
 					}
 				}
 			}
 		}
 	}
-	p.reindexLocked()
+}
+
+// deleteStream removes an external (keyed) stream; an embedded one answers
+// 400 (it is part of the file), an unknown id 404.
+func (p *PMS) deleteStream(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.writes = append(p.writes, r.Method+" "+r.URL.Path)
+	found, external := false, false
+	p.eachStream(func(_ *plex.Metadata, _ *plex.Part, st *plex.Stream) {
+		if st.ID == id {
+			found, external = true, st.Key != ""
+		}
+	})
+	switch {
+	case p.deleteStatus != 0:
+		http.Error(w, http.StatusText(p.deleteStatus), p.deleteStatus)
+	case err != nil || (found && !external):
+		http.Error(w, "bad request", http.StatusBadRequest)
+	case !found:
+		http.NotFound(w, r)
+	default:
+		p.removeStreamLocked(id)
+		delete(p.subtitles, id)
+		p.reindexLocked()
+	}
 }
 
 // SetPartData makes the part's key serve data (with HTTP Range, as PMS does).

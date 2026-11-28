@@ -1,7 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/metadatarr/metadatarr/internal/plex"
@@ -20,7 +23,7 @@ func seedPlexSync(t *testing.T, analysed, reference bool) *testEnv {
 	}
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999,
-		Media: []plex.Media{{ID: 401, HasVoiceActivity: analysed, Part: []plex.Part{{ID: 501, Stream: streams}}}}})
+		Media: []plex.Media{{ID: 401, HasVoiceActivity: analysed, Duration: filmMS(14), Part: []plex.Part{{ID: 501, File: `D:\Films\The.Matrix.1999.mkv`, Stream: streams}}}}})
 	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(track(1, 300, 0, "Hello"))))
 	e.pms.SetSubtitleText(14, string(subtitles.FormatSRT(track(1, 300, 2500, "Bonjour"))))
 	if analysed {
@@ -31,6 +34,9 @@ func seedPlexSync(t *testing.T, analysed, reference bool) *testEnv {
 	}
 	return e
 }
+
+// filmMS: the fixture film lasts 5 min past track 14's last line.
+func filmMS(int) int { c := track(1, 300, 2500, ""); return c[len(c)-1].End + 300_000 }
 
 type plexSyncResponse struct {
 	draftResponse
@@ -83,8 +89,91 @@ func TestSubtitlePlexSyncWithoutReference(t *testing.T) {
 		d.Draft.Reference == nil || d.Draft.Cues[0].Start != 3000 {
 		t.Fatalf("plex sync = %d %s", r.Code, r.Body)
 	}
-	if r := e.postDraft(map[string]string{"lang": "fr", "stream": "14"}); r.Code != http.StatusConflict {
-		t.Errorf("our alignment without reference = %d, want 409", r.Code)
+	// Without Plex sync, nothing to align against: the track is kept as is.
+	r = e.postDraft(map[string]string{"lang": "fr", "stream": "14"})
+	r.decode(t, &d)
+	if r.Code != http.StatusCreated || d.Draft.ReferenceID != 0 || len(d.Draft.Fit.Segments) != 0 ||
+		!slices.Equal(d.Draft.Cues, d.Draft.Raw) {
+		t.Errorf("draft without reference = %d %s", r.Code, r.Body)
+	}
+	// It is judged on the film's length instead of a sync score.
+	var lv struct {
+		Poor   bool                   `json:"poor"`
+		Length *subtitles.LengthCheck `json:"length"`
+		Draft  subtitles.Draft        `json:"draft"`
+	}
+	r.decode(t, &lv)
+	if lv.Length == nil || !lv.Length.OK || lv.Poor || lv.Length.Film != filmMS(14) {
+		t.Errorf("length check = %s", r.Body)
+	}
+	// A film far longer than the subtitle: poor, and saving needs the override.
+	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999,
+		Media: []plex.Media{{ID: 401, Duration: 3 * filmMS(14), Part: []plex.Part{{ID: 501, File: `D:\Films\The.Matrix.1999.mkv`,
+			Stream: []plex.Stream{{ID: 14, StreamType: 3, Codec: "srt", LanguageTag: "fr", Key: "/library/streams/14"}}}}}}})
+	r = e.postDraft(map[string]string{"lang": "fr", "stream": "14"})
+	r.decode(t, &lv)
+	if lv.Length == nil || lv.Length.OK || !lv.Poor {
+		t.Fatalf("short subtitle = %s", r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+lv.Draft.ID+"/save", `{}`); r.Code != http.StatusConflict ||
+		!strings.Contains(r.Body, "length check") {
+		t.Errorf("save without override = %d %s", r.Code, r.Body)
+	}
+}
+
+// The studio's chips: each external French track scored against the
+// reference; an external track can be deleted from Plex, never an image or
+// embedded one.
+func TestSubtitleScoresAndDeleteStream(t *testing.T) {
+	e := seedPlexSync(t, false, true)
+	var sc struct {
+		ReferenceID int            `json:"reference_id"`
+		Scores      map[string]int `json:"scores"`
+	}
+	r := e.do(http.MethodGet, "/api/items/101/subtitles/scores?lang=fr", "")
+	r.decode(t, &sc)
+	if r.Code != http.StatusOK || sc.ReferenceID != 11 || len(sc.Scores) != 1 || sc.Scores["14"] <= 0 || sc.Scores["14"] >= 95 {
+		t.Errorf("scores = %d %s", r.Code, r.Body)
+	}
+
+	// Plex refusing: the reason, not a bare "refused".
+	for status, want := range map[int]string{http.StatusForbidden: "Allow media deletion", http.StatusInternalServerError: "delete the file on disk"} {
+		e.pms.SetDeleteStatus(status)
+		if r := e.do(http.MethodDelete, "/api/items/101/subtitles/streams/14", ""); r.Code < 400 || !strings.Contains(r.Body, want) {
+			t.Errorf("Plex answering %d = %d %s", status, r.Code, r.Body)
+		}
+	}
+	e.pms.SetDeleteStatus(0)
+	for _, tc := range []struct {
+		id   string
+		want int
+	}{
+		{"x", http.StatusBadRequest},
+		{"13", http.StatusBadRequest}, // image, part of the file
+		{"999", http.StatusNotFound},
+		{"14", http.StatusOK},
+		{"14", http.StatusNotFound}, // gone
+	} {
+		if r := e.do(http.MethodDelete, "/api/items/101/subtitles/streams/"+tc.id, ""); r.Code != tc.want {
+			t.Errorf("delete %s = %d %s, want %d", tc.id, r.Code, r.Body, tc.want)
+		}
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); w != strings.Repeat("DELETE /library/streams/14\n", 2)+"DELETE /library/streams/14" { // two refused, one done
+		t.Errorf("writes = %q", w)
+	}
+	var info struct {
+		Streams []subtitleStream `json:"streams"`
+		Files   []string         `json:"files"`
+	}
+	e.do(http.MethodGet, "/api/items/101/subtitles", "").decode(t, &info)
+	if len(info.Streams) != 2 || slices.ContainsFunc(info.Streams, func(x subtitleStream) bool { return x.ID == 14 }) {
+		t.Errorf("streams after delete = %+v", info.Streams)
+	}
+	if !slices.Equal(info.Files, []string{"The.Matrix.1999.mkv"}) {
+		t.Errorf("files = %q, want the name only", info.Files)
+	}
+	if r := newEnv(t).do(http.MethodDelete, "/api/items/101/subtitles/streams/14", ""); r.Code != http.StatusUnauthorized {
+		t.Errorf("delete without a session = %d, want 401", r.Code)
 	}
 }
 
@@ -92,5 +181,32 @@ func TestSubtitlePlexSyncNotAnalysed(t *testing.T) {
 	e := seedPlexSync(t, false, true)
 	if r := e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"}); r.Code != http.StatusConflict {
 		t.Errorf("plex sync without analysis = %d %s, want 409", r.Code, r.Body)
+	}
+}
+
+// Write it by hand: the reference's timing with empty lines; only written lines reach Plex.
+func TestSubtitleBlankDraft(t *testing.T) {
+	e := seedPlexSync(t, false, true)
+	var d draftResponse
+	r := e.postDraft(map[string]string{"lang": "fr", "blank": "1"})
+	r.decode(t, &d)
+	if r.Code != http.StatusCreated || d.Draft.ReferenceID != 11 || len(d.Draft.Cues) != len(d.Draft.Reference) ||
+		d.Draft.Cues[0].Start != d.Draft.Reference[0].Start || d.Draft.Cues[0].Text != "" {
+		t.Fatalf("blank draft = %d %.300s", r.Code, r.Body)
+	}
+	cues := d.Draft.Cues
+	cues[0].Text = "Bonjour"
+	body, _ := json.Marshal(map[string]any{"cues": cues})
+	base := "/api/items/101/subtitles/drafts/" + d.Draft.ID
+	if r := e.do(http.MethodPatch, base, string(body)); r.Code != http.StatusOK {
+		t.Fatalf("edit = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodGet, base+"/file", ""); r.Code != http.StatusOK || strings.Count(r.Body, "-->") != 1 || !strings.Contains(r.Body, "Bonjour") {
+		t.Errorf("file = %d %q", r.Code, r.Body)
+	}
+	// Without a reference there is no timing to start from.
+	e = seedPlexSync(t, false, false)
+	if r := e.postDraft(map[string]string{"lang": "fr", "blank": "1"}); r.Code != http.StatusConflict {
+		t.Errorf("blank without reference = %d %s", r.Code, r.Body)
 	}
 }

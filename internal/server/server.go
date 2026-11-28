@@ -60,6 +60,7 @@ type Server struct {
 	webhooks  *webhook.Store
 	subtitles *subtitles.Store
 	reads     *fullReads
+	batch     batchRunner
 	opensubs  *opensubtitles.Service
 	// plexDownloadWait bounds the wait for a subtitle Plex downloads (default 30 s).
 	plexDownloadWait time.Duration
@@ -74,7 +75,9 @@ type Server struct {
 // URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
-		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads()}
+		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(),
+		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute}}
+	s.resumeBatch()
 	if s.fetchImage == nil {
 		s.fetchImage = fetchProviderImage
 	}
@@ -108,6 +111,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}", s.requireSession(s.handleGetScan))
 	mux.HandleFunc("POST /api/tmdb/test", s.requireSession(s.handleTMDBTest))
 	mux.HandleFunc("POST /api/fanart/test", s.requireSession(s.handleFanartTest))
+	mux.HandleFunc("POST /api/opensubtitles/test", s.requireSession(s.handleOpenSubtitlesTest))
 	mux.HandleFunc("GET /api/items/{key}/tmdb/search", s.requireSession(s.handleItemSearch))
 	mux.HandleFunc("PUT /api/items/{key}/tmdb", s.requireSession(s.handleSetLink))
 	mux.HandleFunc("DELETE /api/items/{key}/tmdb", s.requireSession(s.handleClearLink))
@@ -131,9 +135,15 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleAILogoImage))
 	mux.HandleFunc("DELETE /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleDeleteAILogo))
 	mux.HandleFunc("GET /api/subtitles", s.requireSession(s.handleSubtitleOverview))
+	mux.HandleFunc("GET /api/subtitles/batch", s.requireSession(s.handleSubtitleBatch))
+	mux.HandleFunc("POST /api/subtitles/batch", s.requireSession(s.handleStartSubtitleBatch))
+	mux.HandleFunc("POST /api/subtitles/batch/resume", s.requireSession(s.handleResumeSubtitleBatch))
+	mux.HandleFunc("DELETE /api/subtitles/batch", s.requireSession(s.handleClearSubtitleBatch))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/sync", s.requireSession(s.handleCheckSubtitleSync))
 	mux.HandleFunc("GET /api/items/{key}/subtitles", s.requireSession(s.handleSubtitles))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/candidates", s.requireSession(s.handleSubtitleCandidates))
+	mux.HandleFunc("GET /api/items/{key}/subtitles/scores", s.requireSession(s.handleSubtitleScores))
+	mux.HandleFunc("DELETE /api/items/{key}/subtitles/streams/{id}", s.requireSession(s.handleDeleteSubtitleStream))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/translate", s.requireSession(s.handleSubtitleTranslateEstimate))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/translate", s.requireSession(s.handleSubtitleTranslate))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/translate/progress", s.requireSession(s.handleSubtitleTranslateProgress))
