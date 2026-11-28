@@ -318,7 +318,7 @@ func (p *PMS) sendBody(ctx context.Context, method, path string, q url.Values, b
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return ErrUnauthorized
 	case resp.StatusCode >= 300:
-		return fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+		return &HTTPError{Path: path, Status: resp.StatusCode}
 	}
 	return nil
 }

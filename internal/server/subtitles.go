@@ -177,6 +177,9 @@ type apiError struct {
 	msg    string
 }
 
+// Error lets a write closure hand writeToPlex a message for the user.
+func (e *apiError) Error() string { return e.msg }
+
 var errNoReference = &apiError{http.StatusConflict, "this item has no readable text subtitle to use as the reference (image subtitles can't be read)"}
 
 // readReference reads one of the item's readable subtitle streams as cues
@@ -694,7 +697,8 @@ func (s *Server) handleDeleteSubtitleStream(w http.ResponseWriter, r *http.Reque
 	s.writeToPlex(w, r, func(pms *plex.PMS) error {
 		ctx := r.Context()
 		if err := pms.DeleteStream(ctx, id); err != nil {
-			return err
+			slog.Warn("delete subtitle stream", "item", st.item.RatingKey, "stream", id, "err", err)
+			return deleteStreamError(err)
 		}
 		after, err := st.streams(ctx)
 		if err != nil {
@@ -703,6 +707,20 @@ func (s *Server) handleDeleteSubtitleStream(w http.ResponseWriter, r *http.Reque
 		s.remeasureSync(ctx, st, after)
 		return nil
 	})
+}
+
+// deleteStreamError explains why Plex would not delete a subtitle: it only
+// deletes them with "Allow media deletion" on (403 otherwise), and a .srt next
+// to the media file also needs write access to its folder (500 otherwise).
+func deleteStreamError(err error) error {
+	var he *plex.HTTPError
+	switch {
+	case errors.Is(err, plex.ErrUnauthorized):
+		return &apiError{http.StatusConflict, `Plex only deletes subtitles when "Allow media deletion" is on: turn it on in Plex (Settings › Library), then try again`}
+	case errors.As(err, &he) && he.Status >= 500:
+		return &apiError{http.StatusBadGateway, `Plex could not delete this subtitle. A .srt file next to the media file needs "Allow media deletion" on in Plex and write access to its folder: otherwise delete the file on disk, then scan the library`}
+	}
+	return err
 }
 
 // handleSubtitleScores scores each external subtitle in ?lang= against the

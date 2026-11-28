@@ -135,6 +135,14 @@ func TestSubtitleScoresAndDeleteStream(t *testing.T) {
 		t.Errorf("scores = %d %s", r.Code, r.Body)
 	}
 
+	// Plex refusing: the reason, not a bare "refused".
+	for status, want := range map[int]string{http.StatusForbidden: "Allow media deletion", http.StatusInternalServerError: "delete the file on disk"} {
+		e.pms.SetDeleteStatus(status)
+		if r := e.do(http.MethodDelete, "/api/items/101/subtitles/streams/14", ""); r.Code < 400 || !strings.Contains(r.Body, want) {
+			t.Errorf("Plex answering %d = %d %s", status, r.Code, r.Body)
+		}
+	}
+	e.pms.SetDeleteStatus(0)
 	for _, tc := range []struct {
 		id   string
 		want int
@@ -149,7 +157,7 @@ func TestSubtitleScoresAndDeleteStream(t *testing.T) {
 			t.Errorf("delete %s = %d %s, want %d", tc.id, r.Code, r.Body, tc.want)
 		}
 	}
-	if w := strings.Join(e.pms.Writes(), "\n"); w != "DELETE /library/streams/14" {
+	if w := strings.Join(e.pms.Writes(), "\n"); w != strings.Repeat("DELETE /library/streams/14\n", 2)+"DELETE /library/streams/14" { // two refused, one done
 		t.Errorf("writes = %q", w)
 	}
 	var info struct {
