@@ -187,9 +187,15 @@ func (p *PMS) getInto(ctx context.Context, path string, q url.Values, v any) err
 type HTTPError struct {
 	Path   string
 	Status int
+	Body   string // the start of Plex's answer, for the logs (it says why, sometimes)
 }
 
-func (e *HTTPError) Error() string { return fmt.Sprintf("plex server %s: HTTP %d", e.Path, e.Status) }
+func (e *HTTPError) Error() string {
+	if e.Body != "" {
+		return fmt.Sprintf("plex server %s: HTTP %d: %s", e.Path, e.Status, e.Body)
+	}
+	return fmt.Sprintf("plex server %s: HTTP %d", e.Path, e.Status)
+}
 
 // Sections lists the server's libraries.
 func (p *PMS) Sections(ctx context.Context) ([]Section, error) {
@@ -313,12 +319,13 @@ func (p *PMS) sendBody(ctx context.Context, method, path string, q url.Values, b
 		return fmt.Errorf("plex server request %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return ErrUnauthorized
 	case resp.StatusCode >= 300:
-		return &HTTPError{Path: path, Status: resp.StatusCode}
+		return &HTTPError{Path: path, Status: resp.StatusCode, Body: strings.Join(strings.Fields(string(head)), " ")}
 	}
 	return nil
 }
