@@ -72,6 +72,29 @@ make docker   # multi-arch buildx build
 cd web && npm run dev   # Vite dev server; proxies /api to :8787
 ```
 
+## Testing changes in the app (mandatory)
+
+Automated tests keep using the fakes (see Engineering conventions). On top of
+`make test`, every change is tried by hand in the running app:
+
+1. **Always on the Metadatarr server first**, with real data and real API
+   access: the `metadatarr` entry in `.claude/launch.json` (`make run`,
+   http://localhost:8787, database `config/metadatarr.db` with the real Plex
+   server, libraries and API keys). Run `make web` first so the UI is current
+   (`make run` rebuilds the binary); if a server from an older build is already
+   running on 8787, restart it.
+2. **The fake servers only as a fallback**: the `dev-harness` entry (port 8788,
+   `internal/server/zz_devharness_test.go`, fake Plex/TMDB/OpenRouter) when the
+   Metadatarr server isn't available (no config, Plex unreachable, not signed
+   in) or lacks the API key a change needs. Extend the harness when it lacks
+   the data to show the change.
+3. Real data means real calls: stay read-only unless trying a write is the
+   point, and ask before writing to Plex or making calls that cost money or
+   quota (AI, OpenSubtitles downloads). New migrations apply to the real
+   database: say so.
+4. Say in the PR's "How it was tested" which server was used, and why when it
+   was the fallback.
+
 ## Workflow rules (mandatory)
 
 1. **Issue first, always.** Every change, however small, starts from a GitHub
