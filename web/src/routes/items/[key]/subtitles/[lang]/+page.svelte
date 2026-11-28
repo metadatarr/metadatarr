@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, ApiError, type Cue, type ItemDetail, type SubtitleCandidates, type SubtitleDraftView, type SubtitleInfo} from '#lib/api.ts';
+	import { api, ApiError, episodeCode, type Cue, type ItemDetail, type SubtitleCandidates, type SubtitleDraftView, type SubtitleInfo} from '#lib/api.ts';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
 
 	// Subtitle studio (#105): a target-language subtitle aligned against a
@@ -326,16 +326,28 @@
 
 <svelte:window onkeydown={keys} onbeforeunload={(e) => (dirty ? (flush(), e.preventDefault()) : undefined)} />
 
-<svelte:head><title>Subtitle studio{item ? ` · ${item.title}` : ''}</title></svelte:head>
+<svelte:head><title>Subtitle studio{item ? ` · ${item.show ? `${item.show.title} ${episodeCode(item)}` : item.title}` : ''}</title></svelte:head>
 
 <nav class="flex flex-wrap items-center gap-x-3 text-sm text-muted" aria-label="Breadcrumb">
 	{#if page.url.searchParams.get('from') === 'subtitles'}
 		<a href="/subtitles" class="btn-sticker bg-card text-ink px-2.5 py-0.5 text-ink">← Subtitle studio</a>
-		<span>{item?.title ?? ''}</span>
 	{:else}
-		<a href="/items/{key}" class="btn-sticker bg-card text-ink px-2.5 py-0.5 text-ink">← {item?.title ?? 'Item'}</a>
-		<span>Subtitle studio</span>
+		<a href="/items/{key}" class="btn-sticker bg-card text-ink px-2.5 py-0.5 text-ink">← {item?.show ? episodeCode(item) : (item?.title ?? 'Item')}</a>
 	{/if}
+	<span>
+		{#if item?.show && item.parent}
+			<a href="/items/{item.show.rating_key}" class="hover:text-ink">{item.show.title}</a>
+			<span class="mx-1">/</span>
+			<a href="/items/{item.parent.rating_key}" class="hover:text-ink">{item.parent.title}</a>
+			<span class="mx-1">/</span>
+			<a href="/items/{key}" class="hover:text-ink">{episodeCode(item)}</a>
+			<span class="mx-1">/</span>
+		{:else if page.url.searchParams.get('from') === 'subtitles'}
+			<a href="/items/{key}" class="hover:text-ink">{item?.title ?? ''}</a>
+			<span class="mx-1">/</span>
+		{/if}
+		Subtitle studio
+	</span>
 </nav>
 
 {#if error}<p class="mt-3 text-danger" role="alert">{error}</p>{/if}
@@ -345,7 +357,10 @@
 	<header class="mt-4 flex flex-wrap items-start gap-4 card-sticker p-4">
 		<img src="/api/items/{key}/image/poster?w=160&v={encodeURIComponent(item.scanned_at)}" alt="" class="hidden w-20 rounded border-2 border-line sm:block" />
 		<div class="min-w-0 flex-1">
-			<h1 class="text-xl font-bold">{item.title} <span class="font-normal text-muted">{item.year || ''}</span></h1>
+			<h1 class="text-xl font-bold">
+				{#if item.show}{item.show.title} <span class="font-normal text-muted">{episodeCode(item)}</span> {item.title}
+				{:else}{item.title} <span class="font-normal text-muted">{item.year || ''}</span>{/if}
+			</h1>
 			<p class="mt-1 text-sm">
 				New subtitle in <b>{lang}</b>{info.has_lang ? ' (the item already has one)' : ''}, timed against:
 			</p>

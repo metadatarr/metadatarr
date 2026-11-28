@@ -65,12 +65,19 @@ func (s *Store) ForgetSync(ctx context.Context, ratingKey string) error {
 	return err
 }
 
-// OverviewRow is a movie in the Subtitles page: whether the scan saw a
-// subtitle in its library's target language, and its last sync check.
+// OverviewRow is a movie or an episode in the Subtitles page: whether the
+// scan saw a subtitle in its library's target language, and its last sync check.
 type OverviewRow struct {
-	RatingKey    string   `json:"rating_key"`
-	Title        string   `json:"title"`
-	Year         int      `json:"year"`
+	RatingKey string `json:"rating_key"`
+	Type      string `json:"type"` // "movie" or "episode"
+	Title     string `json:"title"`
+	Year      int    `json:"year"`
+	// An episode's show and season ("" and 0 for movies).
+	ShowKey      string   `json:"show_key,omitempty"`
+	ShowTitle    string   `json:"show_title,omitempty"`
+	SeasonKey    string   `json:"season_key,omitempty"`
+	SeasonIndex  int      `json:"season_index,omitempty"`
+	EpisodeIndex int      `json:"episode_index,omitempty"`
 	LibraryKey   string   `json:"library_key"`
 	LibraryTitle string   `json:"library_title"`
 	Lang         string   `json:"lang"`
@@ -85,20 +92,25 @@ type OverviewRow struct {
 	Check     *SyncCheck `json:"check"`
 }
 
-// Overview lists the movies of every movie library. norm normalises a
-// language code (checks.NormLang); movies whose library has no target
+// Overview lists the movies and episodes of every library, episodes by show,
+// season and number. norm normalises a
+// language code (checks.NormLang); items whose library has no target
 // language are left out. A check made for another language, one that found
 // no subtitle while the scan now sees one, or one that found a subtitle the
 // scan no longer sees, is dropped as stale.
 func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]OverviewRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT i.rating_key, i.title, i.year, i.library_key, l.title,
+	rows, err := s.db.QueryContext(ctx, `SELECT i.rating_key, i.type, i.title, i.year, i.library_key, l.title,
+			COALESCE(gp.rating_key, ''), COALESCE(gp.title, ''), COALESCE(p.rating_key, ''), i.season_index, i.episode_index,
 			l.language, l.target_language, i.subtitle_languages, i.audio_languages, i.subtitle_embedded, i.subtitle_external, COALESCE(i.scanned_at, ''),
 			c.lang, c.status, c.stream_id, c.stream_title, c.reference_id, c.reference_lang, c.reference_kind, c.score, c.aligned_score, c.fit, c.checked_at
 		FROM items i
 		JOIN libraries l ON l.key = i.library_key
+		LEFT JOIN items p ON i.type = 'episode' AND p.rating_key = i.parent_key
+		LEFT JOIN items gp ON gp.rating_key = p.parent_key
 		LEFT JOIN subtitle_sync c ON c.rating_key = i.rating_key
-		WHERE i.type = 'movie'
-		ORDER BY i.sort_title COLLATE NOCASE, i.title COLLATE NOCASE`)
+		WHERE i.type IN ('movie', 'episode')
+		ORDER BY COALESCE(gp.sort_title, i.sort_title) COLLATE NOCASE, COALESCE(gp.title, i.title) COLLATE NOCASE,
+			i.season_index, i.episode_index, i.title COLLATE NOCASE`)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +121,8 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 		var libLang, target, subs, audio, embedded, external string
 		var cLang, cStatus, cTitle, cFit, cAt, cRefLang, cRefKind sql.NullString
 		var cStream, cRef, cScore, cAligned sql.NullInt64
-		if err := rows.Scan(&r.RatingKey, &r.Title, &r.Year, &r.LibraryKey, &r.LibraryTitle, &libLang, &target, &subs, &audio, &embedded, &external,
+		if err := rows.Scan(&r.RatingKey, &r.Type, &r.Title, &r.Year, &r.LibraryKey, &r.LibraryTitle,
+			&r.ShowKey, &r.ShowTitle, &r.SeasonKey, &r.SeasonIndex, &r.EpisodeIndex, &libLang, &target, &subs, &audio, &embedded, &external,
 			&r.ScannedAt, &cLang, &cStatus, &cStream, &cTitle, &cRef, &cRefLang, &cRefKind, &cScore, &cAligned, &cFit, &cAt); err != nil {
 			return nil, err
 		}

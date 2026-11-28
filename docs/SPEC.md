@@ -27,7 +27,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
-| Subtitle studio: align, edit and upload a target-language subtitle (movies) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync) | AI translation, episodes |
+| Subtitle studio: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes) | AI translation |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -496,14 +496,15 @@ buckets, and it is the default tab.
 A full page per item and language, `/items/{key}/subtitles/{lang}`, linked
 from the item's "Audio & subtitles" section. A target-language subtitle is
 **timed against a subtitle already in Plex** (the reference), checked line by
-line, then uploaded on an explicit click. **Movies**; sources: a
+line, then uploaded on an explicit click. **Movies and episodes** (#21: an episode's breadcrumb leads back to its show and season, its file is named "Show S01E05.fr.srt"); sources: a
 **user-uploaded file**, a track already in Plex, or a **search candidate**
 from Plex's own search or OpenSubtitles.com (#108). External
 (sidecar/downloaded) and embedded (#110) text tracks are the reference. AI
-translation and episodes come later.
+translation comes later.
 
-- **Overview** (nav "Subtitle studio", `/subtitles`): every movie of the
-  movie libraries, with its subtitle status in the library's language:
+- **Overview** (nav "Subtitle studio", `/subtitles`): every movie and
+  episode (#21: grouped by show and season, episodes by number; the sort
+  applies inside each group, the search also matches the show), with its subtitle status in the library's language:
   *No subtitle* (the scan saw no subtitle in that language; only a warning,
   left out of "Needs attention", when an audio track is in that language; a
   check there records whether a new subtitle has a reference to be timed

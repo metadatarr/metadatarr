@@ -70,7 +70,11 @@ func TestDevHarness(t *testing.T) {
 		if thumb {
 			m.Thumb = "/library/metadata/" + key + "/thumb/1"
 		}
-		streams := []plex.Stream{st(30000+n+10*season, "fr", true)}
+		// An English reference on every episode (#21); French on all but S01E02.
+		streams := []plex.Stream{st(40000+n+10*season, "en", true)}
+		if season != 1 || n != 2 {
+			streams = append(streams, st(30000+n+10*season, "fr", true))
+		}
 		for _, a := range audio {
 			streams = append(streams, plex.Stream{StreamType: 2, LanguageTag: a})
 		}
@@ -104,6 +108,15 @@ func TestDevHarness(t *testing.T) {
 		tmdb.Episode{Number: 1, AirDate: "2019-06-21", Translations: tr("Beginnings and Endings", "", "Débuts et fins", "")},
 		tmdb.Episode{Number: 2, AirDate: "2019-06-21", Translations: tr("Dark Matter", "", "Les Sombres", "")},
 		tmdb.Episode{Number: 3, AirDate: "2019-06-21", Translations: tr("Ghosts", "", "Fantômes", "")}) // missing from Plex
+	// Episode subtitles (#21): S01E01 4 s late, S02E01 in sync, the rest 1.5 s late.
+	for _, k := range []int{1, 11, 12, 13, 21, 22} {
+		e.pms.SetSubtitleText(40000+k, string(subtitles.FormatSRT(ref)))
+		off := map[int]int{11: 4000, 21: 0}[k]
+		if k != 11 && k != 21 {
+			off = 1500
+		}
+		e.pms.SetSubtitleText(30000+k, string(subtitles.FormatSRT(track(1, 300, off, "Bonjour"))))
+	}
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
 	e.scanAll()
 

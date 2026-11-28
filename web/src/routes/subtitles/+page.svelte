@@ -2,9 +2,10 @@
 	import { goto } from '$app/navigation';
 	import Mascot from '#lib/components/Mascot.svelte';
 	import { flag, langName } from '#lib/flags.ts';
-	import { api, type SubtitleOverviewRow, type SyncCheck } from '#lib/api.ts';
+	import { api, episodeCode, type SubtitleOverviewRow, type SyncCheck } from '#lib/api.ts';
 
-	// Subtitle studio overview (#105): every movie, whether it has a subtitle in
+	// Subtitle studio overview (#105, #21): every movie and episode (grouped by
+	// show and season), whether it has a subtitle in
 	// its library's language, and how well that subtitle is synced with the
 	// reference track. An embedded library-language subtitle counts as 100 %;
 	// external ones are scored, from a click.
@@ -62,19 +63,32 @@
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more.` },
 		{ value: 'no_reference', label: 'No reference', hint: 'Has an external subtitle, but no text subtitle in another language to measure it against (image subtitles like PGS cannot be read). Add one in Plex, e.g. an English .srt, then check again.' },
 		{ value: 'forced_only', label: 'Forced only', hint: 'The only subtitle in the library language is forced (a few lines, for foreign dialogue): there is no full subtitle to measure.' },
-		{ value: 'all', label: 'All', hint: 'Every movie.' }
+		{ value: 'all', label: 'All', hint: 'Every movie and episode.' }
 	]);
 	// The No subtitle tab also lists the warnings.
 	const inTab = (s: State, t: Tab) =>
 		t === 'all' || (t === 'attention' ? attention.includes(s) : s === t || (t === 'missing' && s === 'missing_audio'));
 	const tabCount = (t: Tab) => inLibrary.filter((r) => inTab(stateOf(r), t)).length;
 	const libraries = $derived([...new Map(rows.map((r) => [r.library_key, r.library_title])).entries()]);
+	// Episodes stay grouped by show and season (the server lists them in that
+	// order, by episode number); the sort applies inside each group.
+	const groupOf = (r: SubtitleOverviewRow) => (r.type === 'episode' ? `${r.show_key}/${r.season_key}` : '');
+	const order = $derived(new Map(rows.map((r, i) => [r.rating_key, i])));
+	const groupRank = $derived.by(() => {
+		const m = new Map<string, number>();
+		for (const r of rows) if (!m.has(groupOf(r))) m.set(groupOf(r), m.size);
+		return m;
+	});
+	const matches = (r: SubtitleOverviewRow, q: string) =>
+		r.title.toLowerCase().includes(q) || !!r.show_title?.toLowerCase().includes(q);
 	const shown = $derived(
 		inLibrary
 			.filter((r) => inTab(stateOf(r), tab))
-			.filter((r) => !query || r.title.toLowerCase().includes(query.toLowerCase()))
-			.toSorted((a, b) => (sort === 'score' ? rank(a) - rank(b) : 0) || a.title.localeCompare(b.title))
+			.filter((r) => !query || matches(r, query.toLowerCase()))
+			.toSorted((a, b) => groupRank.get(groupOf(a))! - groupRank.get(groupOf(b))! ||
+				(sort === 'score' ? rank(a) - rank(b) : 0) || order.get(a.rating_key)! - order.get(b.rating_key)!)
 	);
+	const visible = $derived(shown.slice(0, limit));
 	// Worst first: missing, then by score, then unchecked and the rest.
 	function rank(r: SubtitleOverviewRow) {
 		const s = stateOf(r);
@@ -153,17 +167,17 @@
 
 <h1 class="text-3xl font-bold">Subtitle studio</h1>
 <p class="mt-2 max-w-2xl text-muted">
-	Movies without a subtitle in their library's language, and how well their external subtitle is synced with
+	Movies and episodes without a subtitle in their library's language, and how well their external subtitle is synced with
 	the reference track (English by default). An embedded subtitle in the library language is part of the file,
 	so it counts as 100 %. A subtitle scoring below {threshold} % is out of sync; the studio can re-time it.
 </p>
 
 <div class="mt-6 flex flex-wrap items-center gap-2 text-sm">
 	<select bind:value={library} aria-label="Library" class="input-sticker px-2 py-1.5" onchange={() => (limit = 100)}>
-		<option value="">All movie libraries</option>
+		<option value="">All libraries</option>
 		{#each libraries as [key, title] (key)}<option value={key}>{title}</option>{/each}
 	</select>
-	<input bind:value={query} type="search" placeholder="Search a title" aria-label="Search a title" class="input-sticker px-2 py-1.5" />
+	<input bind:value={query} type="search" placeholder="Search a title or show" aria-label="Search a title or show" class="input-sticker px-2 py-1.5" />
 	<select bind:value={sort} aria-label="Sort" class="input-sticker px-2 py-1.5">
 		<option value="score">Worst first</option>
 		<option value="title">Title</option>
@@ -196,7 +210,7 @@
 {#if loading}
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !rows.length}
-	<p class="mt-6 card-sticker p-6 text-center">No movies yet: scan a movie library first.</p>
+	<p class="mt-6 card-sticker p-6 text-center">No movies or episodes yet: scan a library first.</p>
 {:else if !shown.length}
 	<div class="mt-8 card-sticker p-6 text-center">
 		<Mascot mood="happy" class="mx-auto h-16 w-16" />
@@ -222,16 +236,31 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each shown.slice(0, limit) as r (r.rating_key)}
+				{#each visible as r, i (r.rating_key)}
 					{@const s = stateOf(r)}
+					{#if r.type === 'episode' && groupOf(r) !== (i ? groupOf(visible[i - 1]) : '')}
+						<tr class="border-t-2 border-line/15 bg-line/5">
+							<th colspan="7" class="p-2 text-left font-semibold">
+								<a href="/items/{r.show_key}" class="hover:underline">{r.show_title}</a>
+								<span class="mx-1 text-muted">·</span>
+								<a href="/items/{r.season_key}" class="font-normal hover:underline">{r.season_index ? `Season ${r.season_index}` : 'Specials'}</a>
+								{#if !library && libraries.length > 1}<span class="ml-2 text-xs font-normal text-muted">{r.library_title}</span>{/if}
+							</th>
+						</tr>
+					{/if}
 					{@const c = r.check}
 					{@const studio = `/items/${r.rating_key}/subtitles/${r.lang}?from=subtitles`}
 					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5"
 						onclick={(e) => !(e.target as Element).closest('a, button') && goto(studio)}>
 						<td class="p-2">
-							<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
-							<span class="text-muted">{r.year || ''}</span>
-							{#if !library && libraries.length > 1}<span class="block text-xs text-muted">{r.library_title}</span>{/if}
+							{#if r.type === 'episode'}
+								<span class="text-xs text-muted">{episodeCode(r)}</span>
+								<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
+							{:else}
+								<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
+								<span class="text-muted">{r.year || ''}</span>
+								{#if !library && libraries.length > 1}<span class="block text-xs text-muted">{r.library_title}</span>{/if}
+							{/if}
 						</td>
 						{#each ['audio', 'embedded', 'external'] as const as kind (kind)}
 							{@const list = ordered(r, kind)}
@@ -251,7 +280,7 @@
 							</td>
 						{/each}
 						<td class="p-2">
-							<a href={studio} aria-label="Open the {r.lang} subtitle of {r.title} in the studio"
+							<a href={studio} aria-label="Open the {r.lang} subtitle of {r.show_title ? `${r.show_title} ${episodeCode(r)}` : r.title} in the studio"
 								class="badge-sticker inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[s].cls}">
 								{badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : badge[s].label}
 							</a>

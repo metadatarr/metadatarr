@@ -349,6 +349,7 @@ export type ItemDetail = {
 	target_language: string;
 	scanned_at: string;
 	parent?: { rating_key: string; title: string };
+	show?: { rating_key: string; title: string }; // an episode's show (parent is its season)
 	link: ItemView['link'];
 	tmdb: {
 		kind: string;
@@ -499,8 +500,15 @@ export type SyncCheck = {
 };
 export type SubtitleOverviewRow = {
 	rating_key: string;
+	type: 'movie' | 'episode';
 	title: string;
 	year: number;
+	// An episode's show and season (absent for movies).
+	show_key?: string;
+	show_title?: string;
+	season_key?: string;
+	season_index?: number;
+	episode_index?: number;
 	library_key: string;
 	library_title: string;
 	lang: string;
