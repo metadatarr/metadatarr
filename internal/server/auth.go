@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/auth"
-	"github.com/vince5678/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/auth"
+	"github.com/metadatarr/metadatarr/internal/plex"
 )
 
 const (

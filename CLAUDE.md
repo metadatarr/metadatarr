@@ -100,7 +100,7 @@ cd web && npm run dev   # Vite dev server; proxies /api to :8787
   - `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer → major
   - `docs`, `chore`, `ci`, `test`, `refactor`, `build` → no release
 - When a release is cut, the workflow tags `vX.Y.Z`, publishes GitHub Release
-  notes, and pushes `ghcr.io/vince5678/metadatarr` with the tags `X.Y.Z`, `X.Y`, `X`
+  notes, and pushes `ghcr.io/metadatarr/metadatarr` with the tags `X.Y.Z`, `X.Y`, `X`
   (`X` only from 1.0 on) and `latest`, for `linux/amd64`, `linux/arm64` and `linux/arm/v7`.
 - Do not edit versions by hand. There is no version file: the version is
   injected into the binary at build time.

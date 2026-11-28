@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // Link statuses and sources.

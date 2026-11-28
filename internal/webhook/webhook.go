@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // Store keeps the webhook secret and the last event received.

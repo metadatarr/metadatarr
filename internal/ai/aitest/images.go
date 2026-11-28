@@ -8,7 +8,7 @@ import (
 	"image/png"
 	"strings"
 
-	"github.com/vince5678/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/ai"
 )
 
 // LogoPNG draws a fake logo: two fg bars ("words") of a w×h image, on a

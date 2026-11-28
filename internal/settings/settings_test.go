@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store"
 )
 
 func newService(t *testing.T, env map[string]string) *Service {

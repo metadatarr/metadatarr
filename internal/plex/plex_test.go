@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/plex/plextest"
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/plex/plextest"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 func TestPinFlowAndUser(t *testing.T) {

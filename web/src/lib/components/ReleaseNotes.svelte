@@ -9,7 +9,7 @@
 	// newer than the last one this browser saw; the version button reopens it.
 
 	const SEEN_KEY = 'metadatarr.seenVersion';
-	const REPO = 'https://github.com/vince5678/metadatarr';
+	const REPO = 'https://github.com/metadatarr/metadatarr';
 
 	let version = $state<string | null>(null);
 	let releases = $state<Release[]>([]);

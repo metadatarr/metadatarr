@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/ai"
-	"github.com/vince5678/metadatarr/internal/ai/aitest"
+	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/ai/aitest"
 )
 
 // TestLogoWithoutImage: answers without an image, and images in other places.

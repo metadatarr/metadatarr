@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/fanart"
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/fanart"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // Logo is a fake logo. HD selects the hd* field, Lang "" is sent as "00".

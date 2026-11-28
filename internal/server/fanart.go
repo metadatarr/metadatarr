@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/vince5678/metadatarr/internal/fanart"
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/fanart"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 // handleFanartTest checks a fanart.tv key: the one in the body if given, else

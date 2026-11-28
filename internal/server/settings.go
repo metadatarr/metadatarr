@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/vince5678/metadatarr/internal/settings"
+	"github.com/metadatarr/metadatarr/internal/settings"
 )
 
 const maxSettingsBody = 64 << 10

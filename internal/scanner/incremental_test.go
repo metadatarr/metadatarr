@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
 // syncChecker records RecomputeItems calls from the update loop.

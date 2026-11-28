@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/fanart/fanarttest"
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/tmdb"
-	"github.com/vince5678/metadatarr/internal/tmdb/tmdbtest"
+	"github.com/metadatarr/metadatarr/internal/fanart/fanarttest"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
 )
 
 // seedFanart: a French movie library with a movie TMDB has only an English

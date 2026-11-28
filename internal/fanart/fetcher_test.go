@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/fanart"
-	"github.com/vince5678/metadatarr/internal/fanart/fanarttest"
-	"github.com/vince5678/metadatarr/internal/secret"
-	"github.com/vince5678/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/fanart"
+	"github.com/metadatarr/metadatarr/internal/fanart/fanarttest"
+	"github.com/metadatarr/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/store"
 )
 
 type progress struct{ total, done atomic.Int64 }

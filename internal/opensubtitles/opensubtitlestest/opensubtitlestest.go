@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/opensubtitles"
+	"github.com/metadatarr/metadatarr/internal/opensubtitles"
 )
 
 // Fake is a fake OpenSubtitles.com accepting one API key and one login.

@@ -6,9 +6,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/fanart"
-	"github.com/vince5678/metadatarr/internal/fanart/fanarttest"
-	"github.com/vince5678/metadatarr/internal/secret"
+	"github.com/metadatarr/metadatarr/internal/fanart"
+	"github.com/metadatarr/metadatarr/internal/fanart/fanarttest"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 func TestFetch(t *testing.T) {

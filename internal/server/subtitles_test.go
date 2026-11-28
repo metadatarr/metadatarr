@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/subtitles"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
 // track makes n cues with irregular gaps, shifted by off ms.

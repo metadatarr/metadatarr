@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vince5678/metadatarr/internal/plex"
-	"github.com/vince5678/metadatarr/internal/tmdb"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
 // MaxWeight bounds check weights.
