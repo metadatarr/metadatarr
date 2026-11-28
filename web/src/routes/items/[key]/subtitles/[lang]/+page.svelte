@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { api, ApiError, episodeCode, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
+	import { api, ApiError, episodeCode, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
 	import { flag, langName } from '#lib/flags.ts';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
@@ -387,6 +387,12 @@
 	const chipName = (s: SubtitleStream) =>
 		`${flag(s.language)} ${langName(s.language)}${s.forced ? ' forced' : ''}${s.hearing_impaired ? ' SDH' : ''}`;
 	const chipScore = (s: SubtitleStream) => (s.id in scores ? `${scores[s.id]} %` : '—');
+	// Drafts no chip stands for (an uploaded file, a download, an AI translation): chips of their own.
+	const trackOf = (d: SubtitleDraft) =>
+		d.plex_stream_id || Number(d.source.match(/^Plex (?:sync of )?track #(\d+)$/)?.[1] ?? 0);
+	const looseDrafts = $derived(info?.drafts.filter((d) => !externals.some((s) => s.id === trackOf(d))) ?? []);
+	// The subtitle Plex plays in this language now (external or in the file), if any.
+	const onPlex = $derived(streams.find((s) => s.selected && s.language === lang));
 	// Selecting a track reopens its draft, or makes one (aligned to the reference when there is one).
 	async function pick(s: SubtitleStream) {
 		if (chosen === s.id) {
@@ -568,17 +574,32 @@
 					No text subtitle to time against: alignment and AI translation need one. Add an English sidecar subtitle in Plex to unlock them.
 				</p>
 			{/if}
-			{#if externals.length}
+			<p class="mt-2 text-xs text-muted">
+				{#if onPlex}On Plex now: <span class="text-ink">{chipName(onPlex)}</span>{onPlex.kind === 'external' ? ` (${chipScore(onPlex)})` : ', in the file'}
+				{:else}On Plex now: no {langName(lang)} subtitle selected{/if}
+			</p>
+			{#if externals.length || looseDrafts.length}
 				<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="External subtitles in {langName(lang)}">
 					{#each externals as s (s.id)}
 						<span class="inline-flex overflow-hidden rounded-full border-2 border-line {chosen === s.id ? 'bg-sun text-on-fill' : 'bg-card'}">
 							<button type="button" class="px-2 py-0.5 disabled:opacity-60" aria-pressed={chosen === s.id} disabled={busy}
 								title="{s.title || s.codec}{s.selected ? ' · selected in Plex' : ''}: {chosen === s.id ? 'close it' : 'open it in the timeline'}" onclick={() => pick(s)}>
+								{#if s.selected}<span class="mr-0.5 rounded-full bg-line px-1.5 text-xs font-semibold text-paper" title="Selected in Plex">▶ Plex</span>{/if}
 								{chipName(s)}
 								<span class={chosen === s.id ? 'font-semibold' : s.id in scores ? (scores[s.id] < (info?.threshold ?? 80) ? 'text-danger' : 'text-ok') : 'opacity-70'}>({chipScore(s)})</span>
 							</button>
 							<button type="button" class="border-l-2 border-line px-1.5 hover:bg-cherry/30" disabled={busy}
 								aria-label="Delete {chipName(s)} ({chipScore(s)}) from Plex" title="Delete from Plex" onclick={() => askDelete(s)}>🗑</button>
+						</span>
+					{/each}
+					{#each looseDrafts as d (d.id)}
+						<span class="inline-flex overflow-hidden rounded-full border-2 border-dashed border-line {view?.draft.id === d.id ? 'bg-sun text-on-fill' : 'bg-card'}">
+							<button type="button" class="max-w-72 truncate px-2 py-0.5 disabled:opacity-60" aria-pressed={view?.draft.id === d.id} disabled={busy}
+								title="Draft, not in Plex yet: {d.source}" onclick={() => (view?.draft.id === d.id ? flush().then(() => (view = null)) : open(d.id))}>
+								✎ {d.source}
+							</button>
+							<button type="button" class="border-l-2 border-dashed border-line px-1.5 hover:bg-cherry/30" disabled={busy}
+								aria-label="Discard the draft {d.source}" title="Discard this draft (nothing in Plex changes)" onclick={() => discard(d.id)}>✕</button>
 						</span>
 					{/each}
 					{#if chosen && streams.find((s) => s.id === chosen)?.can_auto_sync}
@@ -614,10 +635,10 @@
 		{/if}
 	</header>
 
-	<!-- Sources and drafts -->
+	<!-- Sources -->
 	<section class="mt-4 grid gap-4 md:grid-cols-[1fr_1fr]">
 		<label
-			class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-3 border-dashed border-line p-5 text-center text-sm {dragOver ? 'bg-sun/30' : 'bg-card'}"
+			class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-3 border-dashed md:col-span-2 border-line p-5 text-center text-sm {dragOver ? 'bg-sun/30' : 'bg-card'}"
 			ondragover={(e) => (e.preventDefault(), (dragOver = true))}
 			ondragleave={() => (dragOver = false)}
 			ondrop={(e) => (e.preventDefault(), (dragOver = false), upload(e.dataTransfer?.files[0]))}
@@ -627,19 +648,6 @@
 			<input type="file" accept=".srt,.ass,.ssa,.vtt,text/plain" class="sr-only" disabled={busy}
 				onchange={(e) => upload((e.currentTarget as HTMLInputElement).files?.[0])} />
 		</label>
-		<div class="card-sticker p-3 text-sm">
-			<h2 class="font-semibold">Drafts</h2>
-			{#if !info.drafts.length}<p class="mt-1 text-muted">None yet: upload a file or search for one below.</p>{/if}
-			<ul class="mt-1 space-y-1">
-				{#each info.drafts as d (d.id)}
-					<li class="flex flex-wrap items-center gap-2">
-						<button type="button" class="text-link hover:underline {view?.draft.id === d.id ? 'font-bold' : ''}" onclick={() => open(d.id)}>{d.source}</button>
-						<span class="text-xs text-muted">{new Date(d.updated_at).toLocaleString()}{d.saved_at ? ' · saved to Plex' : ''}</span>
-						<button type="button" class="ml-auto text-xs text-danger hover:underline" onclick={() => discard(d.id)}>Discard</button>
-					</li>
-				{/each}
-			</ul>
-		</div>
 		<div class="card-sticker p-3 text-sm md:col-span-2">
 			<div class="flex flex-wrap items-center gap-2">
 				<h2 class="font-semibold">Find a subtitle</h2>

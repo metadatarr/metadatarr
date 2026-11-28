@@ -705,8 +705,12 @@ the source of an **AI translation** (#20).
   current reference (`GET …/subtitles/scores`, red below the threshold, `—`
   when not measured); a click opens the track's draft (made from it the first
   time), 🗑 deletes it from Plex after a confirmation (see "Editing in
-  Plex"); after a save the new track is the selected chip. Then the upload
-  zone and drafts; a timeline with a reference lane, a proposed lane and a
+  Plex"); after a save the new track is the selected chip, and a click on the
+  open chip closes it. The track Plex plays is marked `▶ Plex`, and a line says
+  which subtitle in the language Plex has selected (external, in the file, or
+  none). Drafts no track stands for (an upload, a download, an AI
+  translation) are dashed `✎` chips beside them, ✕ discards one; there is no
+  separate drafts list. Then the upload zone; a timeline with a reference lane, a proposed lane and a
   faint "Downloaded" lane (the file's own timing) on a shared axis, the
   fit's offsets and cuts drawn on it, matched / missing / extra lines told
   apart by colour *and* dashed borders, zoom, pan and a mini-map; a
