@@ -1,0 +1,181 @@
+package server
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
+)
+
+type batchResponse struct {
+	Batch     subtitles.Batch `json:"batch"`
+	Threshold int             `json:"threshold"`
+}
+
+// waitBatch polls the batch until it is no longer running.
+func (e *testEnv) waitBatch() batchResponse {
+	e.t.Helper()
+	var b batchResponse
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		e.do(http.MethodGet, "/api/subtitles/batch", "").decode(e.t, &b)
+		if b.Batch.State != subtitles.BatchRunning {
+			return b
+		}
+	}
+	e.t.Fatalf("batch still running: %+v", b)
+	return b
+}
+
+func batchItem(t *testing.T, b batchResponse, key string) subtitles.BatchItem {
+	t.Helper()
+	for _, it := range b.Batch.Items {
+		if it.RatingKey == key {
+			return it
+		}
+	}
+	t.Fatalf("no batch item %s in %+v", key, b.Batch.Items)
+	return subtitles.BatchItem{}
+}
+
+func TestSubtitleBatch(t *testing.T) {
+	e := configured(t)
+	ref := string(subtitles.FormatSRT(track(1, 300, 0, "Hello")))
+	good := string(subtitles.FormatSRT(track(1, 300, -800, "Bonjour")))
+	bad := string(subtitles.FormatSRT(track(99, 300, 0, "Faux")))
+	movie := func(key, imdb string, streams ...plex.Stream) plex.Metadata {
+		n, _ := strconv.Atoi(key)
+		return plex.Metadata{RatingKey: key, Type: "movie", Title: "Movie " + key, Year: 2000, Guids: []plex.GUID{{ID: "imdb://tt" + imdb}},
+			Media: []plex.Media{{ID: 300 + n, Part: []plex.Part{{ID: 400 + n, File: "/movies/Movie." + key + ".1080p.BluRay.mkv", Stream: streams}}}}}
+	}
+	sidecar := func(id int) plex.Stream {
+		return plex.Stream{ID: id, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: "/library/streams/" + strconv.Itoa(id)}
+	}
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1",
+		movie("101", "101", sidecar(11)), // poor first candidate, then a good one
+		movie("102", "102", plex.Stream{ID: 21, StreamType: 3, Codec: "pgs", LanguageCode: "eng"}), // no readable reference
+		movie("103", "103", sidecar(31)), // no candidate
+		movie("104", "104", sidecar(41)), // every candidate poor
+		movie("105", "105", sidecar(51)), // the quota runs out here
+		movie("106", "106", sidecar(61), plex.Stream{ID: 62, StreamType: 3, Codec: "srt", LanguageCode: "fre", Key: "/library/streams/62"}),
+	)
+	for _, id := range []int{11, 31, 41, 51, 61} {
+		e.pms.SetSubtitleText(id, ref)
+	}
+	e.opensubs.Add(
+		opensubtitlestest.Sub{FileID: 1, FileName: "a.srt", Release: "Movie.101.1080p.BluRay", Language: "fr", IMDbID: "101", Text: bad},
+		opensubtitlestest.Sub{FileID: 2, FileName: "b.srt", Release: "Other.DVDRip", Language: "fr", IMDbID: "101", Text: good},
+		opensubtitlestest.Sub{FileID: 3, FileName: "c.srt", Release: "Movie.102", Language: "fr", IMDbID: "102", Text: good},
+		opensubtitlestest.Sub{FileID: 41, FileName: "d1.srt", Release: "x1", Language: "fr", IMDbID: "104", Text: bad},
+		opensubtitlestest.Sub{FileID: 42, FileName: "d2.srt", Release: "x2", Language: "fr", IMDbID: "104", Text: bad},
+		opensubtitlestest.Sub{FileID: 43, FileName: "d3.srt", Release: "x3", Language: "fr", IMDbID: "104", Text: bad},
+		opensubtitlestest.Sub{FileID: 44, FileName: "d4.srt", Release: "x4", Language: "fr", IMDbID: "104", Text: bad},
+		opensubtitlestest.Sub{FileID: 5, FileName: "e.srt", Release: "Movie.105", Language: "fr", IMDbID: "105", Text: good},
+	)
+	e.scanAll()
+	keys := `{"keys":["101","102","103","104","105","106"]}`
+
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", keys); r.Code != http.StatusConflict || !strings.Contains(r.Body, "not configured") {
+		t.Fatalf("start without OpenSubtitles = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPut, "/api/settings", `{"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion"}`); r.Code != http.StatusOK {
+		t.Fatalf("settings = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["106"]}`); r.Code != http.StatusBadRequest {
+		t.Fatalf("start with only an item that has its subtitle = %d %s", r.Code, r.Body)
+	}
+	// 101 takes 2 downloads, 104 three: the quota runs out at 105.
+	e.opensubs.SetQuota(5, "2099-01-01T06:30:00.000Z")
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", keys); r.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", keys); r.Code != http.StatusConflict {
+		t.Errorf("second start while running = %d %s", r.Code, r.Body)
+	}
+	b := e.waitBatch()
+	if b.Batch.State != subtitles.BatchPaused || b.Batch.PausedUntil != "2099-01-01T06:30:00Z" || len(b.Batch.Items) != 5 {
+		t.Fatalf("after the quota ran out: %+v", b.Batch)
+	}
+	if it := batchItem(t, b, "101"); it.Status != subtitles.BatchReady || it.Tried != 2 || it.Release != "Other.DVDRip" || it.Score < 80 || it.DraftID == "" {
+		t.Errorf("101 = %+v", it)
+	}
+	if it := batchItem(t, b, "102"); it.Status != subtitles.BatchSkipped || !strings.Contains(it.Reason, "can't verify the sync") {
+		t.Errorf("102 = %+v", it)
+	}
+	if it := batchItem(t, b, "103"); it.Status != subtitles.BatchSkipped || !strings.Contains(it.Reason, "no candidate") {
+		t.Errorf("103 = %+v", it)
+	}
+	if it := batchItem(t, b, "104"); it.Status != subtitles.BatchPoor || it.Tried != 3 || it.DraftID == "" || !strings.Contains(it.Reason, "below 80 %") {
+		t.Errorf("104 = %+v", it)
+	}
+	if it := batchItem(t, b, "105"); it.Status != subtitles.BatchPending {
+		t.Errorf("105 = %+v", it)
+	}
+	// Only the best draft of each item is kept.
+	var list struct{ Drafts []subtitles.Draft }
+	e.do(http.MethodGet, "/api/items/104/subtitles?lang=fr", "").decode(t, &list)
+	if len(list.Drafts) != 1 || list.Drafts[0].ID != batchItem(t, b, "104").DraftID {
+		t.Errorf("104 drafts = %+v", list.Drafts)
+	}
+	if w := e.pms.Writes(); len(w) != 0 {
+		t.Fatalf("the prepare phase wrote to Plex: %v", w)
+	}
+
+	// A restart: the new server finds the paused job, and resumes it on a click.
+	srv := httptest.NewServer(New(testUI(), e.deps))
+	t.Cleanup(srv.Close)
+	e.srv = srv
+	if b := e.waitBatch(); b.Batch.State != subtitles.BatchPaused || batchItem(t, b, "101").Status != subtitles.BatchReady {
+		t.Fatalf("after a restart: %+v", b.Batch)
+	}
+	e.opensubs.SetQuota(10, "2099-01-01T06:30:00.000Z")
+	if r := e.do(http.MethodPost, "/api/subtitles/batch/resume", ""); r.Code != http.StatusOK {
+		t.Fatalf("resume = %d %s", r.Code, r.Body)
+	}
+	b = e.waitBatch()
+	if it := batchItem(t, b, "105"); b.Batch.State != subtitles.BatchDone || it.Status != subtitles.BatchReady || it.SavedAt != "" {
+		t.Fatalf("after resume: %+v", b.Batch)
+	}
+	if r := e.do(http.MethodPost, "/api/subtitles/batch/resume", ""); r.Code != http.StatusConflict {
+		t.Errorf("resume when done = %d", r.Code)
+	}
+	if w := e.pms.Writes(); len(w) != 0 {
+		t.Fatalf("the prepare phase wrote to Plex: %v", w)
+	}
+
+	// Apply: the studio's save route, on the user's click.
+	it := batchItem(t, b, "105")
+	if r := e.do(http.MethodPost, "/api/items/105/subtitles/drafts/"+it.DraftID+"/save", `{}`); r.Code != http.StatusOK {
+		t.Fatalf("apply = %d %s", r.Code, r.Body)
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "POST /library/metadata/105/subtitles") {
+		t.Errorf("apply writes = %s", w)
+	}
+	e.do(http.MethodGet, "/api/subtitles/batch", "").decode(t, &b)
+	if batchItem(t, b, "105").SavedAt == "" {
+		t.Errorf("105 not shown as applied: %+v", batchItem(t, b, "105"))
+	}
+
+	if r := e.do(http.MethodDelete, "/api/subtitles/batch", ""); r.Code != http.StatusNoContent {
+		t.Fatalf("clear = %d", r.Code)
+	}
+	if e.do(http.MethodGet, "/api/subtitles/batch", "").decode(t, &b); b.Batch.State != "" || len(b.Batch.Items) != 0 {
+		t.Errorf("after clear: %+v", b.Batch)
+	}
+}
+
+func TestSubtitleBatchRequiresSession(t *testing.T) {
+	e := newEnv(t)
+	for _, r := range []response{e.do(http.MethodGet, "/api/subtitles/batch", ""), e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["1"]}`),
+		e.do(http.MethodPost, "/api/subtitles/batch/resume", ""), e.do(http.MethodDelete, "/api/subtitles/batch", "")} {
+		if r.Code != http.StatusUnauthorized {
+			t.Errorf("without a session = %d %s", r.Code, r.Body)
+		}
+	}
+}

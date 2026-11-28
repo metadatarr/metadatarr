@@ -63,6 +63,7 @@ type testEnv struct {
 	fetched []string
 	c       *http.Client
 	sm      *scanner.Manager
+	deps    Deps // to start a second server on the same database (a restart)
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -117,9 +118,10 @@ func newEnv(t *testing.T) *testEnv {
 		}
 		return nil, errors.New("HTTP 404")
 	}
-	e.srv = httptest.NewServer(New(testUI(), Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
+	e.deps = Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
 		Checks: engine, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db),
-		OpenSubtitles: osSvc, PlexDownloadWait: time.Second}))
+		OpenSubtitles: osSvc, PlexDownloadWait: time.Second}
+	e.srv = httptest.NewServer(New(testUI(), e.deps))
 	t.Cleanup(e.srv.Close)
 	return e
 }
