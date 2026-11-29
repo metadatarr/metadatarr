@@ -40,6 +40,11 @@ type BatchInfo struct {
 		Cost float64 `json:"cost"`
 	} `json:"usage"`
 	Errors any `json:"errors,omitempty"`
+	// Error is why a failed batch failed (e.g. "Reasoning is mandatory for
+	// this endpoint and cannot be disabled").
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
 }
 
 // BatchResult is one answer of a finished batch: a chat result, or Err.
