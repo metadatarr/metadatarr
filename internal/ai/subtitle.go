@@ -85,21 +85,6 @@ func describeWork(w SubtitleWork) string {
 	return b.String()
 }
 
-func subtitleSystem(w SubtitleWork) string {
-	s := "You translate subtitles from the language with ISO 639-1 code " + strconv.Quote(w.SourceLang) +
-		" into " + strconv.Quote(w.TargetLang) + ". Translate each cue on its own, naturally and concisely, as " +
-		"professional subtitles: at most 2 lines of at most 42 characters (a line break is \\n), condensing when " +
-		"needed; keep names as they are known in that language; keep sound descriptions and music cues as such " +
-		"(e.g. [door slams], ♪). Answer with a JSON object only, mapping each cue number (as a string) to its " +
-		"translation, one entry per cue to translate and nothing else. Cues often split a sentence over " +
-		"several numbers (captions wrap mid-sentence): keep that split, each number with its own part of the " +
-		"translated sentence; never move text into another cue nor leave a number out."
-	if c := conventions[w.TargetLang]; c != "" {
-		s += " " + c
-	}
-	return s + "\n\n" + describeWork(w)
-}
-
 // cachedTranslation returns a finished translation of the same reference
 // into the same language by the same models (nil when there is none, or the
 // reference changed under the same stream id).
