@@ -1004,8 +1004,9 @@ func (s *Service) finish(ctx context.Context, j *Job) error {
 }
 
 // chatRequest is the request a job row sends: the shared prefix (cached),
-// then its own message.
-func chatRequest(prefix string, r JobRequest) ChatRequest {
+// then its own message. structured asks for the step's JSON schema (a model
+// that takes one); the answer is read as the text format would be.
+func chatRequest(prefix string, r JobRequest, structured bool) ChatRequest {
 	req := ChatRequest{Model: r.Model, Temperature: ptr(0.2), MaxTokens: r.MaxTokens, Messages: []Message{
 		{Role: "system", Content: prefix, Cache: strings.HasPrefix(r.Model, "anthropic/")},
 		{Role: "user", Content: r.User}}}
@@ -1015,7 +1016,10 @@ func chatRequest(prefix string, r JobRequest) ChatRequest {
 	if r.Reasoning != "" {
 		req.Reasoning = &Reasoning{Effort: r.Reasoning}
 	}
-	if r.Step == StepTranslate && len(r.Nums) > 0 {
+	if structured {
+		req.ResponseFormat = responseFormat(r.Step)
+	}
+	if r.Step == StepTranslate && len(r.Nums) > 0 && req.ResponseFormat == nil {
 		req.Stop = []string{stopAfter(slices.Max(r.Nums))}
 	}
 	return req
@@ -1057,7 +1061,7 @@ func (s *Service) runNow(ctx context.Context, c *Client) (bool, error) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			res, err := c.Chat(ctx, chatRequest(prefixes[r.jobID], r))
+			res, err := c.Chat(ctx, chatRequest(prefixes[r.jobID], r, structuredOutput(models, r.Model)))
 			msg := ""
 			if err != nil {
 				if ctx.Err() != nil {
@@ -1185,6 +1189,7 @@ func (s *Service) submitBatches(ctx context.Context, c *Client) error {
 	if err != nil {
 		return err
 	}
+	models, _, _ := s.Models(ctx, false)
 	byModel := map[string][]JobRequest{}
 	for _, r := range rows {
 		byModel[r.Model] = append(byModel[r.Model], r)
@@ -1196,7 +1201,7 @@ func (s *Service) submitBatches(ctx context.Context, c *Client) error {
 			group = group[len(part):]
 			reqs := make([]BatchRequest, len(part))
 			for i, r := range part {
-				reqs[i] = BatchRequest{CustomID: customID(r), Body: chatRequest(prefixes[r.jobID], r)}
+				reqs[i] = BatchRequest{CustomID: customID(r), Body: chatRequest(prefixes[r.jobID], r, structuredOutput(models, model))}
 			}
 			info, err := c.CreateBatch(ctx, model, reqs)
 			if err != nil {

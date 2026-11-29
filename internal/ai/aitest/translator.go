@@ -1,6 +1,7 @@
 package aitest
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -17,6 +18,9 @@ import (
 //   - translate: "FR <source text>" for each cue asked;
 //   - review: corrects "Matrix" into "Matrice" (reason "glossary");
 //   - escalate: "Court." for each cue listed.
+//
+// A request with a response_format gets the same answer as JSON of that
+// schema (no fence, cues as {"n", "text", "reason"?}).
 //
 // Drop lists cue numbers the first translate answer leaves out (a retry
 // then has them). Each answer costs Cost.
@@ -88,5 +92,27 @@ func (tr *Translator) Reply(req ai.ChatRequest) Answer {
 	default:
 		a.Text = "draft"
 	}
+	if req.ResponseFormat != nil {
+		a.Text = structured(a.Text, req.ResponseFormat.JSONSchema.Name)
+	}
 	return a
+}
+
+// structured rewrites a text answer as the JSON of a step's schema.
+func structured(text, step string) string {
+	if step == ai.StepPrepare {
+		return strings.Trim(strings.TrimPrefix(strings.TrimSpace(text), "```json"), "`\n ")
+	}
+	cues := []map[string]any{}
+	for _, m := range scriptLine.FindAllStringSubmatch(text, -1) {
+		n, _ := strconv.Atoi(m[1])
+		cue := map[string]any{"n": n, "text": strings.ReplaceAll(m[2], `\n`, "\n")}
+		if step == ai.StepReview {
+			i := strings.LastIndex(m[2], "|")
+			cue["text"], cue["reason"] = m[2][:i], m[2][i+1:]
+		}
+		cues = append(cues, cue)
+	}
+	b, _ := json.Marshal(map[string]any{"cues": cues})
+	return string(b)
 }

@@ -150,6 +150,42 @@ func TestJobNow(t *testing.T) {
 	}
 }
 
+// Models that take a JSON schema get one per step, and their JSON answers
+// are read as the text ones are (#45).
+func TestJobStructured(t *testing.T) {
+	e := jobEnv(t)
+	for i := range e.f.Models {
+		e.f.Models[i].SupportedParameters = []string{"structured_outputs", "reasoning"}
+	}
+	ctx := context.Background()
+	tr := &aitest.Translator{Drop: []int{7}}
+	e.f.Reply = tr.Reply
+	var ready ai.Job
+	e.svc.OnJobReady = func(_ context.Context, j ai.Job) (string, error) { ready = j; return "d1", nil }
+	j, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeNow, Input: film()})
+	tick(t, e, 1)
+	if j, _ = e.svc.GetJob(ctx, j.ID); j.State != ai.JobReady {
+		t.Fatalf("job = %s %q (log %v)", j.State, j.Error, j.Log)
+	}
+	got := ready.Texts
+	if got[0] != "FR Line 0." || got[7] != "FR Line 7." || got[10] != "FR Welcome to the Matrice." || got[20] != "Court." {
+		t.Errorf("texts = %q", []string{got[0], got[7], got[10], got[20]})
+	}
+	if len(j.Corrections) != 2 || j.Corrections[0].Why != "glossary" || !strings.Contains(j.Bible, "Matrice") {
+		t.Errorf("corrections = %+v, bible %s", j.Corrections, j.Bible)
+	}
+	names := map[string]bool{}
+	for _, c := range e.f.Chats() {
+		if c.ResponseFormat == nil || c.ResponseFormat.Type != "json_schema" || !c.ResponseFormat.JSONSchema.Strict || c.Stop != nil {
+			t.Fatalf("request to %s: format %+v, stop %q", c.Model, c.ResponseFormat, c.Stop)
+		}
+		names[c.ResponseFormat.JSONSchema.Name] = true
+	}
+	if fmt.Sprint(names) != "map[escalate:true prepare:true review:true translate:true]" {
+		t.Errorf("schemas = %v", names)
+	}
+}
+
 func TestJobBatch(t *testing.T) {
 	e := jobEnv(t)
 	ctx := context.Background()

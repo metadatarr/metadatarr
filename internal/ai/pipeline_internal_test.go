@@ -17,6 +17,9 @@ func TestParseLines(t *testing.T) {
 		{"1|Bonjour\n2|Ça va ?\\nOui.", map[int]string{1: "Bonjour", 2: `Ça va ?\nOui.`}},
 		{"```\n 3 | Salut\nnot a line\n3|Again\n```", map[int]string{3: "Again"}},
 		{"NONE", map[int]string{}},
+		{`{"cues": [{"n": 1, "text": "Ça va ?\nOui."}, {"n": 2, "text": "Salut"}]}`, map[int]string{1: `Ça va ?\nOui.`, 2: "Salut"}},
+		{`{"cues": [{"n": 4, "text": "Bon", "reason": "ton"}, {"n": 5, "text": "Oui", "reason": ""}]}`, map[int]string{4: "Bon|ton", 5: "Oui|"}},
+		{`{"cues": []}`, map[int]string{}},
 	} {
 		if got := parseLines(tc.in); fmt.Sprint(got) != fmt.Sprint(tc.want) {
 			t.Errorf("parseLines(%q) = %v, want %v", tc.in, got, tc.want)
@@ -235,11 +238,11 @@ func TestTranslateRequest(t *testing.T) {
 	if !strings.Contains(msg, "2|Two\\nlines.\n3|Three.\n") || strings.Contains(msg, "1|One.") {
 		t.Errorf("message = %q", msg)
 	}
-	req := chatRequest("prefix", JobRequest{Step: StepTranslate, Model: "a/x", Nums: []int{2, 3}, User: msg})
+	req := chatRequest("prefix", JobRequest{Step: StepTranslate, Model: "a/x", Nums: []int{2, 3}, User: msg}, false)
 	if fmt.Sprint(req.Stop) != "[\n4|]" {
 		t.Errorf("stop = %q", req.Stop)
 	}
-	if req := chatRequest("prefix", JobRequest{Step: StepReview, Model: "a/x", Nums: []int{2, 3}}); req.Stop != nil {
+	if req := chatRequest("prefix", JobRequest{Step: StepReview, Model: "a/x", Nums: []int{2, 3}}, false); req.Stop != nil {
 		t.Errorf("review stop = %q", req.Stop)
 	}
 }

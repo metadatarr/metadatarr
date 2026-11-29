@@ -624,6 +624,13 @@ the source of an **AI translation** (#20).
        lines, tags): one request rewrites them. It doesn't start with the
        script: its prompt is the rules, the bible and each cue with its source
        line (a few cues shouldn't pay for the whole script).
+    **Structured output** (#45): when the step's model lists
+    `structured_outputs` in its `supported_parameters` (model list), the
+    request sends `response_format` `json_schema` (strict) with the step's
+    schema: the bible for prepare, `{"cues": [{"n", "text"}]}` for translate
+    and escalate, `{"cues": [{"n", "text", "reason"}]}` for review (an empty
+    list when nothing needs fixing), and no stop sequence. The JSON answer is
+    read as the `n|text` lines would be; other models keep the text format.
     A step whose model is `off` is skipped (translate can't be). An answer
     that can't be used (not the format asked, a cut-off answer) is tried a
     second time with the reason; a second failure fails the job.
