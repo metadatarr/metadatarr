@@ -198,11 +198,43 @@ type Pricing struct {
 	// InputCacheWrite1h is the write price of a 1-hour cache, the one
 	// Metadatarr asks for (cache_control ttl 1h).
 	InputCacheWrite1h string `json:"input_cache_write_1h,omitempty"`
+	// Overrides are the prices from a prompt size on (e.g. Claude Haiku 5.5
+	// costs 5× from 100,000 prompt tokens, cache included).
+	Overrides []PriceOverride `json:"overrides,omitempty"`
 }
 
-// Cost prices a request's usage: fresh input, cache reads and writes (at the
-// input price when the model lists none) and output (reasoning included).
+// PriceOverride is a model's price for requests of MinPromptTokens or more.
+type PriceOverride struct {
+	MinPromptTokens int `json:"min_prompt_tokens"`
+	Pricing
+}
+
+// At returns the price of a request of prompt tokens: the largest override
+// it reaches (prices it doesn't list stay as they are), without overrides.
+func (p Pricing) At(prompt int) Pricing {
+	best := -1
+	for i, o := range p.Overrides {
+		if prompt >= o.MinPromptTokens && (best < 0 || o.MinPromptTokens > p.Overrides[best].MinPromptTokens) {
+			best = i
+		}
+	}
+	out := p
+	if best >= 0 {
+		o := p.Overrides[best].Pricing
+		out = Pricing{Prompt: cmp.Or(o.Prompt, p.Prompt), Completion: cmp.Or(o.Completion, p.Completion),
+			Image: cmp.Or(o.Image, p.Image), Request: cmp.Or(o.Request, p.Request), WebSearch: cmp.Or(o.WebSearch, p.WebSearch),
+			InputCacheRead: cmp.Or(o.InputCacheRead, p.InputCacheRead), InputCacheWrite: cmp.Or(o.InputCacheWrite, p.InputCacheWrite),
+			InputCacheWrite1h: cmp.Or(o.InputCacheWrite1h, p.InputCacheWrite1h)}
+	}
+	out.Overrides = nil
+	return out
+}
+
+// Cost prices a request's usage at the price of its prompt size: fresh input,
+// cache reads and writes (at the input price when the model lists none) and
+// output (reasoning included).
 func (p Pricing) Cost(u Usage) float64 {
+	p = p.At(u.PromptTokens)
 	f := func(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
 	in, out := f(p.Prompt), f(p.Completion)
 	read, write := cmp.Or(f(p.InputCacheRead), in), cmp.Or(f(p.InputCacheWrite1h), f(p.InputCacheWrite), in)

@@ -83,6 +83,37 @@ func TestPricingCost(t *testing.T) {
 	if got := (Pricing{Prompt: "0.000001"}).Cost(Usage{PromptTokens: 100, CachedTokens: 50}); math.Abs(got-0.0001) > 1e-12 {
 		t.Errorf("cost without cache prices = %v", got)
 	}
+	// Claude Haiku 5.5's listing (#52): 5× from 100,000 prompt tokens, cache included.
+	var haiku Pricing
+	_ = json.Unmarshal([]byte(`{"prompt": "0.0000001", "completion": "0.0000005", "web_search": "0.01",
+		"overrides": [{"min_prompt_tokens": 100000, "prompt": "0.0000005", "completion": "0.0000025"}]}`), &haiku)
+	for _, tc := range []struct {
+		prompt int
+		want   float64
+	}{
+		{99999, 99999*1e-7 + 1000*5e-7},
+		{100000, 100000*5e-7 + 1000*25e-7},
+	} {
+		if got := haiku.Cost(Usage{PromptTokens: tc.prompt, CompletionTokens: 1000}); math.Abs(got-tc.want) > 1e-12 {
+			t.Errorf("cost of %d prompt tokens = %v, want %v", tc.prompt, got, tc.want)
+		}
+	}
+	if at := haiku.At(200000); at.WebSearch != "0.01" || at.Overrides != nil {
+		t.Errorf("At = %+v", at)
+	}
+}
+
+// A request stopped by max_tokens is a cut-off, whatever the provider calls it (#52).
+func TestValidateCutOff(t *testing.T) {
+	r := JobRequest{Step: StepReview}
+	for _, reason := range []string{"length", "max_tokens"} {
+		if msg := validate(r, ChatResult{FinishReason: reason}, nil); !strings.HasPrefix(msg, errCutOff) {
+			t.Errorf("%s: %q", reason, msg)
+		}
+	}
+	if msg := validate(r, ChatResult{FinishReason: "stop"}, nil); msg != "empty answer" {
+		t.Errorf("stop: %q", msg)
+	}
 }
 
 func TestFoldBatch(t *testing.T) {
