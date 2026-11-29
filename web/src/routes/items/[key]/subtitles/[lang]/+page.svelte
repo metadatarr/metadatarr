@@ -771,14 +771,14 @@
 											<td colspan="4" class="text-right text-muted">reused from another episode: no cost</td>
 										{:else}
 											<td class="text-right">{st.step === 'escalate' ? '≤ ' : ''}{st.requests}</td>
-											<td class="text-right">{st.input_tokens.toLocaleString()} ({st.cached_tokens.toLocaleString()}) / {st.output_tokens.toLocaleString()}</td>
+											<td class="text-right" title={st.calibrated ? `Corrected with the real tokens of ${st.calibrated} finished job${st.calibrated > 1 ? 's' : ''} (reasoning included)` : 'Raw estimate: no finished job with this model yet'}>{st.input_tokens.toLocaleString()} ({st.cached_tokens.toLocaleString()}) / {st.output_tokens.toLocaleString()}{st.calibrated ? ' ✓' : ''}</td>
 											<td class="text-right">{usd(st.cost)}</td>
 											<td class="text-right" title={st.has_batch ? '' : 'This model has no batch variant: batch costs the same'}>{usd(st.batch_cost)}{st.has_batch ? '' : ' *'}</td>
 										{/if}
 									</tr>
 								{/each}
 								<tr class="border-t-2 border-line font-semibold">
-									<td class="py-1" colspan="4">Total (plus reasoning tokens, if on)</td>
+									<td class="py-1" colspan="4">Total{estimateFor.steps.every((st) => st.reused || st.calibrated) ? ' (✓ calibrated on past jobs, reasoning included)' : ' (✓ = calibrated on past jobs; the others leave out reasoning)'}</td>
 									<td class="text-right">{usd(estimateFor.cost)}</td>
 									<td class="text-right">{usd(estimateFor.batch_cost)}</td>
 								</tr>

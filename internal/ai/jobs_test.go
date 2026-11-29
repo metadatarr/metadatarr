@@ -111,8 +111,11 @@ func TestJobNow(t *testing.T) {
 			t.Errorf("translate message repeats the script")
 		}
 		want := map[string]string{"google/gemini-2.5-flash": "none"}[c.Model]
-		if strings.Contains(c.Messages[1].Content, "Draft translation") {
+		switch {
+		case strings.Contains(c.Messages[1].Content, "Draft translation"):
 			want = "medium"
+		case strings.Contains(c.Messages[1].Content, "could not be used"):
+			want = "low" // a translate retry thinks more
 		}
 		if (c.Reasoning == nil) != (want == "") || (c.Reasoning != nil && c.Reasoning.Effort != want) {
 			t.Errorf("request to %s: reasoning %+v, want %q", c.Model, c.Reasoning, want)

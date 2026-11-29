@@ -476,6 +476,7 @@ export type AIStepEstimate = {
 	batch_cost: number;
 	has_batch: boolean; // the model has a batch variant (else batch costs the same)
 	reused?: boolean; // a bible made for another episode of the show is reused
+	calibrated: number; // finished jobs of this step and model that corrected the token counts (0: raw estimate)
 };
 export type SubtitleAIEstimate = {
 	// cues: lines given; sent: with a letter (sent to the model); wordless: kept as they are.

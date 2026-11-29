@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -37,7 +38,15 @@ const (
 	reviewChunk    = 600 // cues per review request
 	maxLineChars   = 42
 	maxCPS         = 17 // reading speed, characters per second
-	bibleTokens    = 1500
+	// A translation's reading speed is flagged only when it is also this much
+	// faster than its source cue: fast dialogue is often fast in the source too.
+	cpsOverSource = 1.2
+	// shiftWindow cues whose lengths correlate below shiftCorr, twice in a
+	// row, mean translations moved off their cue numbers (tuned on a real
+	// episode: aligned windows ≥ 0.65, shifted ones < 0.3).
+	shiftWindow = 20
+	shiftCorr   = 0.4
+	bibleTokens = 1500
 )
 
 // units returns the indexes of the texts sent to the model: those with a
@@ -112,12 +121,16 @@ func subtitlePrefix(w SubtitleWork, texts []string, us []int) string {
 	var b strings.Builder
 	b.WriteString("You are a professional subtitle translator, from the language with ISO 639-1 code " +
 		strconv.Quote(w.SourceLang) + " into " + strconv.Quote(w.TargetLang) + ". Subtitle rules: at most 2 lines of at most " +
-		"42 characters, at most about 17 characters per second, condensing when needed; natural, idiomatic dialogue; names as " +
+		"42 characters, at most about 17 characters per second (or no faster than the source cue), condensing when needed; natural, idiomatic dialogue; names as " +
 		"they are known in that language; sound descriptions and music cues kept as such (e.g. [door slams]); <i> tags kept. " +
 		"A sentence is often split over several cues: each cue keeps its own part. Cues are written number|text, a line " +
 		"break inside a cue as \\n.")
 	if c := conventions[w.TargetLang]; c != "" {
 		b.WriteString(" " + c)
+	}
+	if allCaps(texts, us) {
+		b.WriteString(" The source is written in capital letters (broadcast captions): write the translation in normal " +
+			"sentence case, with capitals only where the language needs them.")
 	}
 	b.WriteString("\n\n" + describeWork(w) + "\nThe whole source subtitle, one cue per line:\n")
 	for k, i := range us {
@@ -225,9 +238,10 @@ func checkCues(src, out []string, dur []int, bible string) []Flag {
 		if strings.Count(t, "<i>") != strings.Count(t, "</i>") {
 			is = append(is, IssueTags)
 		}
-		if chars := utf8.RuneCountInString(strings.ReplaceAll(visible(t), "\n", "")); k < len(dur) && dur[k] > 0 && t != "" {
-			if cps := chars * 1000 / dur[k]; cps > maxCPS {
-				is = append(is, fmt.Sprintf("%s %d chars/s", issueSpeed, cps))
+		if k < len(dur) && dur[k] > 0 && t != "" {
+			cps, srcCPS := visibleLen(t)*1000/dur[k], visibleLen(src[k])*1000/dur[k]
+			if cps > maxCPS && float64(cps) > float64(srcCPS)*cpsOverSource {
+				is = append(is, fmt.Sprintf("%s %d chars/s (source %d)", issueSpeed, cps, srcCPS))
 			}
 		}
 		for _, g := range b.Glossary {
@@ -241,6 +255,83 @@ func checkCues(src, out []string, dur []int, bible string) []Flag {
 		}
 	}
 	return flags
+}
+
+func visibleLen(t string) int {
+	return utf8.RuneCountInString(strings.ReplaceAll(visible(t), "\n", ""))
+}
+
+// allCaps tells whether the cues sent are written in capital letters (more
+// than 80 % of their letters).
+func allCaps(texts []string, us []int) bool {
+	upper, letters := 0, 0
+	for _, i := range us {
+		for _, r := range visible(texts[i]) {
+			if unicode.IsLetter(r) {
+				letters++
+				if unicode.IsUpper(r) {
+					upper++
+				}
+			}
+		}
+	}
+	return letters > 0 && upper*5 > letters*4
+}
+
+// shifted returns the first and last cue numbers of translations that moved
+// off their cue numbers (0, 0 when none): over windows of shiftWindow of the
+// cues nums (numbers into src and out), the lengths of source and
+// translation stop correlating twice in a row.
+func shifted(src, out []string, nums []int) (int, int) {
+	lo, hi, run := 0, 0, 0
+	for w := 0; w+shiftWindow <= len(nums); w += shiftWindow {
+		a, b := make([]float64, shiftWindow), make([]float64, shiftWindow)
+		for k, n := range nums[w : w+shiftWindow] {
+			a[k], b[k] = float64(visibleLen(src[n-1])), float64(visibleLen(out[n-1]))
+		}
+		if stdDev(a) < 3 || correlation(a, b) >= shiftCorr { // cues of about one length can't tell
+			run = 0
+			continue
+		}
+		if run++; run == 2 && lo == 0 {
+			lo = nums[w-shiftWindow]
+		}
+		if run >= 2 {
+			hi = nums[w+shiftWindow-1]
+		}
+	}
+	return lo, hi
+}
+
+func stdDev(a []float64) float64 {
+	var m, v float64
+	for _, x := range a {
+		m += x
+	}
+	m /= float64(len(a))
+	for _, x := range a {
+		v += (x - m) * (x - m)
+	}
+	return math.Sqrt(v / float64(len(a)))
+}
+
+// correlation is Pearson's r of a and b (0 when either is constant).
+func correlation(a, b []float64) float64 {
+	var ma, mb float64
+	for i := range a {
+		ma, mb = ma+a[i], mb+b[i]
+	}
+	ma, mb = ma/float64(len(a)), mb/float64(len(b))
+	var cov, va, vb float64
+	for i := range a {
+		cov += (a[i] - ma) * (b[i] - mb)
+		va += (a[i] - ma) * (a[i] - ma)
+		vb += (b[i] - mb) * (b[i] - mb)
+	}
+	if va == 0 || vb == 0 {
+		return 0
+	}
+	return cov / math.Sqrt(va*vb)
 }
 
 // hardFlags keeps the flags the escalate step rewrites: a broken rule, not a
@@ -276,7 +367,8 @@ type StepConfig struct {
 }
 
 // StepEstimate is the expected size and cost of one step. Costs are -1 when
-// the model's price is unknown; reasoning tokens are not counted.
+// the model's price is unknown; reasoning tokens are counted only through
+// calibration.
 type StepEstimate struct {
 	Step         string  `json:"step"`
 	Model        string  `json:"model"`
@@ -291,6 +383,16 @@ type StepEstimate struct {
 	HasBatch bool `json:"has_batch"`
 	// Reused: a bible made earlier (another episode of the show) is reused.
 	Reused bool `json:"reused,omitempty"`
+	// Calibrated is how many finished jobs of this step and model corrected
+	// the token counts (0: the raw estimate).
+	Calibrated int `json:"calibrated"`
+}
+
+// calibration is how far a step and model's real token counts were from the
+// estimate, over finished jobs: factors on input and output (reasoning included).
+type calibration struct {
+	In, Out float64
+	Jobs    int
 }
 
 // JobEstimate is the expected size and cost of a translation job.
@@ -306,7 +408,8 @@ type JobEstimate struct {
 }
 
 // estimate sizes a job; prices come from the model list (nil: unknown).
-func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, models []Model) JobEstimate {
+// cal (step/model → factors, may be nil) corrects the token counts.
+func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, models []Model, cal map[string]calibration) JobEstimate {
 	us := units(in.Texts)
 	e := JobEstimate{Cues: len(in.Texts), Sent: len(us), Wordless: len(in.Texts) - len(us)}
 	prefix := tokens(subtitlePrefix(in.Work, in.Texts, us))
@@ -347,6 +450,10 @@ func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, mode
 		}
 		if se.Requests > 1 {
 			se.CachedTokens = (se.Requests - 1) * prefix // the first request writes the cache
+		}
+		if k, ok := cal[st+"/"+c.Model]; ok {
+			se.InputTokens, se.CachedTokens = int(float64(se.InputTokens)*k.In), int(float64(se.CachedTokens)*k.In)
+			se.OutputTokens, se.Calibrated = int(float64(se.OutputTokens)*k.Out), k.Jobs
 		}
 		se.Cost, se.BatchCost = -1, -1
 		for _, m := range models {

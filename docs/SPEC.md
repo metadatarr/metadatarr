@@ -593,9 +593,18 @@ the source of an **AI translation** (#20).
     2. **translate**: chunks of 300 cues. The answer is `n|text` lines (a
        line break inside a cue as `\n`), one per cue asked; a chunk that left
        cues out is retried once naming them, and after that up to max(2,
-       10 %) missing are kept empty.
+       10 %) missing are kept empty. A chunk whose translations **moved off
+       their cue numbers** is retried too: over windows of 20 cues, the
+       lengths of source and translation stop correlating (Pearson r < 0.4)
+       twice in a row (on a real episode, aligned windows were ≥ 0.65 and
+       shifted ones < 0.3; windows of cues of about one length are skipped).
+       A translate retry runs with reasoning `low` when the step's is `none`.
+       On the last try shifted lines are kept, and the review realigns them.
     3. **checks** (Go, free): at most 2 lines of 42 characters, about 17
-       characters per second (from the reference's durations), no cue missing
+       characters per second (from the reference's durations) unless the
+       source cue is nearly as fast (a translation is flagged only when it is
+       also 20 % faster than its source: fast dialogue is fast in the source
+       too), no cue missing
        or left untranslated (identical and at least two words), balanced
        `<i>` tags, the bible's glossary terms used.
     4. **review**: chunks of 600 cues with their draft and the flagged cues;
@@ -615,6 +624,8 @@ the source of an **AI translation** (#20).
     bible and which cues to translate (the script is not repeated), or the
     draft to review. Each step sends its reasoning effort (`reasoning.effort`,
     `none` by default for translate: reasoning tokens are billed as output).
+    A source written in capital letters (more than 80 % of its letters:
+    broadcast captions) asks for a translation in normal sentence case.
   - **Roll-up captions** (live TV, concerts: a new cue for every word, each
     repeating the screen so far) are merged into whole lines first, for the
     estimate and the translation: when at least half the cues grow into the
@@ -794,6 +805,11 @@ Plex: a finished job makes a studio draft, saved by the user as any other.
   `ai_batches`; `ai_bibles`). The worker starts with the server and picks up
   running jobs and submitted batches after a restart; a "now" request cut off
   by a stop is sent again.
+- **Estimate.** From the texts (about 3.5 characters a token), then
+  **calibrated** per step and model on the last 10 finished jobs: their real
+  input and output tokens (retries and reasoning included) against what the
+  estimate said for them, as factors kept between 0.5 and 5. The studio marks
+  calibrated steps with ✓.
 - **Cost.** A "now" request's cost is what OpenRouter reports. OpenRouter
   reports a batch's cost, not each request's: each request is priced from its
   tokens and the model's listed batch prices (cache reads and writes

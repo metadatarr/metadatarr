@@ -3,6 +3,7 @@ package ai
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,7 +47,9 @@ func TestCheckCues(t *testing.T) {
 		{"three lines", "Hi", "Un\nDeux\nTrois", 3000, IssueLines},
 		{"tags", "<i>Hi</i>", "<i>Salut", 2000, IssueTags},
 		{"tags don't count", "<i>Hi</i>", "<i>Salut tout le monde, on y va maintenant</i>", 9000, ""},
-		{"reading speed", "Go", "On n'a vraiment plus le temps", 1000, "reading speed 29 chars/s"},
+		{"reading speed", "Go", "On n'a vraiment plus le temps", 1000, "reading speed 29 chars/s (source 2)"},
+		{"fast source, as fast", "We don't have any time left at all", "On n'a vraiment plus le temps", 1000, ""},
+		{"fast source, much faster", "No time left", "On n'a vraiment plus du tout le temps", 1000, "reading speed 37 chars/s (source 12)"},
 		{"glossary", "Into the caves", "Dans la caverne", 3000, "glossary: the caves → les grottes"},
 		{"glossary kept", "Into the caves", "Dans les grottes", 3000, ""},
 	} {
@@ -99,7 +102,7 @@ func TestEstimate(t *testing.T) {
 			Batch: &Pricing{Prompt: "0.000001", Completion: "0.000005", InputCacheRead: "0.0000001"}},
 		{ID: "a/cheap", Pricing: Pricing{Prompt: "0.0000001", Completion: "0.0000005"}},
 	}
-	e := estimate(in, steps, "", models)
+	e := estimate(in, steps, "", models, nil)
 	if e.Cues != 700 || e.Sent != 699 || e.Wordless != 1 || len(e.Steps) != 4 {
 		t.Fatalf("estimate = %+v", e)
 	}
@@ -113,11 +116,90 @@ func TestEstimate(t *testing.T) {
 		t.Errorf("steps = %+v", e.Steps)
 	}
 	// A reused bible: no prepare request.
-	if e := estimate(in, steps, `{"tone":"dry"}`, models); !e.Steps[0].Reused || e.Steps[0].Requests != 0 {
+	if e := estimate(in, steps, `{"tone":"dry"}`, models, nil); !e.Steps[0].Reused || e.Steps[0].Requests != 0 {
 		t.Errorf("reused bible = %+v", e.Steps[0])
 	}
 	// An unknown model: unknown cost.
-	if e := estimate(in, map[string]StepConfig{StepTranslate: {Model: "x/unknown"}}, "", models); e.Cost != -1 {
+	if e := estimate(in, map[string]StepConfig{StepTranslate: {Model: "x/unknown"}}, "", models, nil); e.Cost != -1 {
 		t.Errorf("unknown model cost = %v", e.Cost)
+	}
+}
+
+func TestEstimateCalibrated(t *testing.T) {
+	texts := make([]string, 400)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("Line number %d of the film.", i)
+	}
+	in := JobInput{Work: SubtitleWork{SourceLang: "en", TargetLang: "fr"}, Texts: texts}
+	steps := map[string]StepConfig{StepTranslate: {Model: "a/cheap"}, StepReview: {Model: "a/strong"}}
+	raw := estimate(in, steps, "", nil, nil).Steps
+	got := estimate(in, steps, "", nil, map[string]calibration{"review/a/strong": {In: 2, Out: 3, Jobs: 4}}).Steps
+	if got[0] != raw[0] {
+		t.Errorf("translate changed without calibration: %+v", got[0])
+	}
+	if r := got[1]; r.InputTokens != raw[1].InputTokens*2 || r.OutputTokens != raw[1].OutputTokens*3 || r.Calibrated != 4 {
+		t.Errorf("calibrated review = %+v, raw %+v", r, raw[1])
+	}
+}
+
+func TestShifted(t *testing.T) {
+	src := make([]string, 120)
+	for i := range src {
+		src[i] = strings.Repeat("x", 5+(i*i*7919+i*104729)%40) // lengths from 5 to 44, no pattern between neighbours
+	}
+	aligned := make([]string, len(src))
+	for i, s := range src {
+		aligned[i] = s + "yy" // a translation runs a bit longer
+	}
+	nums := span(1, len(src))
+	if lo, hi := shifted(src, aligned, nums); lo != 0 || hi != 0 {
+		t.Errorf("aligned: shifted %d–%d", lo, hi)
+	}
+	moved := slices.Clone(aligned)
+	copy(moved[60:], aligned[59:119]) // from cue 61 on, each holds the previous cue's translation
+	if lo, hi := shifted(src, moved, nums); lo != 61 || hi != 120 {
+		t.Errorf("moved from cue 61: shifted %d–%d", lo, hi)
+	}
+	one := make([]string, len(src)) // every cue of one length: can't tell
+	for i := range one {
+		one[i] = "Line."
+	}
+	if lo, _ := shifted(one, slices.Clone(moved), nums); lo != 0 {
+		t.Errorf("one length: shifted from %d", lo)
+	}
+}
+
+func TestAllCaps(t *testing.T) {
+	if !allCaps([]string{"WHERE WERE YOU?", "<i>I WAITED.</i>", "..."}, []int{0, 1}) {
+		t.Error("caps captions not seen")
+	}
+	if allCaps([]string{"Where were you, FBI?", "I waited."}, []int{0, 1}) {
+		t.Error("normal text taken for caps")
+	}
+	w := SubtitleWork{SourceLang: "en", TargetLang: "fr"}
+	if !strings.Contains(subtitlePrefix(w, []string{"WHERE WERE YOU?"}, []int{0}), "sentence case") {
+		t.Error("the prefix doesn't ask for sentence case")
+	}
+}
+
+func TestValidateShifted(t *testing.T) {
+	src := make([]string, 60)
+	var ok, moved strings.Builder
+	for i := range src {
+		src[i] = strings.Repeat("x", 5+(i*i*7919+i*104729)%40)
+		fmt.Fprintf(&ok, "%d|%s\n", i+1, src[i])
+		prev := src[max(i-1, 0)] // each line holds the previous cue's text
+		fmt.Fprintf(&moved, "%d|%s\n", i+1, prev)
+	}
+	r := JobRequest{Step: StepTranslate, Attempt: 1, Nums: span(1, 60)}
+	if msg := validate(r, ChatResult{Text: ok.String()}, src); msg != "" {
+		t.Errorf("aligned answer refused: %s", msg)
+	}
+	if msg := validate(r, ChatResult{Text: moved.String()}, src); !strings.Contains(msg, "cues 1–60 don't line up") {
+		t.Errorf("shifted answer: %q", msg)
+	}
+	r.Attempt = maxAttempts // the last try is kept: the review realigns it
+	if msg := validate(r, ChatResult{Text: moved.String()}, src); msg != "" {
+		t.Errorf("last try refused: %s", msg)
 	}
 }

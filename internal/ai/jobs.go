@@ -217,10 +217,74 @@ func (s *Service) EstimateJob(ctx context.Context, in JobInput) (JobEstimate, er
 		return JobEstimate{}, err
 	}
 	models, _, _ := s.Models(ctx, false) // no list: no prices
-	e := estimate(in, steps, bible, models)
+	cal, err := s.calibrate(ctx)
+	if err != nil {
+		slog.Warn("calibrate the estimate", "err", err) // the raw estimate still works
+	}
+	e := estimate(in, steps, bible, models, cal)
 	cached, err := s.cachedTranslation(ctx, in.Work, modelsKey(steps), len(in.Texts))
 	e.Cached = cached != nil
 	return e, err
+}
+
+// calibrationJobs is how many recent finished jobs calibrate the estimate.
+const calibrationJobs = 10
+
+// calibrate compares the real tokens of recent finished jobs with what the
+// estimate said for them, per step and model (retries and reasoning included).
+func (s *Service) calibrate(ctx context.Context) (map[string]calibration, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM ai_jobs WHERE state = ? ORDER BY id DESC LIMIT ?`, JobReady, calibrationJobs)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	type sums struct{ estIn, estOut, in, out, jobs int }
+	acc := map[string]*sums{}
+	for _, id := range ids {
+		j, err := s.GetJob(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		reqs, err := s.requests(ctx, "r.job_id = ? AND r.prompt_tokens > 0", id)
+		if err != nil {
+			return nil, err
+		}
+		real := map[string][2]int{}
+		for _, r := range reqs {
+			k := r.Step + "/" + r.Model
+			real[k] = [2]int{real[k][0] + r.PromptTokens, real[k][1] + r.OutputTokens}
+		}
+		// The prepare step from scratch; the others with the bible the job really had.
+		est := append(estimate(j.Input, j.Steps, "", nil, nil).Steps[:1], estimate(j.Input, j.Steps, j.Bible, nil, nil).Steps[1:]...)
+		for _, se := range est {
+			k := se.Step + "/" + se.Model
+			if r, ok := real[k]; ok && se.InputTokens > 0 && se.OutputTokens > 0 {
+				a := acc[k]
+				if a == nil {
+					a = &sums{}
+					acc[k] = a
+				}
+				a.estIn, a.estOut, a.in, a.out, a.jobs = a.estIn+se.InputTokens, a.estOut+se.OutputTokens, a.in+r[0], a.out+r[1], a.jobs+1
+			}
+		}
+	}
+	cal := map[string]calibration{}
+	for k, a := range acc {
+		clamp := func(f float64) float64 { return min(max(f, 0.5), 5) } // one odd job doesn't make a wild estimate
+		cal[k] = calibration{In: clamp(float64(a.in) / float64(a.estIn)), Out: clamp(float64(a.out) / float64(a.estOut)), Jobs: a.jobs}
+	}
+	return cal, nil
 }
 
 // CreateJob starts a translation job. A translation made before by the
@@ -498,6 +562,7 @@ type spec struct {
 	nums      []int
 	user      string
 	maxTokens int
+	reasoning string // overrides the step's (a retry thinks more)
 }
 
 // unitTexts returns the job's source cues sent, their translations so far and durations.
@@ -566,7 +631,7 @@ func (s *Service) insertRequest(ctx context.Context, j Job, sp spec, attempt int
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO ai_job_requests (job_id, step, chunk, attempt, nums, model, reasoning, max_tokens,
 			state, user, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-		j.ID, j.Step, sp.chunk, attempt, string(nums), c.Model, c.Reasoning, sp.maxTokens, sp.user,
+		j.ID, j.Step, sp.chunk, attempt, string(nums), c.Model, cmp.Or(sp.reasoning, c.Reasoning), sp.maxTokens, sp.user,
 		s.now().UTC().Format(time.RFC3339))
 	return err
 }
@@ -700,10 +765,14 @@ func (s *Service) advance(ctx context.Context, j *Job) (bool, error) {
 				}
 			}
 			sp.user += "\n\nYour previous answer could not be used (" + r.Error + "). Answer again, exactly in the format asked."
+			note := ""
+			if c := j.Steps[j.Step]; j.Step == StepTranslate && c.Reasoning == "none" {
+				sp.reasoning, note = "low", ", reasoning low" // a model that went wrong without thinking gets to think
+			}
 			if err := s.insertRequest(ctx, *j, sp, r.Attempt+1); err != nil {
 				return false, err
 			}
-			j.logf(s.now(), "%s: request %d retried (%s)", j.Step, r.Chunk+1, r.Error)
+			j.logf(s.now(), "%s: request %d retried%s (%s)", j.Step, r.Chunk+1, note, r.Error)
 			if err := s.saveJob(ctx, j); err != nil {
 				return false, err
 			}
@@ -935,7 +1004,15 @@ func (s *Service) answer(ctx context.Context, r JobRequest, res ChatResult, errM
 		cost = est
 	}
 	if errMsg == "" {
-		errMsg = validate(r, res)
+		var src []string
+		if r.Step == StepTranslate {
+			j, err := s.GetJob(ctx, r.jobID)
+			if err != nil {
+				return err
+			}
+			src, _, _ = j.unitTexts()
+		}
+		errMsg = validate(r, res, src)
 	}
 	state := reqDone
 	if errMsg != "" {
@@ -948,8 +1025,9 @@ func (s *Service) answer(ctx context.Context, r JobRequest, res ChatResult, errM
 	return err
 }
 
-// validate says why an answer can't be used ("" when it can).
-func validate(r JobRequest, res ChatResult) string {
+// validate says why an answer can't be used ("" when it can). src is the
+// job's source cues sent (translate step only: for the shifted-lines check).
+func validate(r JobRequest, res ChatResult, src []string) string {
 	text := strings.TrimSpace(res.Text)
 	if text == "" {
 		if res.FinishReason == "length" {
@@ -979,6 +1057,19 @@ func validate(r JobRequest, res ChatResult) string {
 		}
 		if len(missing) > allowed {
 			return fmt.Sprintf("%d of %d cues missing (%s)", len(missing), len(r.Nums), numList(missing))
+		}
+		if r.Step == StepTranslate && r.Attempt < maxAttempts && len(src) > 0 {
+			out := make([]string, len(src))
+			for n, t := range got {
+				if n >= 1 && n <= len(src) {
+					out[n-1] = decodeLine(t)
+				}
+			}
+			// On the last try the shifted lines are kept: the review realigns them.
+			if lo, hi := shifted(src, out, r.Nums); lo > 0 {
+				return fmt.Sprintf("the translations of cues %d–%d don't line up with their source cues (shifted): "+
+					"each number must hold the translation of that same cue", lo, hi)
+			}
 		}
 	}
 	return ""
