@@ -3,7 +3,7 @@
 	import Mascot from '#lib/components/Mascot.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import { flag, langName } from '#lib/flags.ts';
-	import { api, episodeCode, type ApiError, type SubtitleOverviewRow, type SyncCheck } from '#lib/api.ts';
+	import { api, episodeCode, usd, type ApiError, type SubtitleAIEstimate, type SubtitleOverviewRow, type SyncCheck } from '#lib/api.ts';
 
 	// Subtitle studio overview (#105, #21): every movie and episode (grouped by
 	// show and season), whether it has a subtitle in
@@ -169,6 +169,54 @@
 		stateOf(r) === 'unchecked' || (isMissing(stateOf(r)) && !r.check?.reference_kind && !noRef(r));
 	const toCheck = $derived(shown.filter(needsCheck).map((r) => r.rating_key));
 
+	// AI translation of the selected rows (#46): one batch-mode job each, started together so the
+	// worker sends their requests in one OpenRouter batch per model and step.
+	let selected = $state(new Set<string>());
+	const toggle = (keys: string[], on: boolean) => {
+		const next = new Set(selected);
+		for (const k of keys) if (on) next.add(k); else next.delete(k);
+		selected = next;
+	};
+	const allIn = (keys: string[]) => keys.length > 0 && keys.every((k) => selected.has(k));
+	const shownKeys = $derived(shown.map((r) => r.rating_key));
+	const groupKeys = (r: SubtitleOverviewRow) => shown.filter((x) => groupOf(x) === groupOf(r)).map((x) => x.rating_key);
+	let progress = $state('');
+	let plan = $state<{ items: SubtitleOverviewRow[]; skipped: string[]; cost: number } | null>(null);
+	async function estimateSelected() {
+		const items = rows.filter((r) => selected.has(r.rating_key));
+		const p = { items: [] as SubtitleOverviewRow[], skipped: [] as string[], cost: 0 };
+		error = null;
+		for (const [i, r] of items.entries()) { // one at a time: each reads the reference track from Plex (free, no AI call)
+			progress = `Estimating ${i + 1} / ${items.length}…`;
+			try {
+				const e = await api<SubtitleAIEstimate>('GET', `/api/items/${r.rating_key}/subtitles/translate?lang=${r.lang}`);
+				p.items.push(r);
+				p.cost += e.estimate.batch_cost;
+			} catch (e) {
+				p.skipped.push(`${nameOf(r)}: ${(e as Error).message}`);
+			}
+		}
+		progress = '';
+		plan = p;
+	}
+	async function startSelected() {
+		const items = plan!.items;
+		plan = null;
+		const failed: string[] = [];
+		for (const [i, r] of items.entries()) {
+			progress = `Starting ${i + 1} / ${items.length}…`;
+			try {
+				await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, mode: 'batch' });
+				toggle([r.rating_key], false);
+			} catch (e) {
+				failed.push(`${nameOf(r)}: ${(e as Error).message}`);
+			}
+		}
+		progress = '';
+		if (failed.length) error = `Not started: ${failed.join('; ')}`;
+		else goto('/jobs');
+	}
+
 	const badge: Record<State, { icon: string; label: string; cls: string }> = {
 		missing: { icon: '✗', label: 'No subtitle', cls: 'bg-cherry' },
 		missing_audio: { icon: '!', label: 'No subtitle', cls: 'bg-sun text-on-fill' },
@@ -308,6 +356,38 @@
 	{#each tabs as t (t.value)}<option value={t.value}>{t.label} ({tabCount(t.value)})</option>{/each}
 </select>
 <p class="mt-2 text-sm text-muted">{tabs.find((t) => t.value === tab)?.hint}</p>
+{#if selected.size || progress}
+	<div class="mt-3 flex flex-wrap items-center gap-2 text-sm" aria-live="polite">
+		<span class="font-semibold">{selected.size} selected</span>
+		{#if progress}
+			<span class="text-muted">{progress}</span>
+		{:else if !plan}
+			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
+				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
+			<button type="button" class="rounded px-2 py-1 text-muted underline" onclick={() => (selected = new Set())}>Clear</button>
+		{/if}
+	</div>
+{/if}
+{#if plan}
+	<div class="mt-3 max-w-2xl card-sticker p-4 text-sm" role="dialog" aria-label="Confirm the AI translation">
+		{#if plan.items.length}
+			<p>Translate <b>{plan.items.length}</b> item{plan.items.length > 1 ? 's' : ''} with AI in batch mode (usually minutes, up to 24 h):
+				about <b>{usd(plan.cost)}</b> on OpenRouter. Each one becomes a draft in the studio; nothing is written to Plex.</p>
+		{:else}
+			<p>None of the selected items can be translated.</p>
+		{/if}
+		{#if plan.skipped.length}
+			<p class="mt-2 text-warn">Skipped ({plan.skipped.length}):</p>
+			<ul class="ml-4 list-disc text-xs text-muted">{#each plan.skipped as m (m)}<li>{m}</li>{/each}</ul>
+		{/if}
+		<div class="mt-3 flex gap-2">
+			{#if plan.items.length}
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={startSelected}>Start {plan.items.length} batch job{plan.items.length > 1 ? 's' : ''}</button>
+			{/if}
+			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (plan = null)}>Cancel</button>
+		</div>
+	</div>
+{/if}
 {#if tab === 'missing'}
 	<p class="mt-2 text-sm">
 		<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={!shown.length} onclick={fixMissing}
@@ -339,6 +419,8 @@
 		<table class="w-full text-sm">
 			<thead class="text-left text-xs text-muted">
 				<tr>
+					<th class="w-8 p-2"><input type="checkbox" aria-label="Select every row shown" checked={allIn(shownKeys)}
+						onchange={(e) => toggle(shownKeys, e.currentTarget.checked)} /></th>
 					<th class="p-2">Title</th>
 					{#each kinds as k (k.kind)}<th class="p-2">{k.label}</th>{/each}
 					<th class="p-2" aria-sort={sort === 'score' ? 'ascending' : sort === 'best' ? 'descending' : 'none'}>
@@ -354,12 +436,17 @@
 				{#each visible as r, i (r.rating_key)}
 					{@const s = stateOf(r)}
 					{#if r.type === 'episode' && groupOf(r) !== (i ? groupOf(visible[i - 1]) : '')}
+						{@const keys = groupKeys(r)}
 						<tr class="border-t-2 border-line/15 bg-line/5">
+							<th class="p-2"><input type="checkbox" aria-label="Select {r.show_title} season {r.season_index}" checked={allIn(keys)}
+								onchange={(e) => toggle(keys, e.currentTarget.checked)} /></th>
 							<th colspan="7" class="p-2 text-left font-semibold">{@render group(r)}</th>
 						</tr>
 					{/if}
 					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5"
-						onclick={(e) => !(e.target as Element).closest('a, button') && goto(studioOf(r))}>
+						onclick={(e) => !(e.target as Element).closest('a, button, .select-cell') && goto(studioOf(r))}>
+						<td class="select-cell p-2"><input type="checkbox" aria-label="Select {nameOf(r)}" checked={selected.has(r.rating_key)}
+							onchange={(e) => toggle([r.rating_key], e.currentTarget.checked)} /></td>
 						<td class="p-2">
 							<div class="flex items-center gap-3">
 								{@render poster(r, 'h-12 w-8')}
