@@ -27,7 +27,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
-| Subtitle studio: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes, #20 AI translation and match check, #40 translation in steps as jobs, OpenRouter Batch API) | |
+| Subtitle studio: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes, #20 AI translation and match check, #40 translation in steps as jobs, OpenRouter Batch API, #42 translation lab) | |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -95,6 +95,9 @@ considered is not needed.
 - `POST /api/ai/test` checks a key (the one in the body, or the saved one)
   with OpenRouter's `GET /key`; a gateway without that route is checked with
   its model list.
+- The AI section of Settings links to the **translation lab** (#42, see
+  "Translation lab" in §8): subtitle translation models tried on a sample
+  before they are picked here.
 
 ## 5. Libraries & depth
 
@@ -848,6 +851,52 @@ Plex: a finished job makes a studio draft, saved by the user as any other.
   raw answer), the bible, the checks' findings, the review's and escalate's
   corrections (before, after, why), the shared prefix, the batches and a
   timestamped log. `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry`.
+
+### Translation lab (#42)
+
+`/settings/lab`, linked from the AI section of Settings: 1 to 4 configurations
+(**variants**) of the AI subtitle translation tried on the same sample, then
+compared, so models and reasoning are picked on measurements. It reads Plex
+(the reference and a human subtitle) and calls the AI only on "Run"; it never
+writes to Plex, and Settings change only on "Use in Settings".
+
+- **What to test:** an item (searched among the movies and episodes), its
+  reference track and the target language; a **sample** of the cues sent to
+  the model: 100 from the middle by default, a range, or all of them; the
+  bible (reuse a stored one, or make a new one, from the sample only); now or
+  batch. Optionally a **human subtitle**: a readable target-language track in
+  Plex, aligned with the reference as the studio does (`subtitles.Align`),
+  then each sample cue gets the text of the human cues that overlap it most
+  (`subtitles.Analyze`). The estimate says for how many sample cues it has a
+  line.
+- **Variants:** a model (empty = the step off; translate is required) and a
+  reasoning level per step. Variant A starts from Settings as a job resolves
+  them. `POST /api/items/{key}/lab/estimate` (no AI request) answers the
+  sample (`from`, `to`, `total`), `human_lines` and each variant's estimate;
+  the body: `{"lang", "reference", "from", "to", "whole", "human",
+  "new_bible", "mode", "variants": [{"name", "steps": {"translate": {"model",
+  "reasoning"}, …}}]}`.
+- **Run** (`POST /api/items/{key}/lab/runs`, after a confirmation with the
+  estimated total): one job per variant, of kind `subtitle_lab`. A lab job runs
+  the pipeline with the variant's steps instead of Settings; it makes no
+  draft, doesn't fill or read the translation cache, and doesn't store its
+  bible (it can read a stored one). It is listed on the Jobs page and counts
+  for the estimate's calibration (its tokens are real). A run is a row of
+  `ai_lab_runs` (the sample's source texts, the human texts, the variants with
+  their job and estimate).
+- **Comparison** (`/settings/lab/{id}`, `GET /api/lab/runs/{id}`, polled while
+  a variant runs), per variant: state and duration; estimate vs real cost,
+  also per step; input tokens with the share served from the cache, output and
+  reasoning tokens; retries and chunks retried because they shifted; the Go
+  checks' flags after translate and at the end; corrections, grouped by
+  reason; **chrF** against the human subtitle (character n-grams of 1 to 6,
+  β = 2, spaces and tags left out, F per order averaged as in sacreBLEU 2,
+  over the sample cues with a human line, once the job is ready), the best one
+  starred. Then every sample cue: source, each variant, the human line, with
+  "only cues that differ". chrF is a guide: several good translations exist.
+- **Use in Settings** writes a variant's model and reasoning of each step
+  (off as `off`, the model's own reasoning as `default`) after a confirmation.
+- **Past runs** (`GET /api/lab/runs`): item, sample, each variant's state, cost.
 
 ### AI assist (#67)
 
