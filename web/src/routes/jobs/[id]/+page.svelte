@@ -65,7 +65,7 @@
 		if (!job) return '';
 		if (s === 'prepare' && !byStep.prepare && job.bible) return 'reused';
 		if (s === 'checks') return st === 'done' ? `${job.flags?.length ?? 0} flagged` : '';
-		if (s === 'ready') return job.state === 'ready' ? 'draft made' : '';
+		if (s === 'ready') return job.state !== 'ready' ? '' : job.kind === 'subtitle_lab' ? 'sample translated' : 'draft made';
 		const rs = latest(byStep[s as AIStep] ?? []);
 		if (!rs.length) return st === 'skipped' ? 'nothing to do' : '';
 		return `${rs.filter((r) => r.state === 'done').length}/${rs.length}`;

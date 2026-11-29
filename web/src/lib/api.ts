@@ -495,6 +495,7 @@ export type AIJob = {
 	rating_key: string;
 	reference_id: number;
 	lang: string;
+	kind: 'subtitle_translation' | 'subtitle_lab'; // a lab test translates a sample and makes no draft
 	mode: 'now' | 'batch';
 	state: 'running' | 'ready' | 'failed' | 'cancelled';
 	step: AIStep | 'ready';
