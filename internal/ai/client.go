@@ -424,6 +424,8 @@ type ChatRequest struct {
 	// Reasoning sets the model's thinking effort (none, low, medium, high);
 	// nil leaves the model's default.
 	Reasoning *Reasoning `json:"reasoning,omitempty"`
+	// Stop ends the answer where the model writes one of these.
+	Stop []string `json:"stop,omitempty"`
 	// Usage asks OpenRouter to return the cost of the call.
 	Usage *struct {
 		Include bool `json:"include"`

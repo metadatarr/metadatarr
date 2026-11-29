@@ -74,18 +74,18 @@ func TestJobNow(t *testing.T) {
 	if err != nil || j.State != ai.JobReady || j.DraftID != "d1" || ready.ID != j.ID || string(ready.Payload) != `{"x":1}` {
 		t.Fatalf("job = %s %q %v (log %v)", j.State, j.Error, err, j.Log)
 	}
-	// Prepare 1, translate 2 (+1 retry of the chunk that left out cue 7),
+	// Prepare 1, translate 4 (+1 retry of the chunk that left out cue 7),
 	// review 1, escalate 1 (the long line).
 	steps := map[string]int{}
 	for _, r := range reqs {
 		steps[r.Step]++
 	}
-	if fmt.Sprint(steps) != "map[escalate:1 prepare:1 review:1 translate:3]" {
+	if fmt.Sprint(steps) != "map[escalate:1 prepare:1 review:1 translate:5]" {
 		t.Errorf("requests per step = %v", steps)
 	}
 	us := []string{}
 	for _, r := range reqs {
-		if r.Step == ai.StepTranslate && r.Attempt == 2 && strings.Contains(r.User, "1 of 300 cues missing (7)") {
+		if r.Step == ai.StepTranslate && r.Attempt == 2 && strings.Contains(r.User, "1 of 100 cues missing (7)") {
 			us = append(us, "retry")
 		}
 	}

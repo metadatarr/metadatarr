@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -34,7 +35,9 @@ const (
 var ModelSteps = []string{StepPrepare, StepTranslate, StepReview, StepEscalate}
 
 const (
-	translateChunk = 300 // cues per translate request
+	// translateChunk is how many cues a translate request has: a model loses
+	// its place in a long chunk (a real episode drifted at 300).
+	translateChunk = 100
 	reviewChunk    = 600 // cues per review request
 	maxLineChars   = 42
 	maxCPS         = 17 // reading speed, characters per second
@@ -63,7 +66,14 @@ func units(texts []string) []int {
 
 // encodeLine writes a cue on one line: a line break becomes the two
 // characters \n.
-func encodeLine(t string) string { return strings.ReplaceAll(strings.TrimSpace(t), "\n", `\n`) }
+// Runs of spaces (caption positioning) are collapsed: tokens for nothing.
+func encodeLine(t string) string {
+	lines := strings.Split(strings.TrimSpace(t), "\n")
+	for i, l := range lines {
+		lines[i] = strings.Join(strings.Fields(l), " ")
+	}
+	return strings.Join(lines, `\n`)
+}
 
 func decodeLine(t string) string {
 	return strings.TrimSpace(strings.ReplaceAll(strings.TrimSpace(t), `\n`, "\n"))
@@ -154,10 +164,23 @@ func prepareMessage(w SubtitleWork) string {
 		`recurring terms and their fixed translation), "tone": "", "notes": [""] (running jokes, puns, wordplay)}. No other text.`
 }
 
-func translateMessage(w SubtitleWork, bible string, lo, hi int) string {
-	return bibleSection(bible) + fmt.Sprintf("Translate cues %d to %d of the script into %q. Answer only with number|translation "+
-		"lines, one for every cue from %d to %d, in order, nothing else.", lo, hi, w.TargetLang, lo, hi)
+// translateMessage asks for cues lo..hi of src (numbers from 1), repeating
+// their text: with only their numbers, a model loses its place in the script.
+func translateMessage(w SubtitleWork, bible string, src []string, lo, hi int) string {
+	var b strings.Builder
+	b.WriteString(bibleSection(bible))
+	fmt.Fprintf(&b, "Translate these cues of the script into %q (the whole script above is their context):\n", w.TargetLang)
+	for n := lo; n <= hi; n++ {
+		fmt.Fprintf(&b, "%d|%s\n", n, encodeLine(src[n-1]))
+	}
+	fmt.Fprintf(&b, "\nAnswer only with number|translation lines, one for every cue from %d to %d, in order, each number "+
+		"with the translation of that same cue, nothing else.", lo, hi)
+	return b.String()
 }
+
+// stopAfter is the stop sequence of a translate request for cues up to hi:
+// the next cue's number, so a model that runs on past its cues is cut there.
+func stopAfter(hi int) string { return fmt.Sprintf("\n%d|", hi+1) }
 
 func reviewMessage(bible string, lo, hi int, draft []string, flags []Flag) string {
 	var b strings.Builder
@@ -276,6 +299,71 @@ func allCaps(texts []string, us []int) bool {
 		}
 	}
 	return letters > 0 && upper*5 > letters*4
+}
+
+var (
+	sentenceEnd = regexp.MustCompile(`[.!?…]["»)]*\s*$`)
+)
+
+// sentenceCase writes captions in capital letters in normal case: lower case,
+// a capital where a sentence starts (a cue continues the previous one unless
+// it ended a sentence), "I" in English, each word of names ("Leo", "McGarry")
+// and whole terms ("White House", not every "house") as they are written.
+func sentenceCase(texts []string, lang string, names, terms []string) []string {
+	proper := map[string]string{}
+	add := func(w string) {
+		if utf8.RuneCountInString(w) >= 2 && strings.IndexFunc(w, unicode.IsUpper) >= 0 {
+			proper[strings.ToLower(w)] = w
+		}
+	}
+	for _, n := range names {
+		for _, w := range strings.FieldsFunc(n, func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' }) {
+			add(w)
+		}
+	}
+	for _, t := range terms {
+		add(strings.TrimSpace(t))
+	}
+	keys := slices.SortedFunc(maps.Keys(proper), func(a, b string) int { return len(b) - len(a) }) // longest first
+	for i, k := range keys {
+		keys[i] = regexp.QuoteMeta(k)
+	}
+	var nameRE *regexp.Regexp
+	if len(keys) > 0 {
+		nameRE = regexp.MustCompile(`\b(` + strings.Join(keys, "|") + `)\b`)
+	}
+	out := make([]string, len(texts))
+	start := true
+	for i, t := range texts {
+		r := []rune(strings.ToLower(t))
+		inTag := false
+		for k := 0; k < len(r); k++ {
+			switch {
+			case r[k] == '<' || r[k] == '{':
+				inTag = true
+			case r[k] == '>' || r[k] == '}':
+				inTag = false
+			case inTag:
+			case unicode.IsLetter(r[k]):
+				alone := (k == 0 || !unicode.IsLetter(r[k-1])) && (k+1 == len(r) || !unicode.IsLetter(r[k+1]))
+				if start || lang == "en" && r[k] == 'i' && alone { // "I", "I'm"
+					r[k] = unicode.ToUpper(r[k])
+				}
+				start = false
+			case r[k] == '.' || r[k] == '!' || r[k] == '?' || r[k] == '…':
+				start = true
+			case r[k] == '-' && (k == 0 || r[k-1] == '\n'): // a speaker dash starts a line
+				start = true
+			}
+		}
+		t = string(r)
+		if nameRE != nil {
+			t = nameRE.ReplaceAllStringFunc(t, func(w string) string { return proper[w] })
+		}
+		out[i] = t
+		start = strings.IndexFunc(t, unicode.IsLetter) < 0 && start || sentenceEnd.MatchString(visible(t))
+	}
+	return out
 }
 
 // shifted returns the first and last cue numbers of translations that moved
@@ -413,9 +501,10 @@ func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, mode
 	us := units(in.Texts)
 	e := JobEstimate{Cues: len(in.Texts), Sent: len(us), Wordless: len(in.Texts) - len(us)}
 	prefix := tokens(subtitlePrefix(in.Work, in.Texts, us))
-	out := 0
+	out, sent := 0, 0
 	for _, i := range us {
 		out += tokens(in.Texts[i])*6/5 + 3 // a translation runs ~20 % longer, plus "12|"
+		sent += tokens(in.Texts[i]) + 3
 	}
 	bible := bibleTokens
 	if reusedBible != "" {
@@ -437,7 +526,7 @@ func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, mode
 			se.Requests, se.InputTokens, se.OutputTokens = 1, prefix+200, bibleTokens
 		case StepTranslate:
 			se.Requests = chunks(translateChunk)
-			se.InputTokens = se.Requests * (prefix + bible + 80)
+			se.InputTokens = se.Requests*(prefix+bible+80) + sent // each chunk's cues are sent again
 			se.OutputTokens = out
 		case StepReview:
 			se.Requests = chunks(reviewChunk)

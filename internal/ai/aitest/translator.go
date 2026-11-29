@@ -29,7 +29,7 @@ type Translator struct {
 }
 
 var (
-	askTranslate = regexp.MustCompile(`Translate cues (\d+) to (\d+) of the script`)
+	askTranslate = regexp.MustCompile(`(?s)Translate these cues of the script.*one for every cue from (\d+) to (\d+),`)
 	askReview    = regexp.MustCompile(`Draft translation of cues (\d+) to (\d+):`)
 	scriptLine   = regexp.MustCompile(`(?m)^(\d+)\|(.*)$`)
 )

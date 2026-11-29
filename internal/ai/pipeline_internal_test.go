@@ -111,7 +111,7 @@ func TestEstimate(t *testing.T) {
 		byStep[s.Step] = s
 	}
 	tr, rv := byStep[StepTranslate], byStep[StepReview]
-	if tr.Requests != 3 || rv.Requests != 2 || tr.CachedTokens == 0 || tr.HasBatch || !rv.HasBatch ||
+	if tr.Requests != 7 || rv.Requests != 2 || tr.CachedTokens == 0 || tr.HasBatch || !rv.HasBatch ||
 		rv.BatchCost >= rv.Cost || tr.BatchCost != tr.Cost || e.BatchCost >= e.Cost || e.Cost <= 0 {
 		t.Errorf("steps = %+v", e.Steps)
 	}
@@ -201,5 +201,44 @@ func TestValidateShifted(t *testing.T) {
 	r.Attempt = maxAttempts // the last try is kept: the review realigns it
 	if msg := validate(r, ChatResult{Text: moved.String()}, src); msg != "" {
 		t.Errorf("last try refused: %s", msg)
+	}
+}
+
+func TestSentenceCase(t *testing.T) {
+	got := sentenceCase([]string{
+		"AND THE ROOSEVELT ROOM\nWAS NAMED FOR THEODORE",
+		"ROOSEVELT. I'M SURE OF IT.",
+		"<i>WHERE IS LEO McGARRY?</i>",
+		"- JOSH!\n- WHAT?",
+		"...",
+		"WE'RE LATE.",
+		"THE WHITE HOUSE IS IN THE HOUSE.",
+	}, "en", []string{"Leo McGarry", "Josh Lyman"}, []string{"White House", "press secretary"})
+	want := []string{
+		"And the roosevelt room\nwas named for theodore", // not a known name: the review can fix it
+		"roosevelt. I'm sure of it.",                     // continues the previous cue
+		"<i>Where is Leo McGarry?</i>",
+		"- Josh!\n- What?",
+		"...",
+		"We're late.",
+		"The White House is in the house.",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("sentenceCase =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestTranslateRequest(t *testing.T) {
+	src := []string{"One.", "Two\nlines.", "Three."}
+	msg := translateMessage(SubtitleWork{TargetLang: "fr"}, "", src, 2, 3)
+	if !strings.Contains(msg, "2|Two\\nlines.\n3|Three.\n") || strings.Contains(msg, "1|One.") {
+		t.Errorf("message = %q", msg)
+	}
+	req := chatRequest("prefix", JobRequest{Step: StepTranslate, Model: "a/x", Nums: []int{2, 3}, User: msg})
+	if fmt.Sprint(req.Stop) != "[\n4|]" {
+		t.Errorf("stop = %q", req.Stop)
+	}
+	if req := chatRequest("prefix", JobRequest{Step: StepReview, Model: "a/x", Nums: []int{2, 3}}); req.Stop != nil {
+		t.Errorf("review stop = %q", req.Stop)
 	}
 }

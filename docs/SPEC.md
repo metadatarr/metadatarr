@@ -590,7 +590,11 @@ the source of an **AI translation** (#20).
        fixed translation, tone, running jokes). It is kept per film, or per
        **show** for episodes (`ai_bibles`, key `show:<rating key>`), so the
        next episode reuses it at no cost.
-    2. **translate**: chunks of 300 cues. The answer is `n|text` lines (a
+    2. **translate**: chunks of 100 cues (a real episode drifted at 300),
+       each request repeating its own cues' text after the cached script (with
+       only their numbers a model loses its place), with a stop sequence at
+       the next chunk's first number (`\n101|`) so a model that runs on is
+       cut there. The answer is `n|text` lines (a
        line break inside a cue as `\n`), one per cue asked; a chunk that left
        cues out is retried once naming them, and after that up to max(2,
        10 %) missing are kept empty. A chunk whose translations **moved off
@@ -598,7 +602,9 @@ the source of an **AI translation** (#20).
        lengths of source and translation stop correlating (Pearson r < 0.4)
        twice in a row (on a real episode, aligned windows were ≥ 0.65 and
        shifted ones < 0.3; windows of cues of about one length are skipped).
-       A translate retry runs with reasoning `low` when the step's is `none`.
+       A translate retry runs with reasoning `low` when the step's is `none`,
+       with 16k more output tokens for it (a real retry spent 12k reasoning
+       and had none left to answer).
        On the last try shifted lines are kept, and the review realigns them.
     3. **checks** (Go, free): at most 2 lines of 42 characters, about 17
        characters per second (from the reference's durations) unless the
@@ -625,7 +631,12 @@ the source of an **AI translation** (#20).
     draft to review. Each step sends its reasoning effort (`reasoning.effort`,
     `none` by default for translate: reasoning tokens are billed as output).
     A source written in capital letters (more than 80 % of its letters:
-    broadcast captions) asks for a translation in normal sentence case.
+    broadcast captions) is written in sentence case **in Go** before it is
+    translated (models don't do it reliably): lower case, a capital where a
+    sentence starts, "I" in English, and names as written (each word of the
+    TMDB and bible characters, the bible's glossary terms as whole phrases),
+    once the bible is known. Runs of spaces (caption positioning) are
+    collapsed in what is sent.
   - **Roll-up captions** (live TV, concerts: a new cue for every word, each
     repeating the screen so far) are merged into whole lines first, for the
     estimate and the translation: when at least half the cues grow into the
@@ -806,7 +817,8 @@ Plex: a finished job makes a studio draft, saved by the user as any other.
   running jobs and submitted batches after a restart; a "now" request cut off
   by a stop is sent again.
 - **Estimate.** From the texts (about 3.5 characters a token), then
-  **calibrated** per step and model on the last 10 finished jobs: their real
+  **calibrated** per step and model on the last 10 jobs that finished with no
+  failed or retried request (at least 3 of them per step and model): their real
   input and output tokens (retries and reasoning included) against what the
   estimate said for them, as factors kept between 0.5 and 5. The studio marks
   calibrated steps with ✓.

@@ -43,6 +43,8 @@ const (
 
 	// maxAttempts is how many times a request is tried before its job fails.
 	maxAttempts = 2
+	// reasoningRoom is the output tokens added for a request that reasons.
+	reasoningRoom = 16000
 	// batchMax is the most requests one OpenRouter batch takes.
 	batchMax = 5000
 	// nowParallel is how many requests a "now" job sends at once.
@@ -227,13 +229,20 @@ func (s *Service) EstimateJob(ctx context.Context, in JobInput) (JobEstimate, er
 	return e, err
 }
 
-// calibrationJobs is how many recent finished jobs calibrate the estimate.
-const calibrationJobs = 10
+// calibrationJobs is how many recent cleanly finished jobs calibrate the
+// estimate; a step and model needs calibrationMin of them (one odd job
+// shouldn't move every estimate).
+const (
+	calibrationJobs = 10
+	calibrationMin  = 3
+)
 
 // calibrate compares the real tokens of recent finished jobs with what the
 // estimate said for them, per step and model (retries and reasoning included).
 func (s *Service) calibrate(ctx context.Context) (map[string]calibration, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM ai_jobs WHERE state = ? ORDER BY id DESC LIMIT ?`, JobReady, calibrationJobs)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM ai_jobs j WHERE state = ? AND NOT EXISTS
+			(SELECT 1 FROM ai_job_requests r WHERE r.job_id = j.id AND (r.state = 'failed' OR r.attempt > 1))
+		ORDER BY id DESC LIMIT ?`, JobReady, calibrationJobs)
 	if err != nil {
 		return nil, err
 	}
@@ -281,6 +290,9 @@ func (s *Service) calibrate(ctx context.Context) (map[string]calibration, error)
 	}
 	cal := map[string]calibration{}
 	for k, a := range acc {
+		if a.jobs < calibrationMin {
+			continue
+		}
 		clamp := func(f float64) float64 { return min(max(f, 0.5), 5) } // one odd job doesn't make a wild estimate
 		cal[k] = calibration{In: clamp(float64(a.in) / float64(a.estIn)), Out: clamp(float64(a.out) / float64(a.estOut)), Jobs: a.jobs}
 	}
@@ -315,6 +327,9 @@ func (s *Service) CreateJob(ctx context.Context, nj NewJob) (Job, error) {
 		return Job{}, err
 	}
 	j.Step = s.firstStep(ctx, &j)
+	if j.Step != StepPrepare {
+		j.uncapitalize(s.now()) // no bible to come: now, with what is known
+	}
 	if cached, err := s.cachedTranslation(ctx, w, modelsKey(steps), len(j.Texts)); err != nil {
 		return Job{}, err
 	} else if cached != nil && !nj.Regenerate {
@@ -454,11 +469,36 @@ func (s *Service) GetJob(ctx context.Context, id int64) (Job, error) {
 // saveJob writes what the worker changes in a job.
 func (s *Service) saveJob(ctx context.Context, j *Job) error {
 	j.UpdatedAt = s.now().UTC().Format(time.RFC3339)
-	_, err := s.db.ExecContext(ctx, `UPDATE ai_jobs SET state = ?, step = ?, bible = ?, texts = ?, flags = ?, corrections = ?,
-		log = ?, error = ?, draft_id = ?, updated_at = ? WHERE id = ?`,
-		j.State, j.Step, j.Bible, plainJSON(j.Texts), plainJSON(j.Flags), plainJSON(j.Corrections), plainJSON(j.Log),
+	in, err := json.Marshal(j.Input)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE ai_jobs SET state = ?, step = ?, input = ?, bible = ?, texts = ?, flags = ?,
+		corrections = ?, log = ?, error = ?, draft_id = ?, updated_at = ? WHERE id = ?`,
+		j.State, j.Step, string(in), j.Bible, plainJSON(j.Texts), plainJSON(j.Flags), plainJSON(j.Corrections), plainJSON(j.Log),
 		j.Error, j.DraftID, j.UpdatedAt, j.ID)
 	return err
+}
+
+// uncapitalize writes a source in capital letters (broadcast captions) in
+// sentence case before it is translated: models don't do it reliably. Names
+// come from TMDB and the bible (written by the model in normal case).
+func (j *Job) uncapitalize(now time.Time) {
+	if !allCaps(j.Input.Texts, units(j.Input.Texts)) {
+		return
+	}
+	names := slices.Clone(j.Input.Work.Characters)
+	var terms []string
+	var b Bible
+	_ = json.Unmarshal([]byte(j.Bible), &b)
+	for _, c := range b.Characters {
+		names = append(names, c.Name)
+	}
+	for _, g := range b.Glossary {
+		terms = append(terms, g.Source)
+	}
+	j.Input.Texts = sentenceCase(j.Input.Texts, j.Input.Work.SourceLang, names, terms)
+	j.logf(now, "the source is in capital letters: written in sentence case before translating (%d names, %d terms kept)", len(names), len(terms))
 }
 
 // JobDetail returns a job, its requests (oldest first), its batches and the
@@ -602,8 +642,13 @@ func (s *Service) buildStep(j Job) []spec {
 			for _, t := range src[lo-1 : hi] {
 				want += tokens(t)*6/5 + 3
 			}
-			specs = append(specs, spec{chunk: len(specs), nums: span(lo, hi), user: translateMessage(j.Input.Work, j.Bible, lo, hi),
-				maxTokens: min(64000, want*2+4000)}) // room for reasoning
+			// The stop sequence cuts a run-on answer; reasoning gets room of its own.
+			mt := want*2 + 1000
+			if r := j.Steps[StepTranslate].Reasoning; r != "none" {
+				mt += reasoningRoom
+			}
+			specs = append(specs, spec{chunk: len(specs), nums: span(lo, hi), user: translateMessage(j.Input.Work, j.Bible, src, lo, hi),
+				maxTokens: min(64000, mt)})
 		}
 	case StepReview:
 		for lo := 1; lo <= n; lo += reviewChunk {
@@ -767,7 +812,10 @@ func (s *Service) advance(ctx context.Context, j *Job) (bool, error) {
 			sp.user += "\n\nYour previous answer could not be used (" + r.Error + "). Answer again, exactly in the format asked."
 			note := ""
 			if c := j.Steps[j.Step]; j.Step == StepTranslate && c.Reasoning == "none" {
-				sp.reasoning, note = "low", ", reasoning low" // a model that went wrong without thinking gets to think
+				// A model that went wrong without thinking gets to think, with room for it
+				// (a real retry spent 12k reasoning tokens and had none left to answer).
+				sp.reasoning, note = "low", ", reasoning low"
+				sp.maxTokens = min(64000, sp.maxTokens+reasoningRoom)
 			}
 			if err := s.insertRequest(ctx, *j, sp, r.Attempt+1); err != nil {
 				return false, err
@@ -828,6 +876,7 @@ func (s *Service) apply(ctx context.Context, j *Job, rows []JobRequest) {
 		var b Bible
 		_ = json.Unmarshal([]byte(j.Bible), &b)
 		j.logf(s.now(), "prepare: bible with %d characters, %d address rules, %d glossary terms", len(b.Characters), len(b.Address), len(b.Glossary))
+		j.uncapitalize(s.now())
 	case StepTranslate:
 		missing := 0
 		for _, r := range rows {
@@ -927,6 +976,9 @@ func chatRequest(prefix string, r JobRequest) ChatRequest {
 		{Role: "user", Content: r.User}}}
 	if r.Reasoning != "" {
 		req.Reasoning = &Reasoning{Effort: r.Reasoning}
+	}
+	if r.Step == StepTranslate && len(r.Nums) > 0 {
+		req.Stop = []string{stopAfter(slices.Max(r.Nums))}
 	}
 	return req
 }
