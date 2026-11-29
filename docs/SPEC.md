@@ -922,7 +922,8 @@ retried with backoff.
   need `text` and not `image` in `architecture.output_modalities` (a model
   without modalities counts as text); the logo model needs `image` in both
   `input_modalities` and `output_modalities`. They are searchable and show each model's
-  price. A saved model that is no longer listed stays selected with a
+  price. A "Batch only" checkbox (#44, shown when some listed model has a
+  `:batch` variant) keeps only the models that can run through the Batch API. A saved model that is no longer listed stays selected with a
   warning. An env var makes the dropdown read-only. Without a model list
   (a gateway without `/models`), the dropdown is a text input.
   `GET /api/ai/models?case=translate|web|draft|logo|subtitle|subtitle_<step>[&refresh=1]` →
