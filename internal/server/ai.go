@@ -37,10 +37,6 @@ func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 // never contain the key: it only travels in a request header.
 func aiError(w http.ResponseWriter, err error) {
 	status, msg := aiErrorMessage(err)
-	var pe *ai.PartialError
-	if errors.As(err, &pe) { // what failed, then what was kept
-		msg += pe.Progress()
-	}
 	writeError(w, status, msg)
 }
 

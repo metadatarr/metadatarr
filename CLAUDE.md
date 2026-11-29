@@ -45,9 +45,11 @@ internal/tmdb/      TMDB client (throttle, retries), linker, entity cache, item 
 internal/tmdb/tmdbtest/  fake TMDB API for tests
 internal/fanart/    fanart.tv client (throttle, retries), logo fetcher + cache (scan phase 3)
 internal/fanart/fanarttest/  fake fanart.tv API for tests
-internal/ai/        OpenRouter client (throttle, retries), model list cache, text drafts and AI
-                    logos from a reference image, with background removal (on demand only)
-internal/ai/aitest/ fake OpenRouter API (models, chat, web citations) for tests
+internal/ai/        OpenRouter client (throttle, retries, Batch API), model list cache, text drafts and AI
+                    logos from a reference image, with background removal (on demand only),
+                    subtitle translation jobs (pipeline.go: steps and checks; jobs.go: store, worker)
+internal/ai/aitest/ fake OpenRouter API (models, chat, batches, web citations) and a pipeline
+                    translator for tests
 internal/webhook/   Plex webhooks: URL secret, multipart payload parsing, event -> item, rate limiter
 internal/webhook/webhooktest/  recorded-shape Plex payloads (testdata) encoded as Plex sends them
 internal/checks/    check catalog, engine (scores, results), item listing + library summary

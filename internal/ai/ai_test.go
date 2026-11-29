@@ -2,6 +2,7 @@ package ai_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -90,6 +91,7 @@ type env struct {
 	f   *aitest.Fake
 	svc *ai.Service
 	cfg *ai.Config
+	db  *sql.DB
 }
 
 func newService(t *testing.T) *env {
@@ -109,7 +111,7 @@ func newService(t *testing.T) *env {
 		Models: map[string]string{ai.CaseTranslate: "google/gemini-2.5-flash", ai.CaseWeb: "openai/gpt-4.1-mini"}}
 	svc := ai.NewService(db, func(context.Context) (ai.Config, error) { return *cfg, nil })
 	svc.NewClient = f.Client
-	return &env{f: f, svc: svc, cfg: cfg}
+	return &env{f: f, svc: svc, cfg: cfg, db: db}
 }
 
 func TestModelsCache(t *testing.T) {

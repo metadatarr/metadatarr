@@ -7,6 +7,7 @@ package ai
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -153,7 +154,7 @@ type apiError struct {
 func handle(resp *http.Response, path string, out any) (bool, error) {
 	defer func() { _ = resp.Body.Close() }()
 	switch {
-	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted: // 202: a batch stored
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out); err != nil {
 			return false, fmt.Errorf("decode AI %s: %w", path, err)
 		}
@@ -191,6 +192,19 @@ type Pricing struct {
 	Image      string `json:"image,omitempty"`
 	Request    string `json:"request,omitempty"`
 	WebSearch  string `json:"web_search,omitempty"`
+	// Cache reads and writes, per token (OpenRouter lists them per model).
+	InputCacheRead  string `json:"input_cache_read,omitempty"`
+	InputCacheWrite string `json:"input_cache_write,omitempty"`
+}
+
+// Cost prices a request's usage: fresh input, cache reads and writes (at the
+// input price when the model lists none) and output (reasoning included).
+func (p Pricing) Cost(u Usage) float64 {
+	f := func(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
+	in, out := f(p.Prompt), f(p.Completion)
+	read, write := cmp.Or(f(p.InputCacheRead), in), cmp.Or(f(p.InputCacheWrite), in)
+	fresh := max(0, u.PromptTokens-u.CachedTokens-u.CacheWriteTokens)
+	return float64(fresh)*in + float64(u.CachedTokens)*read + float64(u.CacheWriteTokens)*write + float64(u.CompletionTokens)*out
 }
 
 // Architecture lists what a model takes and returns (text, image, ...).
@@ -206,6 +220,34 @@ type Model struct {
 	ContextLength int          `json:"context_length"`
 	Pricing       Pricing      `json:"pricing"`
 	Architecture  Architecture `json:"architecture"`
+	// Batch is the price of the model's ":batch" variant (OpenRouter's Batch
+	// API), nil when it has none.
+	Batch *Pricing `json:"batch,omitempty"`
+}
+
+// batchSuffix ends the model list's ids of batch variants.
+const batchSuffix = ":batch"
+
+// foldBatch moves each ":batch" entry of a model list into its model's Batch
+// price, so pickers list each model once.
+func foldBatch(models []Model) []Model {
+	batch := map[string]Pricing{}
+	for _, m := range models {
+		if base, ok := strings.CutSuffix(m.ID, batchSuffix); ok {
+			batch[base] = m.Pricing
+		}
+	}
+	out := models[:0:0]
+	for _, m := range models {
+		if strings.HasSuffix(m.ID, batchSuffix) {
+			continue
+		}
+		if p, ok := batch[m.ID]; ok {
+			m.Batch = &p
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // Model cases: each has its own model setting.
@@ -215,16 +257,25 @@ const (
 	CaseDraft     = "draft"
 	CaseLogo      = "logo"
 	CaseSubtitle  = "subtitle" // subtitle translation and match check (#20)
+	// The subtitle translation steps (#40), each defaulting to CaseSubtitle.
+	CaseSubtitlePrepare   = "subtitle_" + StepPrepare
+	CaseSubtitleTranslate = "subtitle_" + StepTranslate
+	CaseSubtitleReview    = "subtitle_" + StepReview
+	CaseSubtitleEscalate  = "subtitle_" + StepEscalate
 )
 
+// subtitleCase is a translation step's model case.
+func subtitleCase(step string) string { return CaseSubtitle + "_" + step }
+
 // Cases are the model cases, in Settings order.
-var Cases = []string{CaseTranslate, CaseWeb, CaseDraft, CaseLogo, CaseSubtitle}
+var Cases = []string{CaseTranslate, CaseWeb, CaseDraft, CaseLogo, CaseSubtitle,
+	CaseSubtitlePrepare, CaseSubtitleTranslate, CaseSubtitleReview, CaseSubtitleEscalate}
 
 // Fits reports whether the model can serve a case. A model whose list entry
 // has no modalities is assumed to be a text model.
 func (m Model) Fits(c string) bool {
 	switch c {
-	case CaseTranslate, CaseWeb, CaseDraft, CaseSubtitle:
+	case CaseTranslate, CaseWeb, CaseDraft, CaseSubtitle, CaseSubtitlePrepare, CaseSubtitleTranslate, CaseSubtitleReview, CaseSubtitleEscalate:
 		out := m.Architecture.OutputModalities
 		// Image generators that also answer in text stay out of the text lists.
 		return len(out) == 0 || (slices.Contains(out, "text") && !slices.Contains(out, "image"))
@@ -256,7 +307,7 @@ func (c *Client) Models(ctx context.Context) ([]Model, error) {
 		}
 	}
 	slices.SortFunc(models, func(a, b Model) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
-	return models, nil
+	return foldBatch(models), nil
 }
 
 // Validate checks that the key is accepted: OpenRouter's GET /key needs a
@@ -280,11 +331,17 @@ type Message struct {
 	Role    string
 	Content string
 	Images  []string // data URLs (data:image/png;base64,...)
+	// Cache marks the message as the end of a cacheable prefix (Anthropic's
+	// cache_control; other providers cache on their own).
+	Cache bool
 }
 
 type contentPart struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
+	Type         string `json:"type"`
+	Text         string `json:"text,omitempty"`
+	CacheControl *struct {
+		Type string `json:"type"`
+	} `json:"cache_control,omitempty"`
 	ImageURL *struct {
 		URL string `json:"url"`
 	} `json:"image_url,omitempty"`
@@ -292,13 +349,18 @@ type contentPart struct {
 
 // MarshalJSON implements json.Marshaler.
 func (m Message) MarshalJSON() ([]byte, error) {
-	if len(m.Images) == 0 {
+	if len(m.Images) == 0 && !m.Cache {
 		return json.Marshal(struct {
 			Role    string `json:"role"`
 			Content string `json:"content"`
 		}{m.Role, m.Content})
 	}
 	parts := []contentPart{{Type: "text", Text: m.Content}}
+	if m.Cache {
+		parts[0].CacheControl = &struct {
+			Type string `json:"type"`
+		}{"ephemeral"}
+	}
 	for _, u := range m.Images {
 		p := contentPart{Type: "image_url"}
 		p.ImageURL = &struct {
@@ -333,6 +395,7 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		switch {
 		case p.Type == "text":
 			m.Content += p.Text
+			m.Cache = m.Cache || p.CacheControl != nil
 		case p.Type == "image_url" && p.ImageURL != nil:
 			m.Images = append(m.Images, p.ImageURL.URL)
 		}
@@ -358,10 +421,29 @@ type ChatRequest struct {
 	// ImageConfig tunes image output (e.g. {"aspect_ratio": "16:9"}); models
 	// that don't support it ignore it.
 	ImageConfig map[string]string `json:"image_config,omitempty"`
+	// Reasoning sets the model's thinking effort (none, low, medium, high);
+	// nil leaves the model's default.
+	Reasoning *Reasoning `json:"reasoning,omitempty"`
 	// Usage asks OpenRouter to return the cost of the call.
 	Usage *struct {
 		Include bool `json:"include"`
 	} `json:"usage,omitempty"`
+}
+
+// Reasoning is OpenRouter's reasoning setting.
+type Reasoning struct {
+	Effort string `json:"effort"`
+}
+
+// Usage is what a request used, as the provider reports it. Reasoning
+// tokens are part of the completion tokens.
+type Usage struct {
+	PromptTokens     int     `json:"prompt_tokens"`
+	CachedTokens     int     `json:"cached_tokens"`
+	CacheWriteTokens int     `json:"cache_write_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	ReasoningTokens  int     `json:"reasoning_tokens"`
+	Cost             float64 `json:"cost"` // USD, 0 if not reported
 }
 
 // Citation is a web source the model used.
@@ -381,6 +463,7 @@ type ChatResult struct {
 	// given (e.g. IMAGE_SAFETY), else the normalised one (stop, length, ...).
 	FinishReason string
 	Refusal      string
+	Usage        Usage
 }
 
 // dataURLs finds base64 image data URLs in text (e.g. Markdown ![](data:...)).
@@ -427,7 +510,16 @@ type chatResponse struct {
 		} `json:"message"`
 	} `json:"choices"`
 	Usage struct {
-		Cost float64 `json:"cost"`
+		PromptTokens        int     `json:"prompt_tokens"`
+		CompletionTokens    int     `json:"completion_tokens"`
+		Cost                float64 `json:"cost"`
+		PromptTokensDetails struct {
+			CachedTokens     int `json:"cached_tokens"`
+			CacheWriteTokens int `json:"cache_write_tokens"`
+		} `json:"prompt_tokens_details"`
+		CompletionTokensDetails struct {
+			ReasoningTokens int `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -441,18 +533,27 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (ChatResult, error) 
 	if err := c.do(ctx, http.MethodPost, "/chat/completions", req, &resp); err != nil {
 		return ChatResult{}, err
 	}
+	return resp.result(req.Model)
+}
+
+// result reads a chat completion (a direct answer or a batch result's body).
+func (resp chatResponse) result(model string) (ChatResult, error) {
 	if len(resp.Choices) == 0 {
 		return ChatResult{}, errors.New("the model returned no answer")
 	}
 	ch := resp.Choices[0]
 	msg := ch.Message
-	out := ChatResult{Model: resp.Model, Cost: resp.Usage.Cost, Citations: []Citation{},
-		FinishReason: ch.NativeFinishReason, Refusal: strings.TrimSpace(msg.Refusal)}
+	u := resp.Usage
+	out := ChatResult{Model: resp.Model, Cost: u.Cost, Citations: []Citation{},
+		FinishReason: ch.NativeFinishReason, Refusal: strings.TrimSpace(msg.Refusal),
+		Usage: Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, Cost: u.Cost,
+			CachedTokens: u.PromptTokensDetails.CachedTokens, CacheWriteTokens: u.PromptTokensDetails.CacheWriteTokens,
+			ReasoningTokens: u.CompletionTokensDetails.ReasoningTokens}}
 	if out.FinishReason == "" {
 		out.FinishReason = ch.FinishReason
 	}
 	if out.Model == "" {
-		out.Model = req.Model
+		out.Model = model
 	}
 	// Content: a string, or parts (text and images) for some providers.
 	var parts []contentPart

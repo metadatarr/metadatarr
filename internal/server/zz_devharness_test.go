@@ -7,7 +7,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
@@ -126,6 +128,22 @@ func TestDevHarness(t *testing.T) {
 	}
 	// AI (#20): a fake OpenRouter that translates ("FR …") and runs match checks.
 	e.ai.Reply = fakeSubtitleModel
+	// Translation jobs (#40): a model per step, two with an OpenRouter batch
+	// variant; batches are answered on the next poll (every 5 s here).
+	text := ai.Architecture{InputModalities: []string{"text"}, OutputModalities: []string{"text"}}
+	e.ai.Models = append(e.ai.Models,
+		ai.Model{ID: "anthropic/claude-haiku-5.5", Name: "Anthropic: Claude Haiku 5.5", Architecture: text,
+			Pricing: ai.Pricing{Prompt: "0.0000001", Completion: "0.0000005", InputCacheRead: "0.00000001", InputCacheWrite: "0.000000125"}},
+		ai.Model{ID: "anthropic/claude-haiku-5.5:batch", Name: "Anthropic: Claude Haiku 5.5 (batch)", Architecture: text,
+			Pricing: ai.Pricing{Prompt: "0.00000005", Completion: "0.00000025", InputCacheRead: "0.000000005", InputCacheWrite: "0.0000000625"}},
+		ai.Model{ID: "deepseek/deepseek-v4.1-flash", Name: "DeepSeek: V4.1 Flash", Architecture: text,
+			Pricing: ai.Pricing{Prompt: "0.000000051", Completion: "0.000000567", InputCacheRead: "0.000000018"}},
+		ai.Model{ID: "deepseek/deepseek-v4.1-flash:batch", Name: "DeepSeek: V4.1 Flash (batch)", Architecture: text,
+			Pricing: ai.Pricing{Prompt: "0.00000005", Completion: "0.00000015", InputCacheRead: "0.000000004"}})
+	e.deps.AI.PollInterval = 5 * time.Second
+	e.do(http.MethodPut, "/api/settings", `{"ai_model_subtitle_prepare":"anthropic/claude-haiku-5.5",`+
+		`"ai_model_subtitle_translate":"deepseek/deepseek-v4.1-flash","ai_model_subtitle_review":"anthropic/claude-haiku-5.5",`+
+		`"ai_model_subtitle_escalate":"anthropic/claude-haiku-5.5"}`)
 	// Batch fix (#38): OpenSubtitles candidates for Blade Runner and S01E02,
 	// with one download left, so the batch pauses on the second.
 	e.opensubs.Add(

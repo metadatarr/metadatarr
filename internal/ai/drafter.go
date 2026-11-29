@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/secret"
@@ -33,7 +32,10 @@ type Config struct {
 	APIKey  secret.String
 	// Models maps a case (CaseTranslate, ...) to its model ID. An empty
 	// draft or subtitle model means "same as translation".
-	Models        map[string]string
+	Models map[string]string
+	// Reasoning maps a subtitle step (StepTranslate, ...) to its reasoning
+	// effort ("" = the model's default).
+	Reasoning     map[string]string
 	WebSearch     bool
 	WebMaxResults int
 }
@@ -48,6 +50,9 @@ func (c Config) Model(cs string) string {
 	}
 	if cs == CaseDraft || cs == CaseSubtitle {
 		return c.Models[CaseTranslate]
+	}
+	if strings.HasPrefix(cs, CaseSubtitle+"_") { // a subtitle step: the subtitle model
+		return c.Model(CaseSubtitle)
 	}
 	return ""
 }
@@ -67,13 +72,17 @@ type Service struct {
 	// ModelsMaxAge is how long the model list stays cached.
 	ModelsMaxAge time.Duration
 	now          func() time.Time
-	// running holds the progress of the subtitle translations under way.
-	running sync.Map
+	// OnJobReady makes a draft of a finished translation job and returns its id.
+	OnJobReady func(ctx context.Context, j Job) (string, error)
+	// PollInterval is how often the job worker polls OpenRouter batches.
+	PollInterval time.Duration
+	jobs         jobWorker
 }
 
 // NewService returns a Service using the real API.
 func NewService(db *sql.DB, config ConfigFunc) *Service {
-	return &Service{db: db, config: config, NewClient: NewClient, ModelsMaxAge: 24 * time.Hour, now: time.Now}
+	return &Service{db: db, config: config, NewClient: NewClient, ModelsMaxAge: 24 * time.Hour, now: time.Now,
+		PollInterval: time.Minute, jobs: jobWorker{wake: make(chan struct{}, 1)}}
 }
 
 // Config returns the current configuration.
@@ -107,7 +116,7 @@ func (s *Service) Models(ctx context.Context, refresh bool) (models []Model, fet
 	if err == nil && !refresh {
 		if at, perr := time.Parse(time.RFC3339, fetchedAt); perr == nil && s.now().Sub(at) < s.ModelsMaxAge {
 			if jerr := json.Unmarshal([]byte(raw), &models); jerr == nil {
-				return models, fetchedAt, nil
+				return foldBatch(models), fetchedAt, nil // a list cached before batch prices were folded
 			}
 		}
 	}

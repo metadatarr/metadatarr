@@ -79,7 +79,7 @@ export type Setting = {
 };
 
 // AI assist (OpenRouter).
-export type AICase = 'translate' | 'web' | 'draft' | 'logo' | 'subtitle';
+export type AICase = 'translate' | 'web' | 'draft' | 'logo' | 'subtitle' | 'subtitle_prepare' | 'subtitle_translate' | 'subtitle_review' | 'subtitle_escalate';
 
 export type AIStatus = { configured: boolean; web_search: boolean; models?: Record<AICase, string> };
 
@@ -87,8 +87,9 @@ export type AIModel = {
 	id: string;
 	name: string;
 	context_length: number;
-	pricing: { prompt?: string; completion?: string; image?: string; request?: string; web_search?: string };
+	pricing: { prompt?: string; completion?: string; image?: string; request?: string; web_search?: string; input_cache_read?: string };
 	architecture: { input_modalities: string[] | null; output_modalities: string[] | null };
+	batch?: { prompt?: string; completion?: string }; // the price of its OpenRouter batch variant (#40)
 };
 
 // A logo made by the logo model from a reference (a logo or the poster), as a transparent PNG.
@@ -133,7 +134,8 @@ export function modelPrice(m: AIModel): string {
 	const p = per1M(m.pricing.prompt);
 	const c = per1M(m.pricing.completion);
 	if (p === '$0' && c === '$0') return 'free';
-	return p || c ? `${p || '?'}/${c || '?'} per M` : '';
+	const batch = m.batch ? ` (batch ${per1M(m.batch.prompt) || '?'}/${per1M(m.batch.completion) || '?'})` : '';
+	return p || c ? `${p || '?'}/${c || '?'} per M${batch}` : '';
 }
 
 export type Candidate = {
@@ -456,21 +458,93 @@ export type SubtitleDraftView = {
 	// Set when the draft was made with Plex sync (#114): its score, ours (when
 	// there is a reference) and whether Plex changed the timing at all.
 	plex_sync?: { plex: number; ours?: number; changed: boolean };
-	ai?: { model: string; cost: number; cached: boolean; created_at: string }; // an AI translation (#20)
 	merged_from?: number; // the reference's cue count when roll-up captions were merged into lines (0: not)
 	lyrics?: number; // lines of song lyrics (♪) kept as they are, not translated
 	match?: { checked: number; mismatches: number; model: string; cost: number }; // an AI match check
 };
-// The expected size and cost of an AI translation of the reference (#20);
-// cost -1: the model's price is unknown; cached: already translated, free.
+// The expected size and cost of an AI translation of the reference (#40),
+// step by step; costs -1: the model's price is unknown. Reasoning tokens are not counted.
+export type AIStepEstimate = {
+	step: AIStep;
+	model: string;
+	reasoning: string;
+	requests: number;
+	input_tokens: number;
+	cached_tokens: number;
+	output_tokens: number;
+	cost: number;
+	batch_cost: number;
+	has_batch: boolean; // the model has a batch variant (else batch costs the same)
+	reused?: boolean; // a bible made for another episode of the show is reused
+};
 export type SubtitleAIEstimate = {
-	// done: lines an earlier, interrupted try translated (the sizes and cost are for the rest).
-	estimate: { model: string; cues: number; batches: number; input_tokens: number; output_tokens: number; cost: number; done: number; cached: boolean };
+	// cues: lines given; sent: with a letter (sent to the model); wordless: kept as they are.
+	estimate: { cues: number; sent: number; wordless: number; steps: AIStepEstimate[]; cost: number; batch_cost: number; cached: boolean };
 	reference_id: number;
 	reference_lang: string;
 	merged_from: number; // the reference's cue count when it was roll-up captions merged into lines, else 0
 	lyrics: number; // lines of song lyrics (♪) kept as they are: estimate.cues counts the others
 };
+
+// AI translation jobs (#40).
+export type AIStep = 'prepare' | 'translate' | 'review' | 'escalate';
+export const aiSteps: AIStep[] = ['prepare', 'translate', 'review', 'escalate'];
+export type AIJob = {
+	id: number;
+	rating_key: string;
+	reference_id: number;
+	lang: string;
+	mode: 'now' | 'batch';
+	state: 'running' | 'ready' | 'failed' | 'cancelled';
+	step: AIStep | 'ready';
+	title: string;
+	steps: Partial<Record<AIStep, { model: string; reasoning: string }>>;
+	estimate: number;
+	cost: number; // spent: reported, or the batch's cost shared out
+	est_cost: number; // the same requests at the listed prices
+	error: string;
+	draft_id: string;
+	created_at: string;
+	updated_at: string;
+	step_done: number;
+	step_total: number;
+	bible?: string;
+	flags: { n: number; issues: string[] }[] | null;
+	corrections: { n: number; step: AIStep; before: string; after: string; why: string }[] | null;
+	log: { at: string; msg: string }[] | null;
+};
+export type AIJobRequest = {
+	id: number;
+	step: AIStep;
+	chunk: number;
+	attempt: number;
+	nums: number[];
+	model: string;
+	reasoning: string;
+	max_tokens: number;
+	state: 'pending' | 'submitted' | 'done' | 'failed';
+	batch_id: string;
+	provider: string;
+	user: string;
+	answer: string;
+	prompt_tokens: number;
+	cached_tokens: number;
+	cache_write_tokens: number;
+	output_tokens: number;
+	reasoning_tokens: number;
+	est_cost: number;
+	cost: number;
+	error: string;
+	created_at: string;
+	finished_at: string;
+};
+export type AIJobBatch = { id: string; model: string; state: string; provider: string; requests: number; cost: number; submitted_at: string; finished_at: string };
+export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJobBatch[]; prefix: string };
+export type AIJobList = { jobs: AIJob[]; running: number; spent_month: number; balance: number | null };
+
+// usd prints a cost: -1 is unknown, tiny amounts keep two significant digits.
+export const usd = (n: number) => (n < 0 ? 'unknown' : n === 0 ? '$0' : n < 0.01 ? `$${n.toPrecision(2)}` : `$${n.toFixed(2)}`);
+
 // A subtitle to try (#108): from Plex's own search or OpenSubtitles.com.
 export type SubtitleCandidate = {
 	source: 'plex' | 'opensubtitles';

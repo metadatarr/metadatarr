@@ -1,0 +1,373 @@
+package ai
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// The subtitle translation pipeline (#40), as a human translator works: read
+// the whole film and write a "bible" (prepare), translate it with the whole
+// script in view (translate), check the rules in Go (checks), have a stronger
+// model fix what is wrong (review), then rewrite what still breaks a rule
+// (escalate). The model only ever sees cue texts by number: timing is never
+// sent. Every request starts with the same prefix (rules, the work, the whole
+// script) so providers serve it from their cache.
+
+// Steps, in order.
+const (
+	StepPrepare   = "prepare"
+	StepTranslate = "translate"
+	StepChecks    = "checks"
+	StepReview    = "review"
+	StepEscalate  = "escalate"
+	StepReady     = "ready"
+)
+
+// ModelSteps are the steps that call a model, each with its own setting.
+var ModelSteps = []string{StepPrepare, StepTranslate, StepReview, StepEscalate}
+
+const (
+	translateChunk = 300 // cues per translate request
+	reviewChunk    = 600 // cues per review request
+	maxLineChars   = 42
+	maxCPS         = 17 // reading speed, characters per second
+	bibleTokens    = 1500
+)
+
+// units returns the indexes of the texts sent to the model: those with a
+// letter (a cue of "..." or "♪" is kept as it is).
+func units(texts []string) []int {
+	var out []int
+	for i, t := range texts {
+		if strings.IndexFunc(t, unicode.IsLetter) >= 0 {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// encodeLine writes a cue on one line: a line break becomes the two
+// characters \n.
+func encodeLine(t string) string { return strings.ReplaceAll(strings.TrimSpace(t), "\n", `\n`) }
+
+func decodeLine(t string) string {
+	return strings.TrimSpace(strings.ReplaceAll(strings.TrimSpace(t), `\n`, "\n"))
+}
+
+var numbered = regexp.MustCompile(`^\s*(\d+)\s*\|(.*)$`)
+
+// parseLines reads "n|text" lines (other lines are dropped; the last answer
+// for a number wins).
+func parseLines(answer string) map[int]string {
+	out := map[int]string{}
+	for _, l := range strings.Split(answer, "\n") {
+		if m := numbered.FindStringSubmatch(l); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			out[n] = m[2]
+		}
+	}
+	return out
+}
+
+// Bible is what the prepare step learns about the work.
+type Bible struct {
+	Characters []struct {
+		Name   string `json:"name"`
+		Gender string `json:"gender"`
+		Note   string `json:"note,omitempty"`
+	} `json:"characters"`
+	Address []struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+		Form string `json:"form"`
+	} `json:"address"`
+	Glossary []struct {
+		Source string `json:"source"`
+		Target string `json:"target"`
+	} `json:"glossary"`
+	Tone  string   `json:"tone"`
+	Notes []string `json:"notes"`
+}
+
+// parseBible reads the prepare step's JSON answer (a fence or a sentence
+// around it is dropped).
+func parseBible(answer string) (string, error) {
+	if i, j := strings.Index(answer, "{"), strings.LastIndex(answer, "}"); i >= 0 && j > i {
+		answer = answer[i : j+1]
+	}
+	var b Bible
+	if err := json.Unmarshal([]byte(answer), &b); err != nil {
+		return "", fmt.Errorf("the bible is not a JSON object")
+	}
+	return plainJSON(b), nil
+}
+
+func subtitlePrefix(w SubtitleWork, texts []string, us []int) string {
+	var b strings.Builder
+	b.WriteString("You are a professional subtitle translator, from the language with ISO 639-1 code " +
+		strconv.Quote(w.SourceLang) + " into " + strconv.Quote(w.TargetLang) + ". Subtitle rules: at most 2 lines of at most " +
+		"42 characters, at most about 17 characters per second, condensing when needed; natural, idiomatic dialogue; names as " +
+		"they are known in that language; sound descriptions and music cues kept as such (e.g. [door slams]); <i> tags kept. " +
+		"A sentence is often split over several cues: each cue keeps its own part. Cues are written number|text, a line " +
+		"break inside a cue as \\n.")
+	if c := conventions[w.TargetLang]; c != "" {
+		b.WriteString(" " + c)
+	}
+	b.WriteString("\n\n" + describeWork(w) + "\nThe whole source subtitle, one cue per line:\n")
+	for k, i := range us {
+		fmt.Fprintf(&b, "%d|%s\n", k+1, encodeLine(texts[i]))
+	}
+	return b.String()
+}
+
+func bibleSection(bible string) string {
+	if bible == "" {
+		return ""
+	}
+	return "Translation bible (follow it: names, terms, how characters address each other):\n" + bible + "\n\n"
+}
+
+func prepareMessage(w SubtitleWork) string {
+	return `Read the whole script, then write the translation bible into ` + strconv.Quote(w.TargetLang) +
+		` as a JSON object only: {"characters": [{"name": "", "gender": "m|f|?", "note": ""}], ` +
+		`"address": [{"from": "", "to": "", "form": ""}] (how each character addresses another in the target language, ` +
+		`e.g. tu or vous in French; only pairs that talk), "glossary": [{"source": "", "target": ""}] (names, places, ` +
+		`recurring terms and their fixed translation), "tone": "", "notes": [""] (running jokes, puns, wordplay)}. No other text.`
+}
+
+func translateMessage(w SubtitleWork, bible string, lo, hi int) string {
+	return bibleSection(bible) + fmt.Sprintf("Translate cues %d to %d of the script into %q. Answer only with number|translation "+
+		"lines, one for every cue from %d to %d, in order, nothing else.", lo, hi, w.TargetLang, lo, hi)
+}
+
+func reviewMessage(bible string, lo, hi int, draft []string, flags []Flag) string {
+	var b strings.Builder
+	b.WriteString(bibleSection(bible))
+	fmt.Fprintf(&b, "Draft translation of cues %d to %d:\n", lo, hi)
+	for n := lo; n <= hi; n++ {
+		fmt.Fprintf(&b, "%d|%s\n", n, encodeLine(draft[n-1]))
+	}
+	var flagged []string
+	for _, f := range flags {
+		if f.N >= lo && f.N <= hi {
+			flagged = append(flagged, fmt.Sprintf("%d (%s)", f.N, strings.Join(f.Issues, ", ")))
+		}
+	}
+	if len(flagged) > 0 {
+		b.WriteString("\nAutomatic checks flagged: " + strings.Join(flagged, "; ") + ".\n")
+	}
+	b.WriteString("\nReview the draft against the script as a senior subtitle editor: wrong meaning, wrong address (tu/vous) " +
+		"or gender, names or terms not as in the bible, unnatural wording, and the flagged cues. Answer only with " +
+		"corrections, one per line: number|corrected translation|short reason. Answer NONE when nothing needs fixing.")
+	return b.String()
+}
+
+func escalateMessage(bible string, draft []string, flags []Flag) string {
+	var b strings.Builder
+	b.WriteString(bibleSection(bible) + "These translated cues still break the subtitle rules:\n")
+	for _, f := range flags {
+		fmt.Fprintf(&b, "%d|%s|%s\n", f.N, encodeLine(draft[f.N-1]), strings.Join(f.Issues, ", "))
+	}
+	b.WriteString("\nRewrite each one so it follows the rules and says what the script's cue says. Answer only with " +
+		"number|translation lines, one per cue above, nothing else.")
+	return b.String()
+}
+
+// Flag is what the Go checks found in one cue (N numbers the cues sent).
+type Flag struct {
+	N      int      `json:"n"`
+	Issues []string `json:"issues"`
+}
+
+// Issue names (the reading-speed issue adds its value).
+const (
+	IssueMissing      = "missing"
+	IssueUntranslated = "untranslated"
+	IssueLongLine     = "line over 42 characters"
+	IssueLines        = "more than 2 lines"
+	IssueTags         = "unbalanced <i> tags"
+	issueSpeed        = "reading speed"
+	issueGlossary     = "glossary"
+)
+
+var tags = regexp.MustCompile(`<[^>]*>|\{\\[^}]*\}`)
+
+func visible(t string) string { return tags.ReplaceAllString(t, "") }
+
+// checkCues runs the subtitle rules on a translation: src and out are the
+// cues sent and their translations, dur their durations (ms).
+func checkCues(src, out []string, dur []int, bible string) []Flag {
+	var b Bible
+	_ = json.Unmarshal([]byte(bible), &b)
+	flags := []Flag{} // JSON [] when nothing is flagged
+	for k := range src {
+		var is []string
+		t := strings.TrimSpace(out[k])
+		switch {
+		case t == "":
+			is = append(is, IssueMissing)
+		case t == strings.TrimSpace(src[k]) && strings.Contains(strings.TrimSpace(t), " "):
+			is = append(is, IssueUntranslated)
+		}
+		lines := strings.Split(visible(t), "\n")
+		if len(lines) > 2 {
+			is = append(is, IssueLines)
+		}
+		if slices.ContainsFunc(lines, func(l string) bool { return utf8.RuneCountInString(strings.TrimSpace(l)) > maxLineChars }) {
+			is = append(is, IssueLongLine)
+		}
+		if strings.Count(t, "<i>") != strings.Count(t, "</i>") {
+			is = append(is, IssueTags)
+		}
+		if chars := utf8.RuneCountInString(strings.ReplaceAll(visible(t), "\n", "")); k < len(dur) && dur[k] > 0 && t != "" {
+			if cps := chars * 1000 / dur[k]; cps > maxCPS {
+				is = append(is, fmt.Sprintf("%s %d chars/s", issueSpeed, cps))
+			}
+		}
+		for _, g := range b.Glossary {
+			if g.Source != "" && g.Target != "" && t != "" && strings.Contains(strings.ToLower(src[k]), strings.ToLower(g.Source)) &&
+				!strings.Contains(strings.ToLower(t), strings.ToLower(g.Target)) {
+				is = append(is, fmt.Sprintf("%s: %s → %s", issueGlossary, g.Source, g.Target))
+			}
+		}
+		if len(is) > 0 {
+			flags = append(flags, Flag{N: k + 1, Issues: is})
+		}
+	}
+	return flags
+}
+
+// hardFlags keeps the flags the escalate step rewrites: a broken rule, not a
+// reading speed or a glossary hint (often unavoidable or a judgement call).
+func hardFlags(flags []Flag) []Flag {
+	var out []Flag
+	for _, f := range flags {
+		var is []string
+		for _, i := range f.Issues {
+			if !strings.HasPrefix(i, issueSpeed) && !strings.HasPrefix(i, issueGlossary) {
+				is = append(is, i)
+			}
+		}
+		if len(is) > 0 {
+			out = append(out, Flag{N: f.N, Issues: is})
+		}
+	}
+	return out
+}
+
+// maxLeftOut is how many lines of a translate request may still be missing
+// on its last try: kept empty (the checks and the review see them) rather
+// than failing the job. A sentence split over two cues is often answered on one.
+func maxLeftOut(n int) int { return max(2, n/10) }
+
+// tokens estimates a text's token count (about 3.5 characters a token).
+func tokens(s string) int { return (utf8.RuneCountInString(s)*2 + 6) / 7 }
+
+// StepConfig is a step's model and reasoning effort ("" = the model's default).
+type StepConfig struct {
+	Model     string `json:"model"`
+	Reasoning string `json:"reasoning"`
+}
+
+// StepEstimate is the expected size and cost of one step. Costs are -1 when
+// the model's price is unknown; reasoning tokens are not counted.
+type StepEstimate struct {
+	Step         string  `json:"step"`
+	Model        string  `json:"model"`
+	Reasoning    string  `json:"reasoning"`
+	Requests     int     `json:"requests"`
+	InputTokens  int     `json:"input_tokens"`
+	CachedTokens int     `json:"cached_tokens"`
+	OutputTokens int     `json:"output_tokens"`
+	Cost         float64 `json:"cost"`
+	BatchCost    float64 `json:"batch_cost"`
+	// HasBatch: the model has a batch variant (else batch costs the same).
+	HasBatch bool `json:"has_batch"`
+	// Reused: a bible made earlier (another episode of the show) is reused.
+	Reused bool `json:"reused,omitempty"`
+}
+
+// JobEstimate is the expected size and cost of a translation job.
+type JobEstimate struct {
+	Cues      int            `json:"cues"`     // texts given
+	Sent      int            `json:"sent"`     // with a letter: sent to the model
+	Wordless  int            `json:"wordless"` // kept as they are
+	Steps     []StepEstimate `json:"steps"`
+	Cost      float64        `json:"cost"`
+	BatchCost float64        `json:"batch_cost"`
+	// Cached: the same translation was made before and costs nothing.
+	Cached bool `json:"cached"`
+}
+
+// estimate sizes a job; prices come from the model list (nil: unknown).
+func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, models []Model) JobEstimate {
+	us := units(in.Texts)
+	e := JobEstimate{Cues: len(in.Texts), Sent: len(us), Wordless: len(in.Texts) - len(us)}
+	prefix := tokens(subtitlePrefix(in.Work, in.Texts, us))
+	out := 0
+	for _, i := range us {
+		out += tokens(in.Texts[i])*6/5 + 3 // a translation runs ~20 % longer, plus "12|"
+	}
+	bible := bibleTokens
+	if reusedBible != "" {
+		bible = tokens(reusedBible)
+	}
+	chunks := func(n int) int { return (len(us) + n - 1) / n }
+	for _, st := range ModelSteps {
+		c := steps[st]
+		if c.Model == "" || len(us) == 0 {
+			continue
+		}
+		se := StepEstimate{Step: st, Model: c.Model, Reasoning: c.Reasoning}
+		switch st {
+		case StepPrepare:
+			if reusedBible != "" {
+				se.Reused = true
+				break
+			}
+			se.Requests, se.InputTokens, se.OutputTokens = 1, prefix+200, bibleTokens
+		case StepTranslate:
+			se.Requests = chunks(translateChunk)
+			se.InputTokens = se.Requests * (prefix + bible + 80)
+			se.OutputTokens = out
+		case StepReview:
+			se.Requests = chunks(reviewChunk)
+			se.InputTokens = se.Requests*(prefix+bible+250) + out
+			se.OutputTokens = len(us)*5/100*25 + 50*se.Requests // ~5 % of the cues corrected
+		case StepEscalate:
+			se.Requests = 1 // at most: only when cues still break a rule
+			se.InputTokens = prefix + bible + len(us)*2/100*40
+			se.OutputTokens = len(us) * 2 / 100 * 20
+		}
+		if se.Requests > 1 {
+			se.CachedTokens = (se.Requests - 1) * prefix // the first request writes the cache
+		}
+		se.Cost, se.BatchCost = -1, -1
+		for _, m := range models {
+			if m.ID != c.Model {
+				continue
+			}
+			u := Usage{PromptTokens: se.InputTokens, CachedTokens: se.CachedTokens, CompletionTokens: se.OutputTokens}
+			se.Cost, se.BatchCost = m.Pricing.Cost(u), m.Pricing.Cost(u)
+			if m.Batch != nil {
+				se.HasBatch, se.BatchCost = true, m.Batch.Cost(u)
+			}
+		}
+		e.Steps = append(e.Steps, se)
+	}
+	for _, se := range e.Steps {
+		if se.Cost < 0 || e.Cost < 0 {
+			e.Cost, e.BatchCost = -1, -1
+			continue
+		}
+		e.Cost += se.Cost
+		e.BatchCost += se.BatchCost
+	}
+	return e
+}

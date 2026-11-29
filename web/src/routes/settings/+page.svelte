@@ -79,7 +79,7 @@
 	let modelsAt = $state('');
 	let refreshing = $state(false);
 
-	const cases: { key: AICase; setting: string; label: string; help: string; empty?: string; emptyValue?: string }[] = [
+	const cases: { key: AICase; setting: string; reasoning?: string; label: string; help: string; empty?: string; emptyValue?: string }[] = [
 		{ key: 'translate', setting: 'ai_model_translate', label: 'Translation',
 			help: "Translates TMDB's text from another language. Called most often: a cheap, fast model is enough." },
 		{ key: 'web', setting: 'ai_model_web', label: 'Description from the web',
@@ -91,9 +91,24 @@
 			help: 'Redraws a logo larger or in your language, or designs one from the poster, as a transparent PNG. Only models that take and return images are listed. About $0.04 per logo with Gemini 2.5 Flash Image.',
 			empty: 'Off', emptyValue: 'off' },
 		{ key: 'subtitle', setting: 'ai_model_subtitle', label: 'Subtitles',
-			help: 'Subtitle studio: translates a reference subtitle (about 30 requests of 50 lines for a film; the studio shows the cost first) and checks that a subtitle matches the film.',
-			empty: 'Same as Translation' }
+			help: 'Subtitle studio: checks that a subtitle matches the film, and is the default of the four translation steps below.',
+			empty: 'Same as Translation' },
+		// The subtitle translation steps (#40): output tokens cost most, so a strong model where the output is small.
+		{ key: 'subtitle_prepare', setting: 'ai_model_subtitle_prepare', reasoning: 'ai_reasoning_subtitle_prepare', label: 'Subtitle translation: prepare',
+			help: 'Reads the whole script once and writes the translation bible (characters, tu/vous, glossary), reused by every episode of a show. Small output: a strong model is affordable.',
+			empty: 'Same as Subtitles' },
+		{ key: 'subtitle_translate', setting: 'ai_model_subtitle_translate', reasoning: 'ai_reasoning_subtitle_translate', label: 'Subtitle translation: translate',
+			help: 'Translates the script in chunks of 300 cues: almost all the output tokens, so most of the cost. A cheap model, reasoning off.',
+			empty: 'Same as Subtitles' },
+		{ key: 'subtitle_review', setting: 'ai_model_subtitle_review', reasoning: 'ai_reasoning_subtitle_review', label: 'Subtitle translation: review',
+			help: 'Reads the draft against the script and returns corrections only (meaning, tu/vous, gender, names, the cues the checks flagged). A strong model.',
+			empty: 'Same as Subtitles', emptyValue: '' },
+		{ key: 'subtitle_escalate', setting: 'ai_model_subtitle_escalate', reasoning: 'ai_reasoning_subtitle_escalate', label: 'Subtitle translation: escalate',
+			help: 'Rewrites the few cues that still break a subtitle rule after the review (line too long, missing, untranslated).',
+			empty: 'Same as Subtitles' }
 	];
+	const reasoningLevels = ['default', 'none', 'low', 'medium', 'high'];
+	let reasoning = $state<Record<string, string>>({});
 
 	async function loadModels(refresh = false) {
 		modelsError = null;
@@ -440,6 +455,21 @@
 				{#if st}
 					<ModelPicker setting={st} label={c.label} help={c.help} models={models[c.key]} emptyLabel={c.empty} emptyValue={c.emptyValue}
 						onsave={(v) => saveAI({ [c.setting]: v }, `${c.label} model saved`)} />
+					{@const rs = c.reasoning ? find(c.reasoning) : undefined}
+					{#if c.reasoning && rs}
+						<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
+							<label for={rs.key} class="text-xs">Reasoning</label>
+							<select id={rs.key} class="input-sticker px-2 py-1 text-sm" disabled={rs.read_only}
+								value={reasoning[rs.key] ?? rs.value ?? ''} onchange={(e) => (reasoning[rs.key] = e.currentTarget.value)}>
+								{#each reasoningLevels as l (l)}<option value={l}>{l === 'default' ? "the model's default" : l}</option>{/each}
+							</select>
+							{#if !rs.read_only}
+								<button class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={!reasoning[rs.key] || reasoning[rs.key] === rs.value}
+									onclick={() => saveAI({ [rs.key]: reasoning[rs.key] }, `${c.label} reasoning saved`)}>Save</button>
+							{/if}
+							<span class="text-xs text-muted">Reasoning tokens are billed as output.</span>
+						</div>
+					{/if}
 				{/if}
 			{/each}
 
