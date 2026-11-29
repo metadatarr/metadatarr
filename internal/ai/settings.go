@@ -29,6 +29,18 @@ func SettingsConfig(st *settings.Service) ConfigFunc {
 		cfg.Models[CaseDraft] = get(settings.KeyAIModelDraft)
 		cfg.Models[CaseLogo] = get(settings.KeyAIModelLogo)
 		cfg.Models[CaseSubtitle] = get(settings.KeyAIModelSubtitle)
+		cfg.Reasoning = map[string]string{}
+		for st, keys := range map[string][2]string{
+			StepPrepare:   {settings.KeyAIModelSubtitlePrepare, settings.KeyAIReasoningSubtitlePrepare},
+			StepTranslate: {settings.KeyAIModelSubtitleTranslate, settings.KeyAIReasoningSubtitleTranslate},
+			StepReview:    {settings.KeyAIModelSubtitleReview, settings.KeyAIReasoningSubtitleReview},
+			StepEscalate:  {settings.KeyAIModelSubtitleEscalate, settings.KeyAIReasoningSubtitleEscalate},
+		} {
+			cfg.Models[subtitleCase(st)] = get(keys[0])
+			if r := get(keys[1]); r != "default" {
+				cfg.Reasoning[st] = r
+			}
+		}
 		cfg.WebSearch = get(settings.KeyAIWebSearch) != "off"
 		cfg.WebMaxResults, _ = strconv.Atoi(get(settings.KeyAIWebMaxResults))
 		return cfg, err

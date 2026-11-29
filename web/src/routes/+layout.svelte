@@ -5,6 +5,7 @@
 	import Mascot from '#lib/components/Mascot.svelte';
 	import ReleaseNotes from '#lib/components/ReleaseNotes.svelte';
 	import ServerSelect from '#lib/components/ServerSelect.svelte';
+	import { api } from '#lib/api.ts';
 	import { logout, refreshSession, session } from '#lib/session.svelte.ts';
 
 	let { children } = $props();
@@ -26,17 +27,28 @@
 		{ href: '/', label: 'Libraries' },
 		{ href: '/logos', label: 'Missing logos' },
 		{ href: '/subtitles', label: 'Subtitle studio' },
+		{ href: '/jobs', label: 'Jobs' },
 		{ href: '/settings', label: 'Settings' }
 	];
 	// Library and item pages live under "Libraries"; an item's studio under "Subtitle studio".
 	const studio = $derived(/^\/items\/[^/]+\/subtitles\//.test(page.url.pathname));
 	const active = (href: string) =>
 		href === '/'
-			? !studio && !['/logos', '/subtitles', '/settings'].some((p) => page.url.pathname.startsWith(p))
+			? !studio && !['/logos', '/subtitles', '/jobs', '/settings'].some((p) => page.url.pathname.startsWith(p))
 			: page.url.pathname.startsWith(href) || (href === '/subtitles' && studio);
 
 	$effect(() => {
 		refreshSession();
+	});
+
+	// The Jobs badge (#40): AI translations still running, polled while signed in.
+	let running = $state(0);
+	$effect(() => {
+		if (!session.me?.authenticated || session.me.setup_required) return;
+		const poll = () => api<{ running: number }>('GET', '/api/jobs/active').then((r) => (running = r.running)).catch(() => {});
+		poll();
+		const t = setInterval(poll, 15000);
+		return () => clearInterval(t);
 	});
 </script>
 
@@ -53,7 +65,8 @@
 						<a href={n.href} aria-current={active(n.href) ? 'page' : undefined}
 							class="rounded-full border-2 px-3 py-1 {active(n.href)
 								? 'border-line bg-card text-ink'
-								: 'border-transparent hover:border-line'}">{n.label}</a>
+								: 'border-transparent hover:border-line'}">{n.label}{#if n.href === '/jobs' && running}
+								<span class="ml-1 rounded-full bg-cherry px-1.5 text-xs text-on-fill" aria-label="{running} running">{running}</span>{/if}</a>
 					{/each}
 				</nav>
 			{/if}

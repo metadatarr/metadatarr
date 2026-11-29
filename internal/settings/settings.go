@@ -64,8 +64,17 @@ const (
 	KeyAIModelDraft      = "ai_model_draft"
 	KeyAIModelLogo       = "ai_model_logo"
 	KeyAIModelSubtitle   = "ai_model_subtitle"
-	KeyAIWebSearch       = "ai_web_search"
-	KeyAIWebMaxResults   = "ai_web_max_results"
+	// Subtitle translation steps (#40): a model and a reasoning effort each.
+	KeyAIModelSubtitlePrepare       = "ai_model_subtitle_prepare"
+	KeyAIModelSubtitleTranslate     = "ai_model_subtitle_translate"
+	KeyAIModelSubtitleReview        = "ai_model_subtitle_review"
+	KeyAIModelSubtitleEscalate      = "ai_model_subtitle_escalate"
+	KeyAIReasoningSubtitlePrepare   = "ai_reasoning_subtitle_prepare"
+	KeyAIReasoningSubtitleTranslate = "ai_reasoning_subtitle_translate"
+	KeyAIReasoningSubtitleReview    = "ai_reasoning_subtitle_review"
+	KeyAIReasoningSubtitleEscalate  = "ai_reasoning_subtitle_escalate"
+	KeyAIWebSearch                  = "ai_web_search"
+	KeyAIWebMaxResults              = "ai_web_max_results"
 
 	KeySubtitleReferenceLangs = "subtitle_reference_langs"
 	KeySubtitleSyncThreshold  = "subtitle_sync_threshold"
@@ -155,6 +164,58 @@ var Definitions = []Definition{
 		Env:         "METADATARR_AI_MODEL_SUBTITLE",
 		Description: "Subtitle studio: model that translates a reference subtitle and checks that a subtitle matches the film. Empty = same as the translation model.",
 		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIModelSubtitlePrepare,
+		Env:         "METADATARR_AI_MODEL_SUBTITLE_PREPARE",
+		Description: "Subtitle translation, prepare step: reads the whole script once and writes the translation bible (characters, tu/vous, glossary), reused by every episode of a show. Empty = same as the subtitle model; off skips the step.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIReasoningSubtitlePrepare,
+		Env:         "METADATARR_AI_REASONING_SUBTITLE_PREPARE",
+		Default:     "medium",
+		Description: "Subtitle translation, prepare step: reasoning effort (default = the model's own, none, low, medium or high). Reasoning tokens are billed as output.",
+		Validate:    oneOf("default", "none", "low", "medium", "high"),
+	},
+	{
+		Key:         KeyAIModelSubtitleTranslate,
+		Env:         "METADATARR_AI_MODEL_SUBTITLE_TRANSLATE",
+		Description: "Subtitle translation, translate step: translates the script in chunks of 300 cues; most of the output tokens, so most of the cost. Empty = same as the subtitle model; off skips the step.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIReasoningSubtitleTranslate,
+		Env:         "METADATARR_AI_REASONING_SUBTITLE_TRANSLATE",
+		Default:     "none",
+		Description: "Subtitle translation, translate step: reasoning effort (default = the model's own, none, low, medium or high). Reasoning tokens are billed as output.",
+		Validate:    oneOf("default", "none", "low", "medium", "high"),
+	},
+	{
+		Key:         KeyAIModelSubtitleReview,
+		Env:         "METADATARR_AI_MODEL_SUBTITLE_REVIEW",
+		Description: "Subtitle translation, review step: reviews the draft against the script and returns corrections only. Empty = same as the subtitle model; off skips the step.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIReasoningSubtitleReview,
+		Env:         "METADATARR_AI_REASONING_SUBTITLE_REVIEW",
+		Default:     "medium",
+		Description: "Subtitle translation, review step: reasoning effort (default = the model's own, none, low, medium or high). Reasoning tokens are billed as output.",
+		Validate:    oneOf("default", "none", "low", "medium", "high"),
+	},
+	{
+		Key:         KeyAIModelSubtitleEscalate,
+		Env:         "METADATARR_AI_MODEL_SUBTITLE_ESCALATE",
+		Description: "Subtitle translation, escalate step: rewrites the cues that still break a subtitle rule after the review. Empty = same as the subtitle model; off skips the step.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIReasoningSubtitleEscalate,
+		Env:         "METADATARR_AI_REASONING_SUBTITLE_ESCALATE",
+		Default:     "low",
+		Description: "Subtitle translation, escalate step: reasoning effort (default = the model's own, none, low, medium or high). Reasoning tokens are billed as output.",
+		Validate:    oneOf("default", "none", "low", "medium", "high"),
 	},
 	{
 		Key:         KeyAIWebSearch,

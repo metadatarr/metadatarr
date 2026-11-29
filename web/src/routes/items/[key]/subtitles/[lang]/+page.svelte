@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { api, ApiError, episodeCode, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
+	import { api, ApiError, episodeCode, usd, type AIJob, type AIJobDetail, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
 	import { flag, langName } from '#lib/flags.ts';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
@@ -33,7 +33,9 @@
 				api<SubtitleInfo>('GET', `${base}?lang=${lang}`)
 			]);
 			refChoice = info.reference_id;
-			if (info.drafts.length && !view) await open(info.drafts[0].id);
+			// ?draft= opens that draft (a finished AI job links to it), else the latest.
+			const wanted = info.drafts.find((d) => d.id === page.url.searchParams.get('draft'));
+			if (info.drafts.length && !view) await open((wanted ?? info.drafts[0]).id);
 			// No subtitle in this language yet, but a reference: start writing it by hand.
 			else if (!view && !info.has_lang && info.reference_id) await upload(undefined, false, true);
 		} catch (e) {
@@ -121,7 +123,6 @@
 	let estimate = $state<SubtitleAIEstimate | null>(null);
 	let aiBusy = $state<'' | 'estimate' | 'translate' | 'match'>('');
 	let aiNote = $state<string | null>(null);
-	const usd = (n: number) => (n < 0 ? 'unknown' : n < 0.01 ? `$${n.toPrecision(2)}` : `$${n.toFixed(2)}`);
 	// An estimate is for one reference track: picking another asks for a new one.
 	const estimateFor = $derived(estimate && estimate.reference_id === refChoice ? estimate.estimate : null);
 	async function runAI(kind: 'estimate' | 'translate' | 'match', fn: () => Promise<void>) {
@@ -139,34 +140,30 @@
 		runAI('estimate', async () => {
 			estimate = await api<SubtitleAIEstimate>('GET', `${base}/translate?lang=${lang}&reference=${refChoice}`);
 		});
-	// Lines translated so far while a translation runs (the server counts finished requests).
-	let progress = $state<{ done: number; total: number } | null>(null);
-	const progressPct = $derived(progress ? Math.round((progress.done * 100) / Math.max(progress.total, 1)) : 0);
+	// A translation is a job (#40): "now" runs at once and opens its draft here
+	// when done; "batch" runs in the background at about half the price.
+	let mode = $state<'now' | 'batch'>('batch');
+	let job = $state<AIJob | null>(null);
+	let jobTimer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(jobTimer));
+	async function watchJob(id: number) {
+		job = (await api<AIJobDetail>('GET', `/api/jobs/${id}`)).job;
+		if (job.state === 'running') {
+			jobTimer = setTimeout(() => watchJob(id).catch((e) => (error = (e as Error).message)), 2000);
+			return;
+		}
+		if (job.state === 'ready' && job.draft_id && job.mode === 'now') {
+			await open(job.draft_id);
+			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
+			aiNote = `Translated by job #${job.id} for ${usd(job.cost)}. Check it line by line before saving.`;
+			estimate = null;
+			aiDialog?.close();
+		}
+	}
 	const translateAI = () =>
 		runAI('translate', async () => {
-			let v: SubtitleDraftView;
-			const ref = refChoice;
-			const poll = setInterval(async () => {
-				const p = await api<{ running: boolean; done: number; total: number }>(
-					'GET', `${base}/translate/progress?lang=${lang}&reference=${ref}`).catch(() => null);
-				if (p?.running) progress = { done: p.done, total: p.total };
-			}, 1500);
-			try {
-				v = await api<SubtitleDraftView>('POST', `${base}/translate`, { lang, reference: ref });
-			} catch (e) {
-				// The finished batches are kept: show what is left to translate.
-				estimate = await api<SubtitleAIEstimate>('GET', `${base}/translate?lang=${lang}&reference=${ref}`).catch(() => estimate);
-				throw e;
-			} finally {
-				clearInterval(poll);
-				progress = null;
-			}
-			show(v);
-			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
-			aiNote = v.ai?.cached
-				? `Translated earlier by ${v.ai.model}: no new cost.`
-				: `Translated by ${v.ai?.model} for ${usd(v.ai?.cost ?? -1)}. Check it line by line before saving.`;
-			estimate = null;
+			const r = await api<{ job: AIJob }>('POST', `${base}/translate`, { lang, reference: refChoice, mode });
+			await watchJob(r.job.id);
 		});
 	const matchAI = () =>
 		runAI('match', async () => {
@@ -668,7 +665,7 @@
 		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => (findDialog?.showModal(), found || search())}>🔎 Find a subtitle</button>
 		{#if aiOn && hasRef}
 			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
-				✨ {aiBusy === 'translate' ? `Translating… ${progressPct} %` : 'Translate with AI'}
+				✨ {job?.state === 'running' ? `Translating… (job #${job.id})` : 'Translate with AI'}
 			</button>
 		{/if}
 		{#if next}
@@ -752,41 +749,66 @@
 							are merged into {(estimateFor.cues + estimate.lyrics).toLocaleString()} whole lines before translating, so each line is sent once.
 						</p>
 					{/if}
-					{#if estimate?.lyrics}
-						<p class="mt-2 text-xs">
-							♪ {estimate.lyrics.toLocaleString()} lines of song lyrics are kept as they are: only the
-							{estimateFor.cues.toLocaleString()} lines of speech are translated.
-						</p>
-					{/if}
-					<p class="mt-2">
-						{#if !estimateFor.cues}
-							Only lyrics: <b>nothing to translate, no cost</b>.
-						{:else if estimateFor.cached}
-							{estimateFor.cues.toLocaleString()} lines: <b>already translated, no cost</b>.
-						{:else}
-							{#if estimateFor.done}{estimateFor.done.toLocaleString()} of {estimateFor.cues.toLocaleString()} lines are already translated from an earlier try; the rest:{:else}{estimateFor.cues.toLocaleString()} lines:{/if}
-							{estimateFor.batches} request{estimateFor.batches > 1 ? 's' : ''} to <span class="font-mono">{estimateFor.model}</span>
-							(about {estimateFor.input_tokens.toLocaleString()} tokens in, {estimateFor.output_tokens.toLocaleString()} out),
-							<b>about {usd(estimateFor.cost)}</b>{estimateFor.cost < 0 ? ' (the model list has no price for it)' : ''}.
-						{/if}
+					<p class="mt-2 text-xs">
+						{estimateFor.cues.toLocaleString()} lines{#if estimate?.lyrics} (♪ {estimate.lyrics.toLocaleString()} lines of song lyrics kept as they are){/if}{#if estimateFor.wordless}, {estimateFor.wordless.toLocaleString()} without words kept as they are{/if}:
+						<b>{estimateFor.sent.toLocaleString()} sent</b> to the model, by number only.
 					</p>
-					<button type="button" class="btn-sticker mt-2 px-2 py-0.5 text-xs font-semibold" onclick={translateAI} disabled={!!aiBusy || busy}>
-						{#if aiBusy === 'translate'}Translating… {estimateFor.batches} request{estimateFor.batches > 1 ? 's' : ''}, 4 at a time{estimateFor.batches > 8 ? ': a few minutes' : ''}
-						{:else if estimateFor.cached || !estimateFor.cues}Open the translation
-						{:else}{estimateFor.done ? 'Translate the rest' : 'Translate'} (about {usd(estimateFor.cost)}){/if}
-					</button>
-					{#if aiBusy === 'translate'}
-						<div class="mt-2 h-3 overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-label="Translation progress"
-							aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPct}>
-							<div class="h-full bg-sun transition-[width] duration-500" style="width: {progressPct}%"></div>
-						</div>
-						<p class="mt-1 text-xs text-muted" aria-live="polite">
-							{progress ? `${progress.done.toLocaleString()} of ${progress.total.toLocaleString()} lines (${progressPct} %)` : 'Starting…'}
-							· finished requests are kept even if this stops or you leave the page.
-						</p>
+					{#if !estimateFor.sent}
+						<p class="mt-2">Nothing to translate: <b>no cost</b>.</p>
+					{:else if estimateFor.cached}
+						<p class="mt-2">Already translated by these models: <b>no cost</b>.</p>
+					{:else}
+						<table class="mt-2 w-full text-left text-xs [&_td]:px-1.5 [&_th]:px-1.5">
+							<thead class="text-muted">
+								<tr><th class="py-1">Step</th><th>Model</th><th class="text-right">Requests</th><th class="text-right">Tokens in (cached) / out</th><th class="text-right">Now</th><th class="text-right">Batch</th></tr>
+							</thead>
+							<tbody>
+								{#each estimateFor.steps as st (st.step)}
+									<tr class="border-t border-line/20">
+										<td class="py-1 font-semibold">{st.step}</td>
+										<td class="max-w-[16rem] truncate font-mono" title={st.model}>{st.model}{st.reasoning ? ` · reasoning ${st.reasoning}` : ''}</td>
+										{#if st.reused}
+											<td colspan="4" class="text-right text-muted">reused from another episode: no cost</td>
+										{:else}
+											<td class="text-right">{st.step === 'escalate' ? '≤ ' : ''}{st.requests}</td>
+											<td class="text-right" title={st.calibrated ? `Corrected with the real tokens of ${st.calibrated} finished job${st.calibrated > 1 ? 's' : ''} (reasoning included)` : 'Raw estimate: no finished job with this model yet'}>{st.input_tokens.toLocaleString()} ({st.cached_tokens.toLocaleString()}) / {st.output_tokens.toLocaleString()}{st.calibrated ? ' ✓' : ''}</td>
+											<td class="text-right">{usd(st.cost)}</td>
+											<td class="text-right" title={st.has_batch ? '' : 'This model has no batch variant: batch costs the same'}>{usd(st.batch_cost)}{st.has_batch ? '' : ' *'}</td>
+										{/if}
+									</tr>
+								{/each}
+								<tr class="border-t-2 border-line font-semibold">
+									<td class="py-1" colspan="4">Total{estimateFor.steps.every((st) => st.reused || st.calibrated) ? ' (✓ calibrated on past jobs, reasoning included)' : ' (✓ = calibrated on past jobs; the others leave out reasoning)'}</td>
+									<td class="text-right">{usd(estimateFor.cost)}</td>
+									<td class="text-right">{usd(estimateFor.batch_cost)}</td>
+								</tr>
+							</tbody>
+						</table>
 					{/if}
+					<fieldset class="mt-3 flex flex-wrap gap-4 text-sm">
+						<legend class="sr-only">How to run it</legend>
+						<label class="flex items-center gap-1"><input type="radio" bind:group={mode} value="now" /> Translate now <span class="text-xs text-muted">({usd(estimateFor.cost)})</span></label>
+						<label class="flex items-center gap-1"><input type="radio" bind:group={mode} value="batch" /> Run as a background job <span class="text-xs text-muted">({usd(estimateFor.batch_cost)}, within 24 h, usually minutes)</span></label>
+					</fieldset>
+					<button type="button" class="btn-sticker mt-2 px-2 py-0.5 text-xs font-semibold" onclick={translateAI}
+						disabled={!!aiBusy || busy || job?.state === 'running'}>
+						{aiBusy === 'translate' ? 'Starting…' : estimateFor.cached || !estimateFor.sent ? 'Open the translation' : 'Start ▶'}
+					</button>
 				{/if}
-				<p class="mt-1 text-xs text-muted">The model sees the title, synopsis and character names, and only the lines' text: their timing never changes. The draft is labelled AI, and so is the file saved to Plex.</p>
+				{#if job}
+					<p class="mt-2 rounded-lg bg-paper p-2 text-xs" aria-live="polite">
+						Job <a href="/jobs/{job.id}" class="font-semibold underline">#{job.id}</a>:
+						{#if job.state === 'running'}{job.step}{job.step_total > 1 ? ` ${job.step_done}/${job.step_total}` : ''}… {usd(job.cost)} spent so far.
+							{job.mode === 'batch' ? 'It runs in the background: you can leave this page, it is listed under Jobs.' : ''}
+						{:else if job.state === 'ready'}ready ({usd(job.cost)}). {#if job.mode === 'batch'}<button type="button" class="underline" onclick={() => open(job!.draft_id)}>Open its draft</button>{/if}
+						{:else}{job.state}: {job.error}{/if}
+					</p>
+				{/if}
+				<p class="mt-1 text-xs text-muted">
+					The model reads the whole script first (a bible of characters, tu/vous and names), translates it, then a review
+					fixes what is wrong; it sees the title, synopsis and character names, and only the lines' text: their timing never
+					changes. The draft is labelled AI, and so is the file saved to Plex.
+				</p>
 		</dialog>
 	{/if}
 

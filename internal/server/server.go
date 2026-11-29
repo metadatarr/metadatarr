@@ -3,6 +3,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -78,6 +79,10 @@ func New(ui fs.FS, d Deps) http.Handler {
 		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(),
 		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute}}
 	s.resumeBatch()
+	if s.ai != nil {
+		s.ai.OnJobReady = s.jobDraft
+		s.ai.StartJobs(context.Background())
+	}
 	if s.fetchImage == nil {
 		s.fetchImage = fetchProviderImage
 	}
@@ -146,7 +151,6 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/items/{key}/subtitles/streams/{id}", s.requireSession(s.handleDeleteSubtitleStream))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/translate", s.requireSession(s.handleSubtitleTranslateEstimate))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/translate", s.requireSession(s.handleSubtitleTranslate))
-	mux.HandleFunc("GET /api/items/{key}/subtitles/translate/progress", s.requireSession(s.handleSubtitleTranslateProgress))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/match", s.requireSession(s.handleSubtitleMatch))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts", s.requireSession(s.handleCreateSubtitleDraft))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/drafts/{id}", s.requireSession(s.handleGetSubtitleDraft))
@@ -155,6 +159,11 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/align", s.requireSession(s.handleAlignSubtitleDraft))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/save", s.requireSession(s.handleSaveSubtitle))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/drafts/{id}/file", s.requireSession(s.handleSubtitleFile))
+	mux.HandleFunc("GET /api/jobs", s.requireSession(s.handleJobs))
+	mux.HandleFunc("GET /api/jobs/active", s.requireSession(s.handleActiveJobs))
+	mux.HandleFunc("GET /api/jobs/{id}", s.requireSession(s.handleJob))
+	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.requireSession(s.handleCancelJob))
+	mux.HandleFunc("POST /api/jobs/{id}/retry", s.requireSession(s.handleRetryJob))
 	mux.HandleFunc("GET /api/webhooks/plex", s.requireSession(s.handleWebhookInfo))
 	mux.HandleFunc("POST /api/webhooks/plex/rotate", s.requireSession(s.handleRotateWebhook))
 	mux.HandleFunc("GET /api/release-notes", s.requireSession(handleReleaseNotes))

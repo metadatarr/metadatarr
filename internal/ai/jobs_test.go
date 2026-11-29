@@ -1,0 +1,255 @@
+package ai_test
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/ai/aitest"
+)
+
+// jobEnv is a service with a model per step: prepare and review on an
+// Anthropic model (cache_control) with a batch price, translate on a cheap one.
+func jobEnv(t *testing.T) *env {
+	t.Helper()
+	e := newService(t)
+	text := ai.Architecture{InputModalities: []string{"text"}, OutputModalities: []string{"text"}}
+	e.f.Models = append(e.f.Models,
+		ai.Model{ID: "anthropic/claude-haiku-5.5", Name: "Haiku", Architecture: text,
+			Pricing: ai.Pricing{Prompt: "0.0000001", Completion: "0.0000005", InputCacheRead: "0.00000001"}},
+		ai.Model{ID: "anthropic/claude-haiku-5.5:batch", Name: "Haiku (batch)", Architecture: text,
+			Pricing: ai.Pricing{Prompt: "0.00000005", Completion: "0.00000025", InputCacheRead: "0.000000005"}})
+	e.cfg.Models[ai.CaseSubtitle] = "google/gemini-2.5-flash"
+	e.cfg.Models[ai.CaseSubtitlePrepare] = "anthropic/claude-haiku-5.5"
+	e.cfg.Models[ai.CaseSubtitleReview] = "anthropic/claude-haiku-5.5"
+	e.cfg.Models[ai.CaseSubtitleEscalate] = "anthropic/claude-haiku-5.5"
+	e.cfg.Reasoning = map[string]string{ai.StepTranslate: "none", ai.StepReview: "medium"}
+	return e
+}
+
+// film is 350 cues: one wordless, one naming the Matrix, one too long once
+// translated.
+func film() ai.JobInput {
+	texts := make([]string, 350)
+	dur := make([]int, 350)
+	for i := range texts {
+		texts[i], dur[i] = fmt.Sprintf("Line %d.", i), 3000
+	}
+	texts[3] = "..."
+	texts[10] = "Welcome to the Matrix."
+	texts[20] = "This line is long enough to break the forty-two limit."
+	return ai.JobInput{Work: work(), Texts: texts, Durations: dur, BibleKey: "item:101"}
+}
+
+func tick(t *testing.T, e *env, n int) {
+	t.Helper()
+	for range n {
+		if err := e.svc.TickJobs(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestJobNow(t *testing.T) {
+	e := jobEnv(t)
+	ctx := context.Background()
+	tr := &aitest.Translator{Drop: []int{7}, Cost: 0.001}
+	e.f.Reply = tr.Reply
+	var ready ai.Job
+	e.svc.OnJobReady = func(_ context.Context, j ai.Job) (string, error) { ready = j; return "d1", nil }
+
+	est, err := e.svc.EstimateJob(ctx, film())
+	if err != nil || est.Sent != 349 || len(est.Steps) != 4 || est.Cached {
+		t.Fatalf("estimate = %+v, %v", est, err)
+	}
+	j, err := e.svc.CreateJob(ctx, ai.NewJob{Title: "Matrix (1999)", Mode: ai.ModeNow, Input: film(), Payload: map[string]int{"x": 1}})
+	if err != nil || j.Step != ai.StepPrepare || j.State != ai.JobRunning {
+		t.Fatalf("create = %s %s, %v", j.Step, j.State, err)
+	}
+	tick(t, e, 1)
+	j, reqs, _, prefix, err := e.svc.JobDetail(ctx, j.ID)
+	if err != nil || j.State != ai.JobReady || j.DraftID != "d1" || ready.ID != j.ID || string(ready.Payload) != `{"x":1}` {
+		t.Fatalf("job = %s %q %v (log %v)", j.State, j.Error, err, j.Log)
+	}
+	// Prepare 1, translate 4 (+1 retry of the chunk that left out cue 7),
+	// review 1, escalate 1 (the long line).
+	steps := map[string]int{}
+	for _, r := range reqs {
+		steps[r.Step]++
+	}
+	if fmt.Sprint(steps) != "map[escalate:1 prepare:1 review:1 translate:5]" {
+		t.Errorf("requests per step = %v", steps)
+	}
+	us := []string{}
+	for _, r := range reqs {
+		if r.Step == ai.StepTranslate && r.Attempt == 2 && strings.Contains(r.User, "1 of 100 cues missing (7)") {
+			us = append(us, "retry")
+		}
+	}
+	if len(us) != 1 {
+		t.Errorf("no retry naming the missing cue: %+v", reqs)
+	}
+	got := ready.Texts
+	if got[0] != "FR Line 0." || got[3] != "..." || got[7] != "FR Line 7." || got[10] != "FR Welcome to the Matrice." || got[20] != "Court." {
+		t.Errorf("texts = %q", []string{got[0], got[3], got[7], got[10], got[20]})
+	}
+	if len(j.Corrections) != 2 || j.Corrections[0].Why != "glossary" || j.Corrections[1].Step != ai.StepEscalate ||
+		!strings.Contains(j.Bible, "Matrice") {
+		t.Errorf("corrections = %+v, bible %s", j.Corrections, j.Bible)
+	}
+	// Every request: the same cached prefix (the whole script, no timing), its
+	// own message, the step's reasoning; translate requests don't repeat the text.
+	chats := e.f.Chats()
+	for _, c := range chats {
+		if len(c.Messages) == 1 { // escalate: its own whole prompt, no script
+			if !strings.Contains(c.Messages[0].Content, "still break the subtitle rules") || strings.Contains(c.Messages[0].Content, "The whole source subtitle") {
+				t.Errorf("escalate prompt: %.200s", c.Messages[0].Content)
+			}
+			continue
+		}
+		if c.Messages[0].Content != prefix || c.Messages[0].Cache != strings.HasPrefix(c.Model, "anthropic/") {
+			t.Fatalf("request to %s: prefix differs or cache %v", c.Model, c.Messages[0].Cache)
+		}
+		if strings.Contains(c.Messages[1].Content, "Translate cues") && strings.Contains(c.Messages[1].Content, "Line 5.") {
+			t.Errorf("translate message repeats the script")
+		}
+		want := map[string]string{"google/gemini-2.5-flash": "none"}[c.Model]
+		switch {
+		case strings.Contains(c.Messages[1].Content, "Draft translation"):
+			want = "medium"
+		case strings.Contains(c.Messages[1].Content, "could not be used"):
+			want = "low" // a translate retry thinks more
+		}
+		if (c.Reasoning == nil) != (want == "") || (c.Reasoning != nil && c.Reasoning.Effort != want) {
+			t.Errorf("request to %s: reasoning %+v, want %q", c.Model, c.Reasoning, want)
+		}
+	}
+	if !strings.Contains(prefix, "10|Welcome to the Matrix.\n") || strings.Contains(prefix, "|...") || strings.Contains(prefix, "-->") {
+		t.Errorf("prefix: %.300s", prefix)
+	}
+	if math.Abs(j.Cost-float64(len(chats))*0.001) > 1e-9 {
+		t.Errorf("cost = %v for %d requests", j.Cost, len(chats))
+	}
+
+	// The same translation again: reused, no request. Another episode of the
+	// same show (same bible key): no prepare request.
+	n := len(e.f.Chats())
+	j2, err := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeNow, Input: film()})
+	tick(t, e, 1)
+	if j2, _ = e.svc.GetJob(ctx, j2.ID); err != nil || j2.State != ai.JobReady || len(e.f.Chats()) != n {
+		t.Errorf("cached job = %s %v, chats %d → %d", j2.State, err, n, len(e.f.Chats()))
+	}
+	in := film()
+	in.Work.ReferenceID = 12
+	j3, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeNow, Input: in})
+	if j3.Step != ai.StepTranslate || !strings.Contains(j3.Log[len(j3.Log)-1].Msg, "reused the bible") {
+		t.Errorf("bible not reused: %s %v", j3.Step, j3.Log)
+	}
+}
+
+func TestJobBatch(t *testing.T) {
+	e := jobEnv(t)
+	ctx := context.Background()
+	tr := &aitest.Translator{}
+	e.f.Reply = tr.Reply
+	e.f.BatchCost = 0.004
+	j, err := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeBatch, Input: film()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The prepare request goes in a batch, held at the provider.
+	e.f.HoldBatches = true
+	tick(t, e, 1)
+	if len(e.f.Batches) != 1 || e.f.Batches["batch-1"].Model != "anthropic/claude-haiku-5.5" {
+		t.Fatalf("batches = %+v", e.f.Batches)
+	}
+	// A restart: a new service on the same database picks the batch up.
+	svc := ai.NewService(e.db, func(context.Context) (ai.Config, error) { return *e.cfg, nil })
+	svc.NewClient = e.f.Client
+	e.svc = svc
+	e.f.HoldBatches = false
+	tick(t, e, 6)
+	j, reqs, batches, _, err := e.svc.JobDetail(ctx, j.ID)
+	if err != nil || j.State != ai.JobReady {
+		t.Fatalf("job = %s %q %v\n%v", j.State, j.Error, err, j.Log)
+	}
+	// prepare, translate, review, escalate: one batch each (one model per batch).
+	if len(batches) != 4 || batches[1].Model != "google/gemini-2.5-flash" || batches[0].Provider != "FakeProvider" {
+		t.Fatalf("batches = %+v", batches)
+	}
+	// Each batch's real cost (0.004) is shared over its requests.
+	perBatch := map[string]float64{}
+	for _, r := range reqs {
+		if r.BatchID == "" || r.State != "done" || r.EstCost <= 0 {
+			t.Errorf("request %+v", r)
+		}
+		perBatch[r.BatchID] += r.Cost
+	}
+	for id, c := range perBatch {
+		if math.Abs(c-0.004) > 1e-9 {
+			t.Errorf("batch %s: requests cost %v, want 0.004", id, c)
+		}
+	}
+	if math.Abs(j.Cost-0.016) > 1e-9 {
+		t.Errorf("job cost = %v", j.Cost)
+	}
+}
+
+func TestJobRefusedBatchAndRetry(t *testing.T) {
+	e := jobEnv(t)
+	ctx := context.Background()
+	tr := &aitest.Translator{}
+	e.f.Reply = tr.Reply
+	e.f.RefuseBatches = true
+	j, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeBatch, Input: film()})
+	tick(t, e, 1)
+	if j, _ = e.svc.GetJob(ctx, j.ID); j.State != ai.JobFailed || !strings.Contains(j.Error, "balance is too low") {
+		t.Fatalf("job = %s %q", j.State, j.Error)
+	}
+	e.f.RefuseBatches = false
+	if j, err := e.svc.RetryJob(ctx, j.ID); err != nil || j.State != ai.JobRunning {
+		t.Fatalf("retry = %s %v", j.State, err)
+	}
+	tick(t, e, 6)
+	if j, _ = e.svc.GetJob(ctx, j.ID); j.State != ai.JobReady {
+		t.Fatalf("after retry = %s %v", j.State, j.Log)
+	}
+}
+
+func TestJobFailsAfterTwoBadAnswers(t *testing.T) {
+	e := jobEnv(t)
+	ctx := context.Background()
+	e.f.Reply = func(req ai.ChatRequest) aitest.Answer { return aitest.Answer{Text: "I can't."} }
+	j, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeNow, Input: film()})
+	tick(t, e, 1)
+	j, _ = e.svc.GetJob(ctx, j.ID)
+	if j.State != ai.JobFailed || !strings.Contains(j.Error, "prepare, request 1: the bible is not a JSON object") {
+		t.Fatalf("job = %s %q", j.State, j.Error)
+	}
+	if c, _ := e.svc.CancelJob(ctx, j.ID); c.State != ai.JobFailed {
+		t.Errorf("cancel of a failed job changed it: %s", c.State)
+	}
+	j2, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeBatch, Input: film()})
+	if c, _ := e.svc.CancelJob(ctx, j2.ID); c.State != ai.JobCancelled {
+		t.Errorf("cancel = %s", c.State)
+	}
+	tick(t, e, 2)
+	if len(e.f.Batches) != 0 {
+		t.Errorf("a cancelled job was submitted: %+v", e.f.Batches)
+	}
+}
+
+func TestJobBatchFailedSaysWhy(t *testing.T) {
+	e := jobEnv(t)
+	ctx := context.Background()
+	e.f.FailBatches = "Reasoning is mandatory for this endpoint and cannot be disabled."
+	j, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeBatch, Input: film()})
+	tick(t, e, 6)
+	j, _ = e.svc.GetJob(ctx, j.ID)
+	if j.State != ai.JobFailed || !strings.Contains(j.Error, "failed without an answer for it: Reasoning is mandatory") {
+		t.Fatalf("job = %s %q", j.State, j.Error)
+	}
+}

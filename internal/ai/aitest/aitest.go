@@ -4,8 +4,10 @@ package aitest
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +27,20 @@ type Answer struct {
 	// ImagesInContent sends the images as content parts instead of in
 	// message.images (some providers do).
 	ImagesInContent bool
+	// Usage reported (defaults: 10 prompt and 20 completion tokens).
+	PromptTokens, CompletionTokens, CachedTokens, ReasoningTokens int
+}
+
+// Batch is a batch the fake received (OpenRouter's Batch API).
+type Batch struct {
+	ID       string
+	Model    string
+	Requests []ai.BatchRequest
+	// Status is validating until the first read, then completed (unless the
+	// fake holds batches).
+	Status  string
+	answers []Answer
+	err     string // why it failed (FailBatches)
 }
 
 // Fake is a fake OpenRouter API.
@@ -43,14 +59,27 @@ type Fake struct {
 	Reply func(req ai.ChatRequest) Answer
 	// Fail429 makes the next n chat requests answer 429.
 	Fail429 int
-	// Requests are the chat requests received.
+	// Requests are the chat requests received, batches' included.
 	Requests []ai.ChatRequest
+	// Batches are the batches received, by id; HoldBatches keeps them in
+	// progress; BatchCost is the cost each finished batch reports (default:
+	// the sum of its answers' costs).
+	Batches     map[string]*Batch
+	HoldBatches bool
+	BatchCost   float64
+	// RefuseBatches answers new batches with 402 (balance too low).
+	RefuseBatches bool
+	// FailBatches makes batches end "failed" with this error message, as
+	// OpenRouter does when the provider refuses a request's settings.
+	FailBatches string
+	// Credits is the account's balance (GET /credits).
+	Credits ai.Credits
 }
 
 // New starts a fake accepting apiKey; it is closed when the test ends.
 func New(t *testing.T, apiKey string) *Fake {
 	t.Helper()
-	f := &Fake{APIKey: apiKey, Models: DefaultModels()}
+	f := &Fake{APIKey: apiKey, Models: DefaultModels(), Batches: map[string]*Batch{}, Credits: ai.Credits{Total: 10, Usage: 2.5}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
 	return f
@@ -111,6 +140,12 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": f.Models})
+	case r.Method == http.MethodGet && r.URL.Path == "/credits":
+		writeJSON(w, http.StatusOK, map[string]any{"data": f.Credits})
+	case r.Method == http.MethodPost && r.URL.Path == "/batches":
+		f.createBatch(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/batches/"):
+		f.readBatch(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/chat/completions":
 		var req ai.ChatRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -152,13 +187,102 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			parts := []map[string]any{{"type": "text", "text": a.Text}}
 			content, images = append(parts, images...), nil
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"id": "gen-1", "model": req.Model,
-			"choices": []map[string]any{{"index": 0, "finish_reason": "stop", "native_finish_reason": a.NativeFinishReason,
-				"message": map[string]any{"role": "assistant", "content": content, "annotations": annotations, "images": images}}},
-			"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 20, "cost": a.Cost},
-		})
+		writeJSON(w, http.StatusOK, completion(req.Model, a, content, annotations, images))
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func completion(model string, a Answer, content any, annotations, images []map[string]any) map[string]any {
+	prompt, out := a.PromptTokens, a.CompletionTokens
+	if prompt == 0 {
+		prompt = 10
+	}
+	if out == 0 {
+		out = 20
+	}
+	return map[string]any{
+		"id": "gen-1", "model": model,
+		"choices": []map[string]any{{"index": 0, "finish_reason": "stop", "native_finish_reason": a.NativeFinishReason,
+			"message": map[string]any{"role": "assistant", "content": content, "annotations": annotations, "images": images}}},
+		"usage": map[string]any{"prompt_tokens": prompt, "completion_tokens": out, "cost": a.Cost,
+			"prompt_tokens_details":     map[string]any{"cached_tokens": a.CachedTokens},
+			"completion_tokens_details": map[string]any{"reasoning_tokens": a.ReasoningTokens}},
+	}
+}
+
+// createBatch stores a batch (the lock is held).
+func (f *Fake) createBatch(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Endpoint string            `json:"endpoint"`
+		Model    string            `json:"model"`
+		Requests []ai.BatchRequest `json:"requests"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Endpoint != "/v1/chat/completions" || len(body.Requests) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "bad batch"}})
+		return
+	}
+	if f.RefuseBatches {
+		writeJSON(w, http.StatusPaymentRequired, map[string]any{"error": map[string]any{"message": "insufficient credits"}})
+		return
+	}
+	b := &Batch{ID: fmt.Sprintf("batch-%d", len(f.Batches)+1), Model: body.Model, Requests: body.Requests, Status: ai.BatchValidating}
+	f.Batches[b.ID] = b
+	for _, x := range body.Requests {
+		f.Requests = append(f.Requests, x.Body)
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": b.ID, "status": b.Status})
+}
+
+// readBatch answers GET /batches/{id} and /batches/{id}/results (the lock
+// is held; it is released while Reply runs).
+func (f *Fake) readBatch(w http.ResponseWriter, r *http.Request) {
+	id, results := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/batches/"), "/results")
+	b := f.Batches[id]
+	if b == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if b.Status == ai.BatchValidating && f.FailBatches != "" {
+		b.Status, b.err = "failed", f.FailBatches
+	}
+	if b.Status == ai.BatchValidating && !f.HoldBatches {
+		reply := f.Reply
+		f.mu.Unlock()
+		answers := make([]Answer, len(b.Requests))
+		for i, x := range b.Requests {
+			answers[i] = Answer{Text: "draft"}
+			if reply != nil {
+				answers[i] = reply(x.Body)
+			}
+		}
+		f.mu.Lock()
+		b.answers, b.Status = answers, ai.BatchCompleted
+	}
+	cost := f.BatchCost
+	if cost == 0 {
+		for _, a := range b.answers {
+			cost += a.Cost
+		}
+	}
+	if !results {
+		info := map[string]any{"id": b.ID, "status": b.Status, "provider": "FakeProvider", "usage": map[string]any{"cost": cost}}
+		if b.err != "" {
+			info["error"] = map[string]any{"message": b.err}
+		}
+		writeJSON(w, http.StatusOK, info)
+		return
+	}
+	if b.Status != ai.BatchCompleted {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": "not finished"}})
+		return
+	}
+	var rows []map[string]any
+	for i, x := range b.Requests {
+		a := b.answers[i]
+		a.Cost = 0 // batch rows carry no cost: only the batch does
+		rows = append(rows, map[string]any{"custom_id": x.CustomID,
+			"response": map[string]any{"status_code": 200, "body": completion(b.Model, a, a.Text, nil, nil)}})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": rows, "has_more": false})
 }

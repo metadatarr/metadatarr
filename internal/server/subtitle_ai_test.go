@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/ai/aitest"
@@ -16,16 +17,16 @@ import (
 	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
 )
 
-// fakeSubtitleModel translates batches ("FR <text>") and, for a match check,
-// flags the pairs whose subtitle starts with "Wrong".
+// fakeSubtitleModel plays the translation pipeline (aitest.Translator:
+// "FR <text>") and, for a match check, flags the pairs whose subtitle starts
+// with "Wrong".
 func fakeSubtitleModel(req ai.ChatRequest) aitest.Answer {
-	user := req.Messages[1].Content
 	if strings.HasPrefix(req.Messages[0].Content, "You check") {
 		var pairs []struct {
 			N        int    `json:"n"`
 			Subtitle string `json:"subtitle"`
 		}
-		_ = json.Unmarshal([]byte(user), &pairs)
+		_ = json.Unmarshal([]byte(req.Messages[1].Content), &pairs)
 		bad := []int{}
 		for _, p := range pairs {
 			if strings.HasPrefix(p.Subtitle, "Wrong") {
@@ -35,19 +36,43 @@ func fakeSubtitleModel(req ai.ChatRequest) aitest.Answer {
 		b, _ := json.Marshal(map[string]any{"mismatch": bad})
 		return aitest.Answer{Text: string(b), Cost: 0.002}
 	}
-	var body struct {
-		Translate []struct {
-			N    int    `json:"n"`
-			Text string `json:"text"`
-		} `json:"translate"`
+	return (&aitest.Translator{Cost: 0.01}).Reply(req)
+}
+
+type estimateResponse struct {
+	Estimate      ai.JobEstimate `json:"estimate"`
+	ReferenceID   int            `json:"reference_id"`
+	ReferenceLang string         `json:"reference_lang"`
+	MergedFrom    int            `json:"merged_from"`
+	Lyrics        int            `json:"lyrics"`
+}
+
+// translate starts a "now" translation job and waits for its draft.
+func (e *testEnv) translate(body string) (ai.Job, draftResponse) {
+	e.t.Helper()
+	var started struct {
+		Job ai.Job `json:"job"`
 	}
-	_ = json.Unmarshal([]byte(user[strings.Index(user, "{"):]), &body)
-	out := map[string]string{}
-	for _, c := range body.Translate {
-		out[fmt.Sprint(c.N)] = "FR " + c.Text
+	r := e.do(http.MethodPost, "/api/items/101/subtitles/translate", body)
+	r.decode(e.t, &started)
+	if r.Code != http.StatusAccepted {
+		e.t.Fatalf("translate = %d %s", r.Code, r.Body)
 	}
-	b, _ := json.Marshal(out)
-	return aitest.Answer{Text: string(b), Cost: 0.01}
+	var got struct {
+		Job ai.Job `json:"job"`
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		e.do(http.MethodGet, fmt.Sprintf("/api/jobs/%d", started.Job.ID), "").decode(e.t, &got)
+		if got.Job.State != ai.JobRunning {
+			break
+		}
+	}
+	if got.Job.State != ai.JobReady {
+		e.t.Fatalf("job = %s %q %v", got.Job.State, got.Job.Error, got.Job.Log)
+	}
+	var d draftResponse
+	e.do(http.MethodGet, "/api/items/101/subtitles/drafts/"+got.Job.DraftID, "").decode(e.t, &d)
+	return got.Job, d
 }
 
 func TestSubtitleStudioAI(t *testing.T) {
@@ -68,30 +93,21 @@ func TestSubtitleStudioAI(t *testing.T) {
 	e.ai.Reply = fakeSubtitleModel
 
 	// Estimate: no model call.
-	var est struct {
-		Estimate      ai.SubtitleEstimate `json:"estimate"`
-		ReferenceID   int                 `json:"reference_id"`
-		ReferenceLang string              `json:"reference_lang"`
-	}
+	var est estimateResponse
 	r := e.do(http.MethodGet, "/api/items/101/subtitles/translate?lang=fr", "")
 	r.decode(t, &est)
-	if r.Code != http.StatusOK || est.ReferenceID != 11 || est.ReferenceLang != "en" || est.Estimate.Cues != 300 ||
-		est.Estimate.Batches != 6 || est.Estimate.Cost <= 0 || len(e.ai.Chats()) != 0 {
+	if r.Code != http.StatusOK || est.ReferenceID != 11 || est.ReferenceLang != "en" || est.Estimate.Sent != 300 ||
+		len(est.Estimate.Steps) != 4 || est.Estimate.Cost <= 0 || len(e.ai.Chats()) != 0 {
 		t.Fatalf("estimate = %d %+v, chats %d", r.Code, est, len(e.ai.Chats()))
 	}
 
-	// Translate: a draft with the reference's timing, labelled as AI.
-	var tr struct {
-		draftResponse
-		AI ai.SubtitleTranslation `json:"ai"`
-	}
-	r = e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr","reference":11}`)
-	r.decode(t, &tr)
+	// Translate: a job, then a draft with the reference's timing, labelled as AI.
+	job, tr := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
 	d := tr.Draft
-	if r.Code != http.StatusCreated || d.Source != "AI translation (google/gemini-2.5-flash) of track #11" ||
+	if !strings.HasPrefix(d.Source, "AI translation (google/gemini-2.5-flash) of track #11, job #") ||
 		len(d.Cues) != 300 || d.Cues[7].Text != "FR Hello" || d.Cues[7].Start != d.Reference[7].Start ||
-		d.Cues[7].End != d.Reference[7].End || tr.Analysis.Score != 100 || tr.AI.Cost < 0.059 {
-		t.Fatalf("translate = %d source %q score %d ai %+v", r.Code, d.Source, tr.Analysis.Score, tr.AI)
+		d.Cues[7].End != d.Reference[7].End || tr.Analysis.Score != 100 || job.Cost < 0.03 || job.Title != "The Matrix (1999)" {
+		t.Fatalf("translate: source %q score %d job %s cost %v", d.Source, tr.Analysis.Score, job.Title, job.Cost)
 	}
 	sys := e.ai.Chats()[0].Messages[0].Content
 	for _, want := range []string{"Main characters: Neo, Morpheus, Trinity\n", "Synopsis: A hacker learns the truth.", "no-break space"} {
@@ -107,8 +123,29 @@ func TestSubtitleStudioAI(t *testing.T) {
 	}
 	// Translating again reads the cache.
 	n := len(e.ai.Chats())
-	if r := e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr","reference":11}`); r.Code != http.StatusCreated || len(e.ai.Chats()) != n {
-		t.Errorf("second translation = %d, chats %d → %d", r.Code, n, len(e.ai.Chats()))
+	if j, _ := e.translate(`{"lang":"fr","reference":11}`); len(e.ai.Chats()) != n || j.Cost != 0 {
+		t.Errorf("second translation: chats %d → %d, cost %v", n, len(e.ai.Chats()), j.Cost)
+	}
+	// The Jobs page lists both, and the job's detail has its requests.
+	var list struct {
+		Jobs    []ai.Job `json:"jobs"`
+		Running int      `json:"running"`
+		Balance *float64 `json:"balance"`
+	}
+	e.do(http.MethodGet, "/api/jobs", "").decode(t, &list)
+	if len(list.Jobs) != 2 || list.Running != 0 || list.Balance == nil || *list.Balance != 7.5 {
+		t.Errorf("jobs = %+v", list)
+	}
+	var detail struct {
+		Requests []ai.JobRequest `json:"requests"`
+		Prefix   string          `json:"prefix"`
+	}
+	e.do(http.MethodGet, fmt.Sprintf("/api/jobs/%d", job.ID), "").decode(t, &detail)
+	if len(detail.Requests) < 3 || !strings.Contains(detail.Prefix, "1|Hello") {
+		t.Errorf("detail: %d requests, prefix %.80q", len(detail.Requests), detail.Prefix)
+	}
+	if r := e.do(http.MethodGet, "/api/jobs/999", ""); r.Code != http.StatusNotFound {
+		t.Errorf("unknown job = %d", r.Code)
 	}
 
 	// Match check: an uploaded subtitle whose lines 100-119 are another film's.
@@ -172,6 +209,9 @@ func TestSubtitleStudioAIWithoutKey(t *testing.T) {
 	if r := e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr"}`); r.Code != http.StatusConflict {
 		t.Errorf("translate without key = %d %s", r.Code, r.Body)
 	}
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr","mode":"later"}`); r.Code != http.StatusBadRequest {
+		t.Errorf("bad mode = %d %s", r.Code, r.Body)
+	}
 }
 
 // A roll-up caption reference (a cue per word) is merged into whole lines
@@ -202,25 +242,17 @@ func TestSubtitleTranslateRollUp(t *testing.T) {
 	e.scanAll()
 	e.ai.Reply = fakeSubtitleModel
 
-	var est struct {
-		Estimate   ai.SubtitleEstimate `json:"estimate"`
-		MergedFrom int                 `json:"merged_from"`
-	}
+	var est estimateResponse
 	r := e.do(http.MethodGet, "/api/items/101/subtitles/translate?lang=fr&reference=11", "")
 	r.decode(t, &est)
-	if r.Code != http.StatusOK || est.MergedFrom != 240 || est.Estimate.Cues != 60 || est.Estimate.Batches != 2 {
+	if r.Code != http.StatusOK || est.MergedFrom != 240 || est.Estimate.Sent != 60 {
 		t.Fatalf("estimate = %d %+v", r.Code, est)
 	}
-	var tr struct {
-		draftResponse
-		MergedFrom int `json:"merged_from"`
-	}
-	r = e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr","reference":11}`)
-	r.decode(t, &tr)
+	_, tr := e.translate(`{"lang":"fr","reference":11}`)
 	c := tr.Draft.Cues
-	if r.Code != http.StatusCreated || tr.MergedFrom != 240 || len(c) != 60 || c[1].Text != "FR line 1 goes here" ||
-		c[1].Start != cues[4].Start || c[1].End != cues[7].End || len(tr.Draft.Reference) != 240 {
-		t.Fatalf("translate = %d merged %d, %d cues, cue 1 %+v", r.Code, tr.MergedFrom, len(c), c[min(1, len(c)-1)])
+	if len(c) != 60 || c[1].Text != "FR line 1 goes here" || c[1].Start != cues[4].Start || c[1].End != cues[7].End ||
+		len(tr.Draft.Reference) != 240 {
+		t.Fatalf("translate: %d cues, cue 1 %+v", len(c), c[min(1, len(c)-1)])
 	}
 }
 
@@ -242,25 +274,22 @@ func TestSubtitleTranslateKeepsLyrics(t *testing.T) {
 	e.scanAll()
 	e.ai.Reply = fakeSubtitleModel
 
-	var est struct {
-		Estimate ai.SubtitleEstimate `json:"estimate"`
-		Lyrics   int                 `json:"lyrics"`
-	}
+	var est estimateResponse
 	e.do(http.MethodGet, "/api/items/101/subtitles/translate?lang=fr&reference=11", "").decode(t, &est)
-	if est.Lyrics != 40 || est.Estimate.Cues != 20 {
+	if est.Lyrics != 40 || est.Estimate.Sent != 20 {
 		t.Fatalf("estimate = %+v", est)
 	}
-	var tr draftResponse
-	r := e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr","reference":11}`)
-	r.decode(t, &tr)
+	_, tr := e.translate(`{"lang":"fr","reference":11}`)
 	c := tr.Draft.Cues
-	if r.Code != http.StatusCreated || len(c) != 60 || c[0].Text != "FR Hello number 0" ||
-		c[1].Text != "♪ SING A LONG SONG AND" || c[2].Text != "ALONG WITH ME 0 ♪" || c[3].Text != "FR Hello number 1" {
-		t.Fatalf("translate = %d %d cues %q", r.Code, len(c), []string{c[0].Text, c[1].Text, c[2].Text, c[3].Text})
+	if len(c) != 60 || c[0].Text != "FR Hello number 0" || c[1].Text != "♪ SING A LONG SONG AND" ||
+		c[2].Text != "ALONG WITH ME 0 ♪" || c[3].Text != "FR Hello number 1" {
+		t.Fatalf("translate: %d cues %q", len(c), []string{c[0].Text, c[1].Text, c[2].Text, c[3].Text})
 	}
 	for _, ch := range e.ai.Chats() {
-		if strings.Contains(ch.Messages[1].Content, "SING") || strings.Contains(ch.Messages[1].Content, "ALONG") {
-			t.Fatalf("lyrics sent to the model: %.200s", ch.Messages[1].Content)
+		for _, m := range ch.Messages {
+			if strings.Contains(m.Content, "SING") || strings.Contains(m.Content, "ALONG") {
+				t.Fatalf("lyrics sent to the model: %.200s", m.Content)
+			}
 		}
 	}
 }

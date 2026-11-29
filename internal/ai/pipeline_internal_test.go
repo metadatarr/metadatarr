@@ -1,0 +1,256 @@
+package ai
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestParseLines(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want map[int]string
+	}{
+		{"1|Bonjour\n2|Ça va ?\\nOui.", map[int]string{1: "Bonjour", 2: `Ça va ?\nOui.`}},
+		{"```\n 3 | Salut\nnot a line\n3|Again\n```", map[int]string{3: "Again"}},
+		{"NONE", map[int]string{}},
+	} {
+		if got := parseLines(tc.in); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("parseLines(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+	if got := decodeLine(` Ça va ?\nOui. `); got != "Ça va ?\nOui." {
+		t.Errorf("decodeLine = %q", got)
+	}
+	if got := encodeLine("Ça va ?\nOui."); got != `Ça va ?\nOui.` {
+		t.Errorf("encodeLine = %q", got)
+	}
+	if got := units([]string{"Hello", "...", "♪", "[door slams]", "- Yes"}); fmt.Sprint(got) != "[0 3 4]" {
+		t.Errorf("units = %v", got)
+	}
+}
+
+func TestCheckCues(t *testing.T) {
+	bible := `{"glossary": [{"source": "the caves", "target": "les grottes"}]}`
+	for _, tc := range []struct {
+		name, src, out string
+		dur            int
+		want           string
+	}{
+		{"fine", "Where were you?", "Où étais-tu ?", 2000, ""},
+		{"missing", "Where were you?", "", 2000, IssueMissing},
+		{"untranslated", "Where were you?", "Where were you?", 2000, IssueUntranslated},
+		{"a name stays", "Jonas!", "Jonas!", 1000, ""},
+		{"long line", "Hi", "Une ligne beaucoup trop longue pour un sous-titre lisible", 9000, IssueLongLine},
+		{"three lines", "Hi", "Un\nDeux\nTrois", 3000, IssueLines},
+		{"tags", "<i>Hi</i>", "<i>Salut", 2000, IssueTags},
+		{"tags don't count", "<i>Hi</i>", "<i>Salut tout le monde, on y va maintenant</i>", 9000, ""},
+		{"reading speed", "Go", "On n'a vraiment plus le temps", 1000, "reading speed 29 chars/s (source 2)"},
+		{"fast source, as fast", "We don't have any time left at all", "On n'a vraiment plus le temps", 1000, ""},
+		{"fast source, much faster", "No time left", "On n'a vraiment plus du tout le temps", 1000, "reading speed 37 chars/s (source 12)"},
+		{"glossary", "Into the caves", "Dans la caverne", 3000, "glossary: the caves → les grottes"},
+		{"glossary kept", "Into the caves", "Dans les grottes", 3000, ""},
+	} {
+		got := checkCues([]string{tc.src}, []string{tc.out}, []int{tc.dur}, bible)
+		s := ""
+		if len(got) > 0 {
+			s = strings.Join(got[0].Issues, ", ")
+		}
+		if s != tc.want {
+			t.Errorf("%s: issues %q, want %q", tc.name, s, tc.want)
+		}
+	}
+	flags := []Flag{{N: 1, Issues: []string{"reading speed 30 chars/s"}}, {N: 2, Issues: []string{IssueMissing, "glossary: a → b"}}}
+	if got := hardFlags(flags); fmt.Sprint(got) != "[{2 [missing]}]" {
+		t.Errorf("hardFlags = %v", got)
+	}
+}
+
+func TestPricingCost(t *testing.T) {
+	p := Pricing{Prompt: "0.000001", Completion: "0.000005", InputCacheRead: "0.0000001", InputCacheWrite: "0.00000125"}
+	u := Usage{PromptTokens: 10000, CachedTokens: 8000, CacheWriteTokens: 1000, CompletionTokens: 2000}
+	// 1,000 fresh × 1e-6 + 8,000 × 1e-7 + 1,000 × 1.25e-6 + 2,000 × 5e-6
+	if got, want := p.Cost(u), 0.001+0.0008+0.00125+0.01; math.Abs(got-want) > 1e-12 {
+		t.Errorf("cost = %v, want %v", got, want)
+	}
+	// No cache prices listed: cached tokens at the input price.
+	if got := (Pricing{Prompt: "0.000001"}).Cost(Usage{PromptTokens: 100, CachedTokens: 50}); math.Abs(got-0.0001) > 1e-12 {
+		t.Errorf("cost without cache prices = %v", got)
+	}
+}
+
+func TestFoldBatch(t *testing.T) {
+	got := foldBatch([]Model{{ID: "a/x", Pricing: Pricing{Prompt: "2"}}, {ID: "a/x:batch", Pricing: Pricing{Prompt: "1"}}, {ID: "b/y"}})
+	if len(got) != 2 || got[0].Batch == nil || got[0].Batch.Prompt != "1" || got[1].Batch != nil {
+		t.Fatalf("foldBatch = %+v", got)
+	}
+}
+
+func TestEstimate(t *testing.T) {
+	texts := make([]string, 700)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("Line number %d of the film.", i)
+	}
+	texts[5] = "..."
+	in := JobInput{Work: SubtitleWork{Title: "Matrix", SourceLang: "en", TargetLang: "fr"}, Texts: texts}
+	steps := map[string]StepConfig{StepPrepare: {Model: "a/strong"}, StepTranslate: {Model: "a/cheap", Reasoning: "none"},
+		StepReview: {Model: "a/strong"}, StepEscalate: {Model: "a/strong"}}
+	models := []Model{
+		{ID: "a/strong", Pricing: Pricing{Prompt: "0.000002", Completion: "0.00001", InputCacheRead: "0.0000002"},
+			Batch: &Pricing{Prompt: "0.000001", Completion: "0.000005", InputCacheRead: "0.0000001"}},
+		{ID: "a/cheap", Pricing: Pricing{Prompt: "0.0000001", Completion: "0.0000005"}},
+	}
+	e := estimate(in, steps, "", models, nil)
+	if e.Cues != 700 || e.Sent != 699 || e.Wordless != 1 || len(e.Steps) != 4 {
+		t.Fatalf("estimate = %+v", e)
+	}
+	byStep := map[string]StepEstimate{}
+	for _, s := range e.Steps {
+		byStep[s.Step] = s
+	}
+	tr, rv := byStep[StepTranslate], byStep[StepReview]
+	if tr.Requests != 7 || rv.Requests != 2 || tr.CachedTokens == 0 || tr.HasBatch || !rv.HasBatch ||
+		rv.BatchCost >= rv.Cost || tr.BatchCost != tr.Cost || e.BatchCost >= e.Cost || e.Cost <= 0 {
+		t.Errorf("steps = %+v", e.Steps)
+	}
+	// A reused bible: no prepare request.
+	if e := estimate(in, steps, `{"tone":"dry"}`, models, nil); !e.Steps[0].Reused || e.Steps[0].Requests != 0 {
+		t.Errorf("reused bible = %+v", e.Steps[0])
+	}
+	// An unknown model: unknown cost.
+	if e := estimate(in, map[string]StepConfig{StepTranslate: {Model: "x/unknown"}}, "", models, nil); e.Cost != -1 {
+		t.Errorf("unknown model cost = %v", e.Cost)
+	}
+}
+
+func TestEstimateCalibrated(t *testing.T) {
+	texts := make([]string, 400)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("Line number %d of the film.", i)
+	}
+	in := JobInput{Work: SubtitleWork{SourceLang: "en", TargetLang: "fr"}, Texts: texts}
+	steps := map[string]StepConfig{StepTranslate: {Model: "a/cheap"}, StepReview: {Model: "a/strong"}}
+	raw := estimate(in, steps, "", nil, nil).Steps
+	got := estimate(in, steps, "", nil, map[string]calibration{"review/a/strong": {In: 2, Out: 3, Jobs: 4}}).Steps
+	if got[0] != raw[0] {
+		t.Errorf("translate changed without calibration: %+v", got[0])
+	}
+	if r := got[1]; r.InputTokens != raw[1].InputTokens*2 || r.OutputTokens != raw[1].OutputTokens*3 || r.Calibrated != 4 {
+		t.Errorf("calibrated review = %+v, raw %+v", r, raw[1])
+	}
+}
+
+func TestShifted(t *testing.T) {
+	src := make([]string, 120)
+	for i := range src {
+		src[i] = strings.Repeat("x", 5+(i*i*7919+i*104729)%40) // lengths from 5 to 44, no pattern between neighbours
+	}
+	aligned := make([]string, len(src))
+	for i, s := range src {
+		aligned[i] = s + "yy" // a translation runs a bit longer
+	}
+	nums := span(1, len(src))
+	if lo, hi := shifted(src, aligned, nums); lo != 0 || hi != 0 {
+		t.Errorf("aligned: shifted %d–%d", lo, hi)
+	}
+	moved := slices.Clone(aligned)
+	copy(moved[60:], aligned[59:119]) // from cue 61 on, each holds the previous cue's translation
+	if lo, hi := shifted(src, moved, nums); lo != 61 || hi != 120 {
+		t.Errorf("moved from cue 61: shifted %d–%d", lo, hi)
+	}
+	one := make([]string, len(src)) // every cue of one length: can't tell
+	for i := range one {
+		one[i] = "Line."
+	}
+	if lo, _ := shifted(one, slices.Clone(moved), nums); lo != 0 {
+		t.Errorf("one length: shifted from %d", lo)
+	}
+}
+
+func TestAllCaps(t *testing.T) {
+	if !allCaps([]string{"WHERE WERE YOU?", "<i>I WAITED.</i>", "..."}, []int{0, 1}) {
+		t.Error("caps captions not seen")
+	}
+	if allCaps([]string{"Where were you, FBI?", "I waited."}, []int{0, 1}) {
+		t.Error("normal text taken for caps")
+	}
+	w := SubtitleWork{SourceLang: "en", TargetLang: "fr"}
+	if !strings.Contains(subtitlePrefix(w, []string{"WHERE WERE YOU?"}, []int{0}), "sentence case") {
+		t.Error("the prefix doesn't ask for sentence case")
+	}
+}
+
+func TestValidateShifted(t *testing.T) {
+	src := make([]string, 60)
+	var ok, moved strings.Builder
+	for i := range src {
+		src[i] = strings.Repeat("x", 5+(i*i*7919+i*104729)%40)
+		fmt.Fprintf(&ok, "%d|%s\n", i+1, src[i])
+		prev := src[max(i-1, 0)] // each line holds the previous cue's text
+		fmt.Fprintf(&moved, "%d|%s\n", i+1, prev)
+	}
+	r := JobRequest{Step: StepTranslate, Attempt: 1, Nums: span(1, 60)}
+	if msg := validate(r, ChatResult{Text: ok.String()}, src); msg != "" {
+		t.Errorf("aligned answer refused: %s", msg)
+	}
+	if msg := validate(r, ChatResult{Text: moved.String()}, src); !strings.Contains(msg, "cues 1–60 don't line up") {
+		t.Errorf("shifted answer: %q", msg)
+	}
+	r.Attempt = maxAttempts // the last try is kept: the review realigns it
+	if msg := validate(r, ChatResult{Text: moved.String()}, src); msg != "" {
+		t.Errorf("last try refused: %s", msg)
+	}
+}
+
+func TestSentenceCase(t *testing.T) {
+	got := sentenceCase([]string{
+		"AND THE ROOSEVELT ROOM\nWAS NAMED FOR THEODORE",
+		"ROOSEVELT. I'M SURE OF IT.",
+		"<i>WHERE IS LEO McGARRY?</i>",
+		"- JOSH!\n- WHAT?",
+		"...",
+		"WE'RE LATE.",
+		"THE WHITE HOUSE IS IN THE HOUSE.",
+	}, "en", []string{"Leo McGarry", "Josh Lyman"}, []string{"White House", "press secretary"})
+	want := []string{
+		"And the roosevelt room\nwas named for theodore", // not a known name: the review can fix it
+		"roosevelt. I'm sure of it.",                     // continues the previous cue
+		"<i>Where is Leo McGarry?</i>",
+		"- Josh!\n- What?",
+		"...",
+		"We're late.",
+		"The White House is in the house.",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("sentenceCase =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestTranslateRequest(t *testing.T) {
+	src := []string{"One.", "Two\nlines.", "Three."}
+	msg := translateMessage(SubtitleWork{TargetLang: "fr"}, "", src, 2, 3)
+	if !strings.Contains(msg, "2|Two\\nlines.\n3|Three.\n") || strings.Contains(msg, "1|One.") {
+		t.Errorf("message = %q", msg)
+	}
+	req := chatRequest("prefix", JobRequest{Step: StepTranslate, Model: "a/x", Nums: []int{2, 3}, User: msg})
+	if fmt.Sprint(req.Stop) != "[\n4|]" {
+		t.Errorf("stop = %q", req.Stop)
+	}
+	if req := chatRequest("prefix", JobRequest{Step: StepReview, Model: "a/x", Nums: []int{2, 3}}); req.Stop != nil {
+		t.Errorf("review stop = %q", req.Stop)
+	}
+}
+
+func TestOneHourCache(t *testing.T) {
+	b, _ := json.Marshal(Message{Role: "system", Content: "x", Cache: true})
+	if !strings.Contains(string(b), `"cache_control":{"type":"ephemeral","ttl":"1h"}`) {
+		t.Errorf("message = %s", b)
+	}
+	p := Pricing{Prompt: "0.000001", InputCacheWrite: "0.00000125", InputCacheWrite1h: "0.000002"}
+	if got := p.Cost(Usage{PromptTokens: 1000, CacheWriteTokens: 1000}); math.Abs(got-0.002) > 1e-12 {
+		t.Errorf("a cache write is priced at %v, want the 1-hour price", got)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -122,8 +123,25 @@ func (st *studio) translationSource(ctx context.Context, refID int, lang string)
 	return src, nil
 }
 
+// jobInput is what a translation job of src gets: the texts to translate (no
+// lyrics), their durations for the reading-speed check, and the bible key
+// (shared by a show's episodes).
+func (s *Server) jobInput(ctx context.Context, st *studio, src translationSrc, lang string) ai.JobInput {
+	in := ai.JobInput{Work: s.subtitleWork(ctx, st.item, src.refID, src.refLang, lang), Texts: src.toTranslate(),
+		BibleKey: "item:" + st.item.RatingKey}
+	for i, c := range src.cues {
+		if !src.lyrics[i] {
+			in.Durations = append(in.Durations, c.End-c.Start)
+		}
+	}
+	if st.item.Show != nil {
+		in.BibleKey = "show:" + st.item.Show.RatingKey
+	}
+	return in
+}
+
 // handleSubtitleTranslateEstimate answers the expected cost of translating
-// the reference (?lang=, ?reference=), with no AI request.
+// the reference (?lang=, ?reference=), step by step, with no AI request.
 func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.aiStudio(w, r)
 	if !ok {
@@ -140,7 +158,7 @@ func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	e, err := s.ai.EstimateSubtitle(r.Context(), s.subtitleWork(r.Context(), st.item, src.refID, src.refLang, lang), src.toTranslate())
+	e, err := s.ai.EstimateJob(r.Context(), s.jobInput(r.Context(), st, src, lang))
 	if err != nil {
 		aiError(w, err)
 		return
@@ -149,18 +167,29 @@ func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.
 		"merged_from": src.mergedFrom, "lyrics": src.lyricCount()})
 }
 
-// handleSubtitleTranslate translates the reference into lang and starts a
-// draft from it, with the reference's timing. Body: {"lang": "fr",
-// "reference": 11, "regenerate": false}. Nothing is written to Plex.
+// jobPayload is what a translation job keeps to make its draft.
+type jobPayload struct {
+	Reference  []subtitles.Cue `json:"reference"`
+	Cues       []subtitles.Cue `json:"cues"`
+	Lyrics     []bool          `json:"lyrics"`
+	MergedFrom int             `json:"merged_from"`
+}
+
+// handleSubtitleTranslate starts a translation job of the reference into
+// lang (#40). Body: {"lang": "fr", "reference": 11, "mode": "now|batch",
+// "regenerate": false}. The finished job makes a draft; nothing is written to Plex.
 func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	var body struct {
 		Lang       string `json:"lang"`
 		Reference  int    `json:"reference"`
+		Mode       string `json:"mode"`
 		Regenerate bool   `json:"regenerate"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !langParam.MatchString(body.Lang) {
-		writeError(w, http.StatusBadRequest, `body must be {"lang": "fr", "reference": 11, "regenerate": false}`)
+	err := json.NewDecoder(r.Body).Decode(&body)
+	body.Mode = cmp.Or(body.Mode, ai.ModeNow)
+	if err != nil || !langParam.MatchString(body.Lang) || (body.Mode != ai.ModeNow && body.Mode != ai.ModeBatch) {
+		writeError(w, http.StatusBadRequest, `body must be {"lang": "fr", "reference": 11, "mode": "now|batch", "regenerate": false}`)
 		return
 	}
 	st, ok := s.aiStudio(w, r)
@@ -173,30 +202,55 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	t, err := s.ai.TranslateSubtitle(ctx, s.subtitleWork(ctx, st.item, src.refID, src.refLang, body.Lang), src.toTranslate(), body.Regenerate)
+	j, err := s.ai.CreateJob(ctx, ai.NewJob{Title: jobTitle(st.item), Mode: body.Mode, Regenerate: body.Regenerate,
+		Input:   s.jobInput(ctx, st, src, body.Lang),
+		Payload: jobPayload{Reference: src.ref, Cues: src.cues, Lyrics: src.lyrics, MergedFrom: src.mergedFrom}})
 	if err != nil {
 		aiError(w, err)
 		return
 	}
-	cues := slices.Clone(src.cues)
-	next := t.Texts
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": j})
+}
+
+// jobTitle names an item in the jobs list.
+func jobTitle(d checks.ItemDetail) string {
+	if d.Show != nil {
+		return fmt.Sprintf("%s — S%02dE%02d %q", d.Show.Title, d.SeasonIndex, d.EpisodeIndex, d.Title)
+	}
+	if d.Year > 0 {
+		return fmt.Sprintf("%s (%d)", d.Title, d.Year)
+	}
+	return d.Title
+}
+
+// jobDraft makes the studio draft of a finished translation job: its texts
+// on the reference's timing, lyrics kept as they are (ai.Service.OnJobReady).
+func (s *Server) jobDraft(ctx context.Context, j ai.Job) (string, error) {
+	var p jobPayload
+	if err := json.Unmarshal(j.Payload, &p); err != nil || len(p.Lyrics) != len(p.Cues) {
+		return "", fmt.Errorf("job %d has no source cues", j.ID)
+	}
+	cues := slices.Clone(p.Cues)
+	next := j.Texts
 	for i := range cues {
-		if src.lyrics[i] {
+		if p.Lyrics[i] || len(next) == 0 {
 			continue // lyrics stay as they are
 		}
 		cues[i].Text, next = next[0], next[1:]
 	}
-	d := subtitles.Draft{RatingKey: st.item.RatingKey, Lang: body.Lang, ReferenceID: src.refID, Reference: src.ref,
-		Source: aiSourcePrefix + " (" + t.Model + ") of track #" + strconv.Itoa(src.refID),
+	models := []string{}
+	for _, st := range ai.ModelSteps {
+		if m := j.Steps[st].Model; m != "" && !slices.Contains(models, m) {
+			models = append(models, m)
+		}
+	}
+	d := subtitles.Draft{RatingKey: j.RatingKey, Lang: j.Lang, ReferenceID: j.ReferenceID, Reference: p.Reference,
+		Source: fmt.Sprintf("%s (%s) of track #%d, job #%d", aiSourcePrefix, strings.Join(models, ", "), j.ReferenceID, j.ID),
 		Raw:    cues, Cues: slices.Clone(cues), Fit: subtitles.Fit{Ratio: 1, Segments: []subtitles.Segment{}}}
 	if err := s.subtitles.Create(ctx, &d); err != nil {
-		slog.Error("create subtitle draft", "err", err)
-		writeError(w, http.StatusInternalServerError, "could not store the draft")
-		return
+		return "", err
 	}
-	v := st.view(d)
-	v["ai"], v["merged_from"], v["lyrics"] = t, src.mergedFrom, src.lyricCount()
-	writeJSON(w, http.StatusCreated, v)
+	return d.ID, nil
 }
 
 // matchPairs picks up to ai.MatchSample cues aligned with a reference cue,
@@ -276,22 +330,4 @@ func flagMismatches(d subtitles.Draft, rep *subtitles.Report) {
 			rep.Issues[subtitles.IssueMeaning]++
 		}
 	}
-}
-
-// handleSubtitleTranslateProgress answers how far a running translation of
-// the item's reference (?reference=, ?lang=) is: {"running", "done", "total"}
-// in lines. It reads memory only (no Plex request), for a progress bar.
-func (s *Server) handleSubtitleTranslateProgress(w http.ResponseWriter, r *http.Request) {
-	if s.ai == nil {
-		writeError(w, http.StatusConflict, "AI assist is not available")
-		return
-	}
-	lang := r.URL.Query().Get("lang")
-	refID, err := strconv.Atoi(r.URL.Query().Get("reference"))
-	if !langParam.MatchString(lang) || err != nil {
-		writeError(w, http.StatusBadRequest, "lang must be a two-letter language code and reference a stream id")
-		return
-	}
-	done, total, running := s.ai.RunningSubtitle(r.PathValue("key"), refID, lang)
-	writeJSON(w, http.StatusOK, map[string]any{"running": running, "done": done, "total": total})
 }

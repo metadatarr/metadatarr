@@ -27,7 +27,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
-| Subtitle studio: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes, #20 AI translation and match check) | |
+| Subtitle studio: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes, #20 AI translation and match check, #40 translation in steps as jobs, OpenRouter Batch API) | |
 | Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -564,51 +564,101 @@ the source of an **AI translation** (#20).
   don't list its subtitle blocks is read whole, once, in the background, one
   file at a time: the studio and the sync check answer `409` with the
   progress until it is done, and the track list shows it.
-- **AI translation** (#20, "✨ Translate with AI", shown when an OpenRouter
-  key is set; model `ai_model_subtitle`, empty = the translation model):
-  "Estimate the cost" (`GET /api/items/{key}/subtitles/translate?lang=&reference=`,
-  no model call) reads the reference and answers the lines, requests and
-  tokens (about 3.5 characters a token; the answer about 20 % longer) and the
-  cost from the model list's prices (`-1`: unknown), or that it is already
-  translated. Only the next click translates
-  (`POST /api/items/{key}/subtitles/translate` `{"lang", "reference", "regenerate"}`):
-  cues go in batches of 50 with the 3 cues before as context, 4 batches at a
-  time, as `{"context": [{n, text}], "translate": [{n, text}]}`; the model
-  answers `{"<n>": "<text>"}` only, keeping a sentence split over several
-  cues split (captions wrap mid-sentence). Numbers outside the batch are
-  dropped. An answer that is not that JSON is retried once; one that left
-  numbers out is retried once with them named ("You left out cue 552"), and
-  up to max(2, 10 %) still missing after that are kept empty (the studio
-  flags empty lines); otherwise that batch fails. **Finished batches are kept** (`null` for the lines not
-  translated yet), also when another batch fails or the page is closed: the
-  error says how many lines are kept and what this try spent, the estimate
-  then counts only the rest ("Translate the rest"), and the next click sends
-  only the missing batches. While it runs, a progress bar polls
-  `GET /api/items/{key}/subtitles/translate/progress?lang=&reference=`
-  (`{"running", "done", "total"}` in lines, from memory). Timing is never sent: the draft keeps the
-  reference's cues with the translated texts.
-  **Roll-up captions** (live TV, concerts: a new cue for every word, each
-  repeating the screen so far) are merged into whole lines first, for the
-  estimate and the translation: when at least half the cues grow into the
-  next one (within 1 s, same lines with more words on the last), each run
-  becomes one cue with the new line, from its first word to the end of that
-  screen, without the line that scrolled up. The studio says so ("7,754 cues
-  merged into 1,437 whole lines"); the draft keeps the original track as
-  its reference.
-  **Song lyrics are not translated**: a line with ♪ or ♫, or one that goes
-  on with a lyric wrapped over several cues (the line before has words after
-  its last note, within 2 s), is kept as it is in the draft and never sent to
-  the model; the estimate counts only the other lines and the studio says
-  how many lyric lines are kept. The prompt gives the title and year (show and SxxEyy for an
-  episode), the synopsis (Plex's, else TMDB's) and the main character names
-  (TMDB credits, `aggregate_credits` for shows, fetched with the entity
-  during scans and cached in `tmdb_entities.characters`), the subtitle rules
-  (≤ 2 lines of ≤ 42 characters, sound descriptions kept) and the target
-  language's conventions (French spacing and « », Spanish ¿ ¡, German „“).
-  Translations are cached per item, reference stream, language and model
-  (`ai_subtitle_translations`); the actual cost is shown after. The draft's
-  source reads "AI translation (model) of track #N", and its file is saved
-  to Plex as "Title (AI).fr.srt".
+- **AI translation** (#20, #40: "✨ Translate with AI", shown when an
+  OpenRouter key is set) runs as a **job** (see "Jobs" below), in steps, the
+  way a human translator works. The model only sees cue texts by number;
+  timing is never sent, and the draft keeps the reference's cues with the
+  translated texts.
+  - **Estimate** (`GET /api/items/{key}/subtitles/translate?lang=&reference=`,
+    no model call): the lines, those sent (with a letter: a cue of `...` or
+    `♪` alone is kept as it is), and per step the model, reasoning, requests,
+    input tokens (and how many should come from the cache), output tokens and
+    cost "now" and "batch", from the model list's prices (OpenRouter lists a
+    model's batch variant as `<id>:batch`; its price is folded into the model
+    as `batch`). `-1`: price unknown. Reasoning tokens are not counted. The
+    studio shows it as a table, then "Translate now" or "Run as a background
+    job" (the default) and "Start".
+  - **Start** (`POST /api/items/{key}/subtitles/translate`
+    `{"lang", "reference", "mode": "now|batch", "regenerate"}` → `202 {"job"}`).
+    A "now" job opens its draft in the studio when done; a batch job is
+    listed under Jobs and the studio links to it.
+  - **Steps** (`internal/ai/pipeline.go`), each with its own model and
+    reasoning setting (below):
+    1. **prepare**: one request reads the whole script and answers the
+       translation **bible** as JSON (characters with gender, how each
+       addresses another (tu/vous), a glossary of names and terms with their
+       fixed translation, tone, running jokes). It is kept per film, or per
+       **show** for episodes (`ai_bibles`, key `show:<rating key>`), so the
+       next episode reuses it at no cost.
+    2. **translate**: chunks of 100 cues (a real episode drifted at 300),
+       each request repeating its own cues' text after the cached script (with
+       only their numbers a model loses its place), with a stop sequence at
+       the next chunk's first number (`\n101|`) so a model that runs on is
+       cut there. The answer is `n|text` lines (a
+       line break inside a cue as `\n`), one per cue asked; a chunk that left
+       cues out is retried once naming them, and after that up to max(2,
+       10 %) missing are kept empty. A chunk whose translations **moved off
+       their cue numbers** is retried too: over windows of 20 cues, the
+       lengths of source and translation stop correlating (Pearson r < 0.4)
+       twice in a row (on a real episode, aligned windows were ≥ 0.65 and
+       shifted ones < 0.3; windows of cues of about one length are skipped).
+       A translate retry runs with reasoning `low` when the step's is `none`,
+       with 16k more output tokens for it (a real retry spent 12k reasoning
+       and had none left to answer).
+       On the last try shifted lines are kept, and the review realigns them.
+    3. **checks** (Go, free): at most 2 lines of 42 characters, about 17
+       characters per second (from the reference's durations) unless the
+       source cue is nearly as fast (a translation is flagged only when it is
+       also 20 % faster than its source: fast dialogue is fast in the source
+       too), no cue missing
+       or left untranslated (identical and at least two words), balanced
+       `<i>` tags, the bible's glossary terms used.
+    4. **review**: chunks of 600 cues with their draft and the flagged cues;
+       the model answers **corrections only**, `n|text|reason` (or `NONE`):
+       meaning, address, gender, names and terms, wording, flagged cues.
+    5. **escalate**: only when cues still break a rule other than reading
+       speed or the glossary (missing, untranslated, too many or too long
+       lines, tags): one request rewrites them. It doesn't start with the
+       script: its prompt is the rules, the bible and each cue with its source
+       line (a few cues shouldn't pay for the whole script).
+    A step whose model is `off` is skipped (translate can't be). An answer
+    that can't be used (not the format asked, a cut-off answer) is tried a
+    second time with the reason; a second failure fails the job.
+  - **Prompts**: every request starts with the same prefix (the rules, the
+    target language's conventions, the work: title and year, show and SxxEyy,
+    synopsis, main characters from TMDB; then the **whole source script** as
+    `n|text` lines), so providers serve it from their cache; Anthropic models
+    get `cache_control` on it with a **1-hour** TTL (batches run when the
+    provider gets to them, often more than the default 5 minutes apart; cache
+    writes are priced at the model's 1-hour write price). The request's own message comes after it: the
+    bible and which cues to translate (the script is not repeated), or the
+    draft to review. Each step sends its reasoning effort (`reasoning.effort`,
+    `none` by default for translate: reasoning tokens are billed as output).
+    A source written in capital letters (more than 80 % of its letters:
+    broadcast captions) is written in sentence case **in Go** before it is
+    translated (models don't do it reliably): lower case, a capital where a
+    sentence starts, "I" in English, and names as written (each word of the
+    TMDB and bible characters, the bible's glossary terms as whole phrases),
+    once the bible is known. Runs of spaces (caption positioning) are
+    collapsed in what is sent.
+  - **Roll-up captions** (live TV, concerts: a new cue for every word, each
+    repeating the screen so far) are merged into whole lines first, for the
+    estimate and the translation: when at least half the cues grow into the
+    next one (within 1 s, same lines with more words on the last), each run
+    becomes one cue with the new line, from its first word to the end of that
+    screen, without the line that scrolled up. The studio says so ("7,754 cues
+    merged into 1,437 whole lines"); the draft keeps the original track as
+    its reference.
+  - **Song lyrics are not translated**: a line with ♪ or ♫, or one that goes
+    on with a lyric wrapped over several cues (the line before has words after
+    its last note, within 2 s), is kept as it is in the draft and never sent to
+    the model; the estimate counts only the other lines and the studio says
+    how many lyric lines are kept.
+  - Finished translations are cached per item, reference stream, language
+    and set of step models and reasoning (`ai_subtitle_translations`): the
+    same translation again is ready at once at no cost (unless `regenerate`).
+    The draft's source reads "AI translation (models) of track #N, job #J",
+    and its file is saved to Plex as "Title (AI).fr.srt".
 - **AI match check** (#20, "✨ Check it matches the film" on a draft not
   made by AI, `POST /api/items/{key}/subtitles/drafts/{id}/match`): up to 40
   cues aligned with a reference cue, spread over the subtitle, are sent as
@@ -745,6 +795,60 @@ the source of an **AI translation** (#20).
   - `GET …/drafts/{id}/file`: the draft as SRT.
   - `GET|POST|DELETE /api/subtitles/batch`, `POST /api/subtitles/batch/resume`: the batch fix (above).
 
+### Jobs (#40)
+
+A page in the nav bar, **Jobs** (`/jobs`), with a badge counting the
+running jobs (`GET /api/jobs/active` → `{"running"}`, polled every 15 s).
+A job is an AI subtitle translation (above); nothing a job does writes to
+Plex: a finished job makes a studio draft, saved by the user as any other.
+
+- **Modes.** *now*: requests go to `/chat/completions` at once, 4 at a time,
+  at the normal price. *batch*: the worker groups the pending requests of
+  every batch job by model into one **OpenRouter batch**
+  (`POST /batches`, `{"endpoint": "/v1/chat/completions", "model", "requests":
+  [{"custom_id": "job-<job>-req-<request>", "body"}]}`, at most 5,000), at
+  about half the price, answered within 24 h (usually minutes). It **polls**
+  them every minute (`GET /batches/{id}`; a webhook would need a public
+  HTTPS URL) and stores the answers as soon as a batch is `completed`
+  (`GET /batches/{id}/results`, paged; OpenRouter deletes them after 30 days).
+  A failed, expired or cancelled batch fails its requests (each is tried
+  twice). A batch refused for the balance (`402`) fails its jobs with "the
+  OpenRouter balance is too low", and "Retry" resends it.
+- **State in SQLite** (`ai_jobs`, `ai_job_requests`: one row per request
+  and try, with the message after the shared prefix, the raw answer, the
+  tokens (input, cached, cache write, output, reasoning) and the cost;
+  `ai_batches`; `ai_bibles`). The worker starts with the server and picks up
+  running jobs and submitted batches after a restart; a "now" request cut off
+  by a stop is sent again.
+- **Estimate.** From the texts (about 3.5 characters a token), then
+  **calibrated** per step and model on the last 10 jobs that finished with no
+  failed or retried request (at least 3 of them per step and model): their real
+  input and output tokens (retries and reasoning included) against what the
+  estimate said for them, as factors kept between 0.5 and 5. The studio marks
+  calibrated steps with ✓.
+- **Cost.** A "now" request's cost is what OpenRouter reports. OpenRouter
+  reports a batch's cost, not each request's: each request is priced from its
+  tokens and the model's listed batch prices (cache reads and writes
+  included), then the batch's real cost is shared out in that proportion. A
+  job shows its estimate, what it spent, and the same at the listed prices.
+- **Cancel** stops a running job: answers still due are recorded, not used
+  (OpenRouter batches can't be cancelled). **Retry** restarts a failed job at
+  the step it failed.
+- **List** (`GET /api/jobs?state=running|ready|failed|cancelled` →
+  `{"jobs", "running", "spent_month", "balance"}`, the balance from
+  OpenRouter's `GET /credits`, `null` when unknown): number, item, language,
+  mode, step (and its requests done), cost, last update, "Open draft"
+  (`/items/{key}/subtitles/{lang}?draft=<id>`).
+- **Detail** (`/jobs/{id}`, `GET /api/jobs/{id}` → `{"job", "requests",
+  "batches", "prefix"}`): the steps as a timeline (prepare reused, checks'
+  flag count, escalate "nothing to do"), the cost (estimate, spent, at the
+  listed prices, share of input tokens served from the cache, reasoning
+  tokens), then per step its model and reasoning and every request (cues,
+  try, state, batch and provider, tokens, listed and actual cost, prompt and
+  raw answer), the bible, the checks' findings, the review's and escalate's
+  corrections (before, after, why), the shared prefix, the batches and a
+  timestamped log. `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry`.
+
 ### AI assist (#67)
 
 Optional, through OpenRouter (§4). Every call follows a click: **nothing is
@@ -761,6 +865,8 @@ retried with backoff.
   | Draft from the metadata only | `ai_model_draft` / `METADATARR_AI_MODEL_DRAFT` | empty = same as translation |
   | Logos (upscale, translate, from the poster) | `ai_model_logo` / `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image`; `off` disables it |
   | Subtitle translation and match check (#20) | `ai_model_subtitle` / `METADATARR_AI_MODEL_SUBTITLE` | empty = same as translation |
+  | Subtitle translation steps (#40): prepare, translate, review, escalate | `ai_model_subtitle_<step>` / `METADATARR_AI_MODEL_SUBTITLE_<STEP>` | empty = same as the subtitle model; `off` skips the step |
+  | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `medium`, translate `none`, review `medium`, escalate `low` |
 
   The dropdowns list the endpoint's models (`GET {base}/models`, cached in
   SQLite for 24 h, "Refresh list" reloads it) that fit the case: text cases
@@ -770,8 +876,9 @@ retried with backoff.
   price. A saved model that is no longer listed stays selected with a
   warning. An env var makes the dropdown read-only. Without a model list
   (a gateway without `/models`), the dropdown is a text input.
-  `GET /api/ai/models?case=translate|web|draft|logo|subtitle[&refresh=1]` →
-  `{"models": [{id, name, context_length, pricing, architecture}], "fetched_at"}`
+  `GET /api/ai/models?case=translate|web|draft|logo|subtitle|subtitle_<step>[&refresh=1]` →
+  `{"models": [{id, name, context_length, pricing, architecture, batch}], "fetched_at"}`
+  (`batch`: the price of the model's `:batch` variant, which the list doesn't show apart)
   (`"models": null` without a list).
 - **Web search:** `ai_web_search` (`on`/`off`, default on) and
   `ai_web_max_results` (1-10, default 5). OpenRouter's web plugin is used
