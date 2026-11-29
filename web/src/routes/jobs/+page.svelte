@@ -46,7 +46,7 @@
 		if (j.state === 'ready') return '✅ ready';
 		if (j.state === 'failed') return `❌ ${j.step}`;
 		if (j.state === 'cancelled') return `cancelled at ${j.step}`;
-		if (j.step === 'ready') return '◐ making the draft';
+		if (j.step === 'ready') return j.kind === 'subtitle_lab' ? '◐ finishing' : '◐ making the draft';
 		const waiting = j.mode === 'batch' && j.step_total > 0 && j.step_done < j.step_total;
 		return `${waiting ? '⏳' : '◐'} ${j.step}${j.step_total > 1 ? ` ${j.step_done}/${j.step_total}` : ''}`;
 	}
