@@ -871,7 +871,9 @@ writes to Plex, and Settings change only on "Use in Settings".
   line.
 - **Variants:** a model (empty = the step off; translate is required) and a
   reasoning level per step. Variant A starts from Settings as a job resolves
-  them. `POST /api/items/{key}/lab/estimate` (no AI request) answers the
+  them. A model field suggests the listed models as you type (any id can
+  still be typed); "Batch only" (#44) keeps the suggestions to models with a
+  `:batch` variant. `POST /api/items/{key}/lab/estimate` (no AI request) answers the
   sample (`from`, `to`, `total`), `human_lines` and each variant's estimate;
   the body: `{"lang", "reference", "from", "to", "whole", "human",
   "new_bible", "mode", "variants": [{"name", "steps": {"translate": {"model",
