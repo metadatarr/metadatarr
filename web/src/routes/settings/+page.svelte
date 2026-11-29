@@ -98,7 +98,7 @@
 			help: 'Reads the whole script once and writes the translation bible (characters, tu/vous, glossary), reused by every episode of a show. Small output: a strong model is affordable.',
 			empty: 'Same as Subtitles' },
 		{ key: 'subtitle_translate', setting: 'ai_model_subtitle_translate', reasoning: 'ai_reasoning_subtitle_translate', label: 'Subtitle translation: translate',
-			help: 'Translates the script in chunks of 300 cues: almost all the output tokens, so most of the cost. A cheap model, reasoning off.',
+			help: 'Translates the script in chunks of 100 cues: almost all the output tokens, so most of the cost. A cheap model, reasoning off.',
 			empty: 'Same as Subtitles' },
 		{ key: 'subtitle_review', setting: 'ai_model_subtitle_review', reasoning: 'ai_reasoning_subtitle_review', label: 'Subtitle translation: review',
 			help: 'Reads the draft against the script and returns corrections only (meaning, tu/vous, gender, names, the cues the checks flagged). A strong model.',
@@ -450,6 +450,11 @@
 			{#if modelsError}
 				<p class="mt-2 text-sm text-danger">Could not load the model list: {modelsError}. Type a model ID instead.</p>
 			{/if}
+			<p class="mt-3 rounded-xl border-2 border-line/30 p-3 text-sm">
+				Not sure which models to pick for the subtitle translation?
+				<a href="/settings/lab" class="font-semibold underline">Try them in the translation lab →</a>
+				<span class="block text-xs text-muted">Up to 4 configurations on the same sample of a subtitle, compared on cost, tokens and quality, without changing these settings.</span>
+			</p>
 			{#each cases as c (c.key)}
 				{@const st = find(c.setting)}
 				{#if st}

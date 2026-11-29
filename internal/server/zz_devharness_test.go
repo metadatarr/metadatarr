@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -52,7 +53,9 @@ func TestDevHarness(t *testing.T) {
 		movie("106", "Inception", 2010, st(16, "en", true), st(26, "fr", true)),
 		eldorado(st(17, "en", true), st(27, "fr", true), st(28, "fr", true)),
 		// #37: no readable reference, only image tracks.
-		movie("108", "Metropolis", 1927, plex.Stream{ID: 18, StreamType: 3, Codec: "pgs", LanguageTag: "en"}))
+		movie("108", "Metropolis", 1927, plex.Stream{ID: 18, StreamType: 3, Codec: "pgs", LanguageTag: "en"}),
+		// #42: a French "human" track close to what the fake model answers, for the translation lab's chrF.
+		movie("109", "Fargo", 1996, st(19, "en", true), st(29, "fr", true)))
 	ref := track(1, 300, 0, "Hello")
 	e.pms.SetSubtitleText(27, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour"))))
 	e.pms.SetSubtitleText(28, string(subtitles.FormatSRT(track(7, 300, 0, "Salut"))))
@@ -62,6 +65,17 @@ func TestDevHarness(t *testing.T) {
 	for id, off := range map[int]int{21: 4000, 24: 0, 25: 0, 26: 1200} {
 		e.pms.SetSubtitleText(id, string(subtitles.FormatSRT(track(1, 300, off, "Bonjour"))))
 	}
+	lines := []string{"Where were you?", "I waited all night.", "It's snowing again.", "Nobody saw anything.", "We should call the chief."}
+	fargo, human := track(3, 300, 0, ""), track(3, 300, 0, "")
+	for i := range fargo {
+		fargo[i].Text = fmt.Sprintf("%s (%d)", lines[i%len(lines)], i)
+		human[i].Text = "FR " + fargo[i].Text
+		if i%7 == 0 {
+			human[i].Text = fmt.Sprintf("Une autre traduction (%d)", i)
+		}
+	}
+	e.pms.SetSubtitleText(19, string(subtitles.FormatSRT(fargo)))
+	e.pms.SetSubtitleText(29, string(subtitles.FormatSRT(human)))
 	e.pms.SetAutoSynced(21, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour"))))
 
 	// A French TV library (#7): Dark, linked to the fake TMDB, whose episodes

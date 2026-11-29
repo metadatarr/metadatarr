@@ -27,6 +27,9 @@ import (
 // Job modes and states.
 const (
 	JobKindSubtitle = "subtitle_translation"
+	// JobKindLab is a translation lab test (#42): its steps come from the
+	// variant, it makes no draft, fills no translation cache and saves no bible.
+	JobKindLab = "subtitle_lab"
 
 	ModeNow   = "now"
 	ModeBatch = "batch"
@@ -159,6 +162,12 @@ type NewJob struct {
 	Input      JobInput
 	Payload    any // kept for OnJobReady
 	Regenerate bool
+	// Kind is JobKindSubtitle ("" too) or JobKindLab.
+	Kind string
+	// Steps overrides the configured models (nil: Settings).
+	Steps map[string]StepConfig
+	// NewBible makes a new bible even when one is stored.
+	NewBible bool
 }
 
 // jobWorker wakes the background worker.
@@ -210,11 +219,19 @@ func (s *Service) EstimateJob(ctx context.Context, in JobInput) (JobEstimate, er
 	if err != nil {
 		return JobEstimate{}, err
 	}
-	steps := cfg.steps()
+	return s.EstimateSteps(ctx, in, cfg.steps(), false)
+}
+
+// EstimateSteps is EstimateJob with given step models (a lab variant);
+// newBible counts a prepare request even when a bible is stored.
+func (s *Service) EstimateSteps(ctx context.Context, in JobInput, steps map[string]StepConfig, newBible bool) (JobEstimate, error) {
 	if steps[StepTranslate].Model == "" {
 		return JobEstimate{}, &SetupError{"no AI model is set for subtitles: pick one in Settings"}
 	}
-	bible, err := s.bibleFor(ctx, in, steps[StepPrepare].Model)
+	bible, err := "", error(nil)
+	if !newBible {
+		bible, err = s.bibleFor(ctx, in, steps[StepPrepare].Model)
+	}
 	if err != nil {
 		return JobEstimate{}, err
 	}
@@ -308,14 +325,20 @@ func (s *Service) CreateJob(ctx context.Context, nj NewJob) (Job, error) {
 	if nj.Input.Work.TargetLang == "" {
 		return Job{}, &SetupError{"the library has no target language"}
 	}
-	e, err := s.EstimateJob(ctx, nj.Input)
+	_, cfg, err := s.Client(ctx)
 	if err != nil {
 		return Job{}, err
 	}
-	_, cfg, _ := s.Client(ctx)
-	steps := cfg.steps()
+	steps := nj.Steps
+	if steps == nil {
+		steps = cfg.steps()
+	}
+	e, err := s.EstimateSteps(ctx, nj.Input, steps, nj.NewBible)
+	if err != nil {
+		return Job{}, err
+	}
 	w := nj.Input.Work
-	j := Job{Kind: JobKindSubtitle, RatingKey: w.RatingKey, ReferenceID: w.ReferenceID, Lang: w.TargetLang, Mode: nj.Mode,
+	j := Job{Kind: cmp.Or(nj.Kind, JobKindSubtitle), RatingKey: w.RatingKey, ReferenceID: w.ReferenceID, Lang: w.TargetLang, Mode: nj.Mode,
 		State: JobRunning, Title: nj.Title, Steps: steps, Input: nj.Input, Estimate: e.Cost,
 		Texts: slices.Clone(nj.Input.Texts), Flags: []Flag{}, Corrections: []Correction{}}
 	if nj.Mode == ModeBatch {
@@ -326,11 +349,15 @@ func (s *Service) CreateJob(ctx context.Context, nj NewJob) (Job, error) {
 	if j.Payload, err = json.Marshal(nj.Payload); err != nil {
 		return Job{}, err
 	}
-	j.Step = s.firstStep(ctx, &j)
+	j.Step = StepPrepare
+	if !nj.NewBible || j.Steps[StepPrepare].Model == "" {
+		j.Step = s.firstStep(ctx, &j)
+	}
 	if j.Step != StepPrepare {
 		j.uncapitalize(s.now()) // no bible to come: now, with what is known
 	}
-	if cached, err := s.cachedTranslation(ctx, w, modelsKey(steps), len(j.Texts)); err != nil {
+	if j.Kind == JobKindLab { // a test always runs
+	} else if cached, err := s.cachedTranslation(ctx, w, modelsKey(steps), len(j.Texts)); err != nil {
 		return Job{}, err
 	} else if cached != nil && !nj.Regenerate {
 		j.Texts, j.Step = cached, StepReady
@@ -869,7 +896,8 @@ func (s *Service) apply(ctx context.Context, j *Job, rows []JobRequest) {
 	switch j.Step {
 	case StepPrepare:
 		j.Bible, _ = parseBible(rows[0].Answer)
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO ai_bibles (key, lang, model, bible, job_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
+		if j.Kind == JobKindLab { // a test's bible (often of a sample) stays in the test
+		} else if _, err := s.db.ExecContext(ctx, `INSERT INTO ai_bibles (key, lang, model, bible, job_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT(key, lang, model) DO UPDATE SET bible = excluded.bible, job_id = excluded.job_id, created_at = excluded.created_at`,
 			j.Input.BibleKey, j.Lang, j.Steps[StepPrepare].Model, j.Bible, j.ID, s.now().UTC().Format(time.RFC3339)); err != nil {
 			slog.Warn("save translation bible", "job", j.ID, "err", err) // the job goes on: the next episode makes its own
@@ -950,8 +978,14 @@ func (s *Service) check(j *Job) {
 	j.logf(s.now(), "%s", msg)
 }
 
-// finish hands a translated job to OnJobReady and caches the translation.
+// finish hands a translated job to OnJobReady and caches the translation
+// (not a lab test: it only shows its result).
 func (s *Service) finish(ctx context.Context, j *Job) error {
+	if j.Kind == JobKindLab {
+		j.State = JobReady
+		j.logf(s.now(), "ready: %s spent", usd(j.Cost))
+		return s.saveJob(ctx, j)
+	}
 	if s.OnJobReady != nil {
 		id, err := s.OnJobReady(ctx, *j)
 		if err != nil {

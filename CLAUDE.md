@@ -47,7 +47,8 @@ internal/fanart/    fanart.tv client (throttle, retries), logo fetcher + cache (
 internal/fanart/fanarttest/  fake fanart.tv API for tests
 internal/ai/        OpenRouter client (throttle, retries, Batch API), model list cache, text drafts and AI
                     logos from a reference image, with background removal (on demand only),
-                    subtitle translation jobs (pipeline.go: steps and checks; jobs.go: store, worker)
+                    subtitle translation jobs (pipeline.go: steps and checks; jobs.go: store, worker),
+                    translation lab runs and chrF (lab.go)
 internal/ai/aitest/ fake OpenRouter API (models, chat, batches, web citations) and a pipeline
                     translator for tests
 internal/webhook/   Plex webhooks: URL secret, multipart payload parsing, event -> item, rate limiter

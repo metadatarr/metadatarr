@@ -181,7 +181,7 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIModelSubtitleTranslate,
 		Env:         "METADATARR_AI_MODEL_SUBTITLE_TRANSLATE",
-		Description: "Subtitle translation, translate step: translates the script in chunks of 300 cues; most of the output tokens, so most of the cost. Empty = same as the subtitle model; off skips the step.",
+		Description: "Subtitle translation, translate step: translates the script in chunks of 100 cues; most of the output tokens, so most of the cost. Empty = same as the subtitle model; off skips the step.",
 		Options:     OptionsAIModels,
 	},
 	{

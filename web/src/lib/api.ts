@@ -543,6 +543,66 @@ export type AIJobBatch = { id: string; model: string; state: string; provider: s
 export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJobBatch[]; prefix: string };
 export type AIJobList = { jobs: AIJob[]; running: number; spent_month: number; balance: number | null };
 
+// Translation lab (#42): variants of the AI translation tried on a sample.
+export type AIStepConfig = { model: string; reasoning: string }; // model '' = off; reasoning '' = the model's default
+export type LabVariant = { name: string; steps: Partial<Record<AIStep, AIStepConfig>>; job_id?: number; estimate?: SubtitleAIEstimate['estimate'] };
+export type LabRun = {
+	id: number;
+	rating_key: string;
+	title: string;
+	reference_id: number;
+	lang: string;
+	from: number;
+	to: number;
+	total: number;
+	human_id: number;
+	mode: 'now' | 'batch';
+	new_bible: boolean;
+	variants: LabVariant[];
+	created_at: string;
+	states?: (AIJob['state'] | 'gone')[];
+	costs?: number[];
+};
+export type LabEstimate = {
+	from: number;
+	to: number;
+	total: number;
+	reference_id: number;
+	reference_lang: string;
+	human_lines: number; // sample cues the human subtitle has a line for; -1: no human subtitle
+	estimates: SubtitleAIEstimate['estimate'][];
+};
+export type LabStep = {
+	step: AIStep;
+	model: string;
+	reasoning: string;
+	requests: number;
+	prompt_tokens: number;
+	cached_tokens: number;
+	output_tokens: number;
+	reasoning_tokens: number;
+	cost: number;
+	est_cost: number;
+	estimate: number; // before the run, in its mode; -1 unknown
+	reused?: boolean;
+};
+export type LabResult = {
+	name: string;
+	job: AIJob | null; // null: the job is gone
+	seconds: number;
+	steps: LabStep[];
+	estimate: number;
+	retries: number;
+	shifted: number;
+	flags_translate: number; // -1: not there yet
+	flags_end: number;
+	corrections: number;
+	reasons: { reason: string; count: number }[];
+	chrf: number; // 0–100 vs the human subtitle; -1 none
+	texts: string[];
+};
+export type LabRunDetail = { run: LabRun; source: string[]; human: string[]; results: LabResult[] };
+
 // usd prints a cost: -1 is unknown, tiny amounts keep two significant digits.
 export const usd = (n: number) => (n < 0 ? 'unknown' : n === 0 ? '$0' : n < 0.01 ? `$${n.toPrecision(2)}` : `$${n.toFixed(2)}`);
 
