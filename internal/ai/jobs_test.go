@@ -241,3 +241,15 @@ func TestJobFailsAfterTwoBadAnswers(t *testing.T) {
 		t.Errorf("a cancelled job was submitted: %+v", e.f.Batches)
 	}
 }
+
+func TestJobBatchFailedSaysWhy(t *testing.T) {
+	e := jobEnv(t)
+	ctx := context.Background()
+	e.f.FailBatches = "Reasoning is mandatory for this endpoint and cannot be disabled."
+	j, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeBatch, Input: film()})
+	tick(t, e, 6)
+	j, _ = e.svc.GetJob(ctx, j.ID)
+	if j.State != ai.JobFailed || !strings.Contains(j.Error, "failed without an answer for it: Reasoning is mandatory") {
+		t.Fatalf("job = %s %q", j.State, j.Error)
+	}
+}

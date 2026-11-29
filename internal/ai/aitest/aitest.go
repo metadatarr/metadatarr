@@ -40,6 +40,7 @@ type Batch struct {
 	// fake holds batches).
 	Status  string
 	answers []Answer
+	err     string // why it failed (FailBatches)
 }
 
 // Fake is a fake OpenRouter API.
@@ -68,6 +69,9 @@ type Fake struct {
 	BatchCost   float64
 	// RefuseBatches answers new batches with 402 (balance too low).
 	RefuseBatches bool
+	// FailBatches makes batches end "failed" with this error message, as
+	// OpenRouter does when the provider refuses a request's settings.
+	FailBatches string
 	// Credits is the account's balance (GET /credits).
 	Credits ai.Credits
 }
@@ -239,6 +243,9 @@ func (f *Fake) readBatch(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if b.Status == ai.BatchValidating && f.FailBatches != "" {
+		b.Status, b.err = "failed", f.FailBatches
+	}
 	if b.Status == ai.BatchValidating && !f.HoldBatches {
 		reply := f.Reply
 		f.mu.Unlock()
@@ -259,8 +266,11 @@ func (f *Fake) readBatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !results {
-		writeJSON(w, http.StatusOK, map[string]any{"id": b.ID, "status": b.Status, "provider": "FakeProvider",
-			"usage": map[string]any{"cost": cost}})
+		info := map[string]any{"id": b.ID, "status": b.Status, "provider": "FakeProvider", "usage": map[string]any{"cost": cost}}
+		if b.err != "" {
+			info["error"] = map[string]any{"message": b.err}
+		}
+		writeJSON(w, http.StatusOK, info)
 		return
 	}
 	if b.Status != ai.BatchCompleted {

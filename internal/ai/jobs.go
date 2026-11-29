@@ -1306,6 +1306,9 @@ func (s *Service) pollBatches(ctx context.Context, c *Client) error {
 			msg := x.Err
 			if !ok {
 				msg = "the batch " + info.Status + " without an answer for it"
+				if info.Error != nil && info.Error.Message != "" {
+					msg += ": " + info.Error.Message // the provider's reason, e.g. a setting the model refuses
+				}
 			}
 			est := p.Cost(x.Result.Usage)
 			cost := est
