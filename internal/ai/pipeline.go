@@ -82,9 +82,28 @@ func decodeLine(t string) string {
 var numbered = regexp.MustCompile(`^\s*(\d+)\s*\|(.*)$`)
 
 // parseLines reads "n|text" lines (other lines are dropped; the last answer
-// for a number wins).
+// for a number wins), or a structured answer {"cues": [{n, text, reason?}]}
+// turned into the same lines (a review's reason after a last "|").
 func parseLines(answer string) map[int]string {
 	out := map[int]string{}
+	if a := strings.TrimSpace(answer); strings.HasPrefix(a, "{") {
+		var cues struct {
+			Cues []struct {
+				N      int     `json:"n"`
+				Text   string  `json:"text"`
+				Reason *string `json:"reason"`
+			} `json:"cues"`
+		}
+		if json.Unmarshal([]byte(a), &cues) == nil {
+			for _, c := range cues.Cues {
+				out[c.N] = encodeLine(c.Text)
+				if c.Reason != nil {
+					out[c.N] += "|" + encodeLine(*c.Reason)
+				}
+			}
+			return out
+		}
+	}
 	for _, l := range strings.Split(answer, "\n") {
 		if m := numbered.FindStringSubmatch(l); m != nil {
 			n, _ := strconv.Atoi(m[1])
@@ -92,6 +111,44 @@ func parseLines(answer string) map[int]string {
 		}
 	}
 	return out
+}
+
+// object is a strict JSON schema object: every property required, no other.
+func object(props map[string]any) map[string]any {
+	req := slices.Sorted(maps.Keys(props))
+	return map[string]any{"type": "object", "properties": props, "required": req, "additionalProperties": false}
+}
+
+func array(items map[string]any) map[string]any {
+	return map[string]any{"type": "array", "items": items}
+}
+
+var str = map[string]any{"type": "string"}
+
+// responseFormat is the JSON schema of a step's answer, for models that take
+// one: the same content as the text format the prompt asks for.
+func responseFormat(step string) *ResponseFormat {
+	var schema map[string]any
+	switch step {
+	case StepPrepare:
+		schema = object(map[string]any{
+			"characters": array(object(map[string]any{"name": str, "gender": map[string]any{"type": "string", "enum": []string{"m", "f", "?"}}, "note": str})),
+			"address":    array(object(map[string]any{"from": str, "to": str, "form": str})),
+			"glossary":   array(object(map[string]any{"source": str, "target": str})),
+			"tone":       str,
+			"notes":      array(str),
+		})
+	case StepTranslate, StepEscalate, StepReview:
+		cue := map[string]any{"n": map[string]any{"type": "integer", "description": "the cue number"},
+			"text": map[string]any{"type": "string", "description": "the cue's translation (a line break as a newline)"}}
+		if step == StepReview { // corrections only: an empty list when nothing needs fixing
+			cue["reason"] = map[string]any{"type": "string", "description": "short reason for the correction"}
+		}
+		schema = object(map[string]any{"cues": array(object(cue))})
+	default:
+		return nil
+	}
+	return &ResponseFormat{Type: "json_schema", JSONSchema: JSONSchema{Name: step, Strict: true, Schema: schema}}
 }
 
 // Bible is what the prepare step learns about the work.

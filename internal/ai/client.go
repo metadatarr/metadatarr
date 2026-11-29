@@ -226,6 +226,20 @@ type Model struct {
 	// Batch is the price of the model's ":batch" variant (OpenRouter's Batch
 	// API), nil when it has none.
 	Batch *Pricing `json:"batch,omitempty"`
+	// SupportedParameters lists the request parameters the model takes
+	// (e.g. "structured_outputs", "reasoning").
+	SupportedParameters []string `json:"supported_parameters,omitempty"`
+}
+
+// structuredOutput reports whether model id is listed as taking a JSON schema
+// (response_format json_schema).
+func structuredOutput(models []Model, id string) bool {
+	for _, m := range models {
+		if m.ID == id {
+			return slices.Contains(m.SupportedParameters, "structured_outputs")
+		}
+	}
+	return false
 }
 
 // batchSuffix ends the model list's ids of batch variants.
@@ -431,12 +445,28 @@ type ChatRequest struct {
 	// Reasoning sets the model's thinking effort (none, low, medium, high);
 	// nil leaves the model's default.
 	Reasoning *Reasoning `json:"reasoning,omitempty"`
+	// ResponseFormat makes the answer follow a JSON schema (models that list
+	// "structured_outputs" only).
+	ResponseFormat *ResponseFormat `json:"response_format,omitempty"`
 	// Stop ends the answer where the model writes one of these.
 	Stop []string `json:"stop,omitempty"`
 	// Usage asks OpenRouter to return the cost of the call.
 	Usage *struct {
 		Include bool `json:"include"`
 	} `json:"usage,omitempty"`
+}
+
+// ResponseFormat is an OpenAI-compatible response_format of type json_schema.
+type ResponseFormat struct {
+	Type       string     `json:"type"`
+	JSONSchema JSONSchema `json:"json_schema"`
+}
+
+// JSONSchema names a schema the answer must follow.
+type JSONSchema struct {
+	Name   string         `json:"name"`
+	Strict bool           `json:"strict"`
+	Schema map[string]any `json:"schema"`
 }
 
 // Reasoning is OpenRouter's reasoning setting.
