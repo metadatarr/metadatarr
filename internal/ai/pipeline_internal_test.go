@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -240,5 +241,16 @@ func TestTranslateRequest(t *testing.T) {
 	}
 	if req := chatRequest("prefix", JobRequest{Step: StepReview, Model: "a/x", Nums: []int{2, 3}}); req.Stop != nil {
 		t.Errorf("review stop = %q", req.Stop)
+	}
+}
+
+func TestOneHourCache(t *testing.T) {
+	b, _ := json.Marshal(Message{Role: "system", Content: "x", Cache: true})
+	if !strings.Contains(string(b), `"cache_control":{"type":"ephemeral","ttl":"1h"}`) {
+		t.Errorf("message = %s", b)
+	}
+	p := Pricing{Prompt: "0.000001", InputCacheWrite: "0.00000125", InputCacheWrite1h: "0.000002"}
+	if got := p.Cost(Usage{PromptTokens: 1000, CacheWriteTokens: 1000}); math.Abs(got-0.002) > 1e-12 {
+		t.Errorf("a cache write is priced at %v, want the 1-hour price", got)
 	}
 }

@@ -662,7 +662,8 @@ func (s *Service) buildStep(j Job) []spec {
 			for _, f := range hard {
 				nums = append(nums, f.N)
 			}
-			specs = append(specs, spec{nums: nums, user: escalateMessage(j.Bible, out, hard), maxTokens: min(64000, 60*len(nums)+4000)})
+			specs = append(specs, spec{nums: nums, user: escalateMessage(j.Input.Work, j.Bible, src, out, hard),
+				maxTokens: min(64000, 60*len(nums)+4000)})
 		}
 	}
 	return specs
@@ -974,6 +975,9 @@ func chatRequest(prefix string, r JobRequest) ChatRequest {
 	req := ChatRequest{Model: r.Model, Temperature: ptr(0.2), MaxTokens: r.MaxTokens, Messages: []Message{
 		{Role: "system", Content: prefix, Cache: strings.HasPrefix(r.Model, "anthropic/")},
 		{Role: "user", Content: r.User}}}
+	if r.Step == StepEscalate {
+		req.Messages = req.Messages[1:] // its message is the whole prompt: no script
+	}
 	if r.Reasoning != "" {
 		req.Reasoning = &Reasoning{Effort: r.Reasoning}
 	}

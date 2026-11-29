@@ -195,6 +195,9 @@ type Pricing struct {
 	// Cache reads and writes, per token (OpenRouter lists them per model).
 	InputCacheRead  string `json:"input_cache_read,omitempty"`
 	InputCacheWrite string `json:"input_cache_write,omitempty"`
+	// InputCacheWrite1h is the write price of a 1-hour cache, the one
+	// Metadatarr asks for (cache_control ttl 1h).
+	InputCacheWrite1h string `json:"input_cache_write_1h,omitempty"`
 }
 
 // Cost prices a request's usage: fresh input, cache reads and writes (at the
@@ -202,7 +205,7 @@ type Pricing struct {
 func (p Pricing) Cost(u Usage) float64 {
 	f := func(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
 	in, out := f(p.Prompt), f(p.Completion)
-	read, write := cmp.Or(f(p.InputCacheRead), in), cmp.Or(f(p.InputCacheWrite), in)
+	read, write := cmp.Or(f(p.InputCacheRead), in), cmp.Or(f(p.InputCacheWrite1h), f(p.InputCacheWrite), in)
 	fresh := max(0, u.PromptTokens-u.CachedTokens-u.CacheWriteTokens)
 	return float64(fresh)*in + float64(u.CachedTokens)*read + float64(u.CacheWriteTokens)*write + float64(u.CompletionTokens)*out
 }
@@ -336,13 +339,16 @@ type Message struct {
 	Cache bool
 }
 
+type cacheControl struct {
+	Type string `json:"type"`
+	TTL  string `json:"ttl,omitempty"`
+}
+
 type contentPart struct {
-	Type         string `json:"type"`
-	Text         string `json:"text,omitempty"`
-	CacheControl *struct {
-		Type string `json:"type"`
-	} `json:"cache_control,omitempty"`
-	ImageURL *struct {
+	Type         string        `json:"type"`
+	Text         string        `json:"text,omitempty"`
+	CacheControl *cacheControl `json:"cache_control,omitempty"`
+	ImageURL     *struct {
 		URL string `json:"url"`
 	} `json:"image_url,omitempty"`
 }
@@ -357,9 +363,10 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	}
 	parts := []contentPart{{Type: "text", Text: m.Content}}
 	if m.Cache {
-		parts[0].CacheControl = &struct {
-			Type string `json:"type"`
-		}{"ephemeral"}
+		// One hour: a batch runs when the provider gets to it, often more than
+		// the default 5 minutes after the previous one (a real job paid the
+		// prefix's write again twice).
+		parts[0].CacheControl = &cacheControl{Type: "ephemeral", TTL: "1h"}
 	}
 	for _, u := range m.Images {
 		p := contentPart{Type: "image_url"}

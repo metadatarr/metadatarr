@@ -127,7 +127,8 @@ func parseBible(answer string) (string, error) {
 	return plainJSON(b), nil
 }
 
-func subtitlePrefix(w SubtitleWork, texts []string, us []int) string {
+// subtitleRules is the start of every prompt: the translator's rules and the work.
+func subtitleRules(w SubtitleWork) string {
 	var b strings.Builder
 	b.WriteString("You are a professional subtitle translator, from the language with ISO 639-1 code " +
 		strconv.Quote(w.SourceLang) + " into " + strconv.Quote(w.TargetLang) + ". Subtitle rules: at most 2 lines of at most " +
@@ -138,11 +139,20 @@ func subtitlePrefix(w SubtitleWork, texts []string, us []int) string {
 	if c := conventions[w.TargetLang]; c != "" {
 		b.WriteString(" " + c)
 	}
-	if allCaps(texts, us) {
-		b.WriteString(" The source is written in capital letters (broadcast captions): write the translation in normal " +
-			"sentence case, with capitals only where the language needs them.")
+	b.WriteString("\n\n" + describeWork(w))
+	return b.String()
+}
+
+// subtitlePrefix is the shared, cached prefix: the rules, then the whole
+// source script.
+func subtitlePrefix(w SubtitleWork, texts []string, us []int) string {
+	var b strings.Builder
+	b.WriteString(subtitleRules(w))
+	if allCaps(texts, us) { // only when Go couldn't rewrite it (see Job.uncapitalize)
+		b.WriteString("The source is written in capital letters (broadcast captions): write the translation in normal " +
+			"sentence case, with capitals only where the language needs them.\n")
 	}
-	b.WriteString("\n\n" + describeWork(w) + "\nThe whole source subtitle, one cue per line:\n")
+	b.WriteString("\nThe whole source subtitle, one cue per line:\n")
 	for k, i := range us {
 		fmt.Fprintf(&b, "%d|%s\n", k+1, encodeLine(texts[i]))
 	}
@@ -204,13 +214,17 @@ func reviewMessage(bible string, lo, hi int, draft []string, flags []Flag) strin
 	return b.String()
 }
 
-func escalateMessage(bible string, draft []string, flags []Flag) string {
+// escalateMessage is a whole prompt with no script prefix: a few cues don't
+// pay for the whole script (a real one cost $0.029 for 6 cues with it).
+// Each cue comes with its source line.
+func escalateMessage(w SubtitleWork, bible string, src, draft []string, flags []Flag) string {
 	var b strings.Builder
-	b.WriteString(bibleSection(bible) + "These translated cues still break the subtitle rules:\n")
+	b.WriteString(subtitleRules(w) + "\n" + bibleSection(bible) +
+		"These translated cues still break the subtitle rules (number|source|translation|what is wrong):\n")
 	for _, f := range flags {
-		fmt.Fprintf(&b, "%d|%s|%s\n", f.N, encodeLine(draft[f.N-1]), strings.Join(f.Issues, ", "))
+		fmt.Fprintf(&b, "%d|%s|%s|%s\n", f.N, encodeLine(src[f.N-1]), encodeLine(draft[f.N-1]), strings.Join(f.Issues, ", "))
 	}
-	b.WriteString("\nRewrite each one so it follows the rules and says what the script's cue says. Answer only with " +
+	b.WriteString("\nRewrite each translation so it follows the rules and says what its source says. Answer only with " +
 		"number|translation lines, one per cue above, nothing else.")
 	return b.String()
 }
@@ -533,8 +547,8 @@ func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, mode
 			se.InputTokens = se.Requests*(prefix+bible+250) + out
 			se.OutputTokens = len(us)*5/100*25 + 50*se.Requests // ~5 % of the cues corrected
 		case StepEscalate:
-			se.Requests = 1 // at most: only when cues still break a rule
-			se.InputTokens = prefix + bible + len(us)*2/100*40
+			se.Requests = 1 // at most: only when cues still break a rule; no script prefix
+			se.InputTokens = tokens(subtitleRules(in.Work)) + bible + len(us)*2/100*60
 			se.OutputTokens = len(us) * 2 / 100 * 20
 		}
 		if se.Requests > 1 {

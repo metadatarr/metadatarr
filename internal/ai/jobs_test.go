@@ -104,6 +104,12 @@ func TestJobNow(t *testing.T) {
 	// own message, the step's reasoning; translate requests don't repeat the text.
 	chats := e.f.Chats()
 	for _, c := range chats {
+		if len(c.Messages) == 1 { // escalate: its own whole prompt, no script
+			if !strings.Contains(c.Messages[0].Content, "still break the subtitle rules") || strings.Contains(c.Messages[0].Content, "The whole source subtitle") {
+				t.Errorf("escalate prompt: %.200s", c.Messages[0].Content)
+			}
+			continue
+		}
 		if c.Messages[0].Content != prefix || c.Messages[0].Cache != strings.HasPrefix(c.Model, "anthropic/") {
 			t.Fatalf("request to %s: prefix differs or cache %v", c.Model, c.Messages[0].Cache)
 		}

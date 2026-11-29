@@ -618,7 +618,9 @@ the source of an **AI translation** (#20).
        meaning, address, gender, names and terms, wording, flagged cues.
     5. **escalate**: only when cues still break a rule other than reading
        speed or the glossary (missing, untranslated, too many or too long
-       lines, tags): one request rewrites them.
+       lines, tags): one request rewrites them. It doesn't start with the
+       script: its prompt is the rules, the bible and each cue with its source
+       line (a few cues shouldn't pay for the whole script).
     A step whose model is `off` is skipped (translate can't be). An answer
     that can't be used (not the format asked, a cut-off answer) is tried a
     second time with the reason; a second failure fails the job.
@@ -626,7 +628,9 @@ the source of an **AI translation** (#20).
     target language's conventions, the work: title and year, show and SxxEyy,
     synopsis, main characters from TMDB; then the **whole source script** as
     `n|text` lines), so providers serve it from their cache; Anthropic models
-    get `cache_control` on it. The request's own message comes after it: the
+    get `cache_control` on it with a **1-hour** TTL (batches run when the
+    provider gets to them, often more than the default 5 minutes apart; cache
+    writes are priced at the model's 1-hour write price). The request's own message comes after it: the
     bible and which cues to translate (the script is not repeated), or the
     draft to review. Each step sends its reasoning effort (`reasoning.effort`,
     `none` by default for translate: reasoning tokens are billed as output).
