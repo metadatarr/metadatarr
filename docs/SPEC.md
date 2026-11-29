@@ -693,6 +693,17 @@ the source of an **AI translation** (#20).
     name (word overlap, in tenths), then frame rate (same as the video stream,
     unknown, different), then downloads (Plex: score).
   - After a poor sync, "Try the next one" takes the next candidate in one click.
+- **Translate a selection with AI** (#46): the table has a checkbox per row,
+  per season (its group row) and for every row shown. "Translate with AI…"
+  first estimates each selected item, one at a time (`GET
+  /api/items/{key}/subtitles/translate`, its default reference; free, no AI
+  call), then shows the total batch cost and the items skipped (e.g. no
+  reference) in the page. On "Start N batch jobs", each item gets a
+  batch-mode job (`POST …/subtitles/translate` `{"lang", "reference": 0,
+  "mode": "batch"}`), and the page opens Jobs. Jobs started together are
+  sent together: the worker groups the pending requests of every batch job
+  by model into one OpenRouter batch per step. Each job ends as a studio
+  draft, applied from the studio as usual; nothing is written to Plex.
 - **Fix missing subtitles** (#38, `/subtitles/batch`): "Fix missing
   subtitles…" on the *No subtitle* tab sends the rows the filters show
   (library, search) to `POST /api/subtitles/batch` `{"keys": [...]}`; items
