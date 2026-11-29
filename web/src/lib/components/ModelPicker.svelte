@@ -26,6 +26,9 @@
 	const current = $derived(setting.value ?? '');
 	let value = $state('');
 	let query = $state('');
+	let batchOnly = $state(false);
+	// Only models with a ":batch" variant can run as an OpenRouter batch (#44).
+	const hasBatch = $derived(!!models?.some((m) => m.batch));
 	$effect(() => {
 		value = current;
 	});
@@ -36,7 +39,7 @@
 	const filtered = $derived.by(() => {
 		if (!models) return [];
 		const q = query.trim().toLowerCase();
-		const list = q ? models.filter((m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) : models;
+		const list = models.filter((m) => (!batchOnly || m.batch) && (!q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)));
 		return list.slice(0, 200);
 	});
 </script>
@@ -65,6 +68,11 @@
 						<option value={m.id}>{m.name}{modelPrice(m) ? ` · ${modelPrice(m)}` : ''}</option>
 					{/each}
 				</select>
+				{#if hasBatch}
+					<label class="flex items-center gap-1 text-xs text-muted" title="Only models that can run through OpenRouter's Batch API (about half the price)">
+						<input type="checkbox" bind:checked={batchOnly} /> Batch only
+					</label>
+				{/if}
 			{/if}
 			<button class="btn-sticker px-3 py-1.5 text-sm" disabled={value === current}
 				onclick={() => onsave(value)}>Save</button>

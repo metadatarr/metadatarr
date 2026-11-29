@@ -160,6 +160,16 @@
 		v.steps[st] = { model: v.steps[st]?.model ?? '', reasoning: v.steps[st]?.reasoning ?? '', ...patch };
 		est = null;
 	}
+	// Model suggestions under the focused model input (a <datalist> doesn't show in every browser).
+	let batchOnly = $state(false);
+	let open = $state(''); // "<variant>/<step>" of the focused model input
+	let typed = $state('');
+	const suggestions = $derived.by(() => {
+		const q = typed.trim().toLowerCase();
+		return models
+			.filter((m) => (!batchOnly || m.batch) && (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)))
+			.slice(0, 50);
+	});
 	const stateIcon: Record<string, string> = { running: '◐', ready: '✅', failed: '❌', cancelled: '⏹', gone: '—' };
 </script>
 
@@ -246,8 +256,12 @@
 	<div class="flex flex-wrap items-center gap-2">
 		<h2 class="text-lg font-semibold">2. Variants</h2>
 		<span class="text-xs text-muted">A starts from Settings. An empty model turns the step off (translate can't be).</span>
+		{#if models.some((m) => m.batch)}
+			<label class="ml-auto flex items-center gap-1 text-xs text-muted" title="Suggest only models that can run through OpenRouter's Batch API">
+				<input type="checkbox" bind:checked={batchOnly} /> Batch only
+			</label>
+		{/if}
 	</div>
-	<datalist id="lab-models">{#each models as m (m.id)}<option value={m.id}>{m.name}</option>{/each}</datalist>
 	<div class="mt-3 overflow-x-auto">
 		<table class="w-full text-left text-sm [&_td]:p-1.5 [&_th]:p-1.5">
 			<thead class="text-xs text-muted">
@@ -267,9 +281,21 @@
 						<td class="font-semibold">{st}</td>
 						{#each variants as v (v.name)}
 							<td>
-								<input list="lab-models" class="w-full input-sticker px-2 py-1 font-mono text-xs" aria-label="{v.name} {st} model"
+								<input class="w-full input-sticker px-2 py-1 font-mono text-xs" aria-label="{v.name} {st} model" autocomplete="off"
 									value={v.steps[st]?.model ?? ''} placeholder={st === 'translate' ? 'required' : 'off'}
+									onfocus={() => ((open = `${v.name}/${st}`), (typed = ''))} onblur={() => (open = '')}
+									oninput={(e) => (typed = e.currentTarget.value)} onkeydown={(e) => e.key === 'Escape' && (open = '')}
 									onchange={(e) => setStep(v, st, { model: e.currentTarget.value.trim() })} />
+								{#if open === `${v.name}/${st}` && suggestions.length}
+									<!-- mousedown would blur the input before the click lands -->
+									<ul class="mt-1 max-h-48 overflow-y-auto rounded-xl border-2 border-line/30 bg-card text-xs" role="listbox"
+										onmousedown={(e) => e.preventDefault()}>
+										{#each suggestions as m (m.id)}
+											<li><button class="w-full px-2 py-1 text-left hover:bg-paper" onclick={() => (setStep(v, st, { model: m.id }), (open = ''))}>
+												{m.name}<span class="block font-mono text-muted">{m.id}{m.batch ? ' · batch' : ''}</span></button></li>
+										{/each}
+									</ul>
+								{/if}
 								<select class="mt-1 input-sticker px-2 py-0.5 text-xs" aria-label="{v.name} {st} reasoning"
 									value={v.steps[st]?.reasoning ?? ''} onchange={(e) => setStep(v, st, { reasoning: e.currentTarget.value })}>
 									{#each reasoningLevels as l (l)}<option value={l}>reasoning {l || 'default'}</option>{/each}
