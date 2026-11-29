@@ -654,6 +654,17 @@ func span(lo, hi int) []int {
 	return out
 }
 
+// room is the output a step's reasoning gets on top of its answer: its
+// reasoning tokens count in max_tokens (a review with reasoning medium spent
+// all of 16,000 thinking and answered nothing). "" is the model's default,
+// which may reason.
+func room(c StepConfig) int {
+	if c.Reasoning == "none" {
+		return 0
+	}
+	return reasoningRoom
+}
+
 // buildStep returns the requests of the job's current step (none: skip it).
 func (s *Service) buildStep(j Job) []spec {
 	src, out, _ := j.unitTexts()
@@ -661,7 +672,7 @@ func (s *Service) buildStep(j Job) []spec {
 	var specs []spec
 	switch j.Step {
 	case StepPrepare:
-		specs = append(specs, spec{user: prepareMessage(j.Input.Work), maxTokens: 16000})
+		specs = append(specs, spec{user: prepareMessage(j.Input.Work), maxTokens: 16000 + room(j.Steps[StepPrepare])})
 	case StepTranslate:
 		for lo := 1; lo <= n; lo += translateChunk {
 			hi := min(lo+translateChunk-1, n)
@@ -670,10 +681,7 @@ func (s *Service) buildStep(j Job) []spec {
 				want += tokens(t)*6/5 + 3
 			}
 			// The stop sequence cuts a run-on answer; reasoning gets room of its own.
-			mt := want*2 + 1000
-			if r := j.Steps[StepTranslate].Reasoning; r != "none" {
-				mt += reasoningRoom
-			}
+			mt := want*2 + 1000 + room(j.Steps[StepTranslate])
 			specs = append(specs, spec{chunk: len(specs), nums: span(lo, hi), user: translateMessage(j.Input.Work, j.Bible, src, lo, hi),
 				maxTokens: min(64000, mt)})
 		}
@@ -681,7 +689,7 @@ func (s *Service) buildStep(j Job) []spec {
 		for lo := 1; lo <= n; lo += reviewChunk {
 			hi := min(lo+reviewChunk-1, n)
 			specs = append(specs, spec{chunk: len(specs), nums: span(lo, hi), user: reviewMessage(j.Bible, lo, hi, out, j.Flags),
-				maxTokens: 16000})
+				maxTokens: 16000 + room(j.Steps[StepReview])})
 		}
 	case StepEscalate:
 		if hard := hardFlags(j.Flags); len(hard) > 0 {
@@ -690,7 +698,7 @@ func (s *Service) buildStep(j Job) []spec {
 				nums = append(nums, f.N)
 			}
 			specs = append(specs, spec{nums: nums, user: escalateMessage(j.Input.Work, j.Bible, src, out, hard),
-				maxTokens: min(64000, 60*len(nums)+4000)})
+				maxTokens: min(64000, 60*len(nums)+4000+room(j.Steps[StepEscalate]))})
 		}
 	}
 	return specs
@@ -844,6 +852,9 @@ func (s *Service) advance(ctx context.Context, j *Job) (bool, error) {
 				// (a real retry spent 12k reasoning tokens and had none left to answer).
 				sp.reasoning, note = "low", ", reasoning low"
 				sp.maxTokens = min(64000, sp.maxTokens+reasoningRoom)
+			} else if strings.HasPrefix(r.Error, errCutOff) {
+				sp.maxTokens = min(64000, sp.maxTokens+reasoningRoom) // it thought until the limit: more room
+				note = fmt.Sprintf(", %d max tokens", sp.maxTokens)
 			}
 			if err := s.insertRequest(ctx, *j, sp, r.Attempt+1); err != nil {
 				return false, err
@@ -1119,13 +1130,17 @@ func (s *Service) answer(ctx context.Context, r JobRequest, res ChatResult, errM
 	return err
 }
 
+// errCutOff starts the error of an answer stopped by max_tokens.
+const errCutOff = "the answer was cut off"
+
 // validate says why an answer can't be used ("" when it can). src is the
 // job's source cues sent (translate step only: for the shifted-lines check).
 func validate(r JobRequest, res ChatResult, src []string) string {
 	text := strings.TrimSpace(res.Text)
 	if text == "" {
-		if res.FinishReason == "length" {
-			return "the answer was cut off before any text (reasoning used the token budget?)"
+		// "length" (OpenAI-style) or the provider's own reason (Anthropic: "max_tokens").
+		if res.FinishReason == "length" || res.FinishReason == "max_tokens" {
+			return errCutOff + " before any text (reasoning used the token budget?)"
 		}
 		return "empty answer"
 	}

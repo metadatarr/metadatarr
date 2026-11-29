@@ -83,6 +83,14 @@ func TestJobNow(t *testing.T) {
 	if fmt.Sprint(steps) != "map[escalate:1 prepare:1 review:1 translate:5]" {
 		t.Errorf("requests per step = %v", steps)
 	}
+	// Reasoning gets room on top of the answer (#52): review (medium) and
+	// prepare (the model's default) do, a first translate (none) doesn't.
+	for _, r := range reqs {
+		if (r.Step == ai.StepReview || r.Step == ai.StepPrepare) && r.MaxTokens != 32000 ||
+			r.Step == ai.StepTranslate && r.Attempt == 1 && r.MaxTokens > 16000 {
+			t.Errorf("%s try %d: max tokens %d", r.Step, r.Attempt, r.MaxTokens)
+		}
+	}
 	us := []string{}
 	for _, r := range reqs {
 		if r.Step == ai.StepTranslate && r.Attempt == 2 && strings.Contains(r.User, "1 of 100 cues missing (7)") {

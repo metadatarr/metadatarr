@@ -631,6 +631,16 @@ the source of an **AI translation** (#20).
     and escalate, `{"cues": [{"n", "text", "reason"}]}` for review (an empty
     list when nothing needs fixing), and no stop sequence. The JSON answer is
     read as the `n|text` lines would be; other models keep the text format.
+    **Output room** (#52): reasoning tokens count in `max_tokens`, so a step
+    whose reasoning isn't `none` (the model's default included) gets 16k more
+    on top of its answer (a review with reasoning medium on Haiku 5.5 spent
+    all of 16k thinking and answered nothing). An answer cut off by the limit
+    (finish reason `length`, or the provider's own, e.g. Anthropic's
+    `max_tokens`) is retried with 16k more again.
+    **Prices** follow the model list's `overrides`: a request of
+    `min_prompt_tokens` or more (cache included) is priced at the override
+    (e.g. Haiku 5.5: 5× from 100,000 prompt tokens), in estimates (per
+    request) and in what a job spent at the listed prices.
     A step whose model is `off` is skipped (translate can't be). An answer
     that can't be used (not the format asked, a cut-off answer) is tried a
     second time with the reason; a second failure fails the job.
