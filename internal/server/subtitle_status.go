@@ -34,7 +34,11 @@ func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow,
 		return nil, 0, err
 	}
 	for i := range rows {
-		rows[i].Work = work[rows[i].RatingKey+"/"+rows[i].Lang]
+		w := work[rows[i].RatingKey+"/"+rows[i].Lang]
+		if w != nil && w.State == subtitles.WorkReady && rows[i].AppliedAt > w.CreatedAt {
+			w = nil // superseded: a subtitle was applied since this draft was made
+		}
+		rows[i].Work = w
 		rows[i].SetState(threshold)
 	}
 	return rows, threshold, nil
@@ -60,17 +64,24 @@ func (s *Server) rowWork(ctx context.Context) (map[string]*subtitles.Work, error
 			if err != nil {
 				return nil, err
 			}
+			newest := map[string]bool{} // only the newest ready job of a row counts (jobs come newest first)
 			for _, j := range jobs {
 				if j.Kind != ai.JobKindSubtitle {
 					continue
 				}
 				key := j.RatingKey + "/" + j.Lang
+				if j.State == "ready" {
+					if newest[key] {
+						continue // an older translation: superseded by the newer one
+					}
+					newest[key] = true
+				}
 				if j.State == "running" {
 					set(key, &subtitles.Work{Kind: subtitles.WorkAI, State: subtitles.WorkRunning, JobID: j.ID,
 						Step: j.Step, Done: j.StepDone, Total: j.StepTotal, Score: -1})
 				} else if unsaved[j.DraftID] {
 					set(key, &subtitles.Work{Kind: subtitles.WorkAI, State: subtitles.WorkReady, JobID: j.ID,
-						DraftID: j.DraftID, Score: s.draftScore(ctx, j.RatingKey, j.DraftID)})
+						DraftID: j.DraftID, Score: s.draftScore(ctx, j.RatingKey, j.DraftID), CreatedAt: j.CreatedAt})
 				}
 			}
 		}
@@ -85,7 +96,7 @@ func (s *Server) rowWork(ctx context.Context) (map[string]*subtitles.Work, error
 		case it.Status == subtitles.BatchPending && b.State != subtitles.BatchDone:
 			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkRunning, Score: -1})
 		case (it.Status == subtitles.BatchReady || it.Status == subtitles.BatchPoor) && unsaved[it.DraftID]:
-			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkReady, DraftID: it.DraftID, Score: it.Score})
+			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkReady, DraftID: it.DraftID, Score: it.Score, CreatedAt: b.StartedAt})
 		case it.Status == subtitles.BatchSkipped:
 			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkSkipped, Reason: it.Reason, Score: -1})
 		}

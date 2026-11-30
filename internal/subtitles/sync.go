@@ -134,6 +134,9 @@ type Work struct {
 	DraftID string `json:"draft_id,omitempty"`
 	Score   int    `json:"score"`
 	Reason  string `json:"reason,omitempty"`
+	// CreatedAt is when the work started: a ready draft older than the item's
+	// last applied subtitle is superseded (another draft was applied since).
+	CreatedAt string `json:"-"`
 }
 
 // SetState sets the row's State from its work, else from the scan and its sync check.
