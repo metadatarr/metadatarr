@@ -585,7 +585,9 @@ the source of an **AI translation** (#20).
   sync score; the row opens that draft in the studio). The server computes
   each row's `state` and `work` (`GET /api/subtitles`): a running job wins
   over a ready draft, which wins over a batch skip (whose reason is shown
-  under the badge); the row also says when Metadatarr last applied a subtitle
+  under the badge). Only the newest AI translation of a row counts, and a
+  draft made before the item's last applied subtitle is superseded (not
+  ready any more); the row also says when Metadatarr last applied a subtitle
   (`applied_at`). While rows are in progress or being measured, the overview
   refreshes every 15 s. The selected tab's meaning is written under the tabs. Each row lists the movie's **audio** languages and the
   languages of its full (not forced) **embedded** and **external** subtitle
