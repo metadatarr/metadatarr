@@ -327,10 +327,11 @@
 {#snippet aligned(r: SubtitleOverviewRow)}
 	{@const c = r.check}
 	<span class={c!.aligned_score >= threshold ? 'text-ok' : 'text-danger'}>{c!.aligned_score} %</span>
-	<span class="block text-xs text-muted">{c!.fit}</span>
+	<!-- A split fit lists every cut: one line, the whole of it on hover. -->
+	<span class="block max-w-48 truncate text-xs text-muted" title={c!.fit}>{c!.fit}</span>
 {/snippet}
 
-<!-- No subtitle: nothing to re-check, find one in the studio. -->
+<!-- Cards only (the table acts through the selection bar). No subtitle: nothing to re-check, find one in the studio. -->
 {#snippet action(r: SubtitleOverviewRow, s: State, cls: string)}
 	{#if s === 'ready'}
 		<a href={workHref(r)} class="{cls} inline-block rounded border border-line px-2 py-0.5 text-center text-xs font-semibold">Review draft</a>
@@ -446,7 +447,6 @@
 						</button>
 					</th>
 					<th class="p-2">After auto-alignment</th>
-					<th class="p-2"><span class="sr-only">Actions</span></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -457,7 +457,7 @@
 						<tr class="border-t-2 border-line/15 bg-line/5">
 							<th class="p-2"><input type="checkbox" aria-label="Select {r.show_title} season {r.season_index}" checked={allIn(keys)}
 								onchange={(e) => toggle(keys, e.currentTarget.checked)} /></th>
-							<th colspan="7" class="p-2 text-left font-semibold">{@render group(r)}</th>
+							<th colspan="6" class="p-2 text-left font-semibold">{@render group(r)}</th>
 						</tr>
 					{/if}
 					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5"
@@ -475,7 +475,6 @@
 						<td class="p-2">
 							{#if r.source !== 'embedded' && r.check?.status === 'checked'}{@render aligned(r)}{:else}<span class="text-muted">—</span>{/if}
 						</td>
-						<td class="p-2 text-right whitespace-nowrap">{@render action(r, s, '')}</td>
 					</tr>
 				{/each}
 			</tbody>
