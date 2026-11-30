@@ -52,6 +52,16 @@ func fileOf(m plex.Metadata) movieFile {
 	return f
 }
 
+// guidIn is guidOf for a stored item's GUIDs.
+func guidIn(guids []string, scheme string) string {
+	for _, g := range guids {
+		if v, ok := strings.CutPrefix(g, scheme+"://"); ok {
+			return v
+		}
+	}
+	return ""
+}
+
 func guidOf(m plex.Metadata, scheme string) string {
 	for _, g := range m.Guids {
 		if v, ok := strings.CutPrefix(g.ID, scheme+"://"); ok {
@@ -139,6 +149,18 @@ func (s *Server) searchOpenSubtitles(ctx context.Context, st *studio, c *opensub
 	subs, err := s.opensubs.Search(ctx, c, q)
 	if err != nil {
 		return nil, err
+	}
+	// Nothing under the episode's own ids: try its show's, with the season and episode numbers.
+	if len(subs) == 0 && st.item.Type == "episode" && st.item.Show != nil {
+		if show, err := s.checks.Detail(ctx, st.item.Show.RatingKey); err == nil {
+			pq := opensubtitles.Query{ParentIMDbID: guidIn(show.GUIDs, "imdb"), ParentTMDBID: guidIn(show.GUIDs, "tmdb"),
+				Season: st.item.SeasonIndex, Episode: st.item.EpisodeIndex, Language: lang, MovieHash: q.MovieHash}
+			if pq.ParentIMDbID != "" || pq.ParentTMDBID != "" {
+				if subs, err = s.opensubs.Search(ctx, c, pq); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	out := make([]subtitles.Candidate, 0, len(subs))
 	for _, x := range subs {

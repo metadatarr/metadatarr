@@ -181,6 +181,22 @@ func TestSubtitleBatch(t *testing.T) {
 	if r := e.do(http.MethodPost, "/api/subtitles/batch/resume", ""); r.Code != http.StatusConflict {
 		t.Errorf("resume when done = %d", r.Code)
 	}
+	// Retry: a candidate appeared for 103 since; the skipped rows are searched again (an empty
+	// answer is not read back from the cache).
+	e.opensubs.Add(opensubtitlestest.Sub{FileID: 8, FileName: "c2.srt", Release: "Movie.103", Language: "fr", IMDbID: "103", Text: good})
+	if r := e.do(http.MethodPost, "/api/subtitles/batch/retry", `{"keys":["101","103"]}`); r.Code != http.StatusOK {
+		t.Fatalf("retry = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/subtitles/batch/retry", `{"keys":["103"]}`); r.Code != http.StatusConflict && r.Code != http.StatusBadRequest {
+		t.Errorf("retry while running or with nothing skipped = %d", r.Code)
+	}
+	b = e.waitBatch()
+	if it := batchItem(t, b, "103"); it.Status != subtitles.BatchReady || b.Batch.State != subtitles.BatchDone {
+		t.Errorf("103 after retry = %+v (%s)", it, b.Batch.State)
+	}
+	if it := batchItem(t, b, "101"); it.Status != subtitles.BatchReady || it.Tried != 2 {
+		t.Errorf("101 (not skipped) changed on retry: %+v", it)
+	}
 	if w := e.pms.Writes(); len(w) != 0 {
 		t.Fatalf("the prepare phase wrote to Plex: %v", w)
 	}
@@ -204,13 +220,13 @@ func TestSubtitleBatch(t *testing.T) {
 	}
 
 	// The ready drafts, applied in one batch action (#59).
-	e.do(http.MethodPost, "/api/bulk", `{"action":"subtitles","keys":["101","103","104"]}`)
+	e.do(http.MethodPost, "/api/bulk", `{"action":"subtitles","keys":["101","102","104"]}`)
 	bk := e.waitBulk(bulkReady)
 	if st, _, after := bk.item(t, "101"); st != bulkReady || !strings.Contains(after, "OpenSubtitles") {
 		t.Errorf("bulk 101 = %s %s", st, after)
 	}
-	if st, _, _ := bk.item(t, "103"); st != bulkSkipped {
-		t.Errorf("bulk 103 = %s", st)
+	if st, _, _ := bk.item(t, "102"); st != bulkSkipped {
+		t.Errorf("bulk 102 = %s", st)
 	}
 	e.do(http.MethodPost, "/api/bulk/apply", fmt.Sprintf(`{"id":%d,"keys":["101","104"]}`, bk.Job.ID))
 	bk = e.waitBulk(bulkDone)

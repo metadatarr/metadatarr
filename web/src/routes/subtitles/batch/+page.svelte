@@ -1,8 +1,7 @@
 <script lang="ts">
 	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
-	import { goto } from '$app/navigation';
-	import { api, episodeCode, type SubtitleBatch, type SubtitleBatchItem } from '#lib/api.ts';
+	import { api, episodeCode, type BulkJob, type SubtitleBatch, type SubtitleBatchItem } from '#lib/api.ts';
 
 	// Batch fix of missing subtitles (#38). The job prepares drafts in the
 	// background (only reads from Plex); this list uploads them to Plex only
@@ -43,10 +42,10 @@
 		if (!s.delete(key)) s.add(key);
 		unchecked = s;
 	}
-	async function act(method: string, path: string) {
+	async function act(method: string, path: string, body?: unknown) {
 		busy = true;
 		try {
-			await api(method, path);
+			await api(method, path, body ?? {});
 			await load();
 		} catch (e) {
 			error = (e as Error).message;
@@ -54,17 +53,43 @@
 			busy = false;
 		}
 	}
-	// Applying goes through the batch-action review (#59): it runs in the background.
-	async function review(list: SubtitleBatchItem[]) {
-		busy = true;
-		try {
-			await api('POST', '/api/bulk', { action: 'subtitles', keys: list.map((it) => it.rating_key) });
-			goto('/bulk');
-		} catch (e) {
-			error = (e as Error).message;
-			busy = false;
+	// Apply, on this page (#59): the drafts go through the batch-action job on
+	// the server (it runs on if you leave), each row showing its progress.
+	let dialog = $state<HTMLDialogElement>();
+	let pending = $state<SubtitleBatchItem[]>([]);
+	let applyJob = $state<BulkJob | null>(null);
+	const applying = $derived(applyJob !== null && applyJob.state !== 'done');
+	const applyState = $derived(new Map((applyJob?.items ?? []).map((it) => [it.rating_key, it])));
+	function confirmApply(list: SubtitleBatchItem[]) {
+		pending = list;
+		dialog?.showModal();
+	}
+	const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	async function poll(until: BulkJob['state']) {
+		for (;;) {
+			applyJob = (await api<{ job: BulkJob | null }>('GET', '/api/bulk')).job;
+			if (!applyJob || applyJob.state === until || applyJob.state === 'done') return applyJob;
+			await wait(1000);
 		}
 	}
+	async function apply() {
+		dialog?.close();
+		error = null;
+		try {
+			applyJob = (await api<{ job: BulkJob }>('POST', '/api/bulk', { action: 'subtitles', keys: pending.map((it) => it.rating_key) })).job;
+			const job = await poll('ready');
+			const keys = (job?.items ?? []).filter((it) => it.status === 'ready').map((it) => it.rating_key);
+			if (job && keys.length) {
+				await api('POST', '/api/bulk/apply', { id: job.id, keys });
+				await poll('done');
+			}
+		} catch (e) {
+			error = (e as Error).message;
+		}
+		await load();
+	}
+	const retry = () => act('POST', '/api/subtitles/batch/retry', { keys: [] });
+	const skipped = $derived(items.filter((it) => it.status === 'skipped').length);
 	const label = (it: SubtitleBatchItem) =>
 		it.type === 'episode' ? `${it.show_title} ${episodeCode(it)} ${it.title}` : `${it.title}${it.year ? ` (${it.year})` : ''}`;
 	const badge: Record<SubtitleBatchItem['status'], string> = {
@@ -97,6 +122,7 @@
 		<span aria-live="polite">
 			{#if data.batch.state === 'running'}Preparing {doneCount} / {items.length}…
 			{:else if data.batch.state === 'paused'}<strong>Paused: quota resets at {resetAt}</strong> ({doneCount} / {items.length} prepared)
+			{:else if applying}Applying {(applyJob?.items ?? []).filter((x) => x.status === 'applied' || x.status === 'failed').length} / {pending.length}…
 			{:else}Prepared {items.length} / {items.length}.{/if}
 		</span>
 		{#if data.batch.state === 'paused'}
@@ -109,14 +135,19 @@
 				title="Stops the job and clears this list; the drafts stay in the studio" onclick={() => act('DELETE', '/api/subtitles/batch')}>
 				{data.batch.state === 'done' ? 'Clear the list' : 'Stop and clear'}
 			</button>
-			<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy || !toApply.length} onclick={() => review(toApply)}>
-				Review and apply ({toApply.length})
+			{#if data.batch.state === 'done' && skipped}
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy || applying} onclick={retry}
+					title="Searches OpenSubtitles.com again for the skipped rows (searching uses no download)">Retry skipped ({skipped})</button>
+			{/if}
+			<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy || applying || !toApply.length} onclick={() => confirmApply(toApply)}>
+				Apply ({toApply.length})
 			</button>
 		</span>
 	</div>
 
 	<ul class="mt-4 space-y-2">
 		{#each items as it (it.rating_key)}
+			{@const a = applyState.get(it.rating_key)}
 			<li class="flex items-center gap-3 card-sticker p-2 text-sm">
 				<input type="checkbox" aria-label="Apply {label(it)}" disabled={!canApply(it)}
 					checked={canApply(it) && !unchecked.has(it.rating_key)} onchange={() => toggle(it.rating_key)} />
@@ -127,16 +158,33 @@
 					{#if it.release}<span class="block truncate text-xs text-muted" title={it.release}>{it.release} · OpenSubtitles.com</span>{/if}
 					{#if it.reason}<span class="block text-xs text-muted">{it.reason}</span>{/if}
 				</div>
-				<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[it.status]}">
-					{it.saved_at ? '✓ Applied' : it.status === 'pending' ? 'Waiting' : it.status === 'skipped' ? 'Skipped' : `${it.score} %`}
+				{#if a?.status === 'failed'}<span class="max-w-60 text-xs text-danger">{a.reason}</span>{/if}
+				<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {a?.status === 'failed' ? 'bg-cherry' : badge[it.status]}">
+					{#if it.saved_at || a?.status === 'applied'}✓ Applied
+					{:else if a?.status === 'failed'}Failed
+					{:else if applying && a && a.status !== 'skipped'}◐ Applying…
+					{:else}{it.status === 'pending' ? 'Waiting' : it.status === 'skipped' ? 'Skipped' : `${it.score} %`}{/if}
 				</span>
 				{#if it.draft_id}
 					<a href="/items/{it.rating_key}/subtitles/{it.lang}" class="whitespace-nowrap text-xs underline">Open draft</a>
 				{/if}
 				{#if canApply(it)}
-					<button type="button" class="rounded border border-line px-2 py-0.5 text-xs" disabled={busy} onclick={() => review([it])}>Apply…</button>
+					<button type="button" class="rounded border border-line px-2 py-0.5 text-xs" disabled={busy || applying} onclick={() => confirmApply([it])}>Apply…</button>
 				{/if}
 			</li>
 		{/each}
 	</ul>
 {/if}
+
+<dialog bind:this={dialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="apply-title">
+	<h2 id="apply-title" class="text-lg font-semibold">Upload {pending.length === 1 ? 'this subtitle' : `${pending.length} subtitles`} to Plex?</h2>
+	<p class="mt-2 text-sm">
+		Each draft is uploaded as a new subtitle track. One replacing an out-of-sync subtitle becomes the one Plex plays; otherwise
+		the subtitle Plex plays stays the one selected now. Check a draft in the studio first if the release looks wrong: a good
+		sync score can't tell a different cut or language. It runs in the background: you can leave this page.
+	</p>
+	<div class="mt-4 flex justify-end gap-2">
+		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => dialog?.close()}>Cancel</button>
+		<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={apply}>Upload to Plex</button>
+	</div>
+</dialog>

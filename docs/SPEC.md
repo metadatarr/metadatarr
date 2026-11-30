@@ -805,7 +805,15 @@ the source of an **AI translation** (#20).
   failed* are taken (the page is titled "Find subtitles"); the others are
   left out, and an item with an embedded subtitle in the language is skipped.
   Applying a draft that replaces an out-of-sync subtitle selects it in Plex
-  (the old track stays; delete it from the studio). One job at a time, in the
+  (the old track stays; delete it from the studio). An episode with no result
+  under its own ids is searched again under its show's ids with its season
+  and episode numbers (`parent_imdb_id`, `parent_tmdb_id`, `season_number`,
+  `episode_number`); an empty search answer is never read back from the cache.
+  Once done, "Retry skipped (N)" (`POST /api/subtitles/batch/retry`
+  `{"keys": []}`: every skipped row, or those listed) searches the skipped
+  rows again. The page applies the checked drafts itself ("Apply (N)", an
+  in-page confirmation): the server's batch-action job uploads them in the
+  background and each row shows *Applying…*, *✓ Applied* or *Failed* and why. One job at a time, in the
   background, one item at a time, **read-only for Plex**:
   - needs OpenSubtitles.com (`409` otherwise). Plex's own search is **not**
     used here: Plex only hands over a result's file by attaching it to the
@@ -826,9 +834,8 @@ the source of an **AI translation** (#20).
     `subtitle_batch_items`, the downloads tried per item), so a restart resumes it;
   - the review list (`GET /api/subtitles/batch`, polled): poster, title,
     release and source, sync %, the reason, a link to the studio (it opens the
-    newest draft); a checkbox per *ready* row (all checked), "Review and apply"
-    and a per-row "Apply…", which open the batch-action review (below) for
-    those drafts. `DELETE /api/subtitles/batch` stops
+    newest draft); a checkbox per *ready* row (all checked), "Apply (N)" and a
+    per-row "Apply…", applied on this page (above). `DELETE /api/subtitles/batch` stops
     the job and clears the list (the drafts stay).
 - **Plex sync** (#114, only reads): once Plex has run its voice-activity
   analysis (`hasVoiceActivity` on the Media), it marks the tracks it can

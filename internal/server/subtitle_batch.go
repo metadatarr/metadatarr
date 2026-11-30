@@ -330,6 +330,52 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 	s.handleSubtitleBatch(w, r)
 }
 
+// handleRetrySubtitleBatch searches again for the skipped items among keys
+// (all skipped ones when keys is empty), in the background. Body: {"keys": [...]}.
+func (s *Server) handleRetrySubtitleBatch(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var body struct {
+		Keys []string `json:"keys"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, `body must be {"keys": ["<rating key>", ...]}`)
+		return
+	}
+	ctx := r.Context()
+	s.batch.mu.Lock()
+	defer s.batch.mu.Unlock()
+	b, err := s.subtitles.GetBatch(ctx)
+	if err != nil {
+		slog.Error("read subtitle batch", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the batch")
+		return
+	}
+	if b.State != subtitles.BatchDone {
+		writeError(w, http.StatusConflict, "the batch is still running: retry when it is done")
+		return
+	}
+	if len(body.Keys) == 0 {
+		for _, it := range b.Items {
+			body.Keys = append(body.Keys, it.RatingKey)
+		}
+	}
+	n, err := s.subtitles.RetryBatchItems(ctx, body.Keys)
+	if err == nil && n > 0 {
+		err = s.subtitles.SetBatchState(ctx, subtitles.BatchRunning, "")
+	}
+	if err != nil {
+		slog.Error("retry subtitle batch", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not retry")
+		return
+	}
+	if n == 0 {
+		writeError(w, http.StatusBadRequest, "none of these items was skipped")
+		return
+	}
+	s.startBatchWorkerLocked()
+	s.handleSubtitleBatch(w, r)
+}
+
 // handleResumeSubtitleBatch ends a quota pause now (a click: the quota may
 // have been raised, or reset early).
 func (s *Server) handleResumeSubtitleBatch(w http.ResponseWriter, r *http.Request) {

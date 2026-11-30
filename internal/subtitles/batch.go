@@ -129,6 +129,23 @@ func (s *Store) UpdateBatchItem(ctx context.Context, it BatchItem) error {
 	return err
 }
 
+// RetryBatchItems puts the skipped items among keys back in the queue; it
+// returns how many. The caller sets the job running.
+func (s *Store) RetryBatchItems(ctx context.Context, keys []string) (int, error) {
+	n := 0
+	for _, k := range keys {
+		res, err := s.db.ExecContext(ctx, `UPDATE subtitle_batch_items SET status = ?, reason = '', tried = 0
+			WHERE rating_key = ? AND status = ?`, BatchPending, k, BatchSkipped)
+		if err != nil {
+			return n, err
+		}
+		if c, _ := res.RowsAffected(); c > 0 {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // ClearBatch drops the job and its list (the drafts stay).
 func (s *Store) ClearBatch(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM subtitle_batch`); err != nil {
