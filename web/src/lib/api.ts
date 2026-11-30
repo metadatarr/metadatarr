@@ -683,6 +683,7 @@ export type SubtitleOverviewRow = {
 export type SubtitleState =
 	| 'missing'
 	| 'missing_audio'
+	| 'missing_no_ref' // no subtitle, and no readable text track to time one against
 	| 'desync'
 	| 'unchecked'
 	| 'synced'

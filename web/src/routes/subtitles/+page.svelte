@@ -68,7 +68,7 @@
 		else if (busy || moving) timer = setTimeout(load, 15000);
 	});
 	onDestroy(() => clearTimeout(timer));
-	const attention: State[] = ['missing', 'desync', 'unchecked', 'no_reference', 'error'];
+	const attention: State[] = ['missing', 'missing_no_ref', 'desync', 'unchecked', 'no_reference', 'error'];
 	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio)) &&
 			(!foreignEmbedded || (r.embedded.length > 0 && !r.embedded.includes(r.lang)))));
 	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
@@ -76,17 +76,18 @@
 		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, no reference to measure it with, or the measure failed.' },
 		{ value: 'in_progress', label: 'In progress', hint: 'An AI translation or a batch-fix search is running for it. The list refreshes on its own.' },
 		{ value: 'ready', label: 'Ready to apply', hint: 'A draft (AI translation or batch fix) waits for your review: open it in the studio and apply it.' },
-		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language: add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
+		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: find one on OpenSubtitles, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
 		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
 		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was not measured yet. Metadatarr measures it in the background after each scan (it only reads from Plex); a file whose index does not list its subtitles needs a Re-check click (it reads the whole file).' },
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more.` },
-		{ value: 'no_reference', label: 'No reference', hint: 'Has an external subtitle, but no text subtitle in another language to measure it against (image subtitles like PGS cannot be read). Add one in Plex, e.g. an English .srt, then check again.' },
+		{ value: 'no_reference', label: 'No reference', hint: 'No readable text subtitle in another language (image subtitles like PGS cannot be read): a new subtitle cannot be timed or checked, nor the existing one measured, and AI cannot translate. Add one in Plex, e.g. an English .srt, then re-check.' },
 		{ value: 'forced_only', label: 'Forced only', hint: 'The only subtitle in the library language is forced (a few lines, for foreign dialogue): there is no full subtitle to measure.' },
 		{ value: 'all', label: 'All', hint: 'Every movie and episode.' }
 	]);
 	// The No subtitle tab also lists the warnings.
 	const inTab = (s: State, t: Tab) =>
-		t === 'all' || (t === 'attention' ? attention.includes(s) : s === t || (t === 'missing' && s === 'missing_audio'));
+		t === 'all' || (t === 'attention' ? attention.includes(s) : s === t || (t === 'missing' && s === 'missing_audio') ||
+			(t === 'no_reference' && s === 'missing_no_ref'));
 	const tabCount = (t: Tab) => inLibrary.filter((r) => inTab(stateOf(r), t)).length;
 	const libraries = $derived([...new Map(rows.map((r) => [r.library_key, r.library_title])).entries()]);
 	// Episodes stay grouped by show and season (the server lists them in that
@@ -129,6 +130,7 @@
 		const s = stateOf(r);
 		if (s === 'missing') return -1;
 		if (s === 'missing_audio') return 250;
+		if (s === 'missing_no_ref') return 260;
 		if (s === 'ready') return 150;
 		if (s === 'in_progress') return 350;
 		if (s === 'desync' || s === 'synced') return r.check!.score;
@@ -165,7 +167,7 @@
 			else error = (e as Error).message;
 		}
 	}
-	const isMissing = (s: State) => s === 'missing' || s === 'missing_audio';
+	const isMissing = (s: State) => s === 'missing' || s === 'missing_audio' || s === 'missing_no_ref';
 	const noRef = (r: SubtitleOverviewRow) => r.check?.status === 'missing' && r.check.fit === 'no_reference';
 
 	// AI translation of the selected rows (#46): one batch-mode job each, started together so the
@@ -182,7 +184,8 @@
 	let progress = $state('');
 	let plan = $state<{ items: SubtitleOverviewRow[]; skipped: string[]; cost: number } | null>(null);
 	async function estimateSelected() {
-		const items = rows.filter((r) => selected.has(r.rating_key));
+		// Without a reference there is nothing to translate.
+		const items = rows.filter((r) => selected.has(r.rating_key) && r.state !== 'missing_no_ref');
 		const p = { items: [] as SubtitleOverviewRow[], skipped: [] as string[], cost: 0 };
 		error = null;
 		for (const [i, r] of items.entries()) { // one at a time: each reads the reference track from Plex (free, no AI call)
@@ -257,6 +260,7 @@
 	const badge: Record<State, { icon: string; label: string; cls: string }> = {
 		missing: { icon: '✗', label: 'No subtitle', cls: 'bg-cherry' },
 		missing_audio: { icon: '!', label: 'No subtitle', cls: 'bg-sun text-on-fill' },
+		missing_no_ref: { icon: '✗', label: 'No subtitle, no reference', cls: 'bg-cherry' },
 		desync: { icon: '⚠', label: 'Out of sync', cls: 'bg-cherry' },
 		unchecked: { icon: '?', label: 'Not measured', cls: 'bg-paper text-ink' },
 		synced: { icon: '✓', label: 'In sync', cls: 'bg-grass' },

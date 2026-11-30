@@ -583,8 +583,12 @@ the source of an **AI translation** (#20).
   check there records whether a new subtitle has a reference to be timed
   against, and the row says when it has none), *Not measured yet*,
   *Out of sync* (sync quality below `subtitle_sync_threshold`), *In sync*,
-  *No reference* (no text subtitle in another language to measure against:
-  add one in Plex), *Forced only* or *Measure failed*, plus two tabs for
+  *No reference* (no readable text subtitle in another language: the
+  external subtitle can't be measured, or, for a row with no subtitle,
+  `missing_no_ref`, shown "No subtitle, no reference", a new one can't be
+  timed, checked or translated; add one in Plex). *No subtitle* keeps only
+  the rows with a reference, which Find on OpenSubtitles and AI translation
+  can fix; those two bar actions leave the others out, *Forced only* or *Measure failed*, plus two tabs for
   the work in flight (#57): *In progress* (an AI translation is running, shown
   as its step and requests done, e.g. "AI translate 3/10", or the batch fix
   still has to search it; the badge opens the job) and *Ready to apply* (a

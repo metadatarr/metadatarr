@@ -101,7 +101,8 @@ type OverviewRow struct {
 // Row states. StateInProgress and StateReady come from Work.
 const (
 	StateMissing      = "missing"
-	StateMissingAudio = "missing_audio" // no subtitle, but the audio is in the language: a warning
+	StateMissingAudio = "missing_audio"  // no subtitle, but the audio is in the language: a warning
+	StateMissingNoRef = "missing_no_ref" // no subtitle, and no readable text track to time one against
 	StateDesync       = "desync"
 	StateUnchecked    = "unchecked"
 	StateSynced       = "synced"
@@ -149,11 +150,14 @@ func (r *OverviewRow) SetState(threshold int) {
 		r.State = StateReady
 		return
 	}
+	c := r.Check
 	missing := StateMissing
-	if slices.Contains(r.Audio, r.Lang) {
+	switch {
+	case c != nil && c.Status == SyncMissing && c.Fit == FitNoReference:
+		missing = StateMissingNoRef // nothing to time or check a new subtitle against
+	case slices.Contains(r.Audio, r.Lang):
 		missing = StateMissingAudio
 	}
-	c := r.Check
 	switch {
 	case !r.HasLang && (c == nil || c.Status == SyncMissing):
 		r.State = missing

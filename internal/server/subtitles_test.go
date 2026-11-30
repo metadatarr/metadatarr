@@ -312,7 +312,7 @@ func TestSubtitleSyncOverview(t *testing.T) {
 			break
 		}
 	}
-	if got := states(); got != "desync missing synced synced no_reference missing" {
+	if got := states(); got != "desync missing synced synced no_reference missing_no_ref" {
 		t.Errorf("states after the background measure = %s", got)
 	}
 	if n := len(e.pms.Writes()); n != 0 {
