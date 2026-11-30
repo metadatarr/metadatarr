@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import { api, ApiError, aiSteps, usd, type AIJobDetail, type AIJobRequest, type AIStep } from '#lib/api.ts';
@@ -102,7 +103,7 @@
 
 <svelte:head><title>Job #{id} · Metadatarr</title></svelte:head>
 
-<a href="/jobs" class="text-sm text-muted hover:underline">← Jobs</a>
+<BackLink href="/jobs" label="Jobs" />
 
 {#if notFound}
 	<p class="mt-6 card-sticker p-6 text-center">No job #{id}.</p>

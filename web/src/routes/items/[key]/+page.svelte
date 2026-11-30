@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { afterNavigate } from '$app/navigation';
-	import { api, ApiError, type ItemDetail } from '#lib/api.ts';
+	import { api, ApiError, episodeCode, type ItemDetail } from '#lib/api.ts';
+	import BackLink from '#lib/components/BackLink.svelte';
 	import ItemDetailView from '#lib/components/ItemDetailView.svelte';
 
 	const key = $derived(page.params.key ?? '');
@@ -26,19 +26,18 @@
 		if (key) load(key);
 	});
 
-	// Opened from inside the app: Back returns to that page as it was (filters,
-	// page, scroll). Opened directly (new tab, bookmark): fall back to the library.
-	let cameFromApp = $state(false);
-	afterNavigate(({ from }) => {
-		if (from) cameFromApp = true;
-	});
-	function back(e: MouseEvent) {
-		if (cameFromApp && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
-			e.preventDefault();
-			history.back();
-		}
-	}
+	const title = $derived(
+		!item
+			? 'Item'
+			: item.type === 'episode'
+				? `${item.show?.title ?? ''} ${episodeCode(item)}`.trim()
+				: item.type === 'season'
+					? `${item.parent?.title ?? ''} · ${item.title || `Season ${item.season_index}`}`
+					: item.title
+	);
 </script>
+
+<svelte:head><title>{title} · Metadatarr</title></svelte:head>
 
 
 {#if notFound}
@@ -50,7 +49,10 @@
 	<p class="text-muted">Loading…</p>
 {:else}
 	<nav class="flex flex-wrap items-center gap-x-3 text-sm text-muted" aria-label="Breadcrumb">
-		<a href="/libraries/{item.library_key}" onclick={back} class="btn-sticker bg-card px-2.5 py-0.5 text-ink">← Back</a>
+		<BackLink
+			href={item.parent ? `/items/${item.parent.rating_key}` : `/libraries/${item.library_key}`}
+			label={item.parent?.title ?? item.library_title}
+		/>
 		<span>
 			<a href="/libraries/{item.library_key}" class="hover:text-ink">{item.library_title}</a>
 			{#if item.parent}

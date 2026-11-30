@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import Mascot from '#lib/components/Mascot.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import { flag, langName } from '#lib/flags.ts';
@@ -18,21 +19,23 @@
 	let threshold = $state(80);
 	let error = $state<string | null>(null);
 	let loading = $state(true);
-	// The filters survive navigating to an item and back (this browser tab only).
-	type Filters = { library: string; tab: Tab; query: string; sort: 'score' | 'best' | 'title'; audio: string; foreignEmbedded: boolean };
-	const saved: Partial<Filters> = JSON.parse(sessionStorage.getItem('subtitles.filters') ?? '{}');
-	let library = $state(saved.library ?? '');
-	let tab = $state<Tab>(saved.tab ?? 'attention');
-	let query = $state(saved.query ?? '');
-	let sort = $state<Filters['sort']>(saved.sort ?? 'score');
-	let audio = $state(saved.audio ?? '');
+	// The filters live in the URL and are remembered for the next visit.
+	const params = listParams('subtitles');
+	let library = $state(params.get('library'));
+	let tab = $state<Tab>(params.get('tab', 'attention') as Tab);
+	let query = $state(params.get('q'));
+	let sort = $state<'score' | 'best' | 'title'>(params.get('sort', 'score') as 'score' | 'best' | 'title');
+	let audio = $state(params.get('audio'));
 	// Only items with embedded subtitles, none of them in the library language.
-	let foreignEmbedded = $state(saved.foreignEmbedded ?? false);
-	let limit = $state(100);
+	let foreignEmbedded = $state(params.get('foreign') === '1');
+	let limit = $state(Math.max(100, Number(params.get('shown', '100')) || 100));
 	$effect(() => {
-		const f: Filters = { library, tab, query, sort, audio, foreignEmbedded };
-		sessionStorage.setItem('subtitles.filters', JSON.stringify(f));
+		params.save(
+			{ library, tab, q: query.trim(), sort, audio, foreign: foreignEmbedded, shown: limit },
+			{ tab: 'attention', sort: 'score', shown: 100 }
+		);
 	});
+	const restoreScroll = keepScroll('subtitles-scroll');
 
 	async function load() {
 		try {
@@ -44,6 +47,7 @@
 		} finally {
 			loading = false;
 		}
+		restoreScroll();
 	}
 	load();
 
@@ -235,7 +239,7 @@
 	];
 	const refLang = (r: SubtitleOverviewRow, kind: Kind) =>
 		r.check?.status === 'checked' && r.check.reference_kind === kind ? r.check.reference_lang : '';
-	const studioOf = (r: SubtitleOverviewRow) => `/items/${r.rating_key}/subtitles/${r.lang}?from=subtitles`;
+	const studioOf = (r: SubtitleOverviewRow) => `/items/${r.rating_key}/subtitles/${r.lang}`;
 	const nameOf = (r: SubtitleOverviewRow) => (r.show_title ? `${r.show_title} ${episodeCode(r)}` : r.title);
 	const hideBroken = (e: Event) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden');
 </script>

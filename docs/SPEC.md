@@ -328,6 +328,25 @@ others, but the UI shows a failure as ⚠ rather than ✗.
 - `has_square_art` is off by default: only the mobile apps use square art,
   and on a server older than 1.43.0 it would fail for every item.
 
+### Navigation
+
+- Every page below the top level has one "← …" button, named after the page
+  you came from in this tab (e.g. "← Movies", "← Subtitle studio") and going
+  back with `history.back()`, so that page returns as it was (filters, page,
+  scroll). The in-app history of the tab is kept in `sessionStorage`
+  (`metadatarr.history`) so it survives a reload. Opened directly (new tab,
+  bookmark), the button falls back to the parent page: library → Libraries,
+  item → its season/show or its library, item studio → Subtitle studio,
+  job → Jobs, batch fix → Subtitle studio, lab run → Translation lab.
+- Each page sets its title (`… · Metadatarr`), which names it in that button:
+  an episode is `Show S01E02`, a season `Show · Season 1`.
+- Lists keep their state in the URL and remember it for the next visit
+  (`localStorage` `metadatarr.list.{name}`): the subtitle studio
+  `?library=&tab=&q=&sort=&audio=&foreign=&shown=`, missing logos
+  `?library=&type=&bucket=&q=&offset=`, jobs `?state=`. Default values are
+  left out of the URL. Coming back restores the scroll position once the rows
+  are loaded.
+
 ### Missing-logo view (first use case)
 The **Missing logos** page (also linked from the home page) lists every movie,
 show and collection that has no Plex `clearLogo`. Seasons are excluded. Each
@@ -544,7 +563,7 @@ the source of an **AI translation** (#20).
   measures the item's sync again (#131: the selected external track, else the
   newest, i.e. the one just saved; the check is dropped if Plex can't serve it yet); a check that found no subtitle is ignored once a
   scan sees one. A click on a row opens the studio (#130), whose back button
-  then returns to the overview. A *No subtitle* row offers "Find a subtitle"
+  then returns to the overview (see Navigation). A *No subtitle* row offers "Find a subtitle"
   (opens the studio) instead of "Re-check" (#37). The overview is as wide as
   the library page; each row shows the poster (an episode its **show's**
   poster); below `md` the rows are cards (poster, title, sync badge and its

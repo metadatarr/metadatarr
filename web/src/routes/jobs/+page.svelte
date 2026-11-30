@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import { api, usd, type AIJob, type AIJobList } from '#lib/api.ts';
 
 	// AI subtitle translations (#40): running now or through OpenRouter's Batch
 	// API. Each one opens on its own page with every step and cost.
 	let data = $state<AIJobList | null>(null);
 	let error = $state<string | null>(null);
-	let filter = $state<'' | AIJob['state']>('');
+	const params = listParams('jobs');
+	let filter = $state<'' | AIJob['state']>(params.get('state') as '' | AIJob['state']);
+	const restoreScroll = keepScroll('jobs-scroll');
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	async function load() {
@@ -20,8 +23,8 @@
 		if (data?.running) timer = setTimeout(load, 5000);
 	}
 	$effect(() => {
-		void filter;
-		load();
+		params.save({ state: filter });
+		load().then(restoreScroll);
 	});
 	onDestroy(() => clearTimeout(timer));
 

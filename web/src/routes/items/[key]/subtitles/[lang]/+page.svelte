@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { api, ApiError, episodeCode, usd, type AIJob, type AIJobDetail, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
@@ -520,11 +521,7 @@
 <svelte:head><title>Subtitle studio{item ? ` · ${item.show ? `${item.show.title} ${episodeCode(item)}` : item.title}` : ''}</title></svelte:head>
 
 <nav class="flex flex-wrap items-center gap-x-3 text-sm text-muted" aria-label="Breadcrumb">
-	{#if page.url.searchParams.get('from') === 'subtitles'}
-		<a href="/subtitles" class="btn-sticker bg-card text-ink px-2.5 py-0.5 text-ink">← Subtitle studio</a>
-	{:else}
-		<a href="/items/{key}" class="btn-sticker bg-card text-ink px-2.5 py-0.5 text-ink">← {item?.show ? episodeCode(item) : (item?.title ?? 'Item')}</a>
-	{/if}
+	<BackLink href="/subtitles" label="Subtitle studio" />
 	<span>
 		{#if item?.show && item.parent}
 			<a href="/items/{item.show.rating_key}" class="hover:text-ink">{item.show.title}</a>
@@ -533,8 +530,8 @@
 			<span class="mx-1">/</span>
 			<a href="/items/{key}" class="hover:text-ink">{episodeCode(item)}</a>
 			<span class="mx-1">/</span>
-		{:else if page.url.searchParams.get('from') === 'subtitles'}
-			<a href="/items/{key}" class="hover:text-ink">{item?.title ?? ''}</a>
+		{:else if item}
+			<a href="/items/{key}" class="hover:text-ink">{item.title}</a>
 			<span class="mx-1">/</span>
 		{/if}
 		Subtitle studio
