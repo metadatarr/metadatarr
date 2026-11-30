@@ -118,6 +118,15 @@ func TestSubtitleBatch(t *testing.T) {
 	if it := batchItem(t, b, "105"); it.Status != subtitles.BatchPending {
 		t.Errorf("105 = %+v", it)
 	}
+	// The Jobs page lists the paused batch as running, with when it resumes, and counts it.
+	var jobs struct {
+		Others  []otherJob `json:"others"`
+		Running int        `json:"running"`
+	}
+	e.do(http.MethodGet, "/api/jobs?state=running", "").decode(t, &jobs)
+	if len(jobs.Others) != 1 || jobs.Others[0].Kind != "find_subtitles" || jobs.Others[0].Until != "2099-01-01T06:30:00Z" || jobs.Running != 1 {
+		t.Errorf("jobs = %+v", jobs)
+	}
 	// The overview shows each row's batch result: ready drafts with their score, skips, the search to come.
 	var o struct {
 		Items []struct {

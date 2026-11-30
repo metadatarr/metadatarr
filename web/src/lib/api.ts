@@ -542,7 +542,17 @@ export type AIJobRequest = {
 };
 export type AIJobBatch = { id: string; model: string; state: string; provider: string; requests: number; cost: number; submitted_at: string; finished_at: string };
 export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJobBatch[]; prefix: string };
-export type AIJobList = { jobs: AIJob[]; running: number; spent_month: number; balance: number | null };
+export type AIJobList = { jobs: AIJob[]; others: OtherJob[]; running: number; spent_month: number; balance: number | null };
+// Background work listed beside the AI translations (#59): the Find subtitles batch and the batch action.
+export type OtherJob = {
+	kind: 'find_subtitles' | 'bulk';
+	title: string;
+	state: 'running' | 'ready';
+	step: string;
+	until?: string; // a quota pause ends then
+	href: string; // its page
+	updated_at: string;
+};
 
 // Translation lab (#42): variants of the AI translation tried on a sample.
 export type AIStepConfig = { model: string; reasoning: string }; // model '' = off; reasoning '' = the model's default

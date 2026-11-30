@@ -70,6 +70,14 @@ func TestBulkActions(t *testing.T) {
 	if w := e.pms.Writes(); len(w) != 0 {
 		t.Fatalf("preparing wrote to Plex: %v", w)
 	}
+	// The Jobs page lists it, waiting for a review.
+	var jobs struct {
+		Others []otherJob `json:"others"`
+	}
+	e.do(http.MethodGet, "/api/jobs?state=ready", "").decode(t, &jobs)
+	if len(jobs.Others) != 1 || jobs.Others[0].Kind != "bulk" || jobs.Others[0].Step != "1 change to review" || jobs.Others[0].Href != "/bulk" {
+		t.Errorf("jobs others = %+v", jobs.Others)
+	}
 	if r := e.do(http.MethodPost, "/api/bulk/apply", `{"id":99,"keys":["101"]}`); r.Code != http.StatusConflict {
 		t.Errorf("apply another job = %d", r.Code)
 	}

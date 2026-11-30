@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/checks"
@@ -71,7 +72,11 @@ type bulkJob struct {
 	State  string     `json:"state"`
 	Cost   float64    `json:"cost"` // AI text: what the drafts cost
 	Items  []bulkItem `json:"items"`
+	// UpdatedAt is when it last moved (RFC 3339): the Jobs page lists it.
+	UpdatedAt string `json:"updated_at"`
 }
+
+func stamp() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // bulkRunner holds the one bulk job (in memory: a restart drops it).
 type bulkRunner struct {
@@ -118,7 +123,7 @@ func (s *Server) handleStartBulk(w http.ResponseWriter, r *http.Request) {
 	if s.bulk.job != nil {
 		id = s.bulk.job.ID + 1
 	}
-	job := &bulkJob{ID: id, Action: body.Action, Field: body.Field, State: bulkPreparing, Items: []bulkItem{}}
+	job := &bulkJob{ID: id, Action: body.Action, Field: body.Field, State: bulkPreparing, Items: []bulkItem{}, UpdatedAt: stamp()}
 	for _, k := range slices.Compact(body.Keys) {
 		job.Items = append(job.Items, bulkItem{Key: k, Title: k, Status: bulkPending})
 	}
@@ -174,7 +179,7 @@ func (s *Server) handleApplyBulk(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "none of these rows has a change to apply")
 		return
 	}
-	job.State = bulkApplying
+	job.State, job.UpdatedAt = bulkApplying, stamp()
 	// The replayed requests carry the session of the user who clicked Apply.
 	cookies := r.Cookies()
 	go s.applyBulk(job, todo, cookies)
@@ -208,11 +213,12 @@ func (s *Server) prepareBulk(ctx context.Context, job *bulkJob) {
 		s.bulk.mu.Lock()
 		job.Items[i] = it
 		job.Cost += cost
+		job.UpdatedAt = stamp()
 		s.bulk.mu.Unlock()
 	}
 	s.bulk.mu.Lock()
 	if ctx.Err() == nil {
-		job.State = bulkReady
+		job.State, job.UpdatedAt = bulkReady, stamp()
 	}
 	s.bulk.mu.Unlock()
 }
@@ -336,6 +342,7 @@ func (s *Server) applyBulk(job *bulkJob, todo []int, cookies []*http.Cookie) {
 		s.bulk.mu.Lock()
 		if rec.Code >= 200 && rec.Code < 300 {
 			job.Items[i].Status = bulkApplied
+			job.UpdatedAt = stamp()
 		} else {
 			var e struct {
 				Error string `json:"error"`
@@ -346,6 +353,6 @@ func (s *Server) applyBulk(job *bulkJob, todo []int, cookies []*http.Cookie) {
 		s.bulk.mu.Unlock()
 	}
 	s.bulk.mu.Lock()
-	job.State = bulkDone
+	job.State, job.UpdatedAt = bulkDone, stamp()
 	s.bulk.mu.Unlock()
 }

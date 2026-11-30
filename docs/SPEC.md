@@ -382,7 +382,7 @@ confirmation; it runs in the background.
   row ends *applied* or *failed* with the route's error. `DELETE /api/bulk`
   stops a preparation or clears the job (not while applying). One job at a
   time, in memory (a restart drops it); starting another replaces a job not
-  being applied. The Jobs page links to it.
+  being applied. The Jobs page lists it as a job.
 
 ### Missing-logo view (first use case)
 The **Missing logos** page (also linked from the home page) lists every movie,
@@ -966,7 +966,15 @@ Plex: a finished job makes a studio draft, saved by the user as any other.
   `{"jobs", "running", "spent_month", "balance"}`, the balance from
   OpenRouter's `GET /credits`, `null` when unknown): number, item, language,
   mode, step (and its requests done), cost, last update, "Open draft"
-  (`/items/{key}/subtitles/{lang}?draft=<id>`).
+  (`/items/{key}/subtitles/{lang}?draft=<id>`). A click on a row opens its
+  details (Ctrl/⌘ or Shift: a new tab). `"others"` (#59) lists the other
+  background work as rows of the same table, filtered by the same states:
+  the Find subtitles batch (*running* while searching or paused on the
+  download quota, with when it resumes; *ready* when done, with its drafts to
+  apply and skips) and the batch action (*running* while preparing or
+  applying; *ready* while waiting for a review or done), each opening its own
+  page (`/subtitles/batch`, `/bulk`). The badge and `"running"` count them
+  too; they need no AI key.
 - **Detail** (`/jobs/{id}`, `GET /api/jobs/{id}` → `{"job", "requests",
   "batches", "prefix"}`): the steps as a timeline (prepare reused, checks'
   flag count, escalate "nothing to do"), the cost (estimate, spent, at the
