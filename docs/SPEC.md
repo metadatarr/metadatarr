@@ -544,7 +544,17 @@ the source of an **AI translation** (#20).
   against, and the row says when it has none), *Not measured yet*,
   *Out of sync* (sync quality below `subtitle_sync_threshold`), *In sync*,
   *No reference* (no text subtitle in another language to measure against:
-  add one in Plex), *Forced only* or *Measure failed*; the selected tab's meaning is written under the tabs. Each row lists the movie's **audio** languages and the
+  add one in Plex), *Forced only* or *Measure failed*, plus two tabs for
+  the work in flight (#57): *In progress* (an AI translation is running, shown
+  as its step and requests done, e.g. "AI translate 3/10", or the batch fix
+  still has to search it; the badge opens the job) and *Ready to apply* (a
+  draft from an AI translation or the batch fix not uploaded yet, with its
+  sync score; the row opens that draft in the studio). The server computes
+  each row's `state` and `work` (`GET /api/subtitles`): a running job wins
+  over a ready draft, which wins over a batch skip (whose reason is shown
+  under the badge); the row also says when Metadatarr last applied a subtitle
+  (`applied_at`). While rows are in progress or being measured, the overview
+  refreshes every 15 s. The selected tab's meaning is written under the tabs. Each row lists the movie's **audio** languages and the
   languages of its full (not forced) **embedded** and **external** subtitle
   tracks, which the scan records (#131), shown as flags (the language's main
   country; the code when there is none, the name on hover): the scored track is highlighted, the
@@ -556,8 +566,13 @@ the source of an **AI translation** (#20).
   with the video, so it counts as **100 %** with no read (#131). Otherwise the
   external track is scored; forced tracks are skipped (they cover little
   speech by design) and the selected track is preferred.
-  Checks only read, and only on a click ("Check sync of N unchecked", two at
-  a time, or one row): each reads the subtitle and its reference from Plex
+  Sync is **measured in the background** (#57), one item at a time, for the
+  rows never measured (and the *No subtitle* rows not yet known to have a
+  reference), each once per scan of the item; it looks again every 2 minutes
+  when idle (`Deps.SyncMeasureIdle`). It only reads, and never reads a whole
+  file: an embedded reference the file's index doesn't list stays *Not
+  measured yet* until a "Re-check" click on the row (which may read the whole
+  file, §7). Each measure reads the subtitle and its reference from Plex
   and stores the score as is, the score after auto-alignment and the fit
   (`subtitle_sync`, one row per item). Saving a subtitle from the studio
   measures the item's sync again (#131: the selected external track, else the

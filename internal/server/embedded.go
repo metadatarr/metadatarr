@@ -116,6 +116,9 @@ func (st *studio) readEmbedded(ctx context.Context, x subtitleStream) ([]byte, *
 		switch x.container {
 		case "mkv", "webm":
 			cues, err = subtitles.ReadMKV(ctx, r, x.index)
+			if errors.Is(err, subtitles.ErrNotIndexed) && st.noWholeFile {
+				return nil, &apiError{http.StatusConflict, "this file's index doesn't list its subtitles: reading them needs the whole file"}
+			}
 			if errors.Is(err, subtitles.ErrNotIndexed) {
 				slog.Info("matroska cues don't index the subtitle track: reading the whole file", "part", x.partKey, "track", x.index)
 				return nil, st.srv.reads.start(st.pms, store, x.partKey, x.partSize)

@@ -1,0 +1,164 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+	"strconv"
+	"time"
+
+	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/checks"
+	"github.com/metadatarr/metadatarr/internal/settings"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
+)
+
+// Subtitle studio statuses (#57): each overview row's status includes the
+// work in flight (AI translations, the batch fix) and the drafts waiting to
+// be applied; sync is measured in the background, not from a click.
+
+// recentJobs bounds the AI jobs looked at for the overview (newest first).
+const recentJobs = 500
+
+// subtitleOverview lists the overview rows with their work and state.
+func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow, int, error) {
+	rows, err := s.subtitles.Overview(ctx, checks.NormLang)
+	if err != nil {
+		return nil, 0, err
+	}
+	threshold := 80
+	if v, err := s.settings.Get(ctx, settings.KeySubtitleSyncThreshold); err == nil {
+		threshold, _ = strconv.Atoi(v)
+	}
+	work, err := s.rowWork(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range rows {
+		rows[i].Work = work[rows[i].RatingKey+"/"+rows[i].Lang]
+		rows[i].SetState(threshold)
+	}
+	return rows, threshold, nil
+}
+
+// rowWork maps "ratingKey/lang" to its work: a running AI job or batch
+// search first, else a draft not applied yet (the newest), else a batch skip.
+func (s *Server) rowWork(ctx context.Context) (map[string]*subtitles.Work, error) {
+	out := map[string]*subtitles.Work{}
+	set := func(key string, w *subtitles.Work) {
+		if old := out[key]; old == nil || (w.State == subtitles.WorkRunning && old.State != subtitles.WorkRunning) ||
+			(w.State == subtitles.WorkReady && old.State == subtitles.WorkSkipped) {
+			out[key] = w
+		}
+	}
+	unsaved, err := s.subtitles.UnsavedDrafts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.ai != nil {
+		for _, state := range []string{"running", "ready"} {
+			jobs, err := s.ai.Jobs(ctx, state, recentJobs)
+			if err != nil {
+				return nil, err
+			}
+			for _, j := range jobs {
+				if j.Kind != ai.JobKindSubtitle {
+					continue
+				}
+				key := j.RatingKey + "/" + j.Lang
+				if j.State == "running" {
+					set(key, &subtitles.Work{Kind: subtitles.WorkAI, State: subtitles.WorkRunning, JobID: j.ID,
+						Step: j.Step, Done: j.StepDone, Total: j.StepTotal, Score: -1})
+				} else if unsaved[j.DraftID] {
+					set(key, &subtitles.Work{Kind: subtitles.WorkAI, State: subtitles.WorkReady, JobID: j.ID,
+						DraftID: j.DraftID, Score: s.draftScore(ctx, j.RatingKey, j.DraftID)})
+				}
+			}
+		}
+	}
+	b, err := s.subtitles.GetBatch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range b.Items {
+		key := it.RatingKey + "/" + it.Lang
+		switch {
+		case it.Status == subtitles.BatchPending && b.State != subtitles.BatchDone:
+			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkRunning, Score: -1})
+		case (it.Status == subtitles.BatchReady || it.Status == subtitles.BatchPoor) && unsaved[it.DraftID]:
+			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkReady, DraftID: it.DraftID, Score: it.Score})
+		case it.Status == subtitles.BatchSkipped:
+			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkSkipped, Reason: it.Reason, Score: -1})
+		}
+	}
+	return out, nil
+}
+
+// draftScore is a draft's sync quality against its reference (-1: no reference, or unreadable).
+func (s *Server) draftScore(ctx context.Context, ratingKey, id string) int {
+	d, err := s.subtitles.Get(ctx, ratingKey, id)
+	if err != nil || len(d.Reference) == 0 {
+		return -1
+	}
+	return subtitles.Analyze(d.Reference, d.Cues).Score
+}
+
+// measureSyncLoop measures, one item at a time, the sync of the overview rows
+// that need it (only reads from Plex). A row whose measure needs a whole-file
+// read, or failed, waits for its next scan or a Re-check click; rows Plex
+// couldn't be reached for are tried again on the next pass. Idle, it looks
+// again every idle.
+func (s *Server) measureSyncLoop(ctx context.Context, idle time.Duration) {
+	tried := map[string]string{} // rating key -> scanned_at when last tried
+	for ctx.Err() == nil {
+		if s.measurePending(ctx, tried) == 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(idle):
+			}
+		}
+	}
+}
+
+// measurePending measures the rows not tried since their last scan; it returns how many it read.
+func (s *Server) measurePending(ctx context.Context, tried map[string]string) int {
+	rows, _, err := s.subtitleOverview(ctx)
+	if err != nil {
+		slog.Error("background sync measure: overview", "err", err)
+		return 0
+	}
+	n, failed := 0, 0
+	for _, r := range rows {
+		if ctx.Err() != nil || !r.NeedsMeasure() || tried[r.RatingKey] == r.ScannedAt {
+			continue
+		}
+		if failed >= 3 {
+			return n // Plex unreachable: the rows left are tried again later
+		}
+		d, err := s.checks.Detail(ctx, r.RatingKey)
+		if err != nil {
+			continue
+		}
+		st, err := s.newStudio(ctx, d)
+		if err != nil {
+			return n // no Plex server selected (not signed in): try again later
+		}
+		st.noWholeFile = true
+		streams, err := st.streams(ctx)
+		if err != nil {
+			slog.Warn("background sync measure: read item", "item", r.RatingKey, "err", err)
+			failed++
+			continue
+		}
+		failed = 0
+		tried[r.RatingKey] = r.ScannedAt
+		n++
+		// A failed read is not stored as "Measure failed" (it may be a Plex blip); a
+		// whole-file read is left to a Re-check click.
+		if c, apiErr := s.measureSync(ctx, st, streams); apiErr == nil && c.Status != subtitles.SyncError {
+			if err := s.subtitles.SaveSync(ctx, r.RatingKey, &c); err != nil {
+				slog.Error("save subtitle sync check", "err", err)
+			}
+		}
+	}
+	return n
+}

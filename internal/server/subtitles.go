@@ -127,6 +127,9 @@ type studio struct {
 	pms       *plex.PMS
 	threshold int
 	prefs     []string
+	// noWholeFile: an embedded track the file's index doesn't list is not read
+	// (a 409), instead of reading the whole file (the background sync measure).
+	noWholeFile bool
 }
 
 func (s *Server) openStudio(w http.ResponseWriter, r *http.Request) (*studio, bool) {
@@ -810,15 +813,11 @@ func (s *Server) handleSubtitleScores(w http.ResponseWriter, r *http.Request) {
 // handleSubtitleOverview lists every movie and episode with whether it has a subtitle in
 // its library's language and the last sync check of that subtitle.
 func (s *Server) handleSubtitleOverview(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.subtitles.Overview(r.Context(), checks.NormLang)
+	rows, threshold, err := s.subtitleOverview(r.Context())
 	if err != nil {
 		slog.Error("subtitle overview", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not list the items")
 		return
-	}
-	threshold := 80
-	if v, err := s.settings.Get(r.Context(), settings.KeySubtitleSyncThreshold); err == nil {
-		threshold, _ = strconv.Atoi(v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "threshold": threshold})
 }

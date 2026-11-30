@@ -115,6 +115,19 @@ func TestSubtitleStudioAI(t *testing.T) {
 			t.Errorf("prompt lacks %q:\n%s", want, sys)
 		}
 	}
+	// The overview shows the draft as ready to apply, with its score.
+	var o struct {
+		Items []struct {
+			State string          `json:"state"`
+			Work  *subtitles.Work `json:"work"`
+		} `json:"items"`
+	}
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if len(o.Items) != 1 || o.Items[0].State != subtitles.StateReady || o.Items[0].Work == nil ||
+		o.Items[0].Work.Kind != subtitles.WorkAI || o.Items[0].Work.JobID != job.ID || o.Items[0].Work.DraftID != d.ID ||
+		o.Items[0].Work.Score != 100 {
+		t.Errorf("overview with an AI draft = %+v", o.Items)
+	}
 	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+d.ID+"/save", `{}`); r.Code != http.StatusOK {
 		t.Fatalf("save = %d %s", r.Code, r.Body)
 	}

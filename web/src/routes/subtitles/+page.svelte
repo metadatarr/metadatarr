@@ -1,18 +1,20 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { onDestroy } from 'svelte';
 	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import Mascot from '#lib/components/Mascot.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import { flag, langName } from '#lib/flags.ts';
-	import { api, episodeCode, usd, type ApiError, type SubtitleAIEstimate, type SubtitleOverviewRow, type SyncCheck } from '#lib/api.ts';
+	import { api, episodeCode, usd, type ApiError, type SubtitleAIEstimate, type SubtitleOverviewRow, type SubtitleState, type SyncCheck } from '#lib/api.ts';
 
 	// Subtitle studio overview (#105, #21): every movie and episode (grouped by
 	// show and season), whether it has a subtitle in
 	// its library's language, and how well that subtitle is synced with the
 	// reference track. An embedded library-language subtitle counts as 100 %;
-	// external ones are scored, from a click.
+	// external ones are scored in the background (#57).
 	// missing_audio: no subtitle, but the audio is in the library language (a warning, not an issue).
-	type State = 'missing' | 'missing_audio' | 'desync' | 'unchecked' | 'synced' | 'no_reference' | 'forced_only' | 'error';
+	// The server computes each row's state, including the work in flight (#57).
+	type State = SubtitleState;
 	type Tab = 'attention' | State | 'all';
 
 	let rows = $state<SubtitleOverviewRow[]>([]);
@@ -51,32 +53,30 @@
 	}
 	load();
 
-	function stateOf(r: SubtitleOverviewRow): State {
-		const c = r.check;
-		if (!r.has_lang && (!c || c.status === 'missing')) return r.audio.includes(r.lang) ? 'missing_audio' : 'missing';
-		if (!c) return 'unchecked';
-		switch (c.status) {
-			case 'checked':
-				return c.score < threshold ? 'desync' : 'synced';
-			case 'missing':
-				return r.audio.includes(r.lang) ? 'missing_audio' : 'missing';
-			case 'error':
-				return 'error';
-			case 'no_reference':
-				return 'no_reference';
-			default:
-				return 'forced_only';
-		}
-	}
+	const stateOf = (r: SubtitleOverviewRow): State => r.state;
+	// While AI jobs or batch searches run, or sync is being measured in the background, refresh.
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let lastUnchecked = -1;
+	$effect(() => {
+		const busy = rows.filter((r) => r.state === 'in_progress').length;
+		const unchecked = rows.filter((r) => r.state === 'unchecked').length;
+		const moving = unchecked > 0 && unchecked !== lastUnchecked;
+		lastUnchecked = unchecked;
+		clearTimeout(timer);
+		if (busy || moving) timer = setTimeout(load, 15000);
+	});
+	onDestroy(() => clearTimeout(timer));
 	const attention: State[] = ['missing', 'desync', 'unchecked', 'no_reference', 'error'];
 	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio)) &&
 			(!foreignEmbedded || (r.embedded.length > 0 && !r.embedded.includes(r.lang)))));
 	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
 	const tabs = $derived<{ value: Tab; label: string; hint: string }[]>([
 		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, no reference to measure it with, or the measure failed.' },
+		{ value: 'in_progress', label: 'In progress', hint: 'An AI translation or a batch-fix search is running for it. The list refreshes on its own.' },
+		{ value: 'ready', label: 'Ready to apply', hint: 'A draft (AI translation or batch fix) waits for your review: open it in the studio and apply it.' },
 		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language: add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
 		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
-		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was never measured. Click Check: it reads the subtitle and a reference from Plex.' },
+		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was not measured yet. Metadatarr measures it in the background after each scan (it only reads from Plex); a file whose index does not list its subtitles needs a Re-check click (it reads the whole file).' },
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more.` },
 		{ value: 'no_reference', label: 'No reference', hint: 'Has an external subtitle, but no text subtitle in another language to measure it against (image subtitles like PGS cannot be read). Add one in Plex, e.g. an English .srt, then check again.' },
 		{ value: 'forced_only', label: 'Forced only', hint: 'The only subtitle in the library language is forced (a few lines, for foreign dialogue): there is no full subtitle to measure.' },
@@ -111,6 +111,8 @@
 		const s = stateOf(r);
 		if (s === 'missing') return -1;
 		if (s === 'missing_audio') return 250;
+		if (s === 'ready') return 150;
+		if (s === 'in_progress') return 350;
 		if (s === 'desync' || s === 'synced') return r.check!.score;
 		return s === 'error' ? 200 : s === 'unchecked' ? 300 : 400;
 	}
@@ -120,41 +122,20 @@
 		return s === 'desync' || s === 'synced' ? -r.check!.score : 1000 + rank(r);
 	};
 
-	// Checks: two at a time, from a click; each one reads two tracks from Plex.
-	let queue = $state<string[]>([]);
-	let running = $state(new Set<string>());
-	let done = $state(0);
-	let total = $state(0);
-	function check(keys: string[]) {
-		const added = keys.filter((k) => !queue.includes(k) && !running.has(k));
-		queue = [...queue, ...added];
-		total += added.length;
-		pump();
-	}
-	function pump() {
-		while (running.size < 2 && queue.length) {
-			const key = queue[0];
-			queue = queue.slice(1);
-			running = new Set([...running, key]);
-			api<{ check: SyncCheck }>('POST', `/api/items/${key}/subtitles/sync`)
-				.then((r) => {
-					const row = rows.find((x) => x.rating_key === key);
-					if (row) {
-						row.check = r.check;
-						row.source = r.check.status !== 'checked' ? '' : r.check.fit === 'embedded' ? 'embedded' : 'external';
-					}
-				})
-				.catch((e) => (error = `${rows.find((x) => x.rating_key === key)?.title ?? key}: ${(e as Error).message}`))
-				.finally(() => {
-					running.delete(key);
-					running = new Set(running);
-					done++;
-					if (!queue.length && !running.size) done = total = 0;
-					pump();
-				});
+	// Re-check: measures one row's sync now (it reads two tracks from Plex; a whole-file read if needed).
+	let checking = $state(new Set<string>());
+	async function check(key: string) {
+		checking = new Set([...checking, key]);
+		try {
+			await api<{ check: SyncCheck }>('POST', `/api/items/${key}/subtitles/sync`);
+			await load();
+		} catch (e) {
+			error = `${rows.find((x) => x.rating_key === key)?.title ?? key}: ${(e as Error).message}`;
+		} finally {
+			checking.delete(key);
+			checking = new Set(checking);
 		}
 	}
-	const stop = () => ((total -= queue.length), (queue = []));
 
 	// Batch fix (#38): the No subtitle rows the filters show; drafts only, applied from the review list.
 	async function fixMissing() {
@@ -166,12 +147,8 @@
 			else error = (e as Error).message;
 		}
 	}
-	// To check: sync never measured, or no subtitle and not yet known whether a new one has a reference.
 	const isMissing = (s: State) => s === 'missing' || s === 'missing_audio';
 	const noRef = (r: SubtitleOverviewRow) => r.check?.status === 'missing' && r.check.fit === 'no_reference';
-	const needsCheck = (r: SubtitleOverviewRow) =>
-		stateOf(r) === 'unchecked' || (isMissing(stateOf(r)) && !r.check?.reference_kind && !noRef(r));
-	const toCheck = $derived(shown.filter(needsCheck).map((r) => r.rating_key));
 
 	// AI translation of the selected rows (#46): one batch-mode job each, started together so the
 	// worker sends their requests in one OpenRouter batch per model and step.
@@ -229,8 +206,26 @@
 		synced: { icon: '✓', label: 'In sync', cls: 'bg-grass' },
 		no_reference: { icon: '?', label: 'No reference', cls: 'bg-sun text-on-fill' },
 		forced_only: { icon: '–', label: 'Forced only', cls: 'bg-paper text-ink' },
-		error: { icon: '!', label: 'Measure failed', cls: 'bg-sun text-on-fill' }
+		error: { icon: '!', label: 'Measure failed', cls: 'bg-sun text-on-fill' },
+		in_progress: { icon: '◐', label: 'In progress', cls: 'bg-sky' },
+		ready: { icon: '✓', label: 'Draft ready', cls: 'bg-grass' }
 	};
+	// What the work badge says: "AI translate 3/10", "Searching OpenSubtitles", "AI draft 92 %".
+	function workLabel(r: SubtitleOverviewRow) {
+		const w = r.work!;
+		if (w.state === 'running') {
+			if (w.kind === 'batch') return 'Searching OpenSubtitles';
+			return `AI ${w.step}${w.total ? ` ${w.done ?? 0}/${w.total}` : ''}`;
+		}
+		return `${w.kind === 'ai' ? 'AI draft' : 'Draft'}${w.score >= 0 ? ` ${w.score} %` : ''}`;
+	}
+	// A ready draft opens in the studio; a running AI job on its own page.
+	const workHref = (r: SubtitleOverviewRow) =>
+		r.work?.state === 'ready' && r.work.draft_id
+			? `${studioOf(r)}?draft=${r.work.draft_id}`
+			: r.work?.state === 'running' && r.work.job_id
+				? `/jobs/${r.work.job_id}`
+				: studioOf(r);
 	type Kind = 'audio' | 'embedded' | 'external';
 	const kinds: { kind: Kind; label: string }[] = [
 		{ kind: 'audio', label: 'Audio' },
@@ -240,6 +235,7 @@
 	const refLang = (r: SubtitleOverviewRow, kind: Kind) =>
 		r.check?.status === 'checked' && r.check.reference_kind === kind ? r.check.reference_lang : '';
 	const studioOf = (r: SubtitleOverviewRow) => `/items/${r.rating_key}/subtitles/${r.lang}`;
+	const rowHref = (r: SubtitleOverviewRow) => (r.state === 'ready' ? workHref(r) : studioOf(r));
 	const nameOf = (r: SubtitleOverviewRow) => (r.show_title ? `${r.show_title} ${episodeCode(r)}` : r.title);
 	const hideBroken = (e: Event) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden');
 </script>
@@ -269,17 +265,22 @@
 
 {#snippet sync(r: SubtitleOverviewRow, s: State)}
 	{@const c = r.check}
-	<a href={studioOf(r)} aria-label="Open the {r.lang} subtitle of {nameOf(r)} in the studio"
+	<a href={workHref(r)} aria-label="Open the {r.lang} subtitle of {nameOf(r)}{s === 'in_progress' ? ': its job' : ' in the studio'}"
 		class="badge-sticker inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[s].cls}">
-		{badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : badge[s].label}
+		{badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : s === 'in_progress' || s === 'ready' ? workLabel(r) : badge[s].label}
 	</a>
-	{#if isMissing(s)}
+	{#if s === 'ready'}<span class="block text-xs text-muted">review and apply it in the studio</span>
+	{:else if s === 'in_progress'}<span class="block text-xs text-muted">{r.work?.kind === 'ai' ? 'AI translation running' : 'batch fix running'}</span>
+	{:else if s === 'unchecked'}<span class="block text-xs text-muted">measured in the background</span>
+	{:else if isMissing(s)}
 		{#if s === 'missing_audio'}<span class="block text-xs text-muted">{flag(r.lang)} audio: a warning only</span>{/if}
 		{#if noRef(r)}<span class="block text-xs text-muted">no text subtitle to time a new one against</span>{/if}
 	{:else if s === 'no_reference'}<span class="block text-xs text-muted">add a text subtitle in another language</span>
 	{:else if r.source === 'embedded'}<span class="block text-xs text-muted">embedded: in sync by design</span>
 	{:else if r.source === 'external'}<span class="block text-xs text-muted">
 		external {flag(r.lang)} vs {c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}</span>{/if}
+	{#if r.work?.state === 'skipped'}<span class="block max-w-48 text-xs text-muted">batch fix: {r.work.reason}</span>{/if}
+	{#if r.applied_at && s !== 'ready'}<span class="block text-xs text-muted">applied {new Date(r.applied_at).toLocaleDateString()}</span>{/if}
 	{#if r.source === 'external' && c?.stream_title}<span class="block max-w-48 truncate text-xs text-muted" title={c.stream_title}>{c.stream_title}</span>{/if}
 {/snippet}
 
@@ -291,12 +292,17 @@
 
 <!-- No subtitle: nothing to re-check, find one in the studio. -->
 {#snippet action(r: SubtitleOverviewRow, s: State, cls: string)}
-	{#if isMissing(s)}
+	{#if s === 'ready'}
+		<a href={workHref(r)} class="{cls} inline-block rounded border border-line px-2 py-0.5 text-center text-xs font-semibold">Review draft</a>
+	{:else if s === 'in_progress'}
+		{#if r.work?.job_id}<a href="/jobs/{r.work.job_id}" class="{cls} inline-block rounded border border-line px-2 py-0.5 text-center text-xs">Open job</a>{/if}
+	{:else if isMissing(s)}
 		<a href={studioOf(r)} class="{cls} inline-block rounded border border-line px-2 py-0.5 text-center text-xs">Find a subtitle</a>
 	{:else if r.source !== 'embedded'}
 		<button type="button" class="{cls} rounded border border-line px-2 py-0.5 text-xs disabled:opacity-50"
-			disabled={running.has(r.rating_key) || queue.includes(r.rating_key)} onclick={() => check([r.rating_key])}>
-			{running.has(r.rating_key) ? 'Checking…' : r.check ? 'Re-check' : 'Check'}
+			disabled={checking.has(r.rating_key)} onclick={() => check(r.rating_key)}
+			title="Measures the sync now (reads the subtitle and its reference from Plex)">
+			{checking.has(r.rating_key) ? 'Measuring…' : 'Re-check'}
 		</button>
 	{/if}
 {/snippet}
@@ -335,17 +341,6 @@
 		<option value="best">Best sync first</option>
 		<option value="title">Title</option>
 	</select>
-	<span class="ml-auto flex items-center gap-2">
-		{#if total}
-			<span aria-live="polite">Checking {done} / {total}…</span>
-			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={stop}>Stop</button>
-		{:else}
-			<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={!toCheck.length} onclick={() => check(toCheck)}
-				title="Reads each subtitle and its reference from Plex (read only)">
-				{toCheck.length ? `Check ${toCheck.length} not measured` : 'All checked'}
-			</button>
-		{/if}
-	</span>
 </div>
 
 <div class="mt-4 hidden flex-wrap gap-2 md:flex" role="tablist">
@@ -448,7 +443,7 @@
 						</tr>
 					{/if}
 					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5"
-						onclick={(e) => !(e.target as Element).closest('a, button, .select-cell') && goto(studioOf(r))}>
+						onclick={(e) => !(e.target as Element).closest('a, button, .select-cell') && goto(rowHref(r))}>
 						<td class="select-cell p-2"><input type="checkbox" aria-label="Select {nameOf(r)}" checked={selected.has(r.rating_key)}
 							onchange={(e) => toggle([r.rating_key], e.currentTarget.checked)} /></td>
 						<td class="p-2">
@@ -478,8 +473,8 @@
 			{/if}
 			<li>
 				<div role="button" tabindex="0" aria-label="{nameOf(r)}: open in the studio" class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20"
-					onclick={(e) => !(e.target as Element).closest('a, button') && goto(studioOf(r))}
-					onkeydown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), goto(studioOf(r)))}>
+					onclick={(e) => !(e.target as Element).closest('a, button') && goto(rowHref(r))}
+					onkeydown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), goto(rowHref(r)))}>
 					{@render poster(r, 'h-24 w-16')}
 					<div class="min-w-0 flex-1 space-y-2">
 						<div>{@render title(r)}</div>

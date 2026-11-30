@@ -8,9 +8,11 @@ import (
 	"math/rand/v2"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
@@ -247,6 +249,7 @@ func TestSubtitleSyncOverview(t *testing.T) {
 			External  []string             `json:"external"`
 			Source    string               `json:"source"`
 			Check     *subtitles.SyncCheck `json:"check"`
+			State     string               `json:"state"`
 		} `json:"items"`
 		Threshold int `json:"threshold"`
 	}
@@ -259,6 +262,34 @@ func TestSubtitleSyncOverview(t *testing.T) {
 	if a, c := o.Items[0], o.Items[2]; fmt.Sprint(a.Audio, a.Embedded, a.External) != "[en] [] [en fr]" ||
 		fmt.Sprint(c.Embedded, c.External) != "[fr] [en]" || c.Source != "embedded" || c.Check == nil || c.Check.Score != 100 {
 		t.Errorf("track kinds = %+v / %+v", a, c)
+	}
+	states := func() string {
+		var s []string
+		for _, it := range o.Items {
+			s = append(s, it.State)
+		}
+		return strings.Join(s, " ")
+	}
+	if got := states(); got != "unchecked missing synced unchecked unchecked missing" {
+		t.Errorf("states before checks = %s", got)
+	}
+
+	// The background measure reads them all, without a click.
+	bg := e.deps
+	bg.SyncMeasureIdle = time.Hour
+	bgSrv := httptest.NewServer(New(testUI(), bg))
+	t.Cleanup(bgSrv.Close)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+		if o.Items[1].Check != nil && o.Items[5].Check != nil && !strings.Contains(states(), "unchecked") || time.Now().After(deadline) {
+			break
+		}
+	}
+	if got := states(); got != "desync missing synced synced no_reference missing" {
+		t.Errorf("states after the background measure = %s", got)
+	}
+	if n := len(e.pms.Writes()); n != 0 {
+		t.Errorf("the background measure wrote to Plex: %v", e.pms.Writes())
 	}
 
 	want := map[string]struct {
