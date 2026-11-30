@@ -1,6 +1,7 @@
 <script lang="ts">
 	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { api, episodeCode, type SubtitleBatch, type SubtitleBatchItem } from '#lib/api.ts';
 
 	// Batch fix of missing subtitles (#38). The job prepares drafts in the
@@ -9,10 +10,7 @@
 	let data = $state<SubtitleBatch | null>(null);
 	let error = $state<string | null>(null);
 	let unchecked = $state(new Set<string>());
-	let applying = $state<SubtitleBatchItem[]>([]);
-	let applied = $state(0);
 	let busy = $state(false);
-	let dialog: HTMLDialogElement;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	async function load() {
@@ -56,27 +54,16 @@
 			busy = false;
 		}
 	}
-	function confirmApply(list: SubtitleBatchItem[]) {
-		applying = list;
-		applied = 0;
-		dialog.showModal();
-	}
-	// One upload at a time, the studio's save (it restores Plex's subtitle selection).
-	async function apply() {
+	// Applying goes through the batch-action review (#59): it runs in the background.
+	async function review(list: SubtitleBatchItem[]) {
 		busy = true;
-		error = null;
-		for (const it of applying) {
-			try {
-				await api('POST', `/api/items/${it.rating_key}/subtitles/drafts/${it.draft_id}/save`, {});
-				applied++;
-			} catch (e) {
-				error = `${label(it)}: ${(e as Error).message}`;
-				break;
-			}
+		try {
+			await api('POST', '/api/bulk', { action: 'subtitles', keys: list.map((it) => it.rating_key) });
+			goto('/bulk');
+		} catch (e) {
+			error = (e as Error).message;
+			busy = false;
 		}
-		busy = false;
-		dialog.close();
-		await load();
 	}
 	const label = (it: SubtitleBatchItem) =>
 		it.type === 'episode' ? `${it.show_title} ${episodeCode(it)} ${it.title}` : `${it.title}${it.year ? ` (${it.year})` : ''}`;
@@ -122,8 +109,8 @@
 				title="Stops the job and clears this list; the drafts stay in the studio" onclick={() => act('DELETE', '/api/subtitles/batch')}>
 				{data.batch.state === 'done' ? 'Clear the list' : 'Stop and clear'}
 			</button>
-			<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy || !toApply.length} onclick={() => confirmApply(toApply)}>
-				Apply all ≥ {threshold} % ({toApply.length})
+			<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy || !toApply.length} onclick={() => review(toApply)}>
+				Review and apply ({toApply.length})
 			</button>
 		</span>
 	</div>
@@ -147,26 +134,9 @@
 					<a href="/items/{it.rating_key}/subtitles/{it.lang}" class="whitespace-nowrap text-xs underline">Open draft</a>
 				{/if}
 				{#if canApply(it)}
-					<button type="button" class="rounded border border-line px-2 py-0.5 text-xs" disabled={busy} onclick={() => confirmApply([it])}>Apply</button>
+					<button type="button" class="rounded border border-line px-2 py-0.5 text-xs" disabled={busy} onclick={() => review([it])}>Apply…</button>
 				{/if}
 			</li>
 		{/each}
 	</ul>
 {/if}
-
-<dialog bind:this={dialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="apply-title">
-	<h2 id="apply-title" class="text-lg font-semibold">
-		Upload {applying.length === 1 ? 'this subtitle' : `${applying.length} subtitles`} to Plex?
-	</h2>
-	<p class="mt-2 text-sm">
-		Each draft is uploaded as a new subtitle track; the subtitle Plex plays stays the one selected now. Check a draft in
-		the studio first if the release looks wrong: a good sync score can't tell a different cut or language.
-	</p>
-	{#if busy}<p class="mt-2 text-sm" aria-live="polite">Uploading {applied} / {applying.length}…</p>{/if}
-	<div class="mt-4 flex justify-end gap-2">
-		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={() => dialog.close()}>Cancel</button>
-		<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={apply}>
-			{busy ? 'Uploading…' : 'Upload to Plex'}
-		</button>
-	</div>
-</dialog>

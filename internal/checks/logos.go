@@ -467,3 +467,24 @@ func firstNonEmpty(s ...string) string {
 	}
 	return ""
 }
+
+// BestArtwork is the best provider image of a kind (poster, background, logo)
+// for the item's target language, nil when there is none: TMDB's best for
+// posters and backgrounds; for logos, TMDB, fanart.tv and Plex's offers ranked together.
+func BestArtwork(d ItemDetail, kind string) *LogoCandidate {
+	var out []LogoCandidate
+	if d.TMDB != nil {
+		out = tmdbCandidates(d.TMDB.Images[map[string]string{"poster": "poster", "background": "backdrop", "logo": "logo"}[kind]])
+	}
+	if kind == plex.ArtLogo {
+		if d.Fanart != nil {
+			out = append(out, d.Fanart.Logos...)
+		}
+		out = append(out, d.PlexLogos...)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	rankLogos(out, d.TargetLanguage)
+	return &out[0]
+}

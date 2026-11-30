@@ -337,7 +337,8 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   (`metadatarr.history`) so it survives a reload. Opened directly (new tab,
   bookmark), the button falls back to the parent page: library → Libraries,
   item → its season/show or its library, item studio → Subtitle studio,
-  job → Jobs, batch fix → Subtitle studio, lab run → Translation lab.
+  job → Jobs, batch fix → Subtitle studio, lab run → Translation lab,
+  batch-action review → Libraries.
 - Each page sets its title (`… · Metadatarr`), which names it in that button:
   an episode is `Show S01E02`, a season `Show · Season 1`.
 - Lists keep their state in the URL and remember it for the next visit
@@ -346,6 +347,37 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   `?library=&type=&bucket=&q=&offset=`, jobs `?state=`. Default values are
   left out of the URL. Coming back restores the scroll position once the rows
   are loaded.
+
+### Batch actions (#59)
+
+Lists are where the work happens: select rows, pick one action, review, one
+confirmation; it runs in the background.
+
+- **Library table:** a checkbox per row (and one for the page) and, while rows
+  are selected, a sticky action bar: *Confirm TMDB match* (TMDB's best search
+  result, for rows waiting for a match), *Best logo*, *Best poster*, *Best
+  backdrop* (`checks.BestArtwork`: TMDB's best for the target language; for
+  logos TMDB, fanart.tv and Plex's offers ranked together, as in the
+  missing-logo view), *AI title / summary / tagline* (one AI draft per item,
+  billed by OpenRouter: the bar asks first, in the page). A "Missing logo"
+  quick filter (`failing=has_logo`) lists the items to select for *Best logo*.
+- **Subtitle studio:** "Apply N drafts…" for the selected rows *Ready to
+  apply*, and "Review and apply the N drafts shown" on that tab; the batch fix
+  review list opens the same review.
+- **Review page** (`/bulk`): `POST /api/bulk` `{"action":
+  "match|logo|poster|background|ai_text|subtitles", "field": "summary|tagline|title"
+  (ai_text), "keys": [...]}` (1 to 1000) prepares each row in the background,
+  one at a time: what will change (before → after, as text or images) or why
+  there is nothing to do. `GET /api/bulk` (polled while preparing or applying)
+  returns the job; AI text shows what the drafts cost. Rows are checked,
+  except *doubtful* ones (a subtitle draft below the sync threshold or with no
+  score: applying it overrides the save route's check). "Write N changes to
+  Plex" asks once, in the page, then `POST /api/bulk/apply` `{"id", "keys"}`
+  applies the checked rows in the background (see "Editing in Plex"); each
+  row ends *applied* or *failed* with the route's error. `DELETE /api/bulk`
+  stops a preparation or clears the job (not while applying). One job at a
+  time, in memory (a restart drops it); starting another replaces a job not
+  being applied. The Jobs page links to it.
 
 ### Missing-logo view (first use case)
 The **Missing logos** page (also linked from the home page) lists every movie,
@@ -507,9 +539,10 @@ buckets, and it is the default tab.
     downloaded or that was uploaded is deleted; a sidecar `.srt` next to the
     media file may only be hidden by Plex and come back at the next scan
     (unverified; the confirmation says so).
-  - "Fix missing subtitles…" (#38, below): the review list's "Apply" and
-    "Apply all ≥ 80 %" call the save route above once per draft, after an
-    in-page confirmation. The prepare phase never writes to Plex.
+  - **Batch actions** (#59, below): after the review page's in-page
+    confirmation, the server replays the routes above (artwork, fields, TMDB
+    link, subtitle save) once per checked row, in the background, with the
+    session of the user who clicked. Preparing never writes to Plex.
   - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
     metadata refresh keeps it. The item is then re-read from Plex, its checks
     recomputed, and the updated detail returned.
@@ -779,9 +812,9 @@ the source of an **AI translation** (#20).
     `subtitle_batch_items`, the downloads tried per item), so a restart resumes it;
   - the review list (`GET /api/subtitles/batch`, polled): poster, title,
     release and source, sync %, the reason, a link to the studio (it opens the
-    newest draft); a checkbox per *ready* row (all checked), "Apply all ≥ 80 %"
-    and a per-row "Apply" (see "Editing in Plex"). A *poor* draft is applied
-    from the studio, with its override. `DELETE /api/subtitles/batch` stops
+    newest draft); a checkbox per *ready* row (all checked), "Review and apply"
+    and a per-row "Apply…", which open the batch-action review (below) for
+    those drafts. `DELETE /api/subtitles/batch` stops
     the job and clears the list (the drafts stay).
 - **Plex sync** (#114, only reads): once Plex has run its voice-activity
   analysis (`hasVoiceActivity` on the Media), it marks the tracks it can

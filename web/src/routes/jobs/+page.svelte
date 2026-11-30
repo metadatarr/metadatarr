@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
-	import { api, usd, type AIJob, type AIJobList } from '#lib/api.ts';
+	import { api, usd, type AIJob, type AIJobList, type BulkJob } from '#lib/api.ts';
 
 	// AI subtitle translations (#40): running now or through OpenRouter's Batch
 	// API. Each one opens on its own page with every step and cost.
@@ -27,6 +27,11 @@
 		load().then(restoreScroll);
 	});
 	onDestroy(() => clearTimeout(timer));
+
+	// The batch action from a list (#59), if any: it has its own review page.
+	let bulk = $state<BulkJob | null>(null);
+	api<{ job: BulkJob | null }>('GET', '/api/bulk').then((r) => (bulk = r.job)).catch(() => {});
+	const bulkState = { preparing: 'being prepared', ready: 'ready to review', applying: 'being applied', done: 'done' };
 
 	const filters: { key: '' | AIJob['state']; label: string }[] = [
 		{ key: '', label: 'All' },
@@ -71,6 +76,12 @@
 	about half the price (results within 24 h, usually minutes). Open one to see each step, request, token and cost.
 	A finished job makes a studio draft: nothing is written to Plex until you save it there.
 </p>
+{#if bulk}
+	<p class="mt-3 card-sticker p-3 text-sm">
+		Batch action ({bulk.action === 'ai_text' ? `AI ${bulk.field}` : bulk.action}, {bulk.items.length} items): {bulkState[bulk.state]}.
+		<a href="/bulk" class="font-semibold underline">Open it</a>
+	</p>
+{/if}
 
 <div class="mt-4 flex flex-wrap gap-1 text-sm" role="group" aria-label="Filter by state">
 	{#each filters as f (f.key)}

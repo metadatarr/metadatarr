@@ -728,3 +728,25 @@ export type SubtitleBatch = {
 	batch: { state: '' | 'running' | 'paused' | 'done'; paused_until: string; started_at: string; items: SubtitleBatchItem[] };
 	threshold: number;
 };
+
+// A batch action from a list (#59): prepared in the background, reviewed, then
+// applied (only then written to Plex) on the user's click.
+export type BulkAction = 'match' | 'logo' | 'poster' | 'background' | 'ai_text' | 'subtitles';
+export type BulkItem = {
+	rating_key: string;
+	title: string;
+	status: 'pending' | 'ready' | 'skipped' | 'applied' | 'failed';
+	reason?: string;
+	before?: string; // text, or an image URL when image
+	after?: string;
+	image?: boolean;
+	doubtful?: boolean; // starts unchecked in the review
+};
+export type BulkJob = {
+	id: number;
+	action: BulkAction;
+	field?: 'summary' | 'tagline' | 'title';
+	state: 'preparing' | 'ready' | 'applying' | 'done';
+	cost: number;
+	items: BulkItem[];
+};

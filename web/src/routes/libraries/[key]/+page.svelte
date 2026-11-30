@@ -14,6 +14,7 @@
 		type Library,
 		type LibrarySummary,
 		type LinkStatus,
+		type BulkAction,
 		type ScoreBucket
 	} from '#lib/api.ts';
 	import PlexLink from '#lib/components/PlexLink.svelte';
@@ -197,9 +198,34 @@
 		}, 150);
 	}
 
+	// Batch actions (#59): select rows of this page, pick an action; the review page
+	// shows each change before anything is written to Plex.
+	let selected = $state(new Set<string>());
+	const pageKeys = $derived(items.map((it) => it.rating_key));
+	const allSelected = $derived(pageKeys.length > 0 && pageKeys.every((k) => selected.has(k)));
+	function select(keys: string[], on: boolean) {
+		const next = new Set(selected);
+		for (const k of keys) if (on) next.add(k); else next.delete(k);
+		selected = next;
+	}
+	// AI text costs one request per item: the bar asks first (in the page, #75).
+	let aiField = $state('');
+	async function startBulk(action: BulkAction, field = '') {
+		aiField = '';
+		error = null;
+		try {
+			await api('POST', '/api/bulk', { action, field, keys: [...selected] });
+			goto('/bulk');
+		} catch (e) {
+			error = (e as Error).message;
+		}
+	}
+	const hasLogoCheck = $derived(columns.some((c) => c.id === 'has_logo'));
+
 	async function load() {
 		loading = true;
 		error = null;
+		selected = new Set();
 		try {
 			const qs = new URLSearchParams({
 				library: key,
@@ -274,7 +300,7 @@
 	// Items open on their own page; Back returns here. Ctrl/⌘ or middle click
 	// opens a new tab, like a link.
 	function openItem(k: string, e?: MouseEvent) {
-		if ((e?.target as Element | null)?.closest('a')) return; // Plex/TMDB links
+		if ((e?.target as Element | null)?.closest('a, input, label')) return; // Plex/TMDB links, row selection
 		const href = `/items/${k}`;
 		if (e && (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1)) window.open(href, '_blank', 'noopener');
 		else goto(href);
@@ -435,6 +461,12 @@
 </div>
 
 <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
+	{#if hasLogoCheck}
+		<button aria-pressed={failing === 'has_logo'} class="tab-sticker px-3 py-1" title="Items without a logo: select them and apply the best one"
+			onclick={() => ((failing = failing === 'has_logo' ? '' : 'has_logo'), refilter())}>
+			Missing logo <span class="opacity-70">{summary?.failing['has_logo'] ?? 0}</span>
+		</button>
+	{/if}
 	<label class="text-muted" for="failing">Failing check</label>
 	<select id="failing" bind:value={failing} onchange={refilter} class="input-sticker px-2 py-1.5">
 		<option value="">Any</option>
@@ -475,6 +507,8 @@
 				<tr>
 					<th scope="col" aria-sort={ariaSort('title')}
 						class="sticky left-0 z-30 border-b-2 border-line bg-card px-3 py-2 text-left">
+						<input type="checkbox" class="mr-2 align-middle" aria-label="Select every row of this page" checked={allSelected}
+							onchange={(e) => select(pageKeys, e.currentTarget.checked)} />
 						<button class="font-semibold hover:text-link" onclick={() => toggleSort('title')}>Title {arrow('title')}</button>
 					</th>
 					<th scope="col" aria-sort={ariaSort('score')} class="border-b-2 border-line px-2 py-2">
@@ -495,6 +529,8 @@
 						onclick={(e) => openItem(it.rating_key, e)} onauxclick={(e) => e.button === 1 && openItem(it.rating_key, e)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
 						<td class="sticky left-0 z-10 border-b border-line/20 bg-card px-3 py-1.5 group-hover:bg-[color-mix(in_srgb,var(--color-sun)_20%,var(--color-card))]">
 							<div class="flex min-w-56 items-center gap-3">
+								<input type="checkbox" aria-label="Select {itemTitle(it)}" checked={selected.has(it.rating_key)}
+									onchange={(e) => select([it.rating_key], e.currentTarget.checked)} />
 								{@render poster(it, 'h-12 w-8')}
 								<div class="min-w-0">
 									<div class="truncate font-medium">{itemTitle(it)}</div>
@@ -534,6 +570,8 @@
 				<div role="button" tabindex="0" aria-label="{itemTitle(it)}: open details"
 					class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20"
 					onclick={(e) => openItem(it.rating_key, e)} onauxclick={(e) => e.button === 1 && openItem(it.rating_key, e)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
+					<input type="checkbox" class="self-start" aria-label="Select {itemTitle(it)}" checked={selected.has(it.rating_key)}
+						onchange={(e) => select([it.rating_key], e.currentTarget.checked)} />
 					{@render poster(it, 'h-24 w-16')}
 					<div class="min-w-0 flex-1">
 						<div class="flex items-start justify-between gap-2">
@@ -571,5 +609,31 @@
 		<span>{offset + 1}–{Math.min(offset + PAGE, total)} of {total}</span>
 		<button class="btn-sticker bg-card text-ink px-3 py-1"
 			disabled={offset + PAGE >= total} onclick={() => go(PAGE)}>Next</button>
+	</div>
+{/if}
+
+{#if selected.size}
+	<div class="sticky bottom-3 z-40 mt-4 flex flex-wrap items-center gap-2 card-sticker bg-card p-3 text-sm" role="toolbar" aria-label="Batch actions">
+		<span class="font-semibold">{selected.size} selected</span>
+		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => startBulk('match')}
+			title="Accepts TMDB's best search result for the rows waiting for a match">Confirm TMDB match</button>
+		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => startBulk('logo')}>Best logo</button>
+		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => startBulk('poster')}>Best poster</button>
+		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => startBulk('background')}>Best backdrop</button>
+		<select bind:value={aiField} aria-label="AI text" class="input-sticker px-2 py-1">
+			<option value="">AI text…</option>
+			<option value="title">AI title</option>
+			<option value="summary">AI summary</option>
+			<option value="tagline">AI tagline</option>
+		</select>
+		{#if aiField}
+			<span class="flex flex-wrap items-center gap-2 rounded-xl bg-sun/30 px-2 py-1">
+				Ask the AI model for a {aiField} for {selected.size} item{selected.size === 1 ? '' : 's'}: one request each, billed by OpenRouter.
+				<button type="button" class="btn-sticker px-2 py-0.5 font-semibold" onclick={() => startBulk('ai_text', aiField)}>Ask AI</button>
+				<button type="button" class="rounded px-1 text-muted underline" onclick={() => (aiField = '')}>Cancel</button>
+			</span>
+		{/if}
+		<span class="text-xs text-muted">You review every change before it is written.</span>
+		<button type="button" class="ml-auto rounded-xl px-2.5 py-1 text-muted hover:bg-paper" onclick={() => (selected = new Set())}>Clear</button>
 	</div>
 {/if}

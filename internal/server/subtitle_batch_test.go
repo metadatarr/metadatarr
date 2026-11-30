@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -200,6 +201,25 @@ func TestSubtitleBatch(t *testing.T) {
 	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
 	if s, w, at := row("105"); s != subtitles.StateSynced || w.Kind != "" || at == "" {
 		t.Errorf("105 overview after apply = %s %+v %q", s, w, at)
+	}
+
+	// The ready drafts, applied in one batch action (#59).
+	e.do(http.MethodPost, "/api/bulk", `{"action":"subtitles","keys":["101","103","104"]}`)
+	bk := e.waitBulk(bulkReady)
+	if st, _, after := bk.item(t, "101"); st != bulkReady || !strings.Contains(after, "OpenSubtitles") {
+		t.Errorf("bulk 101 = %s %s", st, after)
+	}
+	if st, _, _ := bk.item(t, "103"); st != bulkSkipped {
+		t.Errorf("bulk 103 = %s", st)
+	}
+	e.do(http.MethodPost, "/api/bulk/apply", fmt.Sprintf(`{"id":%d,"keys":["101","104"]}`, bk.Job.ID))
+	bk = e.waitBulk(bulkDone)
+	if st, reason, _ := bk.item(t, "104"); st != bulkApplied {
+		t.Errorf("bulk 104 = %s %s", st, reason)
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "POST /library/metadata/101/subtitles") ||
+		!strings.Contains(w, "POST /library/metadata/104/subtitles") {
+		t.Errorf("bulk subtitle writes = %s", w)
 	}
 
 	if r := e.do(http.MethodDelete, "/api/subtitles/batch", ""); r.Code != http.StatusNoContent {

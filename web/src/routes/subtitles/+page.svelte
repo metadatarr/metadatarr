@@ -198,6 +198,18 @@
 		else goto('/jobs');
 	}
 
+	// One review for every ready draft (AI translations and the batch fix, #59).
+	const readySelected = $derived(rows.filter((r) => selected.has(r.rating_key) && r.state === 'ready').map((r) => r.rating_key));
+	async function reviewDrafts(keys: string[]) {
+		error = null;
+		try {
+			await api('POST', '/api/bulk', { action: 'subtitles', keys });
+			goto('/bulk');
+		} catch (e) {
+			error = (e as Error).message;
+		}
+	}
+
 	const badge: Record<State, { icon: string; label: string; cls: string }> = {
 		missing: { icon: '✗', label: 'No subtitle', cls: 'bg-cherry' },
 		missing_audio: { icon: '!', label: 'No subtitle', cls: 'bg-sun text-on-fill' },
@@ -363,6 +375,10 @@
 		{:else if !plan}
 			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
 				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
+			{#if readySelected.length}
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => reviewDrafts(readySelected)}
+					title="Lists the drafts with their sync score; nothing is written to Plex before you apply them">Apply {readySelected.length} draft{readySelected.length === 1 ? '' : 's'}…</button>
+			{/if}
 			<button type="button" class="rounded px-2 py-1 text-muted underline" onclick={() => (selected = new Set())}>Clear</button>
 		{/if}
 	</div>
@@ -386,6 +402,13 @@
 			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (plan = null)}>Cancel</button>
 		</div>
 	</div>
+{/if}
+{#if tab === 'ready' && shown.length}
+	<p class="mt-2 text-sm">
+		<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => reviewDrafts(shownKeys)}>
+			Review and apply the {shown.length} draft{shown.length === 1 ? '' : 's'} shown…
+		</button>
+	</p>
 {/if}
 {#if tab === 'missing'}
 	<p class="mt-2 text-sm">
