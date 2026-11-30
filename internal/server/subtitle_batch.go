@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -138,9 +139,10 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem) 
 		slog.Warn("subtitle batch: read item", "item", it.RatingKey, "err", err)
 		return skip(it, "could not read the item from Plex")
 	}
+	// An external subtitle in the language may be replaced (out of sync); an embedded one is in sync by design.
 	for _, x := range subtitleStreams(m) {
-		if x.Language == it.Lang {
-			return skip(it, "already has a subtitle in this language")
+		if x.Language == it.Lang && x.Kind != "external" && !x.Forced {
+			return skip(it, "already has an embedded subtitle in this language")
 		}
 	}
 	ref, refID, apiErr := st.readReference(ctx, 0, it.Lang)
@@ -284,15 +286,27 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "could not read the OpenSubtitles.com settings")
 		return
 	}
-	rows, err := s.subtitles.Overview(ctx, checks.NormLang)
+	// Checked first: the rows of a running batch show as in progress, not as missing.
+	s.batch.mu.Lock()
+	defer s.batch.mu.Unlock()
+	if b, err := s.subtitles.GetBatch(ctx); err != nil {
+		slog.Error("read subtitle batch", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the batch")
+		return
+	} else if b.State == subtitles.BatchRunning || b.State == subtitles.BatchPaused {
+		writeError(w, http.StatusConflict, "a batch is already running")
+		return
+	}
+	rows, _, err := s.subtitleOverview(ctx)
 	if err != nil {
 		slog.Error("subtitle overview", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not list the items")
 		return
 	}
+	// Rows without a subtitle, or whose subtitle is out of sync or couldn't be measured (#59).
 	missing := map[string]string{}
 	for _, x := range rows {
-		if !x.HasLang && (x.Check == nil || x.Check.Status == subtitles.SyncMissing) {
+		if slices.Contains([]string{subtitles.StateMissing, subtitles.StateMissingAudio, subtitles.StateDesync, subtitles.StateError}, x.State) {
 			missing[x.RatingKey] = x.Lang
 		}
 	}
@@ -304,22 +318,58 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if len(items) == 0 {
-		writeError(w, http.StatusBadRequest, "none of these items is missing its subtitle")
-		return
-	}
-	s.batch.mu.Lock()
-	defer s.batch.mu.Unlock()
-	if b, err := s.subtitles.GetBatch(ctx); err != nil {
-		slog.Error("read subtitle batch", "err", err)
-		writeError(w, http.StatusInternalServerError, "could not read the batch")
-		return
-	} else if b.State == subtitles.BatchRunning || b.State == subtitles.BatchPaused {
-		writeError(w, http.StatusConflict, "a batch is already running")
+		writeError(w, http.StatusBadRequest, "none of these items lacks a subtitle or has one out of sync")
 		return
 	}
 	if err := s.subtitles.StartBatch(ctx, items); err != nil {
 		slog.Error("start subtitle batch", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not start the batch")
+		return
+	}
+	s.startBatchWorkerLocked()
+	s.handleSubtitleBatch(w, r)
+}
+
+// handleRetrySubtitleBatch searches again for the skipped items among keys
+// (all skipped ones when keys is empty), in the background. Body: {"keys": [...]}.
+func (s *Server) handleRetrySubtitleBatch(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var body struct {
+		Keys []string `json:"keys"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, `body must be {"keys": ["<rating key>", ...]}`)
+		return
+	}
+	ctx := r.Context()
+	s.batch.mu.Lock()
+	defer s.batch.mu.Unlock()
+	b, err := s.subtitles.GetBatch(ctx)
+	if err != nil {
+		slog.Error("read subtitle batch", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the batch")
+		return
+	}
+	if b.State != subtitles.BatchDone {
+		writeError(w, http.StatusConflict, "the batch is still running: retry when it is done")
+		return
+	}
+	if len(body.Keys) == 0 {
+		for _, it := range b.Items {
+			body.Keys = append(body.Keys, it.RatingKey)
+		}
+	}
+	n, err := s.subtitles.RetryBatchItems(ctx, body.Keys)
+	if err == nil && n > 0 {
+		err = s.subtitles.SetBatchState(ctx, subtitles.BatchRunning, "")
+	}
+	if err != nil {
+		slog.Error("retry subtitle batch", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not retry")
+		return
+	}
+	if n == 0 {
+		writeError(w, http.StatusBadRequest, "none of these items was skipped")
 		return
 	}
 	s.startBatchWorkerLocked()

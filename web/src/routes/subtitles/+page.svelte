@@ -41,9 +41,10 @@
 
 	async function load() {
 		try {
-			const r = await api<{ items: SubtitleOverviewRow[]; threshold: number }>('GET', '/api/subtitles');
+			const r = await api<{ items: SubtitleOverviewRow[]; threshold: number; measuring: string[] }>('GET', '/api/subtitles');
 			rows = r.items;
 			threshold = r.threshold;
+			measuring = r.measuring ?? [];
 		} catch (e) {
 			error = (e as Error).message;
 		} finally {
@@ -63,28 +64,31 @@
 		const moving = unchecked > 0 && unchecked !== lastUnchecked;
 		lastUnchecked = unchecked;
 		clearTimeout(timer);
-		if (busy || moving) timer = setTimeout(load, 15000);
+		if (measuring.length) timer = setTimeout(load, 3000);
+		else if (busy || moving) timer = setTimeout(load, 15000);
 	});
 	onDestroy(() => clearTimeout(timer));
-	const attention: State[] = ['missing', 'desync', 'unchecked', 'no_reference', 'error'];
+	// What Metadatarr can act on: rows with no reference wait for a text subtitle to be added in Plex (their own tab).
+	const attention: State[] = ['missing', 'desync', 'unchecked', 'error'];
 	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio)) &&
 			(!foreignEmbedded || (r.embedded.length > 0 && !r.embedded.includes(r.lang)))));
 	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
 	const tabs = $derived<{ value: Tab; label: string; hint: string }[]>([
-		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, no reference to measure it with, or the measure failed.' },
+		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, or the measure failed. Rows with no reference are in their own tab.' },
 		{ value: 'in_progress', label: 'In progress', hint: 'An AI translation or a batch-fix search is running for it. The list refreshes on its own.' },
 		{ value: 'ready', label: 'Ready to apply', hint: 'A draft (AI translation or batch fix) waits for your review: open it in the studio and apply it.' },
-		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language: add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
+		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: find one on OpenSubtitles, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
 		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
 		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was not measured yet. Metadatarr measures it in the background after each scan (it only reads from Plex); a file whose index does not list its subtitles needs a Re-check click (it reads the whole file).' },
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more.` },
-		{ value: 'no_reference', label: 'No reference', hint: 'Has an external subtitle, but no text subtitle in another language to measure it against (image subtitles like PGS cannot be read). Add one in Plex, e.g. an English .srt, then check again.' },
+		{ value: 'no_reference', label: 'No reference', hint: 'No readable text subtitle in another language (image subtitles like PGS cannot be read): a new subtitle cannot be timed or checked, nor the existing one measured, and AI cannot translate. Add one in Plex, e.g. an English .srt, then re-check.' },
 		{ value: 'forced_only', label: 'Forced only', hint: 'The only subtitle in the library language is forced (a few lines, for foreign dialogue): there is no full subtitle to measure.' },
 		{ value: 'all', label: 'All', hint: 'Every movie and episode.' }
 	]);
 	// The No subtitle tab also lists the warnings.
 	const inTab = (s: State, t: Tab) =>
-		t === 'all' || (t === 'attention' ? attention.includes(s) : s === t || (t === 'missing' && s === 'missing_audio'));
+		t === 'all' || (t === 'attention' ? attention.includes(s) : s === t || (t === 'missing' && s === 'missing_audio') ||
+			(t === 'no_reference' && s === 'missing_no_ref'));
 	const tabCount = (t: Tab) => inLibrary.filter((r) => inTab(stateOf(r), t)).length;
 	const libraries = $derived([...new Map(rows.map((r) => [r.library_key, r.library_title])).entries()]);
 	// Episodes stay grouped by show and season (the server lists them in that
@@ -98,19 +102,36 @@
 	});
 	const matches = (r: SubtitleOverviewRow, q: string) =>
 		r.title.toLowerCase().includes(q) || !!r.show_title?.toLowerCase().includes(q);
-	const shown = $derived(
-		inLibrary
-			.filter((r) => inTab(stateOf(r), tab))
-			.filter((r) => !query || matches(r, query.toLowerCase()))
-			.toSorted((a, b) => groupRank.get(groupOf(a))! - groupRank.get(groupOf(b))! ||
-				(sort === 'score' ? rank(a) - rank(b) : sort === 'best' ? best(a) - best(b) : 0) || order.get(a.rating_key)! - order.get(b.rating_key)!)
-	);
+	// Season rows: "Show all" adds the season's episodes the tab or search hides; ▾ collapses it.
+	let expanded = $state(new Set<string>());
+	let collapsed = $state(new Set<string>());
+	const flip = (set: Set<string>, g: string) => {
+		const next = new Set(set);
+		if (!next.delete(g)) next.add(g);
+		return next;
+	};
+	const seasonSize = $derived.by(() => {
+		const m = new Map<string, number>();
+		for (const r of inLibrary) if (r.type === 'episode') m.set(groupOf(r), (m.get(groupOf(r)) ?? 0) + 1);
+		return m;
+	});
+	const shown = $derived.by(() => {
+		const matched = inLibrary.filter((r) => inTab(stateOf(r), tab) && (!query || matches(r, query.toLowerCase())));
+		const keys = new Set(matched.map((r) => r.rating_key));
+		const groups = new Set(matched.map(groupOf));
+		const extra = inLibrary.filter((r) => r.type === 'episode' && !keys.has(r.rating_key) && expanded.has(groupOf(r)) && groups.has(groupOf(r)));
+		// Episodes stay in episode order (the server's); the sort orders the movies.
+		return [...matched, ...extra].toSorted((a, b) => groupRank.get(groupOf(a))! - groupRank.get(groupOf(b))! ||
+			(a.type === 'episode' ? 0 : sort === 'score' ? rank(a) - rank(b) : sort === 'best' ? best(a) - best(b) : 0) ||
+			order.get(a.rating_key)! - order.get(b.rating_key)!);
+	});
 	const visible = $derived(shown.slice(0, limit));
 	// Worst first: missing, then by score, then unchecked and the rest.
 	function rank(r: SubtitleOverviewRow) {
 		const s = stateOf(r);
 		if (s === 'missing') return -1;
 		if (s === 'missing_audio') return 250;
+		if (s === 'missing_no_ref') return 260;
 		if (s === 'ready') return 150;
 		if (s === 'in_progress') return 350;
 		if (s === 'desync' || s === 'synced') return r.check!.score;
@@ -147,7 +168,7 @@
 			else error = (e as Error).message;
 		}
 	}
-	const isMissing = (s: State) => s === 'missing' || s === 'missing_audio';
+	const isMissing = (s: State) => s === 'missing' || s === 'missing_audio' || s === 'missing_no_ref';
 	const noRef = (r: SubtitleOverviewRow) => r.check?.status === 'missing' && r.check.fit === 'no_reference';
 
 	// AI translation of the selected rows (#46): one batch-mode job each, started together so the
@@ -164,7 +185,8 @@
 	let progress = $state('');
 	let plan = $state<{ items: SubtitleOverviewRow[]; skipped: string[]; cost: number } | null>(null);
 	async function estimateSelected() {
-		const items = rows.filter((r) => selected.has(r.rating_key));
+		// Without a reference there is nothing to translate.
+		const items = rows.filter((r) => selected.has(r.rating_key) && r.state !== 'missing_no_ref');
 		const p = { items: [] as SubtitleOverviewRow[], skipped: [] as string[], cost: 0 };
 		error = null;
 		for (const [i, r] of items.entries()) { // one at a time: each reads the reference track from Plex (free, no AI call)
@@ -195,12 +217,51 @@
 		}
 		progress = '';
 		if (failed.length) error = `Not started: ${failed.join('; ')}`;
-		else goto('/jobs');
+		else goto('/jobs?state=running'); // the jobs just started, whatever filter Jobs remembers
+	}
+
+	// One review for every ready draft (AI translations and the batch fix, #59).
+	const readySelected = $derived(rows.filter((r) => selected.has(r.rating_key) && r.state === 'ready').map((r) => r.rating_key));
+	// Find a subtitle for the selected rows without one, out of sync or not measurable: the batch
+	// fix downloads the best OpenSubtitles.com candidates and measures their sync (drafts only).
+	const findable = $derived(rows.filter((r) => selected.has(r.rating_key) &&
+		['missing', 'missing_audio', 'desync', 'error'].includes(r.state)).map((r) => r.rating_key));
+	async function findSelected() {
+		error = null;
+		try {
+			await api('POST', '/api/subtitles/batch', { keys: findable });
+			goto('/subtitles/batch');
+		} catch (e) {
+			if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/subtitles/batch');
+			else error = (e as Error).message;
+		}
+	}
+
+	// Re-check of the selected rows: queued on the server, measured in the background.
+	let measuring = $state<string[]>([]);
+	async function recheckSelected() {
+		error = null;
+		try {
+			measuring = (await api<{ measuring: string[] }>('POST', '/api/subtitles/recheck', { keys: [...selected] })).measuring ?? [];
+			selected = new Set();
+		} catch (e) {
+			error = (e as Error).message;
+		}
+	}
+	async function reviewDrafts(keys: string[]) {
+		error = null;
+		try {
+			await api('POST', '/api/bulk', { action: 'subtitles', keys });
+			goto('/bulk');
+		} catch (e) {
+			error = (e as Error).message;
+		}
 	}
 
 	const badge: Record<State, { icon: string; label: string; cls: string }> = {
 		missing: { icon: '✗', label: 'No subtitle', cls: 'bg-cherry' },
 		missing_audio: { icon: '!', label: 'No subtitle', cls: 'bg-sun text-on-fill' },
+		missing_no_ref: { icon: '✗', label: 'No subtitle, no reference', cls: 'bg-cherry' },
 		desync: { icon: '⚠', label: 'Out of sync', cls: 'bg-cherry' },
 		unchecked: { icon: '?', label: 'Not measured', cls: 'bg-paper text-ink' },
 		synced: { icon: '✓', label: 'In sync', cls: 'bg-grass' },
@@ -210,11 +271,11 @@
 		in_progress: { icon: '◐', label: 'In progress', cls: 'bg-sky' },
 		ready: { icon: '✓', label: 'Draft ready', cls: 'bg-grass' }
 	};
-	// What the work badge says: "AI translate 3/10", "Searching OpenSubtitles", "AI draft 92 %".
+	// What the work badge says: "AI translate 3/10", "Finding a subtitle", "Waiting for the quota", "AI draft 92 %".
 	function workLabel(r: SubtitleOverviewRow) {
 		const w = r.work!;
 		if (w.state === 'running') {
-			if (w.kind === 'batch') return 'Searching OpenSubtitles';
+			if (w.kind === 'batch') return w.until ? 'Waiting for the quota' : 'Finding a subtitle';
 			return `AI ${w.step}${w.total ? ` ${w.done ?? 0}/${w.total}` : ''}`;
 		}
 		return `${w.kind === 'ai' ? 'AI draft' : 'Draft'}${w.score >= 0 ? ` ${w.score} %` : ''}`;
@@ -267,10 +328,12 @@
 	{@const c = r.check}
 	<a href={workHref(r)} aria-label="Open the {r.lang} subtitle of {nameOf(r)}{s === 'in_progress' ? ': its job' : ' in the studio'}"
 		class="badge-sticker inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[s].cls}">
-		{badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : s === 'in_progress' || s === 'ready' ? workLabel(r) : badge[s].label}
+		{s === 'in_progress' && r.work?.until ? '⏸' : badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : s === 'in_progress' || s === 'ready' ? workLabel(r) : badge[s].label}
 	</a>
 	{#if s === 'ready'}<span class="block text-xs text-muted">review and apply it in the studio</span>
-	{:else if s === 'in_progress'}<span class="block text-xs text-muted">{r.work?.kind === 'ai' ? 'AI translation running' : 'batch fix running'}</span>
+	{:else if s === 'in_progress'}<span class="block text-xs text-muted">{r.work?.kind === 'ai' ? 'AI translation running'
+		: r.work?.until ? `OpenSubtitles download quota used up: resumes at ${new Date(r.work.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+		: 'Find subtitles batch: queued or searching'}</span>
 	{:else if s === 'unchecked'}<span class="block text-xs text-muted">measured in the background</span>
 	{:else if isMissing(s)}
 		{#if s === 'missing_audio'}<span class="block text-xs text-muted">{flag(r.lang)} audio: a warning only</span>{/if}
@@ -287,10 +350,11 @@
 {#snippet aligned(r: SubtitleOverviewRow)}
 	{@const c = r.check}
 	<span class={c!.aligned_score >= threshold ? 'text-ok' : 'text-danger'}>{c!.aligned_score} %</span>
-	<span class="block text-xs text-muted">{c!.fit}</span>
+	<!-- A split fit lists every cut: one line, the whole of it on hover. -->
+	<span class="block max-w-48 truncate text-xs text-muted" title={c!.fit}>{c!.fit}</span>
 {/snippet}
 
-<!-- No subtitle: nothing to re-check, find one in the studio. -->
+<!-- Cards only (the table acts through the selection bar). No subtitle: nothing to re-check, find one in the studio. -->
 {#snippet action(r: SubtitleOverviewRow, s: State, cls: string)}
 	{#if s === 'ready'}
 		<a href={workHref(r)} class="{cls} inline-block rounded border border-line px-2 py-0.5 text-center text-xs font-semibold">Review draft</a>
@@ -300,18 +364,31 @@
 		<a href={studioOf(r)} class="{cls} inline-block rounded border border-line px-2 py-0.5 text-center text-xs">Find a subtitle</a>
 	{:else if r.source !== 'embedded'}
 		<button type="button" class="{cls} rounded border border-line px-2 py-0.5 text-xs disabled:opacity-50"
-			disabled={checking.has(r.rating_key)} onclick={() => check(r.rating_key)}
+			disabled={checking.has(r.rating_key) || measuring.includes(r.rating_key)} onclick={() => check(r.rating_key)}
 			title="Measures the sync now (reads the subtitle and its reference from Plex)">
-			{checking.has(r.rating_key) ? 'Measuring…' : 'Re-check'}
+			{checking.has(r.rating_key) || measuring.includes(r.rating_key) ? 'Measuring…' : 'Re-check'}
 		</button>
 	{/if}
 {/snippet}
 
 {#snippet group(r: SubtitleOverviewRow)}
+	{@const g = groupOf(r)}
+	{@const n = groupKeys(r).length}
+	{@const size = seasonSize.get(g) ?? n}
+	<button type="button" class="mr-1 inline-block w-5 text-muted hover:text-ink" aria-expanded={!collapsed.has(g)}
+		aria-label="{collapsed.has(g) ? 'Show' : 'Hide'} {r.show_title} season {r.season_index}" onclick={() => (collapsed = flip(collapsed, g))}>
+		{collapsed.has(g) ? '▸' : '▾'}
+	</button>
 	<a href="/items/{r.show_key}" class="hover:underline">{r.show_title}</a>
 	<span class="mx-1 text-muted">·</span>
 	<a href="/items/{r.season_key}" class="font-normal hover:underline">{r.season_index ? `Season ${r.season_index}` : 'Specials'}</a>
 	{#if !library && libraries.length > 1}<span class="ml-2 text-xs font-normal text-muted">{r.library_title}</span>{/if}
+	<span class="ml-2 text-xs font-normal text-muted">{n} of {size} episode{size === 1 ? '' : 's'}</span>
+	{#if size > n || expanded.has(g)}
+		<button type="button" class="ml-2 rounded border border-line px-2 py-0.5 text-xs font-normal" onclick={() => (expanded = flip(expanded, g))}>
+			{expanded.has(g) ? 'Only the ones in this tab' : `Show all ${size}`}
+		</button>
+	{/if}
 {/snippet}
 
 <svelte:head><title>Subtitle studio · Metadatarr</title></svelte:head>
@@ -355,37 +432,15 @@
 	{#each tabs as t (t.value)}<option value={t.value}>{t.label} ({tabCount(t.value)})</option>{/each}
 </select>
 <p class="mt-2 text-sm text-muted">{tabs.find((t) => t.value === tab)?.hint}</p>
-{#if selected.size || progress}
-	<div class="mt-3 flex flex-wrap items-center gap-2 text-sm" aria-live="polite">
-		<span class="font-semibold">{selected.size} selected</span>
-		{#if progress}
-			<span class="text-muted">{progress}</span>
-		{:else if !plan}
-			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
-				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
-			<button type="button" class="rounded px-2 py-1 text-muted underline" onclick={() => (selected = new Set())}>Clear</button>
-		{/if}
-	</div>
+{#if measuring.length}
+	<p class="mt-2 text-sm" aria-live="polite">◐ Re-checking {measuring.length} row{measuring.length === 1 ? '' : 's'} in the background (only reads from Plex); the list refreshes on its own.</p>
 {/if}
-{#if plan}
-	<div class="mt-3 max-w-2xl card-sticker p-4 text-sm" role="dialog" aria-label="Confirm the AI translation">
-		{#if plan.items.length}
-			<p>Translate <b>{plan.items.length}</b> item{plan.items.length > 1 ? 's' : ''} with AI in batch mode (usually minutes, up to 24 h):
-				about <b>{usd(plan.cost)}</b> on OpenRouter. Each one becomes a draft in the studio; nothing is written to Plex.</p>
-		{:else}
-			<p>None of the selected items can be translated.</p>
-		{/if}
-		{#if plan.skipped.length}
-			<p class="mt-2 text-warn">Skipped ({plan.skipped.length}):</p>
-			<ul class="ml-4 list-disc text-xs text-muted">{#each plan.skipped as m (m)}<li>{m}</li>{/each}</ul>
-		{/if}
-		<div class="mt-3 flex gap-2">
-			{#if plan.items.length}
-				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={startSelected}>Start {plan.items.length} batch job{plan.items.length > 1 ? 's' : ''}</button>
-			{/if}
-			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (plan = null)}>Cancel</button>
-		</div>
-	</div>
+{#if tab === 'ready' && shown.length}
+	<p class="mt-2 text-sm">
+		<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => reviewDrafts(shownKeys)}>
+			Review and apply the {shown.length} draft{shown.length === 1 ? '' : 's'} shown…
+		</button>
+	</p>
 {/if}
 {#if tab === 'missing'}
 	<p class="mt-2 text-sm">
@@ -428,7 +483,6 @@
 						</button>
 					</th>
 					<th class="p-2">After auto-alignment</th>
-					<th class="p-2"><span class="sr-only">Actions</span></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -439,9 +493,10 @@
 						<tr class="border-t-2 border-line/15 bg-line/5">
 							<th class="p-2"><input type="checkbox" aria-label="Select {r.show_title} season {r.season_index}" checked={allIn(keys)}
 								onchange={(e) => toggle(keys, e.currentTarget.checked)} /></th>
-							<th colspan="7" class="p-2 text-left font-semibold">{@render group(r)}</th>
+							<th colspan="6" class="p-2 text-left font-semibold">{@render group(r)}</th>
 						</tr>
 					{/if}
+					{#if !collapsed.has(groupOf(r))}
 					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5"
 						onclick={(e) => !(e.target as Element).closest('a, button, .select-cell') && goto(rowHref(r))}>
 						<td class="select-cell p-2"><input type="checkbox" aria-label="Select {nameOf(r)}" checked={selected.has(r.rating_key)}
@@ -457,8 +512,8 @@
 						<td class="p-2">
 							{#if r.source !== 'embedded' && r.check?.status === 'checked'}{@render aligned(r)}{:else}<span class="text-muted">—</span>{/if}
 						</td>
-						<td class="p-2 text-right whitespace-nowrap">{@render action(r, s, '')}</td>
 					</tr>
+					{/if}
 				{/each}
 			</tbody>
 		</table>
@@ -471,6 +526,7 @@
 			{#if r.type === 'episode' && groupOf(r) !== (i ? groupOf(visible[i - 1]) : '')}
 				<li class="pt-2 text-sm font-semibold">{@render group(r)}</li>
 			{/if}
+			{#if !collapsed.has(groupOf(r))}
 			<li>
 				<div role="button" tabindex="0" aria-label="{nameOf(r)}: open in the studio" class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20"
 					onclick={(e) => !(e.target as Element).closest('a, button') && goto(rowHref(r))}
@@ -491,6 +547,7 @@
 					</div>
 				</div>
 			</li>
+			{/if}
 		{/each}
 	</ul>
 	{#if shown.length > limit}
@@ -498,4 +555,49 @@
 			Show more ({shown.length - limit} left)
 		</button>
 	{/if}
+{/if}
+
+{#if selected.size || progress || plan}
+	<div class="sticky bottom-3 z-40 mt-4 card-sticker bg-card p-3 text-sm" role="toolbar" aria-label="Batch actions">
+	<div class="flex flex-wrap items-center gap-2" aria-live="polite">
+		<span class="font-semibold">{selected.size} selected</span>
+		{#if progress}
+			<span class="text-muted">{progress}</span>
+		{:else if !plan}
+			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheckSelected}
+				title="Measures the sync of the selected rows again, in the background (only reads from Plex)">Re-check</button>
+			{#if findable.length}
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={findSelected}
+					title="Downloads the best OpenSubtitles.com candidates (up to 3 each, uses your download quota), aligns them and measures their sync: you review the drafts before anything is written to Plex">Find on OpenSubtitles ({findable.length})…</button>
+			{/if}
+			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
+				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
+			{#if readySelected.length}
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => reviewDrafts(readySelected)}
+					title="Lists the drafts with their sync score; nothing is written to Plex before you apply them">Apply {readySelected.length} draft{readySelected.length === 1 ? '' : 's'}…</button>
+			{/if}
+			<button type="button" class="ml-auto rounded px-2 py-1 text-muted underline" onclick={() => (selected = new Set())}>Clear</button>
+		{/if}
+	</div>
+{#if plan}
+	<div class="mt-3 max-w-2xl" role="dialog" aria-label="Confirm the AI translation">
+		{#if plan.items.length}
+			<p>Translate <b>{plan.items.length}</b> item{plan.items.length > 1 ? 's' : ''} with AI in batch mode (usually minutes, up to 24 h):
+				about <b>{usd(plan.cost)}</b> on OpenRouter. Each one becomes a draft in the studio; nothing is written to Plex.</p>
+		{:else}
+			<p>None of the selected items can be translated.</p>
+		{/if}
+		{#if plan.skipped.length}
+			<p class="mt-2 text-warn">Skipped ({plan.skipped.length}):</p>
+			<ul class="ml-4 list-disc text-xs text-muted">{#each plan.skipped as m (m)}<li>{m}</li>{/each}</ul>
+		{/if}
+		<div class="mt-3 flex gap-2">
+			{#if plan.items.length}
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={startSelected}>Start {plan.items.length} batch job{plan.items.length > 1 ? 's' : ''}</button>
+			{/if}
+			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (plan = null)}>Cancel</button>
+		</div>
+	</div>
+{/if}
+	</div>
 {/if}

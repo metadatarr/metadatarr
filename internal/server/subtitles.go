@@ -819,7 +819,7 @@ func (s *Server) handleSubtitleOverview(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "could not list the items")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "threshold": threshold})
+	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "threshold": threshold, "measuring": s.recheck.measuring()})
 }
 
 // handleCheckSubtitleSync scores a movie's or an episode's external target-language subtitle

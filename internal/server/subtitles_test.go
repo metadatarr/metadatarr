@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
@@ -274,6 +275,32 @@ func TestSubtitleSyncOverview(t *testing.T) {
 		t.Errorf("states before checks = %s", got)
 	}
 
+	// A re-check of selected rows runs in the background; the overview lists those still waiting.
+	if r := e.do(http.MethodPost, "/api/subtitles/recheck", `{"keys":["101","104"]}`); r.Code != http.StatusAccepted {
+		t.Fatalf("recheck = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/subtitles/recheck", `{"keys":[]}`); r.Code != http.StatusBadRequest {
+		t.Errorf("recheck nothing = %d", r.Code)
+	}
+	if r := e.do(http.MethodGet, "/api/subtitles", ""); !strings.Contains(r.Body, `"measuring":[`) {
+		t.Errorf("measuring is not a list: %.200s", r.Body)
+	}
+	var m struct {
+		Measuring []string `json:"measuring"`
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		m.Measuring = nil
+		e.do(http.MethodGet, "/api/subtitles", "").decode(t, &m)
+		if len(m.Measuring) == 0 || time.Now().After(deadline) {
+			break
+		}
+	}
+	o.Items = nil
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if got := states(); len(m.Measuring) != 0 || got != "desync missing synced synced unchecked missing" {
+		t.Errorf("after re-checking 101 and 104: %s (still measuring %v)", got, m.Measuring)
+	}
+
 	// The background measure reads them all, without a click.
 	bg := e.deps
 	bg.SyncMeasureIdle = time.Hour
@@ -285,7 +312,7 @@ func TestSubtitleSyncOverview(t *testing.T) {
 			break
 		}
 	}
-	if got := states(); got != "desync missing synced synced no_reference missing" {
+	if got := states(); got != "desync missing synced synced no_reference missing_no_ref" {
 		t.Errorf("states after the background measure = %s", got)
 	}
 	if n := len(e.pms.Writes()); n != 0 {
@@ -421,7 +448,7 @@ func TestSubtitleStudioEpisodes(t *testing.T) {
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "Zodiac"})
 	e.pms.AddSection(plex.Section{Key: "2", Type: "show", Title: "Séries", Language: "fr-FR"})
-	e.pms.SetItems("2", plex.Metadata{RatingKey: "201", Type: "show", Title: "Dark"})
+	e.pms.SetItems("2", plex.Metadata{RatingKey: "201", Type: "show", Title: "Dark", Guids: []plex.GUID{{ID: "imdb://tt5753856"}}})
 	e.pms.SetChildren("201", plex.Metadata{RatingKey: "2011", Type: "season", Title: "Season 1", Index: 1})
 	e.pms.SetChildren("2011",
 		episode("20112", "Lies", 2, en(12)),
@@ -501,5 +528,13 @@ func TestSubtitleStudioEpisodes(t *testing.T) {
 	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
 	if c := o.Items[1].Check; c == nil || c.Status != subtitles.SyncChecked || c.Score < 95 {
 		t.Errorf("episode check after save: %+v", c)
+	}
+
+	// OpenSubtitles files this episode under its show: found by the show's id and its numbers.
+	e.opensubs.Add(opensubtitlestest.Sub{FileID: 7, FileName: "dark.s01e02.srt", Release: "Dark.S01E02.WEB", Language: "fr",
+		ParentIMDbID: "5753856", Season: 1, Episode: 2, Text: string(subtitles.FormatSRT(ref))})
+	e.do(http.MethodPut, "/api/settings", `{"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion"}`)
+	if r := e.do(http.MethodGet, "/api/items/20112/subtitles/candidates?lang=fr", ""); !strings.Contains(r.Body, "Dark.S01E02.WEB") {
+		t.Errorf("episode candidates by the show's id = %d %s", r.Code, r.Body)
 	}
 }

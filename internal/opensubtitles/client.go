@@ -62,6 +62,10 @@ type Query struct {
 	TMDBID    string
 	Language  string // ISO 639-1
 	Text      string // title or release name, used when there is no id
+	// An episode by its show's ids and its numbers: OpenSubtitles files many
+	// episodes under the show rather than under the episode's own ids.
+	ParentIMDbID, ParentTMDBID string
+	Season, Episode            int
 }
 
 // Values encodes the query as OpenSubtitles wants it: lower case, keys
@@ -78,7 +82,13 @@ func (q Query) Values() url.Values {
 	set("imdb_id", strings.TrimLeft(strings.TrimPrefix(strings.ToLower(q.IMDbID), "tt"), "0"))
 	set("tmdb_id", strings.TrimLeft(q.TMDBID, "0"))
 	set("languages", q.Language)
-	if v.Get("imdb_id") == "" && v.Get("tmdb_id") == "" {
+	set("parent_imdb_id", strings.TrimLeft(strings.TrimPrefix(strings.ToLower(q.ParentIMDbID), "tt"), "0"))
+	set("parent_tmdb_id", strings.TrimLeft(q.ParentTMDBID, "0"))
+	if v.Get("parent_imdb_id") != "" || v.Get("parent_tmdb_id") != "" {
+		set("season_number", strconv.Itoa(q.Season))
+		set("episode_number", strconv.Itoa(q.Episode))
+	}
+	if v.Get("imdb_id") == "" && v.Get("tmdb_id") == "" && v.Get("parent_imdb_id") == "" && v.Get("parent_tmdb_id") == "" {
 		set("query", q.Text)
 	}
 	return v

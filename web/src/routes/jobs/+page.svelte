@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import { api, usd, type AIJob, type AIJobList } from '#lib/api.ts';
 
@@ -28,6 +29,7 @@
 	});
 	onDestroy(() => clearTimeout(timer));
 
+
 	const filters: { key: '' | AIJob['state']; label: string }[] = [
 		{ key: '', label: 'All' },
 		{ key: 'running', label: 'Running' },
@@ -45,6 +47,12 @@
 		const m = Math.round((Date.now() - new Date(at).getTime()) / 60000);
 		return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(at).toLocaleDateString();
 	};
+	// A row opens the job's details, as its link would (Ctrl/⌘ or Shift: a new tab).
+	function openRow(e: MouseEvent, href: string) {
+		if ((e.target as Element).closest('a, button')) return;
+		if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(href, '_blank', 'noopener');
+		else goto(href);
+	}
 	function stepLabel(j: AIJob) {
 		if (j.state === 'ready') return '✅ ready';
 		if (j.state === 'failed') return `❌ ${j.step}`;
@@ -67,11 +75,11 @@
 	{/if}
 </div>
 <p class="mt-2 max-w-2xl text-muted">
-	AI subtitle translations, started from the subtitle studio. A background job goes through OpenRouter's Batch API at
+	Background work: AI subtitle translations, the Find subtitles batch and batch actions from the lists. Click one for its
+	details. AI translations start from the subtitle studio. A background job goes through OpenRouter's Batch API at
 	about half the price (results within 24 h, usually minutes). Open one to see each step, request, token and cost.
 	A finished job makes a studio draft: nothing is written to Plex until you save it there.
 </p>
-
 <div class="mt-4 flex flex-wrap gap-1 text-sm" role="group" aria-label="Filter by state">
 	{#each filters as f (f.key)}
 		<button type="button" aria-pressed={filter === f.key} onclick={() => (filter = f.key)}
@@ -85,7 +93,7 @@
 
 {#if !data}
 	<p class="mt-6 text-muted">Loading…</p>
-{:else if !data.jobs.length}
+{:else if !data.jobs.length && !data.others.length}
 	<p class="mt-6 card-sticker p-6 text-center">
 		No {filter || ''} job yet: start a translation from an item's subtitle studio (✨ Translate with AI).
 	</p>
@@ -96,8 +104,25 @@
 				<tr><th class="p-2">#</th><th>Item</th><th>Lang</th><th>Mode</th><th>Step</th><th class="text-right">Cost</th><th>Updated</th><th></th></tr>
 			</thead>
 			<tbody>
+				{#each data.others as o (o.kind)}
+					<tr class="cursor-pointer border-t border-line/20 hover:bg-line/5" onclick={(e) => openRow(e, o.href)}>
+						<td class="p-2 text-muted">—</td>
+						<td class="max-w-[22rem] truncate"><a href={o.href} class="font-semibold hover:underline" title={o.title}>{o.title}</a></td>
+						<td></td>
+						<td>background</td>
+						<td>
+							<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[o.state]}">
+								{o.state === 'ready' ? '✅' : o.until ? '⏸' : '◐'} {o.step}
+							</span>
+							{#if o.until}<span class="block text-xs text-muted">resumes at {new Date(o.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>{/if}
+						</td>
+						<td></td>
+						<td class="whitespace-nowrap text-xs text-muted">{ago(o.updated_at)}</td>
+						<td></td>
+					</tr>
+				{/each}
 				{#each data.jobs as j (j.id)}
-					<tr class="border-t border-line/20">
+					<tr class="cursor-pointer border-t border-line/20 hover:bg-line/5" onclick={(e) => openRow(e, `/jobs/${j.id}`)}>
 						<td class="p-2"><a href="/jobs/{j.id}" class="font-mono underline">{j.id}</a></td>
 						<td class="max-w-[22rem] truncate"><a href="/jobs/{j.id}" class="font-semibold hover:underline" title={j.title}>{j.title || j.rating_key}</a></td>
 						<td class="font-mono">{j.lang}</td>

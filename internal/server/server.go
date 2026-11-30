@@ -65,7 +65,11 @@ type Server struct {
 	subtitles *subtitles.Store
 	reads     *fullReads
 	batch     batchRunner
-	opensubs  *opensubtitles.Service
+	bulk      bulkRunner
+	recheck   recheckQueue
+	// mux serves the API; batch actions replay its write routes.
+	mux      *http.ServeMux
+	opensubs *opensubtitles.Service
 	// plexDownloadWait bounds the wait for a subtitle Plex downloads (default 30 s).
 	plexDownloadWait time.Duration
 	// hookLimit and badHookLimit rate-limit the Plex webhook endpoint.
@@ -101,6 +105,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	}
 
 	mux := http.NewServeMux()
+	s.mux = mux
 	// Public.
 	mux.HandleFunc("GET /api/health", handleHealth)
 	mux.HandleFunc("GET /api/version", handleVersion)
@@ -145,12 +150,18 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/items/{key}/ai/logos", s.requireSession(s.handleAILogos))
 	mux.HandleFunc("GET /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleAILogoImage))
 	mux.HandleFunc("DELETE /api/items/{key}/ai/logos/{id}", s.requireSession(s.handleDeleteAILogo))
+	mux.HandleFunc("GET /api/bulk", s.requireSession(s.handleGetBulk))
+	mux.HandleFunc("POST /api/bulk", s.requireSession(s.handleStartBulk))
+	mux.HandleFunc("POST /api/bulk/apply", s.requireSession(s.handleApplyBulk))
+	mux.HandleFunc("DELETE /api/bulk", s.requireSession(s.handleClearBulk))
 	mux.HandleFunc("GET /api/subtitles", s.requireSession(s.handleSubtitleOverview))
 	mux.HandleFunc("GET /api/subtitles/batch", s.requireSession(s.handleSubtitleBatch))
 	mux.HandleFunc("POST /api/subtitles/batch", s.requireSession(s.handleStartSubtitleBatch))
 	mux.HandleFunc("POST /api/subtitles/batch/resume", s.requireSession(s.handleResumeSubtitleBatch))
+	mux.HandleFunc("POST /api/subtitles/batch/retry", s.requireSession(s.handleRetrySubtitleBatch))
 	mux.HandleFunc("DELETE /api/subtitles/batch", s.requireSession(s.handleClearSubtitleBatch))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/sync", s.requireSession(s.handleCheckSubtitleSync))
+	mux.HandleFunc("POST /api/subtitles/recheck", s.requireSession(s.handleRecheckSubtitles))
 	mux.HandleFunc("GET /api/items/{key}/subtitles", s.requireSession(s.handleSubtitles))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/candidates", s.requireSession(s.handleSubtitleCandidates))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/scores", s.requireSession(s.handleSubtitleScores))

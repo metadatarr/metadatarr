@@ -47,6 +47,8 @@ func TestQueryValues(t *testing.T) {
 		{opensubtitles.Query{MovieHash: "8E245D9679D31E12", IMDbID: "tt0133093", TMDBID: "603", Language: "fr", Text: "ignored"},
 			"imdb_id=133093&languages=fr&moviehash=8e245d9679d31e12&tmdb_id=603"},
 		{opensubtitles.Query{Language: "fr", Text: "The Matrix"}, "languages=fr&query=the+matrix"},
+		{opensubtitles.Query{ParentIMDbID: "tt9335498", ParentTMDBID: "85937", Season: 4, Episode: 1, Language: "fr", Text: "ignored"},
+			"episode_number=1&languages=fr&parent_imdb_id=9335498&parent_tmdb_id=85937&season_number=4"},
 	} {
 		if got := tc.q.Values().Encode(); got != tc.want {
 			t.Errorf("Values(%+v) = %s, want %s", tc.q, got, tc.want)

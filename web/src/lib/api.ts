@@ -542,7 +542,17 @@ export type AIJobRequest = {
 };
 export type AIJobBatch = { id: string; model: string; state: string; provider: string; requests: number; cost: number; submitted_at: string; finished_at: string };
 export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJobBatch[]; prefix: string };
-export type AIJobList = { jobs: AIJob[]; running: number; spent_month: number; balance: number | null };
+export type AIJobList = { jobs: AIJob[]; others: OtherJob[]; running: number; spent_month: number; balance: number | null };
+// Background work listed beside the AI translations (#59): the Find subtitles batch and the batch action.
+export type OtherJob = {
+	kind: 'find_subtitles' | 'bulk';
+	title: string;
+	state: 'running' | 'ready';
+	step: string;
+	until?: string; // a quota pause ends then
+	href: string; // its page
+	updated_at: string;
+};
 
 // Translation lab (#42): variants of the AI translation tried on a sample.
 export type AIStepConfig = { model: string; reasoning: string }; // model '' = off; reasoning '' = the model's default
@@ -683,6 +693,7 @@ export type SubtitleOverviewRow = {
 export type SubtitleState =
 	| 'missing'
 	| 'missing_audio'
+	| 'missing_no_ref' // no subtitle, and no readable text track to time one against
 	| 'desync'
 	| 'unchecked'
 	| 'synced'
@@ -703,6 +714,7 @@ export type SubtitleWork = {
 	draft_id?: string; // a ready draft, and its sync score (-1: unknown)
 	score: number;
 	reason?: string; // why the batch fix skipped it
+	until?: string; // a batch fix paused on the download quota resumes then
 };
 
 // Batch fix of missing subtitles (#38): drafts prepared in the background,
@@ -727,4 +739,26 @@ export type SubtitleBatchItem = {
 export type SubtitleBatch = {
 	batch: { state: '' | 'running' | 'paused' | 'done'; paused_until: string; started_at: string; items: SubtitleBatchItem[] };
 	threshold: number;
+};
+
+// A batch action from a list (#59): prepared in the background, reviewed, then
+// applied (only then written to Plex) on the user's click.
+export type BulkAction = 'match' | 'logo' | 'poster' | 'background' | 'ai_text' | 'subtitles';
+export type BulkItem = {
+	rating_key: string;
+	title: string;
+	status: 'pending' | 'ready' | 'skipped' | 'applied' | 'failed';
+	reason?: string;
+	before?: string; // text, or an image URL when image
+	after?: string;
+	image?: boolean;
+	doubtful?: boolean; // starts unchecked in the review
+};
+export type BulkJob = {
+	id: number;
+	action: BulkAction;
+	field?: 'summary' | 'tagline' | 'title';
+	state: 'preparing' | 'ready' | 'applying' | 'done';
+	cost: number;
+	items: BulkItem[];
 };

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
-	import { api, episodeCode, type SubtitleBatch, type SubtitleBatchItem } from '#lib/api.ts';
+	import { goto } from '$app/navigation';
+	import { api, episodeCode, type BulkJob, type SubtitleBatch, type SubtitleBatchItem } from '#lib/api.ts';
 
 	// Batch fix of missing subtitles (#38). The job prepares drafts in the
 	// background (only reads from Plex); this list uploads them to Plex only
@@ -9,10 +10,7 @@
 	let data = $state<SubtitleBatch | null>(null);
 	let error = $state<string | null>(null);
 	let unchecked = $state(new Set<string>());
-	let applying = $state<SubtitleBatchItem[]>([]);
-	let applied = $state(0);
 	let busy = $state(false);
-	let dialog: HTMLDialogElement;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	async function load() {
@@ -45,10 +43,10 @@
 		if (!s.delete(key)) s.add(key);
 		unchecked = s;
 	}
-	async function act(method: string, path: string) {
+	async function act(method: string, path: string, body?: unknown) {
 		busy = true;
 		try {
-			await api(method, path);
+			await api(method, path, body ?? {});
 			await load();
 		} catch (e) {
 			error = (e as Error).message;
@@ -56,27 +54,51 @@
 			busy = false;
 		}
 	}
+	// Apply, on this page (#59): the drafts go through the batch-action job on
+	// the server (it runs on if you leave), each row showing its progress.
+	let dialog = $state<HTMLDialogElement>();
+	let pending = $state<SubtitleBatchItem[]>([]);
+	let applyJob = $state<BulkJob | null>(null);
+	const applying = $derived(applyJob !== null && applyJob.state !== 'done');
+	const applyState = $derived(new Map((applyJob?.items ?? []).map((it) => [it.rating_key, it])));
 	function confirmApply(list: SubtitleBatchItem[]) {
-		applying = list;
-		applied = 0;
-		dialog.showModal();
+		pending = list;
+		dialog?.showModal();
 	}
-	// One upload at a time, the studio's save (it restores Plex's subtitle selection).
-	async function apply() {
-		busy = true;
-		error = null;
-		for (const it of applying) {
-			try {
-				await api('POST', `/api/items/${it.rating_key}/subtitles/drafts/${it.draft_id}/save`, {});
-				applied++;
-			} catch (e) {
-				error = `${label(it)}: ${(e as Error).message}`;
-				break;
-			}
+	const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	async function poll(until: BulkJob['state']) {
+		for (;;) {
+			applyJob = (await api<{ job: BulkJob | null }>('GET', '/api/bulk')).job;
+			if (!applyJob || applyJob.state === until || applyJob.state === 'done') return applyJob;
+			await wait(1000);
 		}
-		busy = false;
-		dialog.close();
+	}
+	async function apply() {
+		dialog?.close();
+		error = null;
+		try {
+			applyJob = (await api<{ job: BulkJob }>('POST', '/api/bulk', { action: 'subtitles', keys: pending.map((it) => it.rating_key) })).job;
+			const job = await poll('ready');
+			const keys = (job?.items ?? []).filter((it) => it.status === 'ready').map((it) => it.rating_key);
+			if (job && keys.length) {
+				await api('POST', '/api/bulk/apply', { id: job.id, keys });
+				await poll('done');
+			}
+		} catch (e) {
+			error = (e as Error).message;
+		}
 		await load();
+	}
+	const retry = () => act('POST', '/api/subtitles/batch/retry', { keys: [] });
+	const skipped = $derived(items.filter((it) => it.status === 'skipped').length);
+	// A row opens the item's subtitle studio (on its draft, if any), as a link would: its
+	// Back returns here. Ctrl/⌘ or Shift opens it in a new tab.
+	const studioOf = (it: SubtitleBatchItem) =>
+		`/items/${it.rating_key}/subtitles/${it.lang}${it.draft_id ? `?draft=${it.draft_id}` : ''}`;
+	function openStudio(e: MouseEvent, it: SubtitleBatchItem) {
+		if ((e.target as Element).closest('a, button, input, label')) return;
+		if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(studioOf(it), '_blank', 'noopener');
+		else goto(studioOf(it));
 	}
 	const label = (it: SubtitleBatchItem) =>
 		it.type === 'episode' ? `${it.show_title} ${episodeCode(it)} ${it.title}` : `${it.title}${it.year ? ` (${it.year})` : ''}`;
@@ -88,13 +110,13 @@
 	};
 </script>
 
-<svelte:head><title>Fix missing subtitles · Metadatarr</title></svelte:head>
+<svelte:head><title>Find subtitles · Metadatarr</title></svelte:head>
 
 <BackLink href="/subtitles" label="Subtitle studio" />
-<h1 class="mt-2 text-3xl font-bold">Fix missing subtitles</h1>
+<h1 class="mt-2 text-3xl font-bold">Find subtitles</h1>
 <p class="mt-2 max-w-2xl text-muted">
-	For each movie or episode, the best OpenSubtitles.com candidates (up to 3) are downloaded, aligned with the reference
-	track and kept as a studio draft. Nothing is written to Plex until you apply them below.
+	For each movie or episode without a subtitle, or whose subtitle is out of sync, the best OpenSubtitles.com candidates
+	(up to 3) are downloaded, aligned with the reference track and their sync measured; the best is kept as a studio draft. Nothing is written to Plex until you apply them below.
 </p>
 
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
@@ -110,6 +132,7 @@
 		<span aria-live="polite">
 			{#if data.batch.state === 'running'}Preparing {doneCount} / {items.length}…
 			{:else if data.batch.state === 'paused'}<strong>Paused: quota resets at {resetAt}</strong> ({doneCount} / {items.length} prepared)
+			{:else if applying}Applying {(applyJob?.items ?? []).filter((x) => x.status === 'applied' || x.status === 'failed').length} / {pending.length}…
 			{:else}Prepared {items.length} / {items.length}.{/if}
 		</span>
 		{#if data.batch.state === 'paused'}
@@ -122,32 +145,40 @@
 				title="Stops the job and clears this list; the drafts stay in the studio" onclick={() => act('DELETE', '/api/subtitles/batch')}>
 				{data.batch.state === 'done' ? 'Clear the list' : 'Stop and clear'}
 			</button>
-			<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy || !toApply.length} onclick={() => confirmApply(toApply)}>
-				Apply all ≥ {threshold} % ({toApply.length})
+			{#if data.batch.state === 'done' && skipped}
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy || applying} onclick={retry}
+					title="Searches OpenSubtitles.com again for the skipped rows (searching uses no download)">Retry skipped ({skipped})</button>
+			{/if}
+			<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy || applying || !toApply.length} onclick={() => confirmApply(toApply)}>
+				Apply ({toApply.length})
 			</button>
 		</span>
 	</div>
 
 	<ul class="mt-4 space-y-2">
 		{#each items as it (it.rating_key)}
-			<li class="flex items-center gap-3 card-sticker p-2 text-sm">
+			{@const a = applyState.get(it.rating_key)}
+			<!-- The title link is the keyboard way in; the row click only widens it for the mouse. -->
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+			<li class="flex cursor-pointer items-center gap-3 card-sticker p-2 text-sm hover:bg-sun/20" onclick={(e) => openStudio(e, it)}>
 				<input type="checkbox" aria-label="Apply {label(it)}" disabled={!canApply(it)}
 					checked={canApply(it) && !unchecked.has(it.rating_key)} onchange={() => toggle(it.rating_key)} />
 				<img src="/api/items/{it.rating_key}/image/poster?w=80" alt="" loading="lazy" width="40" height="60"
 					class="h-15 w-10 rounded border-2 border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
 				<div class="min-w-0 flex-1">
-					<a href="/items/{it.rating_key}" class="font-semibold hover:underline">{label(it)}</a>
+					<a href={studioOf(it)} class="font-semibold hover:underline">{label(it)}</a>
 					{#if it.release}<span class="block truncate text-xs text-muted" title={it.release}>{it.release} · OpenSubtitles.com</span>{/if}
 					{#if it.reason}<span class="block text-xs text-muted">{it.reason}</span>{/if}
 				</div>
-				<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[it.status]}">
-					{it.saved_at ? '✓ Applied' : it.status === 'pending' ? 'Waiting' : it.status === 'skipped' ? 'Skipped' : `${it.score} %`}
+				{#if a?.status === 'failed'}<span class="max-w-60 text-xs text-danger">{a.reason}</span>{/if}
+				<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {a?.status === 'failed' ? 'bg-cherry' : badge[it.status]}">
+					{#if it.saved_at || a?.status === 'applied'}✓ Applied
+					{:else if a?.status === 'failed'}Failed
+					{:else if applying && a && a.status !== 'skipped'}◐ Applying…
+					{:else}{it.status === 'pending' ? 'Waiting' : it.status === 'skipped' ? 'Skipped' : `${it.score} %`}{/if}
 				</span>
-				{#if it.draft_id}
-					<a href="/items/{it.rating_key}/subtitles/{it.lang}" class="whitespace-nowrap text-xs underline">Open draft</a>
-				{/if}
 				{#if canApply(it)}
-					<button type="button" class="rounded border border-line px-2 py-0.5 text-xs" disabled={busy} onclick={() => confirmApply([it])}>Apply</button>
+					<button type="button" class="rounded border border-line px-2 py-0.5 text-xs" disabled={busy || applying} onclick={() => confirmApply([it])}>Apply…</button>
 				{/if}
 			</li>
 		{/each}
@@ -155,18 +186,14 @@
 {/if}
 
 <dialog bind:this={dialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="apply-title">
-	<h2 id="apply-title" class="text-lg font-semibold">
-		Upload {applying.length === 1 ? 'this subtitle' : `${applying.length} subtitles`} to Plex?
-	</h2>
+	<h2 id="apply-title" class="text-lg font-semibold">Upload {pending.length === 1 ? 'this subtitle' : `${pending.length} subtitles`} to Plex?</h2>
 	<p class="mt-2 text-sm">
-		Each draft is uploaded as a new subtitle track; the subtitle Plex plays stays the one selected now. Check a draft in
-		the studio first if the release looks wrong: a good sync score can't tell a different cut or language.
+		Each draft is uploaded as a new subtitle track. One replacing an out-of-sync subtitle becomes the one Plex plays; otherwise
+		the subtitle Plex plays stays the one selected now. Check a draft in the studio first if the release looks wrong: a good
+		sync score can't tell a different cut or language. It runs in the background: you can leave this page.
 	</p>
-	{#if busy}<p class="mt-2 text-sm" aria-live="polite">Uploading {applied} / {applying.length}…</p>{/if}
 	<div class="mt-4 flex justify-end gap-2">
-		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={() => dialog.close()}>Cancel</button>
-		<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={apply}>
-			{busy ? 'Uploading…' : 'Upload to Plex'}
-		</button>
+		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => dialog?.close()}>Cancel</button>
+		<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={apply}>Upload to Plex</button>
 	</div>
 </dialog>

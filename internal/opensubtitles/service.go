@@ -58,8 +58,9 @@ func (s *Service) Search(ctx context.Context, c *Client, q Query) ([]Subtitle, e
 	err := s.db.QueryRowContext(ctx, `SELECT results, fetched_at FROM opensubtitles_searches WHERE query = ?`, key).Scan(&raw, &at)
 	if err == nil {
 		if t, perr := time.Parse(time.RFC3339, at); perr == nil && s.now().Sub(t) < s.MaxAge {
+			// An empty answer is asked again: subtitles get added, and a retry must not read "none" back.
 			var out []Subtitle
-			if json.Unmarshal([]byte(raw), &out) == nil {
+			if json.Unmarshal([]byte(raw), &out) == nil && len(out) > 0 {
 				return out, nil
 			}
 		}

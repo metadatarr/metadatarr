@@ -337,7 +337,8 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   (`metadatarr.history`) so it survives a reload. Opened directly (new tab,
   bookmark), the button falls back to the parent page: library → Libraries,
   item → its season/show or its library, item studio → Subtitle studio,
-  job → Jobs, batch fix → Subtitle studio, lab run → Translation lab.
+  job → Jobs, batch fix → Subtitle studio, lab run → Translation lab,
+  batch-action review → Libraries.
 - Each page sets its title (`… · Metadatarr`), which names it in that button:
   an episode is `Show S01E02`, a season `Show · Season 1`.
 - Lists keep their state in the URL and remember it for the next visit
@@ -346,6 +347,42 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   `?library=&type=&bucket=&q=&offset=`, jobs `?state=`. Default values are
   left out of the URL. Coming back restores the scroll position once the rows
   are loaded.
+
+### Batch actions (#59)
+
+Lists are where the work happens: select rows, pick one action, review, one
+confirmation; it runs in the background.
+
+- **Library table:** a checkbox per row (and one for the page) and, while rows
+  are selected, a sticky action bar: *Confirm TMDB match* (TMDB's best search
+  result, for rows waiting for a match), *Best logo*, *Best poster*, *Best
+  backdrop* (`checks.BestArtwork`: TMDB's best for the target language; for
+  logos TMDB, fanart.tv and Plex's offers ranked together, as in the
+  missing-logo view), *AI title / summary / tagline* (one AI draft per item,
+  billed by OpenRouter: the bar asks first, in the page). A "Missing logo"
+  quick filter (`failing=has_logo`) lists the items to select for *Best logo*.
+- **Subtitle studio:** selecting rows shows the same sticky bar: *Re-check*
+  (`POST /api/subtitles/recheck` `{"keys": [...]}`: the rows are measured
+  again in the background, one at a time, only reading from Plex and never a
+  whole file; `GET /api/subtitles` lists them in `measuring` until done, and
+  the overview refreshes every 3 s meanwhile), *Translate with AI…* (#46) and
+  "Apply N drafts…" for the selected rows *Ready to
+  apply*, and "Review and apply the N drafts shown" on that tab; the batch fix
+  review list opens the same review.
+- **Review page** (`/bulk`): `POST /api/bulk` `{"action":
+  "match|logo|poster|background|ai_text|subtitles", "field": "summary|tagline|title"
+  (ai_text), "keys": [...]}` (1 to 1000) prepares each row in the background,
+  one at a time: what will change (before → after, as text or images) or why
+  there is nothing to do. `GET /api/bulk` (polled while preparing or applying)
+  returns the job; AI text shows what the drafts cost. Rows are checked,
+  except *doubtful* ones (a subtitle draft below the sync threshold or with no
+  score: applying it overrides the save route's check). "Write N changes to
+  Plex" asks once, in the page, then `POST /api/bulk/apply` `{"id", "keys"}`
+  applies the checked rows in the background (see "Editing in Plex"); each
+  row ends *applied* or *failed* with the route's error. `DELETE /api/bulk`
+  stops a preparation or clears the job (not while applying). One job at a
+  time, in memory (a restart drops it); starting another replaces a job not
+  being applied. The Jobs page lists it as a job.
 
 ### Missing-logo view (first use case)
 The **Missing logos** page (also linked from the home page) lists every movie,
@@ -507,9 +544,10 @@ buckets, and it is the default tab.
     downloaded or that was uploaded is deleted; a sidecar `.srt` next to the
     media file may only be hidden by Plex and come back at the next scan
     (unverified; the confirmation says so).
-  - "Fix missing subtitles…" (#38, below): the review list's "Apply" and
-    "Apply all ≥ 80 %" call the save route above once per draft, after an
-    in-page confirmation. The prepare phase never writes to Plex.
+  - **Batch actions** (#59, below): after the review page's in-page
+    confirmation, the server replays the routes above (artwork, fields, TMDB
+    link, subtitle save) once per checked row, in the background, with the
+    session of the user who clicked. Preparing never writes to Plex.
   - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
     metadata refresh keeps it. The item is then re-read from Plex, its checks
     recomputed, and the updated detail returned.
@@ -536,15 +574,21 @@ from Plex's own search or OpenSubtitles.com (#108). External
 the source of an **AI translation** (#20).
 
 - **Overview** (nav "Subtitle studio", `/subtitles`): every movie and
-  episode (#21: grouped by show and season, episodes by number; the sort
-  applies inside each group, the search also matches the show), with its subtitle status in the library's language:
+  episode (#21: grouped by show and season, episodes always by number; the
+  sort orders the movies, the search also matches the show; a season row
+  shows "N of M episodes", "Show all M" adds the episodes the tab or search
+  hides, and ▾ collapses the season), with its subtitle status in the library's language:
   *No subtitle* (the scan saw no subtitle in that language; only a warning,
   left out of "Needs attention", when an audio track is in that language; a
   check there records whether a new subtitle has a reference to be timed
   against, and the row says when it has none), *Not measured yet*,
   *Out of sync* (sync quality below `subtitle_sync_threshold`), *In sync*,
-  *No reference* (no text subtitle in another language to measure against:
-  add one in Plex), *Forced only* or *Measure failed*, plus two tabs for
+  *No reference* (no readable text subtitle in another language: the
+  external subtitle can't be measured, or, for a row with no subtitle,
+  `missing_no_ref`, shown "No subtitle, no reference", a new one can't be
+  timed, checked or translated; add one in Plex). *No subtitle* keeps only
+  the rows with a reference, which Find on OpenSubtitles and AI translation
+  can fix; those two bar actions leave the others out, *Forced only* or *Measure failed*, plus two tabs for
   the work in flight (#57): *In progress* (an AI translation is running, shown
   as its step and requests done, e.g. "AI translate 3/10", or the batch fix
   still has to search it; the badge opens the job) and *Ready to apply* (a
@@ -562,8 +606,9 @@ the source of an **AI translation** (#20).
   country; the code when there is none, the name on hover): the scored track is highlighted, the
   reference it is compared with outlined, at most four per list (library
   language and reference first, "+N" for the rest). Sync quality is
-  always measured for the library language. "Needs attention" (missing, out of sync,
-  unchecked, no reference, failed) is the default tab; "worst first" sorts missing, then by
+  always measured for the library language. "Needs attention" (missing with a reference,
+  out of sync, unchecked, failed; not *No reference*, which waits for a text
+  subtitle to be added in Plex) is the default tab; "worst first" sorts missing, then by
   score. An **embedded** library-language subtitle (text or image) is muxed
   with the video, so it counts as **100 %** with no read (#131). Otherwise the
   external track is scored; forced tracks are skipped (they cover little
@@ -759,8 +804,23 @@ the source of an **AI translation** (#20).
   draft, applied from the studio as usual; nothing is written to Plex.
 - **Fix missing subtitles** (#38, `/subtitles/batch`): "Fix missing
   subtitles…" on the *No subtitle* tab sends the rows the filters show
-  (library, search) to `POST /api/subtitles/batch` `{"keys": [...]}`; items
-  that have a subtitle by now are left out. One job at a time, in the
+  (library, search) to `POST /api/subtitles/batch` `{"keys": [...]}`, and
+  "Find on OpenSubtitles (N)…" in the studio's selection bar sends the
+  selected rows (#59). Rows with no subtitle, *Out of sync* or *Measure
+  failed* are taken (the page is titled "Find subtitles"); the others are
+  left out, and an item with an embedded subtitle in the language is skipped.
+  Applying a draft that replaces an out-of-sync subtitle selects it in Plex
+  (the old track stays; delete it from the studio). An episode with no result
+  under its own ids is searched again under its show's ids with its season
+  and episode numbers (`parent_imdb_id`, `parent_tmdb_id`, `season_number`,
+  `episode_number`); an empty search answer is never read back from the cache.
+  While the batch is paused on the download quota, its waiting rows show
+  "⏸ Waiting for the quota" and the resume time (`work.until`), not a search.
+  Once done, "Retry skipped (N)" (`POST /api/subtitles/batch/retry`
+  `{"keys": []}`: every skipped row, or those listed) searches the skipped
+  rows again. The page applies the checked drafts itself ("Apply (N)", an
+  in-page confirmation): the server's batch-action job uploads them in the
+  background and each row shows *Applying…*, *✓ Applied* or *Failed* and why. One job at a time, in the
   background, one item at a time, **read-only for Plex**:
   - needs OpenSubtitles.com (`409` otherwise). Plex's own search is **not**
     used here: Plex only hands over a result's file by attaching it to the
@@ -780,10 +840,10 @@ the source of an **AI translation** (#20).
     retries at once. Progress is in SQLite (`subtitle_batch`,
     `subtitle_batch_items`, the downloads tried per item), so a restart resumes it;
   - the review list (`GET /api/subtitles/batch`, polled): poster, title,
-    release and source, sync %, the reason, a link to the studio (it opens the
-    newest draft); a checkbox per *ready* row (all checked), "Apply all ≥ 80 %"
-    and a per-row "Apply" (see "Editing in Plex"). A *poor* draft is applied
-    from the studio, with its override. `DELETE /api/subtitles/batch` stops
+    release and source, sync %, the reason; a click on a row (or its title)
+    opens the item's subtitle studio on its draft, whose Back returns to the
+    list (Ctrl/⌘ or Shift: a new tab); a checkbox per *ready* row (all checked), "Apply (N)" and a
+    per-row "Apply…", applied on this page (above). `DELETE /api/subtitles/batch` stops
     the job and clears the list (the drafts stay).
 - **Plex sync** (#114, only reads): once Plex has run its voice-activity
   analysis (`hasVoiceActivity` on the Media), it marks the tracks it can
@@ -827,10 +887,11 @@ the source of an **AI translation** (#20).
   which subtitle in the language Plex has selected (external, in the file, or
   none). Drafts no track stands for (an upload, a download, an AI
   translation) are dashed `✎` chips beside them, ✕ discards one; there is no
-  separate drafts list. With a reference but no subtitle in the language, the
-  studio opens a draft **written by hand** (`blank=1`): the reference's timing
-  with empty lines to fill in, a count of the lines written, and empty lines
-  never saved (`FormatSRT` skips them). "✍ Write it by hand" starts one too.
+  separate drafts list. With no draft, the studio opens on none: the
+  user picks a source. "✍ Write it by hand" (with a reference) starts a draft
+  **written by hand** (`blank=1`): the reference's timing with empty lines to
+  fill in, a count of the lines written, and empty lines never saved
+  (`FormatSRT` skips them).
   Then the upload zone; a timeline with a reference lane, a proposed lane and a
   faint "Downloaded" lane (the file's own timing) on a shared axis, the
   fit's offsets and cuts drawn on it, matched / missing / extra lines told
@@ -905,7 +966,15 @@ Plex: a finished job makes a studio draft, saved by the user as any other.
   `{"jobs", "running", "spent_month", "balance"}`, the balance from
   OpenRouter's `GET /credits`, `null` when unknown): number, item, language,
   mode, step (and its requests done), cost, last update, "Open draft"
-  (`/items/{key}/subtitles/{lang}?draft=<id>`).
+  (`/items/{key}/subtitles/{lang}?draft=<id>`). A click on a row opens its
+  details (Ctrl/⌘ or Shift: a new tab). `"others"` (#59) lists the other
+  background work as rows of the same table, filtered by the same states:
+  the Find subtitles batch (*running* while searching or paused on the
+  download quota, with when it resumes; *ready* when done, with its drafts to
+  apply and skips) and the batch action (*running* while preparing or
+  applying; *ready* while waiting for a review or done), each opening its own
+  page (`/subtitles/batch`, `/bulk`). The badge and `"running"` count them
+  too; they need no AI key.
 - **Detail** (`/jobs/{id}`, `GET /api/jobs/{id}` → `{"job", "requests",
   "batches", "prefix"}`): the steps as a timeline (prepare reused, checks'
   flag count, escalate "nothing to do"), the cost (estimate, spent, at the

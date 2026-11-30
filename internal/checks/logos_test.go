@@ -349,3 +349,40 @@ func TestPlexLogo(t *testing.T) {
 		t.Errorf("detail plex logos = %+v, %v", d.PlexLogos, err)
 	}
 }
+
+func TestBestArtwork(t *testing.T) {
+	tmdbSide := &TMDBSide{Images: map[string][]tmdb.Image{
+		"poster":   {{FilePath: "/fr.jpg", Language: "fr", Vote: 5}, {FilePath: "/en.jpg", Language: "en", Vote: 9}},
+		"backdrop": {{FilePath: "/bg.jpg", Vote: 1}},
+		"logo":     {{FilePath: "/logo-en.png", Language: "en", Vote: 9}},
+	}}
+	fanartFR := LogoCandidate{Source: SourceFanart, URL: "https://assets.fanart.tv/fr.png", Language: "fr"}
+	plexLogo := LogoCandidate{Source: SourcePlex, ID: "7", LangUnknown: true}
+	tests := []struct {
+		name string
+		d    ItemDetail
+		kind string
+		want string // FilePath, URL or ID of the best; "" = none
+	}{
+		{"poster in the target language first", ItemDetail{TargetLanguage: "fr", TMDB: tmdbSide}, "poster", "/fr.jpg"},
+		{"background", ItemDetail{TargetLanguage: "fr", TMDB: tmdbSide}, "background", "/bg.jpg"},
+		{"fanart.tv logo in the language beats TMDB in another", ItemDetail{TargetLanguage: "fr", TMDB: tmdbSide,
+			Fanart: &FanartSide{Logos: []LogoCandidate{fanartFR}}}, "logo", fanartFR.URL},
+		{"Plex logo when nothing else", ItemDetail{TargetLanguage: "fr", PlexLogos: []LogoCandidate{plexLogo}}, "logo", "7"},
+		{"nothing", ItemDetail{TargetLanguage: "fr"}, "poster", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			if c := BestArtwork(tt.d, tt.kind); c != nil {
+				got = c.FilePath + c.ID
+				if c.Source == SourceFanart {
+					got = c.URL
+				}
+			}
+			if got != tt.want {
+				t.Errorf("BestArtwork = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

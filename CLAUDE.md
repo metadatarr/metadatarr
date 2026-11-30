@@ -24,8 +24,12 @@ download it, then the selection is restored) and its deletion of an external sub
 after a confirmation), on an explicit user action. The batch fix
 of missing subtitles (`internal/server/subtitle_batch.go`) only prepares drafts in the
 background (read-only for Plex); its review list applies them through that same save
-route, after the user's "Apply" click. Scans stay
-read-only. Do not add other writes unless an issue asks for it.
+route, after the user's "Apply" click. Batch actions from the lists
+(`internal/server/bulk.go`: library table selection, subtitle drafts ready to apply)
+prepare their changes in the background without writing (AI text actions ask the model),
+then, after the review page's "Write to Plex" confirmation, replay those same item
+routes (artwork, fields, TMDB link, subtitle save) for the checked rows. Scans and the
+background sync measure stay read-only. Do not add other writes unless an issue asks for it.
 
 ## Layout
 

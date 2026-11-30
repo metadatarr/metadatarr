@@ -36,9 +36,8 @@
 			refChoice = info.reference_id;
 			// ?draft= opens that draft (a finished AI job links to it), else the latest.
 			const wanted = info.drafts.find((d) => d.id === page.url.searchParams.get('draft'));
+			// No draft: nothing is opened (not even one to write by hand); the sources below start one.
 			if (info.drafts.length && !view) await open((wanted ?? info.drafts[0]).id);
-			// No subtitle in this language yet, but a reference: start writing it by hand.
-			else if (!view && !info.has_lang && info.reference_id) await upload(undefined, false, true);
 		} catch (e) {
 			error = (e as Error).message;
 		}

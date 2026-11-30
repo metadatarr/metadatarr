@@ -35,14 +35,17 @@ type Fake struct {
 
 // Sub is a subtitle the fake knows: matched by any of its ids or hash.
 type Sub struct {
-	FileID          int64
-	FileName        string
-	Release         string
-	Language        string
-	Downloads       int
-	FPS             float64
-	MovieHash       string
-	IMDbID, TMDBID  string // without "tt"
+	FileID         int64
+	FileName       string
+	Release        string
+	Language       string
+	Downloads      int
+	FPS            float64
+	MovieHash      string
+	IMDbID, TMDBID string // without "tt"
+	// An episode filed under its show: the show's ids and the numbers.
+	ParentIMDbID    string
+	Season, Episode int
 	HearingImpaired bool
 	Text            string
 }
@@ -157,6 +160,8 @@ func (f *Fake) search(w http.ResponseWriter, r *http.Request) {
 		}
 		hash := q.Get("moviehash") != "" && q.Get("moviehash") == s.MovieHash
 		id := (q.Get("imdb_id") != "" && q.Get("imdb_id") == s.IMDbID) || (q.Get("tmdb_id") != "" && q.Get("tmdb_id") == s.TMDBID) ||
+			(q.Get("parent_imdb_id") != "" && q.Get("parent_imdb_id") == s.ParentIMDbID &&
+				q.Get("season_number") == strconv.Itoa(s.Season) && q.Get("episode_number") == strconv.Itoa(s.Episode)) ||
 			(q.Get("query") != "" && strings.Contains(strings.ToLower(s.Release), q.Get("query")))
 		if !hash && !id {
 			continue
