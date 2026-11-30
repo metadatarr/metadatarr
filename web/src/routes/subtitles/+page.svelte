@@ -217,7 +217,7 @@
 		}
 		progress = '';
 		if (failed.length) error = `Not started: ${failed.join('; ')}`;
-		else goto('/jobs');
+		else goto('/jobs?state=running'); // the jobs just started, whatever filter Jobs remembers
 	}
 
 	// One review for every ready draft (AI translations and the batch fix, #59).

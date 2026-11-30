@@ -65,7 +65,8 @@
 			{#if session.me?.authenticated && !session.me.setup_required}
 				<nav class="flex gap-1 text-sm font-medium whitespace-nowrap">
 					{#each nav as n (n.href)}
-						<a href={n.href} aria-current={active(n.href) ? 'page' : undefined}
+						<!-- With jobs running, Jobs opens on them (not on the filter remembered from the last visit). -->
+						<a href={n.href === '/jobs' && running ? '/jobs?state=running' : n.href} aria-current={active(n.href) ? 'page' : undefined}
 							class="rounded-full border-2 px-3 py-1 {active(n.href)
 								? 'border-line bg-card text-ink'
 								: 'border-transparent hover:border-line'}">{n.label}{#if n.href === '/jobs' && running}
