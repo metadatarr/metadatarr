@@ -66,6 +66,7 @@ type Server struct {
 	reads     *fullReads
 	batch     batchRunner
 	bulk      bulkRunner
+	recheck   recheckQueue
 	// mux serves the API; batch actions replay its write routes.
 	mux      *http.ServeMux
 	opensubs *opensubtitles.Service
@@ -159,6 +160,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/subtitles/batch/resume", s.requireSession(s.handleResumeSubtitleBatch))
 	mux.HandleFunc("DELETE /api/subtitles/batch", s.requireSession(s.handleClearSubtitleBatch))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/sync", s.requireSession(s.handleCheckSubtitleSync))
+	mux.HandleFunc("POST /api/subtitles/recheck", s.requireSession(s.handleRecheckSubtitles))
 	mux.HandleFunc("GET /api/items/{key}/subtitles", s.requireSession(s.handleSubtitles))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/candidates", s.requireSession(s.handleSubtitleCandidates))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/scores", s.requireSession(s.handleSubtitleScores))

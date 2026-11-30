@@ -361,7 +361,12 @@ confirmation; it runs in the background.
   missing-logo view), *AI title / summary / tagline* (one AI draft per item,
   billed by OpenRouter: the bar asks first, in the page). A "Missing logo"
   quick filter (`failing=has_logo`) lists the items to select for *Best logo*.
-- **Subtitle studio:** "Apply N drafts…" for the selected rows *Ready to
+- **Subtitle studio:** selecting rows shows the same sticky bar: *Re-check*
+  (`POST /api/subtitles/recheck` `{"keys": [...]}`: the rows are measured
+  again in the background, one at a time, only reading from Plex and never a
+  whole file; `GET /api/subtitles` lists them in `measuring` until done, and
+  the overview refreshes every 3 s meanwhile), *Translate with AI…* (#46) and
+  "Apply N drafts…" for the selected rows *Ready to
   apply*, and "Review and apply the N drafts shown" on that tab; the batch fix
   review list opens the same review.
 - **Review page** (`/bulk`): `POST /api/bulk` `{"action":

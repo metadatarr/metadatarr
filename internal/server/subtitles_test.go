@@ -274,6 +274,29 @@ func TestSubtitleSyncOverview(t *testing.T) {
 		t.Errorf("states before checks = %s", got)
 	}
 
+	// A re-check of selected rows runs in the background; the overview lists those still waiting.
+	if r := e.do(http.MethodPost, "/api/subtitles/recheck", `{"keys":["101","104"]}`); r.Code != http.StatusAccepted {
+		t.Fatalf("recheck = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/subtitles/recheck", `{"keys":[]}`); r.Code != http.StatusBadRequest {
+		t.Errorf("recheck nothing = %d", r.Code)
+	}
+	var m struct {
+		Measuring []string `json:"measuring"`
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		m.Measuring = nil
+		e.do(http.MethodGet, "/api/subtitles", "").decode(t, &m)
+		if len(m.Measuring) == 0 || time.Now().After(deadline) {
+			break
+		}
+	}
+	o.Items = nil
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if got := states(); len(m.Measuring) != 0 || got != "desync missing synced synced unchecked missing" {
+		t.Errorf("after re-checking 101 and 104: %s (still measuring %v)", got, m.Measuring)
+	}
+
 	// The background measure reads them all, without a click.
 	bg := e.deps
 	bg.SyncMeasureIdle = time.Hour

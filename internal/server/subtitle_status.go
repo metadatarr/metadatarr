@@ -2,8 +2,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"net/http"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
@@ -172,4 +176,91 @@ func (s *Server) measurePending(ctx context.Context, tried map[string]string) in
 		}
 	}
 	return n
+}
+
+// recheckQueue holds the rows the user asked to measure again (#59), measured
+// in the background, one at a time (only reads from Plex).
+type recheckQueue struct {
+	mu      sync.Mutex
+	keys    []string // waiting or being measured, in order
+	running bool
+}
+
+// measuring lists the rows waiting for, or in, a re-check.
+func (q *recheckQueue) measuring() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.Clone(q.keys)
+}
+
+// handleRecheckSubtitles queues the given rows for a sync measure. Body:
+// {"keys": ["…"]} (1 to 2000). Unlike a single Re-check, a file whose index
+// doesn't list its subtitles is not read whole: that row keeps its result.
+func (s *Server) handleRecheckSubtitles(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	var body struct {
+		Keys []string `json:"keys"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Keys) == 0 || len(body.Keys) > 2000 {
+		writeError(w, http.StatusBadRequest, `body must be {"keys": ["…"]} (1 to 2000)`)
+		return
+	}
+	q := &s.recheck
+	q.mu.Lock()
+	for _, k := range body.Keys {
+		if !slices.Contains(q.keys, k) {
+			q.keys = append(q.keys, k)
+		}
+	}
+	if !q.running {
+		q.running = true
+		go s.runRecheck()
+	}
+	q.mu.Unlock()
+	writeJSON(w, http.StatusAccepted, map[string]any{"measuring": q.measuring()})
+}
+
+func (s *Server) runRecheck() {
+	ctx := context.Background()
+	q := &s.recheck
+	for {
+		q.mu.Lock()
+		if len(q.keys) == 0 {
+			q.running = false
+			q.mu.Unlock()
+			return
+		}
+		key := q.keys[0]
+		q.mu.Unlock()
+		s.recheckOne(ctx, key)
+		q.mu.Lock()
+		q.keys = slices.DeleteFunc(q.keys, func(k string) bool { return k == key })
+		q.mu.Unlock()
+	}
+}
+
+// recheckOne measures one row and stores the result, a failed read included
+// (the user asked); a whole-file read is left to the row's own Re-check.
+func (s *Server) recheckOne(ctx context.Context, key string) {
+	d, err := s.checks.Detail(ctx, key)
+	if err != nil || (d.Type != "movie" && d.Type != "episode") || d.TargetLanguage == "" {
+		return
+	}
+	st, err := s.newStudio(ctx, d)
+	if err != nil {
+		return
+	}
+	st.noWholeFile = true
+	streams, err := st.streams(ctx)
+	if err != nil {
+		slog.Warn("re-check: read item", "item", key, "err", err)
+		return
+	}
+	c, apiErr := s.measureSync(ctx, st, streams)
+	if apiErr != nil && apiErr.status == http.StatusConflict {
+		return
+	}
+	if err := s.subtitles.SaveSync(ctx, key, &c); err != nil {
+		slog.Error("save subtitle sync check", "err", err)
+	}
 }

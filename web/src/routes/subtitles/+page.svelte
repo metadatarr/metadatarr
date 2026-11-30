@@ -41,9 +41,10 @@
 
 	async function load() {
 		try {
-			const r = await api<{ items: SubtitleOverviewRow[]; threshold: number }>('GET', '/api/subtitles');
+			const r = await api<{ items: SubtitleOverviewRow[]; threshold: number; measuring: string[] }>('GET', '/api/subtitles');
 			rows = r.items;
 			threshold = r.threshold;
+			measuring = r.measuring;
 		} catch (e) {
 			error = (e as Error).message;
 		} finally {
@@ -63,7 +64,8 @@
 		const moving = unchecked > 0 && unchecked !== lastUnchecked;
 		lastUnchecked = unchecked;
 		clearTimeout(timer);
-		if (busy || moving) timer = setTimeout(load, 15000);
+		if (measuring.length) timer = setTimeout(load, 3000);
+		else if (busy || moving) timer = setTimeout(load, 15000);
 	});
 	onDestroy(() => clearTimeout(timer));
 	const attention: State[] = ['missing', 'desync', 'unchecked', 'no_reference', 'error'];
@@ -200,6 +202,17 @@
 
 	// One review for every ready draft (AI translations and the batch fix, #59).
 	const readySelected = $derived(rows.filter((r) => selected.has(r.rating_key) && r.state === 'ready').map((r) => r.rating_key));
+	// Re-check of the selected rows: queued on the server, measured in the background.
+	let measuring = $state<string[]>([]);
+	async function recheckSelected() {
+		error = null;
+		try {
+			measuring = (await api<{ measuring: string[] }>('POST', '/api/subtitles/recheck', { keys: [...selected] })).measuring;
+			selected = new Set();
+		} catch (e) {
+			error = (e as Error).message;
+		}
+	}
 	async function reviewDrafts(keys: string[]) {
 		error = null;
 		try {
@@ -312,9 +325,9 @@
 		<a href={studioOf(r)} class="{cls} inline-block rounded border border-line px-2 py-0.5 text-center text-xs">Find a subtitle</a>
 	{:else if r.source !== 'embedded'}
 		<button type="button" class="{cls} rounded border border-line px-2 py-0.5 text-xs disabled:opacity-50"
-			disabled={checking.has(r.rating_key)} onclick={() => check(r.rating_key)}
+			disabled={checking.has(r.rating_key) || measuring.includes(r.rating_key)} onclick={() => check(r.rating_key)}
 			title="Measures the sync now (reads the subtitle and its reference from Plex)">
-			{checking.has(r.rating_key) ? 'Measuring…' : 'Re-check'}
+			{checking.has(r.rating_key) || measuring.includes(r.rating_key) ? 'Measuring…' : 'Re-check'}
 		</button>
 	{/if}
 {/snippet}
@@ -367,41 +380,8 @@
 	{#each tabs as t (t.value)}<option value={t.value}>{t.label} ({tabCount(t.value)})</option>{/each}
 </select>
 <p class="mt-2 text-sm text-muted">{tabs.find((t) => t.value === tab)?.hint}</p>
-{#if selected.size || progress}
-	<div class="mt-3 flex flex-wrap items-center gap-2 text-sm" aria-live="polite">
-		<span class="font-semibold">{selected.size} selected</span>
-		{#if progress}
-			<span class="text-muted">{progress}</span>
-		{:else if !plan}
-			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
-				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
-			{#if readySelected.length}
-				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => reviewDrafts(readySelected)}
-					title="Lists the drafts with their sync score; nothing is written to Plex before you apply them">Apply {readySelected.length} draft{readySelected.length === 1 ? '' : 's'}…</button>
-			{/if}
-			<button type="button" class="rounded px-2 py-1 text-muted underline" onclick={() => (selected = new Set())}>Clear</button>
-		{/if}
-	</div>
-{/if}
-{#if plan}
-	<div class="mt-3 max-w-2xl card-sticker p-4 text-sm" role="dialog" aria-label="Confirm the AI translation">
-		{#if plan.items.length}
-			<p>Translate <b>{plan.items.length}</b> item{plan.items.length > 1 ? 's' : ''} with AI in batch mode (usually minutes, up to 24 h):
-				about <b>{usd(plan.cost)}</b> on OpenRouter. Each one becomes a draft in the studio; nothing is written to Plex.</p>
-		{:else}
-			<p>None of the selected items can be translated.</p>
-		{/if}
-		{#if plan.skipped.length}
-			<p class="mt-2 text-warn">Skipped ({plan.skipped.length}):</p>
-			<ul class="ml-4 list-disc text-xs text-muted">{#each plan.skipped as m (m)}<li>{m}</li>{/each}</ul>
-		{/if}
-		<div class="mt-3 flex gap-2">
-			{#if plan.items.length}
-				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={startSelected}>Start {plan.items.length} batch job{plan.items.length > 1 ? 's' : ''}</button>
-			{/if}
-			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (plan = null)}>Cancel</button>
-		</div>
-	</div>
+{#if measuring.length}
+	<p class="mt-2 text-sm" aria-live="polite">◐ Re-checking {measuring.length} row{measuring.length === 1 ? '' : 's'} in the background (only reads from Plex); the list refreshes on its own.</p>
 {/if}
 {#if tab === 'ready' && shown.length}
 	<p class="mt-2 text-sm">
@@ -521,4 +501,45 @@
 			Show more ({shown.length - limit} left)
 		</button>
 	{/if}
+{/if}
+
+{#if selected.size || progress || plan}
+	<div class="sticky bottom-3 z-40 mt-4 card-sticker bg-card p-3 text-sm" role="toolbar" aria-label="Batch actions">
+	<div class="flex flex-wrap items-center gap-2" aria-live="polite">
+		<span class="font-semibold">{selected.size} selected</span>
+		{#if progress}
+			<span class="text-muted">{progress}</span>
+		{:else if !plan}
+			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheckSelected}
+				title="Measures the sync of the selected rows again, in the background (only reads from Plex)">Re-check</button>
+			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
+				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
+			{#if readySelected.length}
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => reviewDrafts(readySelected)}
+					title="Lists the drafts with their sync score; nothing is written to Plex before you apply them">Apply {readySelected.length} draft{readySelected.length === 1 ? '' : 's'}…</button>
+			{/if}
+			<button type="button" class="ml-auto rounded px-2 py-1 text-muted underline" onclick={() => (selected = new Set())}>Clear</button>
+		{/if}
+	</div>
+{#if plan}
+	<div class="mt-3 max-w-2xl" role="dialog" aria-label="Confirm the AI translation">
+		{#if plan.items.length}
+			<p>Translate <b>{plan.items.length}</b> item{plan.items.length > 1 ? 's' : ''} with AI in batch mode (usually minutes, up to 24 h):
+				about <b>{usd(plan.cost)}</b> on OpenRouter. Each one becomes a draft in the studio; nothing is written to Plex.</p>
+		{:else}
+			<p>None of the selected items can be translated.</p>
+		{/if}
+		{#if plan.skipped.length}
+			<p class="mt-2 text-warn">Skipped ({plan.skipped.length}):</p>
+			<ul class="ml-4 list-disc text-xs text-muted">{#each plan.skipped as m (m)}<li>{m}</li>{/each}</ul>
+		{/if}
+		<div class="mt-3 flex gap-2">
+			{#if plan.items.length}
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={startSelected}>Start {plan.items.length} batch job{plan.items.length > 1 ? 's' : ''}</button>
+			{/if}
+			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (plan = null)}>Cancel</button>
+		</div>
+	</div>
+{/if}
+	</div>
 {/if}
