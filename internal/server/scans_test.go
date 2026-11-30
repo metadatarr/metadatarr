@@ -36,6 +36,7 @@ func configured(t *testing.T) *testEnv {
 }
 
 func TestScanRequiresServer(t *testing.T) {
+	t.Parallel()
 	e := signedIn(t)
 	if r := e.do(http.MethodPost, "/api/scans", ""); r.Code != http.StatusConflict {
 		t.Fatalf("scan without server = %d %s, want 409", r.Code, r.Body)
@@ -48,6 +49,7 @@ func TestScanRequiresServer(t *testing.T) {
 }
 
 func TestScanAPI(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1",
@@ -96,6 +98,7 @@ func TestScanAPI(t *testing.T) {
 }
 
 func TestScanRoutesRequireSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, rt := range []struct{ method, path string }{
 		{http.MethodGet, "/api/libraries"},

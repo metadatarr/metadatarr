@@ -49,6 +49,7 @@ func (b bulkResponse) item(t *testing.T, key string) (status, reason, after stri
 }
 
 func TestBulkActions(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedLibrary(e) // 101 linked, with a TMDB logo; 102 a suggested match (Heat)
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
@@ -126,6 +127,7 @@ func TestBulkActions(t *testing.T) {
 }
 
 func TestBulkRequiresSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
 		if r := e.do(m, "/api/bulk", `{}`); r.Code != http.StatusUnauthorized {

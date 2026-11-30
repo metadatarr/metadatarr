@@ -3,13 +3,12 @@ package auth
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/plex/plextest"
-	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store/storetest"
 )
 
 type env struct {
@@ -20,11 +19,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	tv := plextest.NewPlexTV(t)
 	return &env{m: NewManager(db, tv.Client, nil), tv: tv, ctx: context.Background()}
 }

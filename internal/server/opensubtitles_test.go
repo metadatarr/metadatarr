@@ -7,6 +7,7 @@ import (
 )
 
 func TestOpenSubtitlesKeyTest(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	var res struct {
 		OK       bool   `json:"ok"`

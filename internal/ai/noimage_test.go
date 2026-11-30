@@ -12,6 +12,7 @@ import (
 
 // TestLogoWithoutImage: answers without an image, and images in other places.
 func TestLogoWithoutImage(t *testing.T) {
+	t.Parallel()
 	src := aitest.LogoPNG(200, 80, white, transparent)
 	tests := []struct {
 		name      string

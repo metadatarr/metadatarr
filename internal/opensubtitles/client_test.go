@@ -5,14 +5,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
-	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store/storetest"
 )
 
 func TestHash(t *testing.T) {
@@ -138,11 +137,7 @@ func TestClientRetriesAndThrottles(t *testing.T) {
 }
 
 func TestServiceCachesSearches(t *testing.T) {
-	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	f := opensubtitlestest.New(t, "os-key", "neo", "zion")
 	seed(f)
 	key := cfg

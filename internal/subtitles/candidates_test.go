@@ -6,6 +6,7 @@ import (
 )
 
 func TestReleaseSimilarity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		a, b string
 		want float64
@@ -22,6 +23,7 @@ func TestReleaseSimilarity(t *testing.T) {
 }
 
 func TestRank(t *testing.T) {
+	t.Parallel()
 	const movie = "The.Matrix.1999.1080p.BluRay.x264-GROUP.mkv"
 	for _, tc := range []struct {
 		name  string

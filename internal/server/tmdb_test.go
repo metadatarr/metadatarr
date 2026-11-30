@@ -94,6 +94,7 @@ func seedLibrary(e *testEnv) {
 }
 
 func TestScanWithoutTokenSkipsLinking(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedLibrary(e)
 	st := e.scanAll()
@@ -108,6 +109,7 @@ func TestScanWithoutTokenSkipsLinking(t *testing.T) {
 }
 
 func TestTMDBTokenTest(t *testing.T) {
+	t.Parallel()
 	e := signedIn(t)
 	tests := []struct{ body, want string }{
 		{``, `"ok":false`},                      // nothing configured
@@ -127,6 +129,7 @@ func TestTMDBTokenTest(t *testing.T) {
 }
 
 func TestLinkingFlowOverHTTP(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedLibrary(e)
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
@@ -191,6 +194,7 @@ func TestLinkingFlowOverHTTP(t *testing.T) {
 }
 
 func TestTMDBRoutesRequireSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, rt := range []struct{ method, path string }{
 		{http.MethodPost, "/api/tmdb/test"},

@@ -31,6 +31,7 @@ func seedLogo(e *testEnv) {
 }
 
 func TestAILogo(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedLogo(e)
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key"}`)
@@ -145,6 +146,7 @@ func TestAILogo(t *testing.T) {
 }
 
 func TestAILogoTranslateAndPoster(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	red, dark, clear := color.NRGBA{200, 30, 30, 255}, color.NRGBA{20, 20, 30, 255}, color.NRGBA{}
 	const poster = "/library/metadata/102/coverPoster/1"

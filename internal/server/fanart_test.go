@@ -29,6 +29,7 @@ func seedFanart(e *testEnv) {
 }
 
 func TestFanartLogos(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedFanart(e)
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","fanart_api_key":"fanart-key"}`)
@@ -100,6 +101,7 @@ func TestFanartLogos(t *testing.T) {
 
 // Square art comes from fanart.tv only and is applied through Plex's squareArts.
 func TestFanartSquareArt(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedFanart(e)
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","fanart_api_key":"fanart-key"}`)
@@ -147,6 +149,7 @@ func TestFanartSquareArt(t *testing.T) {
 }
 
 func TestFanartScanMessages(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, settings, phase, message string
 	}{
@@ -167,6 +170,7 @@ func TestFanartScanMessages(t *testing.T) {
 }
 
 func TestFanartKeyTest(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	var res struct {
 		OK    bool   `json:"ok"`
@@ -204,6 +208,7 @@ func TestFanartKeyTest(t *testing.T) {
 }
 
 func TestFanartCollectionLogos(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetCollections("1", plex.Metadata{RatingKey: "901", Type: "collection", Title: "The Dark Knight - Saga"})

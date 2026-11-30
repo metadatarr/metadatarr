@@ -19,6 +19,7 @@ type healthItems struct {
 }
 
 func TestChecksFlowOverHTTP(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedLibrary(e)
 	e.pms.SetItems("1",
@@ -102,6 +103,7 @@ func TestChecksFlowOverHTTP(t *testing.T) {
 // A scan measures the Plex poster; a low-resolution one fails its check
 // until the minimum is lowered over the API.
 func TestResolutionCheckOverHTTP(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedLibrary(e)
 	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix",

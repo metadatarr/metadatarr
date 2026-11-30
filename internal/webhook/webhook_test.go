@@ -5,12 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store/storetest"
 	"github.com/metadatarr/metadatarr/internal/webhook/webhooktest"
 )
 
@@ -116,11 +115,7 @@ func TestLimiter(t *testing.T) {
 
 func TestStore(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(ctx, filepath.Join(t.TempDir(), store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	s := NewStore(db)
 
 	if st, err := s.Status(ctx); err != nil || st != (Status{}) {

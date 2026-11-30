@@ -10,6 +10,7 @@ import (
 )
 
 func TestParseLines(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   string
 		want map[int]string
@@ -37,6 +38,7 @@ func TestParseLines(t *testing.T) {
 }
 
 func TestCheckCues(t *testing.T) {
+	t.Parallel()
 	bible := `{"glossary": [{"source": "the caves", "target": "les grottes"}]}`
 	for _, tc := range []struct {
 		name, src, out string
@@ -73,6 +75,7 @@ func TestCheckCues(t *testing.T) {
 }
 
 func TestPricingCost(t *testing.T) {
+	t.Parallel()
 	p := Pricing{Prompt: "0.000001", Completion: "0.000005", InputCacheRead: "0.0000001", InputCacheWrite: "0.00000125"}
 	u := Usage{PromptTokens: 10000, CachedTokens: 8000, CacheWriteTokens: 1000, CompletionTokens: 2000}
 	// 1,000 fresh × 1e-6 + 8,000 × 1e-7 + 1,000 × 1.25e-6 + 2,000 × 5e-6
@@ -105,6 +108,7 @@ func TestPricingCost(t *testing.T) {
 
 // A request stopped by max_tokens is a cut-off, whatever the provider calls it (#52).
 func TestValidateCutOff(t *testing.T) {
+	t.Parallel()
 	r := JobRequest{Step: StepReview}
 	for _, reason := range []string{"length", "max_tokens"} {
 		if msg := validate(r, ChatResult{FinishReason: reason}, nil); !strings.HasPrefix(msg, errCutOff) {
@@ -117,6 +121,7 @@ func TestValidateCutOff(t *testing.T) {
 }
 
 func TestFoldBatch(t *testing.T) {
+	t.Parallel()
 	got := foldBatch([]Model{{ID: "a/x", Pricing: Pricing{Prompt: "2"}}, {ID: "a/x:batch", Pricing: Pricing{Prompt: "1"}}, {ID: "b/y"}})
 	if len(got) != 2 || got[0].Batch == nil || got[0].Batch.Prompt != "1" || got[1].Batch != nil {
 		t.Fatalf("foldBatch = %+v", got)
@@ -124,6 +129,7 @@ func TestFoldBatch(t *testing.T) {
 }
 
 func TestEstimate(t *testing.T) {
+	t.Parallel()
 	texts := make([]string, 700)
 	for i := range texts {
 		texts[i] = fmt.Sprintf("Line number %d of the film.", i)
@@ -161,6 +167,7 @@ func TestEstimate(t *testing.T) {
 }
 
 func TestEstimateCalibrated(t *testing.T) {
+	t.Parallel()
 	texts := make([]string, 400)
 	for i := range texts {
 		texts[i] = fmt.Sprintf("Line number %d of the film.", i)
@@ -178,6 +185,7 @@ func TestEstimateCalibrated(t *testing.T) {
 }
 
 func TestShifted(t *testing.T) {
+	t.Parallel()
 	src := make([]string, 120)
 	for i := range src {
 		src[i] = strings.Repeat("x", 5+(i*i*7919+i*104729)%40) // lengths from 5 to 44, no pattern between neighbours
@@ -205,6 +213,7 @@ func TestShifted(t *testing.T) {
 }
 
 func TestAllCaps(t *testing.T) {
+	t.Parallel()
 	if !allCaps([]string{"WHERE WERE YOU?", "<i>I WAITED.</i>", "..."}, []int{0, 1}) {
 		t.Error("caps captions not seen")
 	}
@@ -218,6 +227,7 @@ func TestAllCaps(t *testing.T) {
 }
 
 func TestValidateShifted(t *testing.T) {
+	t.Parallel()
 	src := make([]string, 60)
 	var ok, moved strings.Builder
 	for i := range src {
@@ -240,6 +250,7 @@ func TestValidateShifted(t *testing.T) {
 }
 
 func TestSentenceCase(t *testing.T) {
+	t.Parallel()
 	got := sentenceCase([]string{
 		"AND THE ROOSEVELT ROOM\nWAS NAMED FOR THEODORE",
 		"ROOSEVELT. I'M SURE OF IT.",
@@ -264,6 +275,7 @@ func TestSentenceCase(t *testing.T) {
 }
 
 func TestTranslateRequest(t *testing.T) {
+	t.Parallel()
 	src := []string{"One.", "Two\nlines.", "Three."}
 	msg := translateMessage(SubtitleWork{TargetLang: "fr"}, "", src, 2, 3)
 	if !strings.Contains(msg, "2|Two\\nlines.\n3|Three.\n") || strings.Contains(msg, "1|One.") {
@@ -279,6 +291,7 @@ func TestTranslateRequest(t *testing.T) {
 }
 
 func TestOneHourCache(t *testing.T) {
+	t.Parallel()
 	b, _ := json.Marshal(Message{Role: "system", Content: "x", Cache: true})
 	if !strings.Contains(string(b), `"cache_control":{"type":"ephemeral","ttl":"1h"}`) {
 		t.Errorf("message = %s", b)

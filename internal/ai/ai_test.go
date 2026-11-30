@@ -5,19 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/ai/aitest"
 	"github.com/metadatarr/metadatarr/internal/secret"
-	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store/storetest"
 )
 
 const key = "sk-or-test-key"
 
 func TestClientModelsAndValidate(t *testing.T) {
+	t.Parallel()
 	f := aitest.New(t, key)
 	ctx := context.Background()
 	models, err := f.Client("", key).Models(ctx)
@@ -45,6 +45,7 @@ func TestClientModelsAndValidate(t *testing.T) {
 }
 
 func TestChatRetriesAndCitations(t *testing.T) {
+	t.Parallel()
 	f := aitest.New(t, key)
 	f.Fail429 = 2
 	f.Reply = func(ai.ChatRequest) aitest.Answer {
@@ -74,6 +75,7 @@ func TestChatRetriesAndCitations(t *testing.T) {
 }
 
 func TestErrorsNeverContainTheKey(t *testing.T) {
+	t.Parallel()
 	f := aitest.New(t, key)
 	_, err := f.Client("", key).Chat(context.Background(), ai.ChatRequest{Model: "nope/model"})
 	if err == nil || !strings.Contains(err.Error(), "not a valid model ID") {
@@ -97,11 +99,7 @@ type env struct {
 func newService(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(ctx, filepath.Join(t.TempDir(), store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	if _, err := db.ExecContext(ctx, `INSERT INTO libraries (key, title, type) VALUES ('1', 'Films', 'movie');
 		INSERT INTO items (rating_key, library_key, type, title, scan_id, scanned_at) VALUES ('101', '1', 'movie', 'Matrix', 1, 'x')`); err != nil {
 		t.Fatal(err)
@@ -115,6 +113,7 @@ func newService(t *testing.T) *env {
 }
 
 func TestModelsCache(t *testing.T) {
+	t.Parallel()
 	e := newService(t)
 	ctx := context.Background()
 	m1, at1, err := e.svc.Models(ctx, false)
@@ -138,6 +137,7 @@ var matrix = ai.Item{RatingKey: "101", Type: "movie", Title: "Matrix", Year: 199
 	TargetLanguage: "fr", Genres: []string{"Action"}, GUIDs: []string{"imdb://tt0133093", "plex://movie/abc", "tmdb://603"}}
 
 func TestDraft(t *testing.T) {
+	t.Parallel()
 	no := false
 	tests := []struct {
 		name      string
@@ -238,6 +238,7 @@ func TestDraft(t *testing.T) {
 }
 
 func TestDraftCache(t *testing.T) {
+	t.Parallel()
 	e := newService(t)
 	ctx := context.Background()
 	e.f.Reply = func(ai.ChatRequest) aitest.Answer {
@@ -273,6 +274,7 @@ func TestDraftCache(t *testing.T) {
 }
 
 func TestDraftErrors(t *testing.T) {
+	t.Parallel()
 	e := newService(t)
 	ctx := context.Background()
 	if _, err := e.svc.Draft(ctx, "studio", matrix, ai.Options{}); err == nil {

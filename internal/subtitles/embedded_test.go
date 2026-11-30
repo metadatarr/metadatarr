@@ -33,6 +33,7 @@ func fixture(t *testing.T, name string) []byte {
 }
 
 func TestReadEmbedded(t *testing.T) {
+	t.Parallel()
 	mkv, mp4 := fixture(t, "subs.mkv"), fixture(t, "subs.mp4")
 	// The Cues element (and its SeekHead entry) renamed: the file has no index.
 	unindexed := bytes.ReplaceAll(mkv, []byte{0x1C, 0x53, 0xBB, 0x6B}, []byte{0x1C, 0x53, 0xBB, 0x6C})
@@ -69,6 +70,7 @@ func TestReadEmbedded(t *testing.T) {
 }
 
 func TestReadMP4NotMP4(t *testing.T) {
+	t.Parallel()
 	mkv := fixture(t, "subs.mkv")
 	if c, err := ReadMP4(context.Background(), bytes.NewReader(mkv), int64(len(mkv)), 1); err == nil {
 		t.Fatalf("ReadMP4(mkv) = %v, want an error", c)
@@ -76,6 +78,7 @@ func TestReadMP4NotMP4(t *testing.T) {
 }
 
 func TestScanMKVTruncated(t *testing.T) {
+	t.Parallel()
 	mkv := fixture(t, "subs.mkv")
 	var last int64
 	m, err := ScanMKV(context.Background(), bytes.NewReader(mkv[:len(mkv)*2/3]), func(n int64) { last = n })

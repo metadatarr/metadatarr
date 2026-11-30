@@ -16,6 +16,7 @@ func work() ai.SubtitleWork {
 }
 
 func TestMatchSubtitle(t *testing.T) {
+	t.Parallel()
 	e := newService(t)
 	e.f.Reply = func(req ai.ChatRequest) aitest.Answer {
 		return aitest.Answer{Text: `{"mismatch": [2, 9]}`, Cost: 0.002} // 9 is out of range: dropped

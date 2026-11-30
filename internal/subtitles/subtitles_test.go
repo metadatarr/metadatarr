@@ -9,6 +9,7 @@ import (
 )
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   []byte
@@ -51,6 +52,7 @@ func utf16le(s string) []byte {
 }
 
 func TestFormatSRTRoundTrip(t *testing.T) {
+	t.Parallel()
 	in := []Cue{{0, 1500, "a\nb"}, {3723004, 3724000, "c"}}
 	if !strings.Contains(string(FormatSRT(in)), "01:02:03,004 --> 01:02:04,000") {
 		t.Errorf("stamp: %q", FormatSRT(in))
@@ -97,6 +99,7 @@ func translate(ref []Cue, f func(i, ms int) int) []Cue {
 }
 
 func TestAlign(t *testing.T) {
+	t.Parallel()
 	ref := film(1, 900) // about 1 h 15 min
 	tests := []struct {
 		name     string
@@ -119,6 +122,7 @@ func TestAlign(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			out, fit := Align(ref, tt.cand)
 			rep := Analyze(ref, out)
 			if got := rep.Score >= 80; got != tt.good {
@@ -143,6 +147,7 @@ func TestAlign(t *testing.T) {
 }
 
 func TestAnalyzeIssues(t *testing.T) {
+	t.Parallel()
 	ref := []Cue{{0, 2000, "a"}, {5000, 7000, "b"}}
 	cues := []Cue{
 		{0, 2000, "Bonjour"},
@@ -171,6 +176,7 @@ func TestAnalyzeIssues(t *testing.T) {
 }
 
 func TestAnalyzeSoundDescriptions(t *testing.T) {
+	t.Parallel()
 	ref := []Cue{{0, 2000, "Hello"}}
 	cues := []Cue{
 		{0, 2000, "Bonjour"},
@@ -195,6 +201,7 @@ func TestAnalyzeSoundDescriptions(t *testing.T) {
 }
 
 func TestAlignOutputIsSortedAndNonNegative(t *testing.T) {
+	t.Parallel()
 	ref := film(3, 600)
 	// Late by 6 s with an early first line, and a scene missing from the
 	// reference at cue 300 (later lines move back over earlier ones).
@@ -227,6 +234,7 @@ func TestAlignOutputIsSortedAndNonNegative(t *testing.T) {
 }
 
 func TestParseDropsAbsurdTimes(t *testing.T) {
+	t.Parallel()
 	got, err := Parse([]byte("1\n00:00:01,000 --> 00:00:02,000\nok\n\n2\n9999:00:00,000 --> 9999:00:01,000\nno\n"))
 	if err != nil || len(got) != 1 || got[0].Text != "ok" {
 		t.Fatalf("Parse = %+v, %v", got, err)
@@ -238,6 +246,7 @@ func TestParseDropsAbsurdTimes(t *testing.T) {
 
 // A line not written yet (a hand-made draft) is left out, and numbering stays continuous.
 func TestFormatSRTSkipsEmptyLines(t *testing.T) {
+	t.Parallel()
 	got := string(FormatSRT([]Cue{{Start: 0, End: 1000, Text: "Un"}, {Start: 2000, End: 3000, Text: "  "}, {Start: 4000, End: 5000, Text: "Deux"}}))
 	want := "1\r\n00:00:00,000 --> 00:00:01,000\r\nUn\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,000\r\nDeux\r\n\r\n"
 	if got != want {

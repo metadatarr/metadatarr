@@ -45,6 +45,7 @@ func batchItem(t *testing.T, b batchResponse, key string) subtitles.BatchItem {
 }
 
 func TestSubtitleBatch(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	ref := string(subtitles.FormatSRT(track(1, 300, 0, "Hello")))
 	good := string(subtitles.FormatSRT(track(1, 300, -800, "Bonjour")))
@@ -280,6 +281,7 @@ func TestSubtitleBatch(t *testing.T) {
 }
 
 func TestSubtitleBatchRequiresSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, r := range []response{e.do(http.MethodGet, "/api/subtitles/batch", ""), e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["1"]}`),
 		e.do(http.MethodPost, "/api/subtitles/batch/resume", ""), e.do(http.MethodDelete, "/api/subtitles/batch", "")} {

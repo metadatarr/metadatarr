@@ -48,6 +48,7 @@ type plexSyncResponse struct {
 }
 
 func TestSubtitlePlexSync(t *testing.T) {
+	t.Parallel()
 	e := seedPlexSync(t, true, true)
 	var info struct {
 		Streams []subtitleStream `json:"streams"`
@@ -81,6 +82,7 @@ func TestSubtitlePlexSync(t *testing.T) {
 
 // With image subtitles only, Plex sync is the only way: a draft with no reference.
 func TestSubtitlePlexSyncWithoutReference(t *testing.T) {
+	t.Parallel()
 	e := seedPlexSync(t, true, false)
 	var d plexSyncResponse
 	r := e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"})
@@ -125,6 +127,7 @@ func TestSubtitlePlexSyncWithoutReference(t *testing.T) {
 // reference; an external track can be deleted from Plex, never an image or
 // embedded one.
 func TestSubtitleScoresAndDeleteStream(t *testing.T) {
+	t.Parallel()
 	e := seedPlexSync(t, false, true)
 	var sc struct {
 		ReferenceID int            `json:"reference_id"`
@@ -178,6 +181,7 @@ func TestSubtitleScoresAndDeleteStream(t *testing.T) {
 }
 
 func TestSubtitlePlexSyncNotAnalysed(t *testing.T) {
+	t.Parallel()
 	e := seedPlexSync(t, false, true)
 	if r := e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"}); r.Code != http.StatusConflict {
 		t.Errorf("plex sync without analysis = %d %s, want 409", r.Code, r.Body)
@@ -186,6 +190,7 @@ func TestSubtitlePlexSyncNotAnalysed(t *testing.T) {
 
 // Write it by hand: the reference's timing with empty lines; only written lines reach Plex.
 func TestSubtitleBlankDraft(t *testing.T) {
+	t.Parallel()
 	e := seedPlexSync(t, false, true)
 	var d draftResponse
 	r := e.postDraft(map[string]string{"lang": "fr", "blank": "1"})

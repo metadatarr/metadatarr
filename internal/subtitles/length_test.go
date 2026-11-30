@@ -3,6 +3,7 @@ package subtitles
 import "testing"
 
 func TestCheckLength(t *testing.T) {
+	t.Parallel()
 	const min = 60_000
 	cues := func(lastEnd int) []Cue { return []Cue{{Start: 1000, End: 3000}, {Start: lastEnd - 2000, End: lastEnd}} }
 	tests := []struct {

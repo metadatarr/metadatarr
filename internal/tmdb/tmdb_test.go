@@ -6,13 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/secret"
-	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store/storetest"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
 	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
 )
@@ -35,11 +34,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(ctx, filepath.Join(t.TempDir(), store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	e := &env{ctx: ctx, db: db, fake: tmdbtest.New(t, token), tok: token}
 	e.l = tmdb.NewLinker(db, func(context.Context) (secret.String, error) { return e.tok, nil })
 	e.l.NewClient = e.fake.Client

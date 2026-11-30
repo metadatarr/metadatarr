@@ -19,6 +19,7 @@ import (
 // Embedded tracks (#110): an indexed MKV is read with Range requests, an MKV
 // whose Cues don't list subtitles with a background read of the whole file.
 func TestEmbeddedSubtitles(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	mkv, err := os.ReadFile("../subtitles/testdata/subs.mkv")
 	if err != nil {

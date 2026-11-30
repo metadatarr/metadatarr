@@ -41,6 +41,7 @@ func source(img []byte) ai.LogoSource {
 }
 
 func TestUpscale(t *testing.T) {
+	t.Parallel()
 	e := newService(t)
 	e.cfg.Models[ai.CaseLogo] = "google/gemini-2.5-flash-image"
 	e.f.Reply = aitest.Upscaler(5, 0.039)
@@ -96,6 +97,7 @@ func TestUpscale(t *testing.T) {
 }
 
 func TestUpscaleKeyColour(t *testing.T) {
+	t.Parallel()
 	e := newService(t)
 	e.cfg.Models[ai.CaseLogo] = "google/gemini-2.5-flash-image"
 	e.f.Reply = aitest.Upscaler(5, 0)
@@ -135,6 +137,7 @@ func noise(w, h int) []byte {
 }
 
 func TestUpscaleRejects(t *testing.T) {
+	t.Parallel()
 	src := aitest.LogoPNG(200, 80, white, transparent)
 	tests := []struct {
 		name  string
@@ -184,6 +187,7 @@ func TestUpscaleRejects(t *testing.T) {
 }
 
 func TestUpscaleTransparentResultAndLimit(t *testing.T) {
+	t.Parallel()
 	e := newService(t)
 	e.cfg.Models[ai.CaseLogo] = "google/gemini-2.5-flash-image"
 	// A model that returns a transparent PNG directly: kept as it is (trimmed).
@@ -208,6 +212,7 @@ func TestUpscaleTransparentResultAndLimit(t *testing.T) {
 }
 
 func TestUpscaleSetup(t *testing.T) {
+	t.Parallel()
 	e := newService(t)
 	ctx := context.Background()
 	for _, m := range []string{"", ai.ModelOff} {
@@ -228,6 +233,7 @@ func TestUpscaleSetup(t *testing.T) {
 }
 
 func TestMessageJSON(t *testing.T) {
+	t.Parallel()
 	f := aitest.New(t, key)
 	f.Reply = func(req ai.ChatRequest) aitest.Answer {
 		return aitest.Answer{Text: req.Messages[0].Content + "|" + strings.Join(req.Messages[0].Images, ",")}
@@ -240,6 +246,7 @@ func TestMessageJSON(t *testing.T) {
 }
 
 func TestLogoModes(t *testing.T) {
+	t.Parallel()
 	red := color.NRGBA{200, 30, 30, 255}
 	tests := []struct {
 		name       string
@@ -323,6 +330,7 @@ func TestLogoModes(t *testing.T) {
 }
 
 func TestEnlargeSmallLogo(t *testing.T) {
+	t.Parallel()
 	e := newService(t)
 	e.cfg.Models[ai.CaseLogo] = "google/gemini-2.5-flash-image"
 	// The model draws the logo 2× (326 px once cropped): under the 800 px minimum.

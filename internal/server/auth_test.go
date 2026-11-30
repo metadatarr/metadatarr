@@ -23,6 +23,7 @@ type meResponse struct {
 }
 
 func TestFullSignInAndServerSelection(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	pms := plextest.NewServer(t, "machine-1", "server-token")
 	e.tv.AddUser("tok-alice", plex.User{UUID: "alice", Username: "alice"},
@@ -91,12 +92,14 @@ func TestFullSignInAndServerSelection(t *testing.T) {
 }
 
 func TestPollWithoutStartIsGone(t *testing.T) {
+	t.Parallel()
 	if r := newEnv(t).do(http.MethodPost, "/api/auth/plex/poll", ""); r.Code != http.StatusGone {
 		t.Fatalf("status = %d, want 410", r.Code)
 	}
 }
 
 func TestProtectedRoutesRequireSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, rt := range []struct{ method, path string }{
 		{http.MethodGet, "/api/plex/servers"},
@@ -113,6 +116,7 @@ func TestProtectedRoutesRequireSession(t *testing.T) {
 }
 
 func TestSessionCookieAttributes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.tv.AddUser("tok", plex.User{UUID: "u"})
 	c := &http.Client{} // no jar: inspect raw Set-Cookie
