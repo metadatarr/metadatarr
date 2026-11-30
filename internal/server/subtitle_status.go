@@ -98,7 +98,11 @@ func (s *Server) rowWork(ctx context.Context) (map[string]*subtitles.Work, error
 		key := it.RatingKey + "/" + it.Lang
 		switch {
 		case it.Status == subtitles.BatchPending && b.State != subtitles.BatchDone:
-			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkRunning, Score: -1})
+			w := &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkRunning, Score: -1}
+			if b.State == subtitles.BatchPaused {
+				w.Until = b.PausedUntil // waiting for the quota, not searching
+			}
+			set(key, w)
 		case (it.Status == subtitles.BatchReady || it.Status == subtitles.BatchPoor) && unsaved[it.DraftID]:
 			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkReady, DraftID: it.DraftID, Score: it.Score, CreatedAt: b.StartedAt})
 		case it.Status == subtitles.BatchSkipped:

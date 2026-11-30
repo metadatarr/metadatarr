@@ -814,6 +814,8 @@ the source of an **AI translation** (#20).
   under its own ids is searched again under its show's ids with its season
   and episode numbers (`parent_imdb_id`, `parent_tmdb_id`, `season_number`,
   `episode_number`); an empty search answer is never read back from the cache.
+  While the batch is paused on the download quota, its waiting rows show
+  "⏸ Waiting for the quota" and the resume time (`work.until`), not a search.
   Once done, "Retry skipped (N)" (`POST /api/subtitles/batch/retry`
   `{"keys": []}`: every skipped row, or those listed) searches the skipped
   rows again. The page applies the checked drafts itself ("Apply (N)", an

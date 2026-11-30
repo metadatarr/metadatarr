@@ -149,7 +149,7 @@ func TestSubtitleBatch(t *testing.T) {
 	if s, w, _ := row("103"); s != subtitles.StateMissing || w.State != subtitles.WorkSkipped || !strings.Contains(w.Reason, "no candidate") {
 		t.Errorf("103 overview = %s %+v", s, w)
 	}
-	if s, w, _ := row("105"); s != subtitles.StateInProgress || w.Kind != subtitles.WorkBatch {
+	if s, w, _ := row("105"); s != subtitles.StateInProgress || w.Kind != subtitles.WorkBatch || w.Until != "2099-01-01T06:30:00Z" {
 		t.Errorf("105 overview = %s %+v", s, w)
 	}
 

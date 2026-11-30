@@ -135,6 +135,8 @@ type Work struct {
 	DraftID string `json:"draft_id,omitempty"`
 	Score   int    `json:"score"`
 	Reason  string `json:"reason,omitempty"`
+	// Until is when a batch fix paused on the download quota resumes (RFC 3339).
+	Until string `json:"until,omitempty"`
 	// CreatedAt is when the work started: a ready draft older than the item's
 	// last applied subtitle is superseded (another draft was applied since).
 	CreatedAt string `json:"-"`

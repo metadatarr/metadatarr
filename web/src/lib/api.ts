@@ -704,6 +704,7 @@ export type SubtitleWork = {
 	draft_id?: string; // a ready draft, and its sync score (-1: unknown)
 	score: number;
 	reason?: string; // why the batch fix skipped it
+	until?: string; // a batch fix paused on the download quota resumes then
 };
 
 // Batch fix of missing subtitles (#38): drafts prepared in the background,

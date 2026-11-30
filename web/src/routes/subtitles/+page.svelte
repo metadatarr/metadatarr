@@ -271,11 +271,11 @@
 		in_progress: { icon: '◐', label: 'In progress', cls: 'bg-sky' },
 		ready: { icon: '✓', label: 'Draft ready', cls: 'bg-grass' }
 	};
-	// What the work badge says: "AI translate 3/10", "Searching OpenSubtitles", "AI draft 92 %".
+	// What the work badge says: "AI translate 3/10", "Finding a subtitle", "Waiting for the quota", "AI draft 92 %".
 	function workLabel(r: SubtitleOverviewRow) {
 		const w = r.work!;
 		if (w.state === 'running') {
-			if (w.kind === 'batch') return 'Searching OpenSubtitles';
+			if (w.kind === 'batch') return w.until ? 'Waiting for the quota' : 'Finding a subtitle';
 			return `AI ${w.step}${w.total ? ` ${w.done ?? 0}/${w.total}` : ''}`;
 		}
 		return `${w.kind === 'ai' ? 'AI draft' : 'Draft'}${w.score >= 0 ? ` ${w.score} %` : ''}`;
@@ -328,10 +328,12 @@
 	{@const c = r.check}
 	<a href={workHref(r)} aria-label="Open the {r.lang} subtitle of {nameOf(r)}{s === 'in_progress' ? ': its job' : ' in the studio'}"
 		class="badge-sticker inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[s].cls}">
-		{badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : s === 'in_progress' || s === 'ready' ? workLabel(r) : badge[s].label}
+		{s === 'in_progress' && r.work?.until ? '⏸' : badge[s].icon} {flag(r.lang)} {s === 'desync' || s === 'synced' ? `${c!.score} %` : s === 'in_progress' || s === 'ready' ? workLabel(r) : badge[s].label}
 	</a>
 	{#if s === 'ready'}<span class="block text-xs text-muted">review and apply it in the studio</span>
-	{:else if s === 'in_progress'}<span class="block text-xs text-muted">{r.work?.kind === 'ai' ? 'AI translation running' : 'batch fix running'}</span>
+	{:else if s === 'in_progress'}<span class="block text-xs text-muted">{r.work?.kind === 'ai' ? 'AI translation running'
+		: r.work?.until ? `OpenSubtitles download quota used up: resumes at ${new Date(r.work.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+		: 'Find subtitles batch: queued or searching'}</span>
 	{:else if s === 'unchecked'}<span class="block text-xs text-muted">measured in the background</span>
 	{:else if isMissing(s)}
 		{#if s === 'missing_audio'}<span class="block text-xs text-muted">{flag(r.lang)} audio: a warning only</span>{/if}
