@@ -100,13 +100,29 @@
 	});
 	const matches = (r: SubtitleOverviewRow, q: string) =>
 		r.title.toLowerCase().includes(q) || !!r.show_title?.toLowerCase().includes(q);
-	const shown = $derived(
-		inLibrary
-			.filter((r) => inTab(stateOf(r), tab))
-			.filter((r) => !query || matches(r, query.toLowerCase()))
-			.toSorted((a, b) => groupRank.get(groupOf(a))! - groupRank.get(groupOf(b))! ||
-				(sort === 'score' ? rank(a) - rank(b) : sort === 'best' ? best(a) - best(b) : 0) || order.get(a.rating_key)! - order.get(b.rating_key)!)
-	);
+	// Season rows: "Show all" adds the season's episodes the tab or search hides; ▾ collapses it.
+	let expanded = $state(new Set<string>());
+	let collapsed = $state(new Set<string>());
+	const flip = (set: Set<string>, g: string) => {
+		const next = new Set(set);
+		if (!next.delete(g)) next.add(g);
+		return next;
+	};
+	const seasonSize = $derived.by(() => {
+		const m = new Map<string, number>();
+		for (const r of inLibrary) if (r.type === 'episode') m.set(groupOf(r), (m.get(groupOf(r)) ?? 0) + 1);
+		return m;
+	});
+	const shown = $derived.by(() => {
+		const matched = inLibrary.filter((r) => inTab(stateOf(r), tab) && (!query || matches(r, query.toLowerCase())));
+		const keys = new Set(matched.map((r) => r.rating_key));
+		const groups = new Set(matched.map(groupOf));
+		const extra = inLibrary.filter((r) => r.type === 'episode' && !keys.has(r.rating_key) && expanded.has(groupOf(r)) && groups.has(groupOf(r)));
+		// Episodes stay in episode order (the server's); the sort orders the movies.
+		return [...matched, ...extra].toSorted((a, b) => groupRank.get(groupOf(a))! - groupRank.get(groupOf(b))! ||
+			(a.type === 'episode' ? 0 : sort === 'score' ? rank(a) - rank(b) : sort === 'best' ? best(a) - best(b) : 0) ||
+			order.get(a.rating_key)! - order.get(b.rating_key)!);
+	});
 	const visible = $derived(shown.slice(0, limit));
 	// Worst first: missing, then by score, then unchecked and the rest.
 	function rank(r: SubtitleOverviewRow) {
@@ -349,10 +365,23 @@
 {/snippet}
 
 {#snippet group(r: SubtitleOverviewRow)}
+	{@const g = groupOf(r)}
+	{@const n = groupKeys(r).length}
+	{@const size = seasonSize.get(g) ?? n}
+	<button type="button" class="mr-1 inline-block w-5 text-muted hover:text-ink" aria-expanded={!collapsed.has(g)}
+		aria-label="{collapsed.has(g) ? 'Show' : 'Hide'} {r.show_title} season {r.season_index}" onclick={() => (collapsed = flip(collapsed, g))}>
+		{collapsed.has(g) ? '▸' : '▾'}
+	</button>
 	<a href="/items/{r.show_key}" class="hover:underline">{r.show_title}</a>
 	<span class="mx-1 text-muted">·</span>
 	<a href="/items/{r.season_key}" class="font-normal hover:underline">{r.season_index ? `Season ${r.season_index}` : 'Specials'}</a>
 	{#if !library && libraries.length > 1}<span class="ml-2 text-xs font-normal text-muted">{r.library_title}</span>{/if}
+	<span class="ml-2 text-xs font-normal text-muted">{n} of {size} episode{size === 1 ? '' : 's'}</span>
+	{#if size > n || expanded.has(g)}
+		<button type="button" class="ml-2 rounded border border-line px-2 py-0.5 text-xs font-normal" onclick={() => (expanded = flip(expanded, g))}>
+			{expanded.has(g) ? 'Only the ones in this tab' : `Show all ${size}`}
+		</button>
+	{/if}
 {/snippet}
 
 <svelte:head><title>Subtitle studio · Metadatarr</title></svelte:head>
@@ -460,6 +489,7 @@
 							<th colspan="6" class="p-2 text-left font-semibold">{@render group(r)}</th>
 						</tr>
 					{/if}
+					{#if !collapsed.has(groupOf(r))}
 					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5"
 						onclick={(e) => !(e.target as Element).closest('a, button, .select-cell') && goto(rowHref(r))}>
 						<td class="select-cell p-2"><input type="checkbox" aria-label="Select {nameOf(r)}" checked={selected.has(r.rating_key)}
@@ -476,6 +506,7 @@
 							{#if r.source !== 'embedded' && r.check?.status === 'checked'}{@render aligned(r)}{:else}<span class="text-muted">—</span>{/if}
 						</td>
 					</tr>
+					{/if}
 				{/each}
 			</tbody>
 		</table>
@@ -488,6 +519,7 @@
 			{#if r.type === 'episode' && groupOf(r) !== (i ? groupOf(visible[i - 1]) : '')}
 				<li class="pt-2 text-sm font-semibold">{@render group(r)}</li>
 			{/if}
+			{#if !collapsed.has(groupOf(r))}
 			<li>
 				<div role="button" tabindex="0" aria-label="{nameOf(r)}: open in the studio" class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20"
 					onclick={(e) => !(e.target as Element).closest('a, button') && goto(rowHref(r))}
@@ -508,6 +540,7 @@
 					</div>
 				</div>
 			</li>
+			{/if}
 		{/each}
 	</ul>
 	{#if shown.length > limit}

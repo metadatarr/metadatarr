@@ -574,8 +574,10 @@ from Plex's own search or OpenSubtitles.com (#108). External
 the source of an **AI translation** (#20).
 
 - **Overview** (nav "Subtitle studio", `/subtitles`): every movie and
-  episode (#21: grouped by show and season, episodes by number; the sort
-  applies inside each group, the search also matches the show), with its subtitle status in the library's language:
+  episode (#21: grouped by show and season, episodes always by number; the
+  sort orders the movies, the search also matches the show; a season row
+  shows "N of M episodes", "Show all M" adds the episodes the tab or search
+  hides, and ▾ collapses the season), with its subtitle status in the library's language:
   *No subtitle* (the scan saw no subtitle in that language; only a warning,
   left out of "Needs attention", when an audio track is in that language; a
   check there records whether a new subtitle has a reference to be timed
