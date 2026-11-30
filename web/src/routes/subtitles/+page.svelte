@@ -202,6 +202,21 @@
 
 	// One review for every ready draft (AI translations and the batch fix, #59).
 	const readySelected = $derived(rows.filter((r) => selected.has(r.rating_key) && r.state === 'ready').map((r) => r.rating_key));
+	// Find a subtitle for the selected rows without one, out of sync or not measurable: the batch
+	// fix downloads the best OpenSubtitles.com candidates and measures their sync (drafts only).
+	const findable = $derived(rows.filter((r) => selected.has(r.rating_key) &&
+		['missing', 'missing_audio', 'desync', 'error'].includes(r.state)).map((r) => r.rating_key));
+	async function findSelected() {
+		error = null;
+		try {
+			await api('POST', '/api/subtitles/batch', { keys: findable });
+			goto('/subtitles/batch');
+		} catch (e) {
+			if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/subtitles/batch');
+			else error = (e as Error).message;
+		}
+	}
+
 	// Re-check of the selected rows: queued on the server, measured in the background.
 	let measuring = $state<string[]>([]);
 	async function recheckSelected() {
@@ -512,6 +527,10 @@
 		{:else if !plan}
 			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheckSelected}
 				title="Measures the sync of the selected rows again, in the background (only reads from Plex)">Re-check</button>
+			{#if findable.length}
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={findSelected}
+					title="Downloads the best OpenSubtitles.com candidates (up to 3 each, uses your download quota), aligns them and measures their sync: you review the drafts before anything is written to Plex">Find on OpenSubtitles ({findable.length})…</button>
+			{/if}
 			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
 				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
 			{#if readySelected.length}

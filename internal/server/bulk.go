@@ -242,8 +242,13 @@ func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem
 			it.After += fmt.Sprintf(", %d %% in sync", r.Work.Score)
 		}
 		it.Doubtful = r.Work.Score < threshold
+		if r.HasLang {
+			it.After += ", replaces the subtitle Plex plays"
+		}
 		it.method, it.path, it.body = http.MethodPost, "/api/items/"+it.Key+"/subtitles/drafts/"+r.Work.DraftID+"/save",
-			map[string]any{"override": true} // the review shows the score: Apply confirms a draft below the threshold
+			// The review shows the score: Apply confirms a draft below the threshold. A draft
+			// replacing an out-of-sync subtitle becomes the one Plex plays.
+			map[string]any{"override": true, "select": r.HasLang}
 		return 0
 	}
 	d, err := s.checks.Detail(ctx, it.Key)

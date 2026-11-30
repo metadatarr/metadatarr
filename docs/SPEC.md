@@ -797,8 +797,13 @@ the source of an **AI translation** (#20).
   draft, applied from the studio as usual; nothing is written to Plex.
 - **Fix missing subtitles** (#38, `/subtitles/batch`): "Fix missing
   subtitles…" on the *No subtitle* tab sends the rows the filters show
-  (library, search) to `POST /api/subtitles/batch` `{"keys": [...]}`; items
-  that have a subtitle by now are left out. One job at a time, in the
+  (library, search) to `POST /api/subtitles/batch` `{"keys": [...]}`, and
+  "Find on OpenSubtitles (N)…" in the studio's selection bar sends the
+  selected rows (#59). Rows with no subtitle, *Out of sync* or *Measure
+  failed* are taken (the page is titled "Find subtitles"); the others are
+  left out, and an item with an embedded subtitle in the language is skipped.
+  Applying a draft that replaces an out-of-sync subtitle selects it in Plex
+  (the old track stays; delete it from the studio). One job at a time, in the
   background, one item at a time, **read-only for Plex**:
   - needs OpenSubtitles.com (`409` otherwise). Plex's own search is **not**
     used here: Plex only hands over a result's file by attaching it to the

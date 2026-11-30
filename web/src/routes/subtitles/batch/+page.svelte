@@ -75,13 +75,13 @@
 	};
 </script>
 
-<svelte:head><title>Fix missing subtitles · Metadatarr</title></svelte:head>
+<svelte:head><title>Find subtitles · Metadatarr</title></svelte:head>
 
 <BackLink href="/subtitles" label="Subtitle studio" />
-<h1 class="mt-2 text-3xl font-bold">Fix missing subtitles</h1>
+<h1 class="mt-2 text-3xl font-bold">Find subtitles</h1>
 <p class="mt-2 max-w-2xl text-muted">
-	For each movie or episode, the best OpenSubtitles.com candidates (up to 3) are downloaded, aligned with the reference
-	track and kept as a studio draft. Nothing is written to Plex until you apply them below.
+	For each movie or episode without a subtitle, or whose subtitle is out of sync, the best OpenSubtitles.com candidates
+	(up to 3) are downloaded, aligned with the reference track and their sync measured; the best is kept as a studio draft. Nothing is written to Plex until you apply them below.
 </p>
 
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}

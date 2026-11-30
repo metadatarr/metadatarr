@@ -228,6 +228,30 @@ func TestSubtitleBatch(t *testing.T) {
 	if e.do(http.MethodGet, "/api/subtitles/batch", "").decode(t, &b); b.Batch.State != "" || len(b.Batch.Items) != 0 {
 		t.Errorf("after clear: %+v", b.Batch)
 	}
+
+	// A subtitle that is out of sync or can't be measured can be replaced the same way (#59):
+	// 106's French track can't be read, so its measure fails.
+	e.opensubs.Add(opensubtitlestest.Sub{FileID: 6, FileName: "f.srt", Release: "Movie.106", Language: "fr", IMDbID: "106", Text: good})
+	e.do(http.MethodPost, "/api/items/106/subtitles/sync", "")
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["106"]}`); r.Code != http.StatusOK {
+		t.Fatalf("start on a subtitle that failed to measure = %d %s", r.Code, r.Body)
+	}
+	b = e.waitBatch()
+	if it := batchItem(t, b, "106"); it.Status != subtitles.BatchReady || it.Score < 80 {
+		t.Fatalf("106 replacement = %+v", it)
+	}
+	e.do(http.MethodPost, "/api/bulk", `{"action":"subtitles","keys":["106"]}`)
+	bk = e.waitBulk(bulkReady)
+	if st, _, after := bk.item(t, "106"); st != bulkReady || !strings.Contains(after, "replaces") {
+		t.Errorf("bulk 106 = %s %s", st, after)
+	}
+	e.do(http.MethodPost, "/api/bulk/apply", fmt.Sprintf(`{"id":%d,"keys":["106"]}`, bk.Job.ID))
+	if st, reason, _ := e.waitBulk(bulkDone).item(t, "106"); st != bulkApplied {
+		t.Errorf("bulk 106 applied = %s %s", st, reason)
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "POST /library/metadata/106/subtitles") {
+		t.Errorf("106 not uploaded: %s", w)
+	}
 }
 
 func TestSubtitleBatchRequiresSession(t *testing.T) {
