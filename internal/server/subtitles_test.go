@@ -281,6 +281,9 @@ func TestSubtitleSyncOverview(t *testing.T) {
 	if r := e.do(http.MethodPost, "/api/subtitles/recheck", `{"keys":[]}`); r.Code != http.StatusBadRequest {
 		t.Errorf("recheck nothing = %d", r.Code)
 	}
+	if r := e.do(http.MethodGet, "/api/subtitles", ""); !strings.Contains(r.Body, `"measuring":[`) {
+		t.Errorf("measuring is not a list: %.200s", r.Body)
+	}
 	var m struct {
 		Measuring []string `json:"measuring"`
 	}

@@ -44,7 +44,7 @@
 			const r = await api<{ items: SubtitleOverviewRow[]; threshold: number; measuring: string[] }>('GET', '/api/subtitles');
 			rows = r.items;
 			threshold = r.threshold;
-			measuring = r.measuring;
+			measuring = r.measuring ?? [];
 		} catch (e) {
 			error = (e as Error).message;
 		} finally {
@@ -207,7 +207,7 @@
 	async function recheckSelected() {
 		error = null;
 		try {
-			measuring = (await api<{ measuring: string[] }>('POST', '/api/subtitles/recheck', { keys: [...selected] })).measuring;
+			measuring = (await api<{ measuring: string[] }>('POST', '/api/subtitles/recheck', { keys: [...selected] })).measuring ?? [];
 			selected = new Set();
 		} catch (e) {
 			error = (e as Error).message;

@@ -190,7 +190,7 @@ type recheckQueue struct {
 func (q *recheckQueue) measuring() []string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return slices.Clone(q.keys)
+	return append([]string{}, q.keys...) // never nil: the UI reads its length
 }
 
 // handleRecheckSubtitles queues the given rows for a sync measure. Body:
