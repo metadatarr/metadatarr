@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import Mascot from '#lib/components/Mascot.svelte';
 	import { api, candLang, candSize, logoBody, sourceLabel, type LogoBucket, type LogoCandidate, type LogoItem, type LogoReport } from '#lib/api.ts';
 
@@ -9,11 +10,15 @@
 	let error = $state<string | null>(null);
 	let loading = $state(true);
 
-	let library = $state('');
-	let type = $state('');
-	let bucket = $state<'' | 'fixable' | LogoBucket>('fixable');
-	let query = $state('');
-	let offset = $state(0);
+	// The filters live in the URL and are remembered for the next visit ("All" is saved as bucket=all).
+	const params = listParams('logos');
+	let library = $state(params.get('library'));
+	let type = $state(params.get('type'));
+	const savedBucket = params.get('bucket', 'fixable');
+	let bucket = $state<'' | 'fixable' | LogoBucket>(savedBucket === 'all' ? '' : (savedBucket as 'fixable' | LogoBucket));
+	let query = $state(params.get('q'));
+	let offset = $state(Math.max(0, Number(params.get('offset')) || 0));
+	const restoreScroll = keepScroll('logos-scroll');
 
 	// Logo previews: many logos are white, others dark. Remember the choice.
 	const BG_KEY = 'metadatarr.logoBg';
@@ -56,6 +61,7 @@
 	async function load() {
 		loading = true;
 		error = null;
+		params.save({ library, type, bucket: bucket || 'all', q: query.trim(), offset }, { bucket: 'fixable', offset: 0 });
 		try {
 			const qs = new URLSearchParams({ library, type, bucket, q: query, limit: String(PAGE), offset: String(offset) });
 			report = await api<LogoReport>('GET', `/api/logos?${qs}`);
@@ -64,6 +70,7 @@
 		} finally {
 			loading = false;
 		}
+		restoreScroll();
 	}
 
 	function refilter() {
@@ -130,6 +137,8 @@
 		}
 	}
 </script>
+
+<svelte:head><title>Missing logos · Metadatarr</title></svelte:head>
 
 <h1 class="text-3xl font-bold">Missing logos</h1>
 <p class="mt-2 max-w-2xl text-muted">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import { api, aiSteps, usd, type LabResult, type LabRunDetail } from '#lib/api.ts';
@@ -73,7 +74,8 @@
 
 <svelte:head><title>Lab run #{page.params.id} · Metadatarr</title></svelte:head>
 
-<h1 class="text-3xl font-bold">
+<BackLink href="/settings/lab" label="Translation lab" />
+<h1 class="mt-2 text-3xl font-bold">
 	<a href="/settings" class="text-muted hover:underline">Settings</a> / <a href="/settings/lab" class="text-muted hover:underline">Translation lab</a> / #{page.params.id}
 </h1>
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}

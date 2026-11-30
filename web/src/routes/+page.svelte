@@ -18,6 +18,8 @@
 	}
 </script>
 
+<svelte:head><title>Libraries · Metadatarr</title></svelte:head>
+
 <h1 class="text-3xl font-bold">Plex metadata audit</h1>
 <p class="mt-3 text-muted">
 	Link your media to TMDB and find what's missing: logos, posters, languages and more.

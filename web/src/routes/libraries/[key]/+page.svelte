@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackLink from '#lib/components/BackLink.svelte';
 	import { page } from '$app/state';
 	import { goto, replaceState, snapshot } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
@@ -360,7 +361,9 @@
 	</div>
 {/snippet}
 
-<a href="/" class="text-sm text-muted hover:text-ink">← Libraries</a>
+<svelte:head><title>{library?.title ?? 'Library'} · Metadatarr</title></svelte:head>
+
+<BackLink href="/" label="Libraries" />
 <div class="mt-2 flex flex-wrap items-end justify-between gap-4">
 	<div>
 		<h1 class="text-3xl font-bold">{library?.title ?? 'Library'}</h1>

@@ -7,6 +7,9 @@
 	import ServerSelect from '#lib/components/ServerSelect.svelte';
 	import { api } from '#lib/api.ts';
 	import { logout, refreshSession, session } from '#lib/session.svelte.ts';
+	import { trackHistory } from '#lib/nav.svelte.ts';
+
+	trackHistory();
 
 	let { children } = $props();
 

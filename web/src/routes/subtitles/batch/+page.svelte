@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
 	import { api, episodeCode, type SubtitleBatch, type SubtitleBatchItem } from '#lib/api.ts';
 
@@ -89,7 +90,7 @@
 
 <svelte:head><title>Fix missing subtitles · Metadatarr</title></svelte:head>
 
-<a href="/subtitles" class="text-sm text-muted hover:underline">← Subtitle studio</a>
+<BackLink href="/subtitles" label="Subtitle studio" />
 <h1 class="mt-2 text-3xl font-bold">Fix missing subtitles</h1>
 <p class="mt-2 max-w-2xl text-muted">
 	For each movie or episode, the best OpenSubtitles.com candidates (up to 3) are downloaded, aligned with the reference
@@ -143,7 +144,7 @@
 					{it.saved_at ? '✓ Applied' : it.status === 'pending' ? 'Waiting' : it.status === 'skipped' ? 'Skipped' : `${it.score} %`}
 				</span>
 				{#if it.draft_id}
-					<a href="/items/{it.rating_key}/subtitles/{it.lang}?from=subtitles" class="whitespace-nowrap text-xs underline">Open draft</a>
+					<a href="/items/{it.rating_key}/subtitles/{it.lang}" class="whitespace-nowrap text-xs underline">Open draft</a>
 				{/if}
 				{#if canApply(it)}
 					<button type="button" class="rounded border border-line px-2 py-0.5 text-xs" disabled={busy} onclick={() => confirmApply([it])}>Apply</button>
