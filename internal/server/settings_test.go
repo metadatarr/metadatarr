@@ -16,6 +16,7 @@ type settingsResponse struct {
 }
 
 func TestSettingsRequireSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, m := range []string{http.MethodGet, http.MethodPut} {
 		if r := e.do(m, "/api/settings", `{"log_level":"debug"}`); r.Code != http.StatusUnauthorized {
@@ -25,6 +26,7 @@ func TestSettingsRequireSession(t *testing.T) {
 }
 
 func TestSettingsAPI(t *testing.T) {
+	t.Parallel()
 	e := signedIn(t)
 	const token = "tmdb-secret-123"
 
@@ -60,6 +62,7 @@ func TestSettingsAPI(t *testing.T) {
 }
 
 func TestSettingsAPIErrors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		body string

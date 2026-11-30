@@ -7,6 +7,7 @@ import (
 )
 
 func TestWriteBackToPlex(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedLibrary(e)
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
@@ -70,6 +71,7 @@ func TestWriteBackToPlex(t *testing.T) {
 }
 
 func TestWriteBackRequiresSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	if r := e.do(http.MethodPatch, "/api/items/1", `{"fields":{"title":"x"}}`); r.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", r.Code)

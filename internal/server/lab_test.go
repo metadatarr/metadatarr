@@ -16,6 +16,7 @@ import (
 // scored against a French track already in Plex. Nothing is written to Plex
 // and Settings stay as they are.
 func TestTranslationLab(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedSubtitles(e)                      // The Matrix (101): English sidecar 11 with 300 cues, French library
 	human := track(1, 300, 0, "FR Hello") // the same timing, what the fake model answers

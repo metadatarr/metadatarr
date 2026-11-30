@@ -13,6 +13,7 @@ import (
 )
 
 func TestAIRoutesRequireSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, r := range []struct{ method, path string }{
 		{http.MethodGet, "/api/ai/status"}, {http.MethodPost, "/api/ai/test"},
@@ -27,6 +28,7 @@ func TestAIRoutesRequireSession(t *testing.T) {
 }
 
 func TestAIKeyAndModels(t *testing.T) {
+	t.Parallel()
 	e := signedIn(t)
 	var st struct {
 		Configured bool              `json:"configured"`
@@ -113,6 +115,7 @@ func seedAI(e *testEnv) {
 }
 
 func TestAIText(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedAI(e)
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key"}`)

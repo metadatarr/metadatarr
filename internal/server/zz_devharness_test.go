@@ -25,6 +25,7 @@ import (
 //
 //	make web && PORT=8788 DEV_HARNESS=1 go test -run DevHarness -timeout 0 ./internal/server
 func TestDevHarness(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DEV_HARNESS") == "" {
 		t.Skip("set DEV_HARNESS=1 (and PORT) to run")
 	}

@@ -74,6 +74,7 @@ type draftResponse struct {
 }
 
 func TestSubtitleStudio(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedSubtitles(e)
 	if st := e.scanAll(); st.Scan.Status != "completed" {
@@ -201,6 +202,7 @@ func TestSubtitleStudio(t *testing.T) {
 }
 
 func TestSubtitleStudioRequiresSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, p := range []string{"/api/items/101/subtitles", "/api/items/101/subtitles/drafts/x"} {
 		if r := e.do(http.MethodGet, p, ""); r.Code != http.StatusUnauthorized {
@@ -210,6 +212,7 @@ func TestSubtitleStudioRequiresSession(t *testing.T) {
 }
 
 func TestSubtitleSyncOverview(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	en := func(id int, key string) plex.Stream {
 		return plex.Stream{ID: id, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: key}
@@ -414,6 +417,7 @@ func TestSubtitleSyncOverview(t *testing.T) {
 // The upload lands on the first part, which had no subtitle: the selection
 // Plex gives it is undone too.
 func TestSubtitleSaveRestoresPartWithoutSubtitles(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "Two versions",
@@ -437,6 +441,7 @@ func TestSubtitleSaveRestoresPartWithoutSubtitles(t *testing.T) {
 
 // Episodes (#21): listed by show and season, sync-checked, and saved like movies.
 func TestSubtitleStudioEpisodes(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	en := func(id int) plex.Stream {
 		return plex.Stream{ID: id, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: fmt.Sprintf("/library/streams/%d", id)}

@@ -46,6 +46,7 @@ func rollUpSample() []Cue {
 }
 
 func TestMergeRollUp(t *testing.T) {
+	t.Parallel()
 	got, ok := MergeRollUp(rollUpSample())
 	var lines []string
 	for _, c := range got {

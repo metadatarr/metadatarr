@@ -3,6 +3,7 @@ package ai
 import "testing"
 
 func TestPlan(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Models: map[string]string{CaseTranslate: "m/translate", CaseWeb: "m/web"}}
 	src := []Source{{Lang: "de", Text: "Ein Hacker"}, {Lang: "en", Text: "A hacker"}, {Lang: "ja", Text: "ハッカー"}, {Lang: "fr", Text: ""}}
 	tests := []struct {
@@ -36,6 +37,7 @@ func TestPlan(t *testing.T) {
 }
 
 func TestClean(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ in, field, want string }{
 		{"  Un hacker découvre la vérité.  ", FieldSummary, "Un hacker découvre la vérité."},
 		{`"Matrix"`, FieldTitle, "Matrix"},
@@ -52,6 +54,7 @@ func TestClean(t *testing.T) {
 }
 
 func TestModelFits(t *testing.T) {
+	t.Parallel()
 	text := Model{Architecture: Architecture{OutputModalities: []string{"text"}}}
 	image := Model{Architecture: Architecture{OutputModalities: []string{"image"}}}
 	unknown := Model{}

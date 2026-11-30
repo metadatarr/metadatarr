@@ -49,6 +49,7 @@ type candidatesResponse struct {
 }
 
 func TestSubtitleCandidates(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	file := make([]byte, 200000)
 	for i := range file {
@@ -182,6 +183,7 @@ func TestSubtitleCandidates(t *testing.T) {
 }
 
 func TestPlexSearchError(t *testing.T) {
+	t.Parallel()
 	var typ *json.UnmarshalTypeError
 	typErr := json.Unmarshal([]byte(`{"a":"x"}`), &struct {
 		A int `json:"a"`

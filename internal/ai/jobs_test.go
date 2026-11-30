@@ -54,6 +54,7 @@ func tick(t *testing.T, e *env, n int) {
 }
 
 func TestJobNow(t *testing.T) {
+	t.Parallel()
 	e := jobEnv(t)
 	ctx := context.Background()
 	tr := &aitest.Translator{Drop: []int{7}, Cost: 0.001}
@@ -161,6 +162,7 @@ func TestJobNow(t *testing.T) {
 // Models that take a JSON schema get one per step, and their JSON answers
 // are read as the text ones are (#45).
 func TestJobStructured(t *testing.T) {
+	t.Parallel()
 	e := jobEnv(t)
 	for i := range e.f.Models {
 		e.f.Models[i].SupportedParameters = []string{"structured_outputs", "reasoning"}
@@ -195,6 +197,7 @@ func TestJobStructured(t *testing.T) {
 }
 
 func TestJobBatch(t *testing.T) {
+	t.Parallel()
 	e := jobEnv(t)
 	ctx := context.Background()
 	tr := &aitest.Translator{}
@@ -243,6 +246,7 @@ func TestJobBatch(t *testing.T) {
 }
 
 func TestJobRefusedBatchAndRetry(t *testing.T) {
+	t.Parallel()
 	e := jobEnv(t)
 	ctx := context.Background()
 	tr := &aitest.Translator{}
@@ -264,6 +268,7 @@ func TestJobRefusedBatchAndRetry(t *testing.T) {
 }
 
 func TestJobFailsAfterTwoBadAnswers(t *testing.T) {
+	t.Parallel()
 	e := jobEnv(t)
 	ctx := context.Background()
 	e.f.Reply = func(req ai.ChatRequest) aitest.Answer { return aitest.Answer{Text: "I can't."} }
@@ -287,6 +292,7 @@ func TestJobFailsAfterTwoBadAnswers(t *testing.T) {
 }
 
 func TestJobBatchFailedSaysWhy(t *testing.T) {
+	t.Parallel()
 	e := jobEnv(t)
 	ctx := context.Background()
 	e.f.FailBatches = "Reasoning is mandatory for this endpoint and cannot be disabled."

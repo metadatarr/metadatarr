@@ -29,6 +29,7 @@ type logoReport struct {
 }
 
 func TestMissingLogosOverHTTP(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1",
@@ -98,6 +99,7 @@ func TestMissingLogosOverHTTP(t *testing.T) {
 }
 
 func TestLogoRoutesRequireSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, p := range []string{"/api/logos", "/api/items/1/image/poster"} {
 		if r := e.do(http.MethodGet, p, ""); r.Code != http.StatusUnauthorized {

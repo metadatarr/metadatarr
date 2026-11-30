@@ -8,6 +8,7 @@ import (
 )
 
 func TestItemDetailAndDashboardOverHTTP(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedLibrary(e)
 	e.pms.SetItems("1",
@@ -73,6 +74,7 @@ func TestItemDetailAndDashboardOverHTTP(t *testing.T) {
 }
 
 func TestItemDetailRequiresSession(t *testing.T) {
+	t.Parallel()
 	if r := newEnv(t).do(http.MethodGet, "/api/items/1", ""); r.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", r.Code)
 	}

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -28,7 +27,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/scanner"
 	"github.com/metadatarr/metadatarr/internal/secret"
 	"github.com/metadatarr/metadatarr/internal/settings"
-	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store/storetest"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
 	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
@@ -68,11 +67,7 @@ type testEnv struct {
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
-	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	tv := plextest.NewPlexTV(t)
 	pms := plextest.NewPMS(t, "machine-1", "server-token")
 	st := settings.NewWithEnv(db, func(string) (string, bool) { return "", false })
@@ -189,6 +184,7 @@ func signedIn(t *testing.T) *testEnv {
 }
 
 func TestHealth(t *testing.T) {
+	t.Parallel()
 	r := newEnv(t).do(http.MethodGet, "/api/health", "")
 	var body map[string]string
 	r.decode(t, &body)
@@ -198,12 +194,14 @@ func TestHealth(t *testing.T) {
 }
 
 func TestUnknownAPIRouteIs404(t *testing.T) {
+	t.Parallel()
 	if r := newEnv(t).do(http.MethodGet, "/api/nope", ""); r.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", r.Code)
 	}
 }
 
 func TestSPAFallback(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, p := range []string{"/", "/libraries/1", "/_app/main.js"} {
 		if r := e.do(http.MethodGet, p, ""); r.Code != http.StatusOK {
@@ -213,6 +211,7 @@ func TestSPAFallback(t *testing.T) {
 }
 
 func TestReleaseNotesDevBuild(t *testing.T) {
+	t.Parallel()
 	r := signedIn(t).do(http.MethodGet, "/api/release-notes?since=0.1.0", "")
 	var body struct {
 		Current  string            `json:"current"`

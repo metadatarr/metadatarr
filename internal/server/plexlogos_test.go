@@ -10,6 +10,7 @@ import (
 )
 
 func TestPlexLogos(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1", plex.Metadata{RatingKey: "102", Type: "movie", Title: "Heat"},
@@ -99,6 +100,7 @@ func TestPlexLogos(t *testing.T) {
 }
 
 func TestPlexLogoImageRequiresSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	if r := e.do(http.MethodGet, "/api/items/1/plex-logos/image?id=x", ""); r.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", r.Code)

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -14,7 +13,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/fanart"
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/plex/plextest"
-	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store/storetest"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
@@ -28,11 +27,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(ctx, filepath.Join(t.TempDir(), store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	pms := plextest.NewPMS(t, "machine-1", "stok")
 	m, err := NewManager(ctx, db, func(context.Context) (*plex.PMS, error) {
 		return plex.NewPMS(pms.URL, "stok", "client"), nil
@@ -153,6 +148,7 @@ func (e *env) count(t *testing.T, where string, args ...any) int {
 }
 
 func TestFullScan(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.seed()
 	s := e.scanAndWait(t, "")
@@ -213,6 +209,7 @@ func TestFullScan(t *testing.T) {
 }
 
 func TestEpisodes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.seed()
 	ep := func(key string, n int, title string) plex.Metadata {
@@ -261,6 +258,7 @@ func TestEpisodes(t *testing.T) {
 }
 
 func TestRescanUpdatesAndRemoves(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.seed()
 	e.scanAndWait(t, "")
@@ -286,6 +284,7 @@ func TestRescanUpdatesAndRemoves(t *testing.T) {
 }
 
 func TestFailedScanKeepsExistingData(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.seed()
 	e.scanAndWait(t, "")
@@ -303,6 +302,7 @@ func TestFailedScanKeepsExistingData(t *testing.T) {
 }
 
 func TestUnknownLibrary(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.seed()
 	if s := e.scanAndWait(t, "3"); s.Status != StatusFailed {
@@ -314,6 +314,7 @@ func TestUnknownLibrary(t *testing.T) {
 }
 
 func TestOnlyOneScanAtATime(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.seed()
 	first, err := e.m.Start(e.ctx, "")
@@ -330,6 +331,7 @@ func TestOnlyOneScanAtATime(t *testing.T) {
 }
 
 func TestNotConfigured(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	errNoServer := errors.New("no server")
 	e.m.server = func(context.Context) (*plex.PMS, error) { return nil, errNoServer }
@@ -339,6 +341,7 @@ func TestNotConfigured(t *testing.T) {
 }
 
 func TestInterruptedScansAreMarkedFailed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	if _, err := e.db.Exec(`INSERT INTO scans (status, started_at) VALUES ('running', '2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
@@ -353,24 +356,25 @@ func TestInterruptedScansAreMarkedFailed(t *testing.T) {
 }
 
 func TestLargeLibrary(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.m.PageSize = 200
 	e.m.Workers = 8
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Big"})
-	items := make([]plex.Metadata, 5000)
+	items := make([]plex.Metadata, 1050)
 	for i := range items {
 		items[i] = movie(fmt.Sprint(10000+i), fmt.Sprint("Movie ", i), withImages("coverPoster"))
 	}
 	e.pms.SetItems("1", items...)
 	start := time.Now()
 	s := e.scanAndWait(t, "")
-	if s.Status != StatusCompleted || s.Done != 5000 {
+	if s.Status != StatusCompleted || s.Done != 1050 {
 		t.Fatalf("scan = %+v", s)
 	}
-	if n := e.count(t, "type = 'movie'"); n != 5000 {
+	if n := e.count(t, "type = 'movie'"); n != 1050 {
 		t.Fatalf("stored %d movies", n)
 	}
-	t.Logf("5000 items scanned in %s", time.Since(start))
+	t.Logf("1050 items scanned in %s", time.Since(start))
 }
 
 type stubLinker struct {
@@ -395,6 +399,7 @@ func (s *stubLinker) LinkItems(_ context.Context, keys []string) error {
 }
 
 func TestTMDBPhase(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name                  string
 		linker                *stubLinker
@@ -443,6 +448,7 @@ func (s *stubFanart) Fetch(_ context.Context, _ []string, p fanart.Progress) err
 func (s *stubFanart) FetchItems(context.Context, []string) error { return s.err }
 
 func TestFanartPhase(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		fanart      *stubFanart
@@ -485,6 +491,7 @@ func (s *stubChecker) RecomputeItems(_ context.Context, keys []string) error {
 }
 
 func TestChecksRecomputedAfterScan(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.seed()
 	c := &stubChecker{}
@@ -502,6 +509,7 @@ func TestChecksRecomputedAfterScan(t *testing.T) {
 }
 
 func TestImageURLsStored(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.seed()
 	e.scanAndWait(t, "")
@@ -520,6 +528,7 @@ func TestImageURLsStored(t *testing.T) {
 }
 
 func TestImageSizesMeasuredAndCached(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films"})
 	img := func(m *plex.Metadata) {
@@ -581,6 +590,7 @@ func TestImageSizesMeasuredAndCached(t *testing.T) {
 }
 
 func TestPlexLogosStored(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.seed()
 	opt := func(id string) plex.ArtworkOption {

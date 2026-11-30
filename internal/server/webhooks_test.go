@@ -50,6 +50,7 @@ func (e *testEnv) postWebhook(path, payload string) response {
 }
 
 func TestWebhookInfoRequiresSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, req := range [][2]string{{http.MethodGet, "/api/webhooks/plex"}, {http.MethodPost, "/api/webhooks/plex/rotate"}} {
 		if r := e.do(req[0], req[1], ""); r.Code != http.StatusUnauthorized {
@@ -59,6 +60,7 @@ func TestWebhookInfoRequiresSession(t *testing.T) {
 }
 
 func TestWebhookSecret(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	info := e.webhookInfo()
 	if !strings.HasPrefix(info.Path, "/api/webhooks/plex/") || len(info.Path) < len("/api/webhooks/plex/")+20 {
@@ -94,6 +96,7 @@ func TestWebhookSecret(t *testing.T) {
 }
 
 func TestWebhookRejectsBadPayload(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	path := e.webhookInfo().Path
 	r := e.doWith(http.DefaultClient, http.MethodPost, path, `{"event":"library.new"}`)
@@ -103,6 +106,7 @@ func TestWebhookRejectsBadPayload(t *testing.T) {
 }
 
 func TestWebhookRateLimited(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	path := e.webhookInfo().Path
 	codes := map[int]int{}
@@ -128,6 +132,7 @@ func TestWebhookRateLimited(t *testing.T) {
 }
 
 func TestWebhookIgnoresOtherServer(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	path := e.webhookInfo().Path
 	body, ct := webhooktest.Body(t, []byte(strings.Replace(string(webhooktest.Payload(t, "library_new_movie")),
@@ -148,6 +153,7 @@ func TestWebhookIgnoresOtherServer(t *testing.T) {
 // scan; their webhooks rescan the movie and the show, link them to TMDB and
 // compute their checks.
 func TestWebhookRescansNewItem(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.AddSection(plex.Section{Key: "2", Type: "show", Title: "Séries", Language: "en-US"})

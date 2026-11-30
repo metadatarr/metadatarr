@@ -12,6 +12,7 @@ import (
 )
 
 func TestChrF(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		hyp, ref []string
@@ -34,6 +35,7 @@ func TestChrF(t *testing.T) {
 }
 
 func TestCheckLabVariants(t *testing.T) {
+	t.Parallel()
 	tr := map[string]ai.StepConfig{ai.StepTranslate: {Model: "a/x"}}
 	for _, tc := range []struct {
 		name string
@@ -58,6 +60,7 @@ func TestCheckLabVariants(t *testing.T) {
 // subtitle_lab, compared with a human subtitle. No draft, no translation
 // cache, no stored bible.
 func TestLabRun(t *testing.T) {
+	t.Parallel()
 	e := jobEnv(t)
 	ctx := context.Background()
 	e.f.Reply = (&aitest.Translator{Cost: 0.001}).Reply

@@ -8,6 +8,7 @@ import (
 )
 
 func TestMatte(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		bg        color.NRGBA
@@ -66,6 +67,7 @@ func TestMatte(t *testing.T) {
 }
 
 func TestAspectRatio(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		w, h int
 		want string
@@ -77,6 +79,7 @@ func TestAspectRatio(t *testing.T) {
 }
 
 func TestEnlarge(t *testing.T) {
+	t.Parallel()
 	// A white square with a transparent border: enlarging keeps the colour
 	// (no dark fringe from the transparent pixels) and the size asked.
 	img := image.NewNRGBA(image.Rect(0, 0, 10, 10))
@@ -108,6 +111,7 @@ func TestEnlarge(t *testing.T) {
 // TestMatteBackgrounds: backgrounds a model returns instead of a flat key
 // colour. A white "logo" with a hole (green, not connected to the border).
 func TestMatteBackgrounds(t *testing.T) {
+	t.Parallel()
 	const w, h = 200, 80
 	green := func(v float64) color.NRGBA { return color.NRGBA{0, uint8(v), 0, 255} }
 	tests := []struct {

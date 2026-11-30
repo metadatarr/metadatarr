@@ -76,6 +76,7 @@ func (e *testEnv) translate(body string) (ai.Job, draftResponse) {
 }
 
 func TestSubtitleStudioAI(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedSubtitles(e) // The Matrix (101): English sidecar 11 with 300 cues, French library
 	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999,
@@ -226,6 +227,7 @@ func TestSubtitleStudioAI(t *testing.T) {
 }
 
 func TestSubtitleStudioAIWithoutKey(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedSubtitles(e)
 	e.scanAll()
@@ -244,6 +246,7 @@ func TestSubtitleStudioAIWithoutKey(t *testing.T) {
 // A roll-up caption reference (a cue per word) is merged into whole lines
 // before it is estimated and translated (#20).
 func TestSubtitleTranslateRollUp(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedSubtitles(e)
 	var cues []subtitles.Cue
@@ -286,6 +289,7 @@ func TestSubtitleTranslateRollUp(t *testing.T) {
 // Song lyrics (♪, also wrapped over several cues) are kept as they are: never
 // sent to the model, nor counted in the estimate (#20).
 func TestSubtitleTranslateKeepsLyrics(t *testing.T) {
+	t.Parallel()
 	e := configured(t)
 	seedSubtitles(e)
 	var cues []subtitles.Cue

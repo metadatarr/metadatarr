@@ -5,11 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"testing"
 
-	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store/storetest"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
@@ -22,11 +21,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(ctx, filepath.Join(t.TempDir(), store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	env := &env{ctx: ctx, db: db, e: NewEngine(db)}
 	env.exec(t, `INSERT INTO libraries (key, title, type, language) VALUES ('1', 'Films', 'movie', 'fr-FR'), ('2', 'Séries', 'show', 'en-US')`)
 	return env

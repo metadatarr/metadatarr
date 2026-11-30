@@ -5,14 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	"github.com/metadatarr/metadatarr/internal/fanart"
 	"github.com/metadatarr/metadatarr/internal/fanart/fanarttest"
 	"github.com/metadatarr/metadatarr/internal/secret"
-	"github.com/metadatarr/metadatarr/internal/store"
+	"github.com/metadatarr/metadatarr/internal/store/storetest"
 )
 
 type progress struct{ total, done atomic.Int64 }
@@ -30,11 +29,7 @@ type env struct {
 
 func newEnv(t *testing.T, apiKey string) *env {
 	t.Helper()
-	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), store.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	e := &env{db: db, fake: fanarttest.New(t, "key")}
 	e.f = fanart.NewFetcher(db, func(context.Context) (secret.String, secret.String, error) {
 		return secret.String(apiKey), "", nil
