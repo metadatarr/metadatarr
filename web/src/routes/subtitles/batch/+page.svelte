@@ -1,6 +1,7 @@
 <script lang="ts">
 	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { api, episodeCode, type BulkJob, type SubtitleBatch, type SubtitleBatchItem } from '#lib/api.ts';
 
 	// Batch fix of missing subtitles (#38). The job prepares drafts in the
@@ -90,6 +91,15 @@
 	}
 	const retry = () => act('POST', '/api/subtitles/batch/retry', { keys: [] });
 	const skipped = $derived(items.filter((it) => it.status === 'skipped').length);
+	// A row opens the item's subtitle studio (on its draft, if any), as a link would: its
+	// Back returns here. Ctrl/⌘ or Shift opens it in a new tab.
+	const studioOf = (it: SubtitleBatchItem) =>
+		`/items/${it.rating_key}/subtitles/${it.lang}${it.draft_id ? `?draft=${it.draft_id}` : ''}`;
+	function openStudio(e: MouseEvent, it: SubtitleBatchItem) {
+		if ((e.target as Element).closest('a, button, input, label')) return;
+		if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(studioOf(it), '_blank', 'noopener');
+		else goto(studioOf(it));
+	}
 	const label = (it: SubtitleBatchItem) =>
 		it.type === 'episode' ? `${it.show_title} ${episodeCode(it)} ${it.title}` : `${it.title}${it.year ? ` (${it.year})` : ''}`;
 	const badge: Record<SubtitleBatchItem['status'], string> = {
@@ -148,13 +158,15 @@
 	<ul class="mt-4 space-y-2">
 		{#each items as it (it.rating_key)}
 			{@const a = applyState.get(it.rating_key)}
-			<li class="flex items-center gap-3 card-sticker p-2 text-sm">
+			<!-- The title link is the keyboard way in; the row click only widens it for the mouse. -->
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+			<li class="flex cursor-pointer items-center gap-3 card-sticker p-2 text-sm hover:bg-sun/20" onclick={(e) => openStudio(e, it)}>
 				<input type="checkbox" aria-label="Apply {label(it)}" disabled={!canApply(it)}
 					checked={canApply(it) && !unchecked.has(it.rating_key)} onchange={() => toggle(it.rating_key)} />
 				<img src="/api/items/{it.rating_key}/image/poster?w=80" alt="" loading="lazy" width="40" height="60"
 					class="h-15 w-10 rounded border-2 border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
 				<div class="min-w-0 flex-1">
-					<a href="/items/{it.rating_key}" class="font-semibold hover:underline">{label(it)}</a>
+					<a href={studioOf(it)} class="font-semibold hover:underline">{label(it)}</a>
 					{#if it.release}<span class="block truncate text-xs text-muted" title={it.release}>{it.release} · OpenSubtitles.com</span>{/if}
 					{#if it.reason}<span class="block text-xs text-muted">{it.reason}</span>{/if}
 				</div>
@@ -165,9 +177,6 @@
 					{:else if applying && a && a.status !== 'skipped'}◐ Applying…
 					{:else}{it.status === 'pending' ? 'Waiting' : it.status === 'skipped' ? 'Skipped' : `${it.score} %`}{/if}
 				</span>
-				{#if it.draft_id}
-					<a href="/items/{it.rating_key}/subtitles/{it.lang}" class="whitespace-nowrap text-xs underline">Open draft</a>
-				{/if}
 				{#if canApply(it)}
 					<button type="button" class="rounded border border-line px-2 py-0.5 text-xs" disabled={busy || applying} onclick={() => confirmApply([it])}>Apply…</button>
 				{/if}

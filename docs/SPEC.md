@@ -838,8 +838,9 @@ the source of an **AI translation** (#20).
     retries at once. Progress is in SQLite (`subtitle_batch`,
     `subtitle_batch_items`, the downloads tried per item), so a restart resumes it;
   - the review list (`GET /api/subtitles/batch`, polled): poster, title,
-    release and source, sync %, the reason, a link to the studio (it opens the
-    newest draft); a checkbox per *ready* row (all checked), "Apply (N)" and a
+    release and source, sync %, the reason; a click on a row (or its title)
+    opens the item's subtitle studio on its draft, whose Back returns to the
+    list (Ctrl/⌘ or Shift: a new tab); a checkbox per *ready* row (all checked), "Apply (N)" and a
     per-row "Apply…", applied on this page (above). `DELETE /api/subtitles/batch` stops
     the job and clears the list (the drafts stay).
 - **Plex sync** (#114, only reads): once Plex has run its voice-activity
