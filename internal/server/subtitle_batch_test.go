@@ -117,6 +117,41 @@ func TestSubtitleBatch(t *testing.T) {
 	if it := batchItem(t, b, "105"); it.Status != subtitles.BatchPending {
 		t.Errorf("105 = %+v", it)
 	}
+	// The overview shows each row's batch result: ready drafts with their score, skips, the search to come.
+	var o struct {
+		Items []struct {
+			RatingKey string          `json:"rating_key"`
+			State     string          `json:"state"`
+			Work      *subtitles.Work `json:"work"`
+			AppliedAt string          `json:"applied_at"`
+		} `json:"items"`
+	}
+	row := func(key string) (string, subtitles.Work, string) {
+		for _, it := range o.Items {
+			if it.RatingKey == key {
+				if it.Work == nil {
+					return it.State, subtitles.Work{}, it.AppliedAt
+				}
+				return it.State, *it.Work, it.AppliedAt
+			}
+		}
+		t.Fatalf("no overview row %s", key)
+		return "", subtitles.Work{}, ""
+	}
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if s, w, _ := row("101"); s != subtitles.StateReady || w.Kind != subtitles.WorkBatch || w.DraftID != batchItem(t, b, "101").DraftID || w.Score < 80 {
+		t.Errorf("101 overview = %s %+v", s, w)
+	}
+	if s, w, _ := row("104"); s != subtitles.StateReady || w.Score >= 80 {
+		t.Errorf("104 overview = %s %+v", s, w)
+	}
+	if s, w, _ := row("103"); s != subtitles.StateMissing || w.State != subtitles.WorkSkipped || !strings.Contains(w.Reason, "no candidate") {
+		t.Errorf("103 overview = %s %+v", s, w)
+	}
+	if s, w, _ := row("105"); s != subtitles.StateInProgress || w.Kind != subtitles.WorkBatch {
+		t.Errorf("105 overview = %s %+v", s, w)
+	}
+
 	// Only the best draft of each item is kept.
 	var list struct{ Drafts []subtitles.Draft }
 	e.do(http.MethodGet, "/api/items/104/subtitles?lang=fr", "").decode(t, &list)
@@ -160,6 +195,11 @@ func TestSubtitleBatch(t *testing.T) {
 	e.do(http.MethodGet, "/api/subtitles/batch", "").decode(t, &b)
 	if batchItem(t, b, "105").SavedAt == "" {
 		t.Errorf("105 not shown as applied: %+v", batchItem(t, b, "105"))
+	}
+	o.Items = nil
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if s, w, at := row("105"); s != subtitles.StateSynced || w.Kind != "" || at == "" {
+		t.Errorf("105 overview after apply = %s %+v %q", s, w, at)
 	}
 
 	if r := e.do(http.MethodDelete, "/api/subtitles/batch", ""); r.Code != http.StatusNoContent {

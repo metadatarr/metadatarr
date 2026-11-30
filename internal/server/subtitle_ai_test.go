@@ -115,6 +115,19 @@ func TestSubtitleStudioAI(t *testing.T) {
 			t.Errorf("prompt lacks %q:\n%s", want, sys)
 		}
 	}
+	// The overview shows the draft as ready to apply, with its score.
+	var o struct {
+		Items []struct {
+			State string          `json:"state"`
+			Work  *subtitles.Work `json:"work"`
+		} `json:"items"`
+	}
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if len(o.Items) != 1 || o.Items[0].State != subtitles.StateReady || o.Items[0].Work == nil ||
+		o.Items[0].Work.Kind != subtitles.WorkAI || o.Items[0].Work.JobID != job.ID || o.Items[0].Work.DraftID != d.ID ||
+		o.Items[0].Work.Score != 100 {
+		t.Errorf("overview with an AI draft = %+v", o.Items)
+	}
 	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+d.ID+"/save", `{}`); r.Code != http.StatusOK {
 		t.Fatalf("save = %d %s", r.Code, r.Body)
 	}
@@ -126,6 +139,20 @@ func TestSubtitleStudioAI(t *testing.T) {
 	if j, _ := e.translate(`{"lang":"fr","reference":11}`); len(e.ai.Chats()) != n || j.Cost != 0 {
 		t.Errorf("second translation: chats %d → %d, cost %v", n, len(e.ai.Chats()), j.Cost)
 	}
+	// The second translation's draft is ready; a third one applied supersedes it.
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if o.Items[0].State != subtitles.StateReady {
+		t.Errorf("with an unapplied draft: %s", o.Items[0].State)
+	}
+	_, tr3 := e.translate(`{"lang":"fr","reference":11}`)
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+tr3.Draft.ID+"/save", `{}`); r.Code != http.StatusOK {
+		t.Fatalf("save the third draft = %d %s", r.Code, r.Body)
+	}
+	o.Items = nil
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if o.Items[0].State == subtitles.StateReady || o.Items[0].Work != nil {
+		t.Errorf("an older draft is still ready after a newer one was applied: %s %+v", o.Items[0].State, o.Items[0].Work)
+	}
 	// The Jobs page lists both, and the job's detail has its requests.
 	var list struct {
 		Jobs    []ai.Job `json:"jobs"`
@@ -133,7 +160,7 @@ func TestSubtitleStudioAI(t *testing.T) {
 		Balance *float64 `json:"balance"`
 	}
 	e.do(http.MethodGet, "/api/jobs", "").decode(t, &list)
-	if len(list.Jobs) != 2 || list.Running != 0 || list.Balance == nil || *list.Balance != 7.5 {
+	if len(list.Jobs) != 3 || list.Running != 0 || list.Balance == nil || *list.Balance != 7.5 {
 		t.Errorf("jobs = %+v", list)
 	}
 	var detail struct {

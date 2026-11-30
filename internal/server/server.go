@@ -47,6 +47,9 @@ type Deps struct {
 	WebhookLimit, BadWebhookLimit *webhook.Limiter
 	// FetchImage downloads a TMDB or fanart.tv image (default: over HTTPS).
 	FetchImage FetchImageFunc
+	// SyncMeasureIdle is how often the background sync measure looks for
+	// subtitles to measure when it has nothing to do (0: off, as in tests).
+	SyncMeasureIdle time.Duration
 }
 
 // Server holds the dependencies of the HTTP handlers.
@@ -79,6 +82,9 @@ func New(ui fs.FS, d Deps) http.Handler {
 		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(),
 		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute}}
 	s.resumeBatch()
+	if d.SyncMeasureIdle > 0 {
+		go s.measureSyncLoop(context.Background(), d.SyncMeasureIdle)
+	}
 	if s.ai != nil {
 		s.ai.OnJobReady = s.jobDraft
 		s.ai.StartJobs(context.Background())

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -169,6 +170,11 @@ func TestDevHarness(t *testing.T) {
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key",`+
 		`"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion"}`)
 	e.scanAll()
+	// Background sync measure (#57): a server that measures the rows never measured.
+	bg := e.deps
+	bg.SyncMeasureIdle = 30 * time.Second
+	e.srv = httptest.NewServer(New(testUI(), bg))
+	t.Cleanup(e.srv.Close)
 
 	u, _ := url.Parse(e.srv.URL)
 	cookies := e.c.Jar.Cookies(u)

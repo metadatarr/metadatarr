@@ -674,6 +674,35 @@ export type SubtitleOverviewRow = {
 	source: '' | 'embedded' | 'external'; // the kind of track check was scored on
 	scanned_at: string;
 	check: SyncCheck | null;
+	applied_at?: string; // when Metadatarr last uploaded a subtitle for it
+	// The row's status, computed by the server (includes the work in flight).
+	state: SubtitleState;
+	work?: SubtitleWork;
+};
+
+export type SubtitleState =
+	| 'missing'
+	| 'missing_audio'
+	| 'desync'
+	| 'unchecked'
+	| 'synced'
+	| 'no_reference'
+	| 'forced_only'
+	| 'error'
+	| 'in_progress'
+	| 'ready';
+
+// An AI translation or a batch-fix result for an overview row.
+export type SubtitleWork = {
+	kind: 'ai' | 'batch';
+	state: 'running' | 'ready' | 'skipped';
+	job_id?: number;
+	step?: string; // a running AI job's step, and its requests done / total
+	done?: number;
+	total?: number;
+	draft_id?: string; // a ready draft, and its sync score (-1: unknown)
+	score: number;
+	reason?: string; // why the batch fix skipped it
 };
 
 // Batch fix of missing subtitles (#38): drafts prepared in the background,

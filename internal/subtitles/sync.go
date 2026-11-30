@@ -90,6 +90,114 @@ type OverviewRow struct {
 	Source    string     `json:"source"`
 	ScannedAt string     `json:"scanned_at"`
 	Check     *SyncCheck `json:"check"`
+	// AppliedAt is when Metadatarr last uploaded a subtitle for the item ("" = never).
+	AppliedAt string `json:"applied_at,omitempty"`
+	// State is the row's status (a State… constant), set by SetState.
+	State string `json:"state"`
+	// Work is what Metadatarr is doing, or has ready, for the row (nil: nothing).
+	Work *Work `json:"work,omitempty"`
+}
+
+// Row states. StateInProgress and StateReady come from Work.
+const (
+	StateMissing      = "missing"
+	StateMissingAudio = "missing_audio" // no subtitle, but the audio is in the language: a warning
+	StateDesync       = "desync"
+	StateUnchecked    = "unchecked"
+	StateSynced       = "synced"
+	StateNoReference  = "no_reference"
+	StateForcedOnly   = "forced_only"
+	StateError        = "error"
+	StateInProgress   = "in_progress" // an AI translation or a batch-fix search is running
+	StateReady        = "ready"       // a draft waits to be reviewed and applied
+)
+
+// Work kinds and states.
+const (
+	WorkAI      = "ai"    // an AI translation job
+	WorkBatch   = "batch" // the batch fix of missing subtitles
+	WorkRunning = "running"
+	WorkReady   = "ready"
+	WorkSkipped = "skipped" // the batch fix found nothing usable (Reason)
+)
+
+// Work is an AI job or a batch-fix result for a row.
+type Work struct {
+	Kind  string `json:"kind"`
+	State string `json:"state"`
+	JobID int64  `json:"job_id,omitempty"`
+	// Step, Done and Total: a running AI job's step and its requests done.
+	Step  string `json:"step,omitempty"`
+	Done  int    `json:"done,omitempty"`
+	Total int    `json:"total,omitempty"`
+	// DraftID and Score (sync quality, -1 = unknown): a ready draft.
+	DraftID string `json:"draft_id,omitempty"`
+	Score   int    `json:"score"`
+	Reason  string `json:"reason,omitempty"`
+	// CreatedAt is when the work started: a ready draft older than the item's
+	// last applied subtitle is superseded (another draft was applied since).
+	CreatedAt string `json:"-"`
+}
+
+// SetState sets the row's State from its work, else from the scan and its sync check.
+func (r *OverviewRow) SetState(threshold int) {
+	if r.Work != nil && r.Work.State == WorkRunning {
+		r.State = StateInProgress
+		return
+	}
+	if r.Work != nil && r.Work.State == WorkReady {
+		r.State = StateReady
+		return
+	}
+	missing := StateMissing
+	if slices.Contains(r.Audio, r.Lang) {
+		missing = StateMissingAudio
+	}
+	c := r.Check
+	switch {
+	case !r.HasLang && (c == nil || c.Status == SyncMissing):
+		r.State = missing
+	case c == nil:
+		r.State = StateUnchecked
+	case c.Status == SyncChecked && c.Score < threshold:
+		r.State = StateDesync
+	case c.Status == SyncChecked:
+		r.State = StateSynced
+	case c.Status == SyncMissing:
+		r.State = missing
+	case c.Status == SyncError:
+		r.State = StateError
+	case c.Status == SyncNoReference:
+		r.State = StateNoReference
+	default:
+		r.State = StateForcedOnly
+	}
+}
+
+// NeedsMeasure tells whether the background sync measure should read the row:
+// a subtitle never measured, or none and not yet known whether a new one has a reference.
+func (r *OverviewRow) NeedsMeasure() bool {
+	missing := r.State == StateMissing || r.State == StateMissingAudio
+	return r.State == StateUnchecked ||
+		(missing && (r.Check == nil || (r.Check.ReferenceKind == "" && r.Check.Fit != FitNoReference)))
+}
+
+// UnsavedDrafts lists the ids of the drafts not uploaded to Plex yet.
+func (s *Store) UnsavedDrafts(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM subtitle_drafts WHERE saved_at = ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 // Overview lists the movies and episodes of every library, episodes by show,
@@ -102,7 +210,8 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 	rows, err := s.db.QueryContext(ctx, `SELECT i.rating_key, i.type, i.title, i.year, i.library_key, l.title,
 			COALESCE(gp.rating_key, ''), COALESCE(gp.title, ''), COALESCE(p.rating_key, ''), i.season_index, i.episode_index,
 			l.language, l.target_language, i.subtitle_languages, i.audio_languages, i.subtitle_embedded, i.subtitle_external, COALESCE(i.scanned_at, ''),
-			c.lang, c.status, c.stream_id, c.stream_title, c.reference_id, c.reference_lang, c.reference_kind, c.score, c.aligned_score, c.fit, c.checked_at
+			c.lang, c.status, c.stream_id, c.stream_title, c.reference_id, c.reference_lang, c.reference_kind, c.score, c.aligned_score, c.fit, c.checked_at,
+			(SELECT COALESCE(MAX(d.saved_at), '') FROM subtitle_drafts d WHERE d.rating_key = i.rating_key)
 		FROM items i
 		JOIN libraries l ON l.key = i.library_key
 		LEFT JOIN items p ON i.type = 'episode' AND p.rating_key = i.parent_key
@@ -123,7 +232,7 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 		var cStream, cRef, cScore, cAligned sql.NullInt64
 		if err := rows.Scan(&r.RatingKey, &r.Type, &r.Title, &r.Year, &r.LibraryKey, &r.LibraryTitle,
 			&r.ShowKey, &r.ShowTitle, &r.SeasonKey, &r.SeasonIndex, &r.EpisodeIndex, &libLang, &target, &subs, &audio, &embedded, &external,
-			&r.ScannedAt, &cLang, &cStatus, &cStream, &cTitle, &cRef, &cRefLang, &cRefKind, &cScore, &cAligned, &cFit, &cAt); err != nil {
+			&r.ScannedAt, &cLang, &cStatus, &cStream, &cTitle, &cRef, &cRefLang, &cRefKind, &cScore, &cAligned, &cFit, &cAt, &r.AppliedAt); err != nil {
 			return nil, err
 		}
 		r.Lang = norm(target)
