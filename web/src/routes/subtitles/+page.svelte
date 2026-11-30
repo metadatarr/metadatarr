@@ -68,12 +68,13 @@
 		else if (busy || moving) timer = setTimeout(load, 15000);
 	});
 	onDestroy(() => clearTimeout(timer));
-	const attention: State[] = ['missing', 'missing_no_ref', 'desync', 'unchecked', 'no_reference', 'error'];
+	// What Metadatarr can act on: rows with no reference wait for a text subtitle to be added in Plex (their own tab).
+	const attention: State[] = ['missing', 'desync', 'unchecked', 'error'];
 	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio)) &&
 			(!foreignEmbedded || (r.embedded.length > 0 && !r.embedded.includes(r.lang)))));
 	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
 	const tabs = $derived<{ value: Tab; label: string; hint: string }[]>([
-		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, no reference to measure it with, or the measure failed.' },
+		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, or the measure failed. Rows with no reference are in their own tab.' },
 		{ value: 'in_progress', label: 'In progress', hint: 'An AI translation or a batch-fix search is running for it. The list refreshes on its own.' },
 		{ value: 'ready', label: 'Ready to apply', hint: 'A draft (AI translation or batch fix) waits for your review: open it in the studio and apply it.' },
 		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: find one on OpenSubtitles, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },

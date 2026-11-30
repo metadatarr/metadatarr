@@ -606,8 +606,9 @@ the source of an **AI translation** (#20).
   country; the code when there is none, the name on hover): the scored track is highlighted, the
   reference it is compared with outlined, at most four per list (library
   language and reference first, "+N" for the rest). Sync quality is
-  always measured for the library language. "Needs attention" (missing, out of sync,
-  unchecked, no reference, failed) is the default tab; "worst first" sorts missing, then by
+  always measured for the library language. "Needs attention" (missing with a reference,
+  out of sync, unchecked, failed; not *No reference*, which waits for a text
+  subtitle to be added in Plex) is the default tab; "worst first" sorts missing, then by
   score. An **embedded** library-language subtitle (text or image) is muxed
   with the video, so it counts as **100 %** with no read (#131). Otherwise the
   external track is scored; forced tracks are skipped (they cover little
