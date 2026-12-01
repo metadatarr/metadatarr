@@ -33,7 +33,8 @@ const maxSubtitleFile = 2 << 20
 
 var langParam = regexp.MustCompile(`^[a-z]{2}$`)
 
-// Subtitle codecs Plex can serve as text; image ones (PGS, VobSub) can't be a reference.
+// Subtitle codecs Plex can serve as text; of the image ones only PGS in
+// Matroska can be a reference, for its timing (#67).
 var textCodecs = map[string]bool{"srt": true, "subrip": true, "ass": true, "ssa": true, "vtt": true, "webvtt": true,
 	"mov_text": true, "tx3g": true, "smi": true, "sami": true}
 
@@ -52,6 +53,8 @@ type subtitleStream struct {
 	// inside the media file: readable in MKV and MP4) or "image" (never readable).
 	Kind     string `json:"kind"`
 	Readable bool   `json:"readable"`
+	// TimingOnly: a readable image track (PGS), a reference for timing but not text.
+	TimingOnly bool `json:"timing_only,omitempty"`
 	// Reading is the progress (%) of the whole-file read of an embedded track, while it runs.
 	Reading *int `json:"reading,omitempty"`
 
@@ -75,13 +78,16 @@ func subtitleStreams(m plex.Metadata) []subtitleStream {
 				v := subtitleStream{ID: st.ID, PartID: part.ID, Language: lang, Title: cmp.Or(st.DisplayTitle, st.Title),
 					Codec: st.Codec, Forced: st.Forced, HearingImpaired: st.HearingImpaired, Selected: st.Selected, CanAutoSync: st.CanAutoSync, Kind: "embedded",
 					partKey: part.Key, container: strings.ToLower(part.Container), partSize: part.Size, index: st.Index}
-				switch {
-				case !textCodecs[strings.ToLower(st.Codec)]:
+				inFile := part.Size > 0 && strings.HasPrefix(part.Key, "/library/parts/")
+				switch codec := strings.ToLower(st.Codec); {
+				case codec == "pgs" && st.Key == "" && (v.container == "mkv" || v.container == "webm"):
+					v.Readable, v.TimingOnly = inFile, true
+				case !textCodecs[codec]:
 					v.Kind = "image"
 				case st.Key != "":
 					v.Kind, v.Readable = "external", true
 				default:
-					v.Readable = demuxable[v.container] && part.Size > 0 && strings.HasPrefix(part.Key, "/library/parts/")
+					v.Readable = demuxable[v.container] && inFile
 				}
 				out = append(out, v)
 			}
@@ -92,7 +98,7 @@ func subtitleStreams(m plex.Metadata) []subtitleStream {
 
 // pickReference returns the preferred readable reference stream (0 if none):
 // languages in the order of prefs, full before forced, then SDH, external
-// before embedded (cheaper to read).
+// before embedded (cheaper to read); image tracks (timing only) after every text one.
 func pickReference(streams []subtitleStream, prefs []string, target string) int {
 	rank := func(s subtitleStream) int {
 		i := slices.Index(prefs, s.Language)
@@ -108,6 +114,9 @@ func pickReference(streams []subtitleStream, prefs []string, target string) int 
 		}
 		if s.Kind == "embedded" {
 			r++
+		}
+		if s.TimingOnly {
+			r += 1 << 20
 		}
 		return r
 	}
@@ -183,7 +192,10 @@ type apiError struct {
 // Error lets a write closure hand writeToPlex a message for the user.
 func (e *apiError) Error() string { return e.msg }
 
-var errNoReference = &apiError{http.StatusConflict, "this item has no readable text subtitle to use as the reference (image subtitles can't be read)"}
+var errNoReference = &apiError{http.StatusConflict, "this item has no subtitle to use as the reference (a text one, or PGS in an MKV for its timing)"}
+
+// errTimingOnly answers the routes that need the reference's words.
+var errTimingOnly = &apiError{http.StatusConflict, "the reference is an image subtitle (PGS): it gives the timing only, no text to translate or compare"}
 
 // readReference reads one of the item's readable subtitle streams as cues
 // (id 0: the preferred one not in lang).
@@ -210,12 +222,15 @@ func (st *studio) readReference(ctx context.Context, id int, lang string) ([]sub
 	return cues, id, nil
 }
 
-// readTrack reads one of the item's readable subtitle tracks.
+// readTrack reads one of the item's readable text subtitle tracks.
 func (st *studio) readTrack(ctx context.Context, id int) ([]byte, *apiError) {
 	streams, err := st.streams(ctx)
 	if err != nil {
 		slog.Warn("subtitle streams", "item", st.item.RatingKey, "err", err)
 		return nil, &apiError{http.StatusBadGateway, "could not read the item from Plex"}
+	}
+	if slices.ContainsFunc(streams, func(s subtitleStream) bool { return s.ID == id && s.TimingOnly }) {
+		return nil, errTimingOnly
 	}
 	return st.readTrackOf(ctx, streams, id)
 }
@@ -886,7 +901,7 @@ func (s *Server) measureSync(ctx context.Context, st *studio, streams []subtitle
 		ref := pickReference(streams, st.prefs, c.Lang)
 		for _, x := range streams {
 			if ref != 0 && x.ID == ref {
-				c.ReferenceID, c.ReferenceLang, c.ReferenceKind, c.Fit = x.ID, x.Language, x.Kind, ""
+				c.ReferenceID, c.ReferenceLang, c.ReferenceKind, c.ReferenceCodec, c.Fit = x.ID, x.Language, x.Kind, x.Codec, ""
 			}
 		}
 	}
@@ -896,7 +911,7 @@ func (s *Server) measureSync(ctx context.Context, st *studio, streams []subtitle
 		if c.ReferenceID = pickReference(streams, st.prefs, c.Lang); c.ReferenceID != 0 {
 			for _, x := range streams {
 				if x.ID == c.ReferenceID {
-					c.ReferenceLang, c.ReferenceKind = x.Language, x.Kind
+					c.ReferenceLang, c.ReferenceKind, c.ReferenceCodec = x.Language, x.Kind, x.Codec
 				}
 			}
 			return c, s.scoreSync(ctx, st, streams, &c)

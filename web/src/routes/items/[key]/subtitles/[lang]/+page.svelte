@@ -3,7 +3,8 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { api, ApiError, episodeCode, usd, type AIJob, type AIJobDetail, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
-	import { flag, langName } from '#lib/flags.ts';
+	import { flag, langName, subFormat } from '#lib/flags.ts';
+	import SubFormat from '#lib/components/SubFormat.svelte';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 
@@ -54,7 +55,7 @@
 		// them); a reopened draft that was split and merged back to the same count pairs approximately.
 		const raw = v.draft.raw.length === v.draft.cues.length ? v.draft.raw : [];
 		cues = v.draft.cues.map((c, i) => ({ ...c, orig: raw[i] && { start: raw[i].start, end: raw[i].end } }));
-		refChoice = v.draft.reference_id;
+		refChoice = v.draft.reference_id || (info?.reference_id ?? 0); // a draft made with no reference: the one there is now
 		undo = [];
 		redo = [];
 	}
@@ -352,6 +353,8 @@
 	);
 	const readable = $derived(info?.streams.filter((s) => s.readable && s.language !== lang) ?? []);
 	const hasRef = $derived(readable.length > 0);
+	// A PGS reference gives timing only: no text for AI translation or the match check (#67).
+	const textRef = $derived(readable.some((s) => !s.timing_only) && !readable.find((s) => s.id === refChoice)?.timing_only);
 	const refText = (i: number) => {
 		const m = fresh ? report!.cues[i].match : -1;
 		return m >= 0 ? view!.draft.reference[m].text : '';
@@ -363,7 +366,7 @@
 	const uniq = (l: string[]) => [...new Set(l.filter(Boolean))];
 	const inFile = $derived(streams.filter((s) => s.kind !== 'external'));
 	const why = (s: SubtitleStream) =>
-		`${s.codec.toUpperCase()}${s.forced ? ' forced' : ''}${s.hearing_impaired ? ' SDH' : ''}${s.kind === 'image' ? ': image subtitle, no OCR' : !s.readable ? ': not readable in this file type' : ''}`;
+		`${s.codec.toUpperCase()}${s.forced ? ' forced' : ''}${s.hearing_impaired ? ' SDH' : ''}${s.timing_only ? ': image subtitle, timing only' : s.kind === 'image' ? ': image subtitle, no OCR' : !s.readable ? ': not readable in this file type' : ''}`;
 	// One flag per language; the hover lists each track (a forced and a full track, or two versions of the file).
 	const notesOf = (list: SubtitleStream[]) => {
 		const out: Record<string, string> = {};
@@ -572,16 +575,18 @@
 					<label for="ref">New subtitle in <b>{langName(lang)}</b>, timed against</label>
 					<select id="ref" bind:value={refChoice} class="rounded border-2 border-line bg-card px-2 py-1">
 						{#each readable as s (s.id)}
-							<option value={s.id}>{s.language || '??'} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.kind === 'embedded' ? ' · embedded' : ''}{s.reading !== undefined ? ` · reading the file ${s.reading} %` : ''}</option>
+							<option value={s.id}>{s.language || '??'} · {subFormat(s.codec)}{s.timing_only ? ' (timing only)' : ''} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.kind === 'embedded' ? ' · embedded' : ''}{s.reading !== undefined ? ` · reading the file ${s.reading} %` : ''}</option>
 						{/each}
 					</select>
+					<SubFormat codec={refStream?.codec ?? ''} />
+					{#if refStream?.timing_only}<span class="text-xs text-muted">image subtitle: its timing aligns and scores, AI translation needs a text one</span>{/if}
 					{#if view && refChoice !== view.draft.reference_id}
 						<button type="button" class="btn-sticker px-2 py-0.5" onclick={realign} disabled={busy}>Re-align against this track (replaces edits)</button>
 					{/if}
 				</div>
 			{:else}
 				<p class="mt-2 text-sm">
-					No text subtitle to time against: alignment and AI translation need one. Add an English sidecar subtitle in Plex to unlock them.
+					No subtitle to time against (a text one, or PGS in the MKV): alignment and AI translation need one. Add an English sidecar subtitle in Plex to unlock them.
 				</p>
 			{/if}
 			<p class="mt-2 text-xs text-muted">
@@ -659,7 +664,7 @@
 				title="The reference's timing with empty lines: type the translation next to each one. Empty lines are never saved.">✍ Write it by hand</button>
 		{/if}
 		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => (findDialog?.showModal(), found || search())}>🔎 Find a subtitle</button>
-		{#if aiOn && hasRef}
+		{#if aiOn && textRef}
 			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
 				✨ {job?.state === 'running' ? `Translating… (job #${job.id})` : 'Translate with AI'}
 			</button>
@@ -727,7 +732,7 @@
 			{/if}
 	</dialog>
 
-	{#if aiOn && hasRef}
+	{#if aiOn && textRef}
 		<dialog bind:this={aiDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-labelledby="ai-title">
 			<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => aiDialog?.close()}>✕</button>
 				<div class="flex flex-wrap items-center gap-2">
@@ -819,7 +824,7 @@
 			{/if}
 			<span class="text-xs text-muted">{dirty || saving ? 'Saving draft…' : 'Draft saved'}</span>
 			<span class="ml-auto flex gap-2">
-				{#if aiOn && hasRef && !isAIDraft}
+				{#if aiOn && hasRef && !isAIDraft && !streams.find((s) => s.id === view?.draft.reference_id)?.timing_only}
 					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={matchAI} disabled={busy || !!aiBusy}
 						title="Sends 40 sampled line pairs (this subtitle and the reference) to the AI model, which says which ones don't mean the same thing. Costs a fraction of a cent.">
 						✨ {aiBusy === 'match' ? 'Checking…' : view.draft.ai_checked_at ? 'Check the film again' : 'Check it matches the film'}

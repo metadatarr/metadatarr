@@ -4,6 +4,7 @@
 	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import Mascot from '#lib/components/Mascot.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
+	import SubFormat from '#lib/components/SubFormat.svelte';
 	import { flag, langName } from '#lib/flags.ts';
 	import { api, episodeCode, usd, type ApiError, type SubtitleAIEstimate, type SubtitleOverviewRow, type SubtitleState, type SyncCheck } from '#lib/api.ts';
 
@@ -81,7 +82,7 @@
 		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
 		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was not measured yet. Metadatarr measures it in the background after each scan (it only reads from Plex); a file whose index does not list its subtitles needs a Re-check click (it reads the whole file).' },
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more.` },
-		{ value: 'no_reference', label: 'No reference', hint: 'No readable text subtitle in another language (image subtitles like PGS cannot be read): a new subtitle cannot be timed or checked, nor the existing one measured, and AI cannot translate. Add one in Plex, e.g. an English .srt, then re-check.' },
+		{ value: 'no_reference', label: 'No reference', hint: 'No usable subtitle in another language (a text one, or PGS in an MKV for its timing; VobSub cannot be read): a new subtitle cannot be timed or checked, nor the existing one measured, and AI cannot translate. Add one in Plex, e.g. an English .srt, then re-check.' },
 		{ value: 'forced_only', label: 'Forced only', hint: 'The only subtitle in the library language is forced (a few lines, for foreign dialogue): there is no full subtitle to measure.' },
 		{ value: 'all', label: 'All', hint: 'Every movie and episode.' }
 	]);
@@ -340,11 +341,13 @@
 	{:else if s === 'unchecked'}<span class="block text-xs text-muted">measured in the background</span>
 	{:else if isMissing(s)}
 		{#if s === 'missing_audio'}<span class="block text-xs text-muted">{flag(r.lang)} audio: a warning only</span>{/if}
-		{#if noRef(r)}<span class="block text-xs text-muted">no text subtitle to time a new one against</span>{/if}
-	{:else if s === 'no_reference'}<span class="block text-xs text-muted">add a text subtitle in another language</span>
+		{#if noRef(r)}<span class="block text-xs text-muted">no subtitle (text, or PGS in the MKV) to time a new one against</span>
+		{:else if c?.reference_lang}<span class="block text-xs text-muted">timed against {c.reference_kind} {flag(c.reference_lang)} <SubFormat codec={c.reference_codec} /></span>{/if}
+	{:else if s === 'no_reference'}<span class="block text-xs text-muted">add a text or PGS subtitle in another language</span>
 	{:else if r.source === 'embedded'}<span class="block text-xs text-muted">embedded: in sync by design</span>
 	{:else if r.source === 'external'}<span class="block text-xs text-muted">
-		external {flag(r.lang)} vs {c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}</span>{/if}
+		external {flag(r.lang)} vs {c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}
+		<SubFormat codec={c!.reference_codec} /></span>{/if}
 	{#if r.work?.state === 'skipped'}<span class="block max-w-48 text-xs text-muted">batch fix: {r.work.reason}</span>{/if}
 	{#if r.applied_at && s !== 'ready'}<span class="block text-xs text-muted">applied {new Date(r.applied_at).toLocaleDateString()}</span>{/if}
 	{#if r.source === 'external' && c?.stream_title}<span class="block max-w-48 truncate text-xs text-muted" title={c.stream_title}>{c.stream_title}</span>{/if}

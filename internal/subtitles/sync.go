@@ -38,24 +38,26 @@ type SyncCheck struct {
 	StreamID    int    `json:"stream_id"`
 	StreamTitle string `json:"stream_title"`
 	ReferenceID int    `json:"reference_id"`
-	// ReferenceLang and ReferenceKind ("embedded" or "external") describe the
-	// reference track; empty for checks stored before they were recorded.
-	ReferenceLang string `json:"reference_lang"`
-	ReferenceKind string `json:"reference_kind"`
-	Score         int    `json:"score"`
-	AlignedScore  int    `json:"aligned_score"`
-	Fit           string `json:"fit"`
-	CheckedAt     string `json:"checked_at"`
+	// ReferenceLang, ReferenceKind ("embedded" or "external") and
+	// ReferenceCodec (Plex's: "srt", "pgs", ...) describe the reference track;
+	// empty for checks stored before they were recorded.
+	ReferenceLang  string `json:"reference_lang"`
+	ReferenceKind  string `json:"reference_kind"`
+	ReferenceCodec string `json:"reference_codec"`
+	Score          int    `json:"score"`
+	AlignedScore   int    `json:"aligned_score"`
+	Fit            string `json:"fit"`
+	CheckedAt      string `json:"checked_at"`
 }
 
 // SaveSync stores (replaces) an item's sync check and fills CheckedAt.
 func (s *Store) SaveSync(ctx context.Context, ratingKey string, c *SyncCheck) error {
 	c.CheckedAt = s.stamp()
 	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO subtitle_sync
-		(rating_key, lang, status, stream_id, stream_title, reference_id, reference_lang, reference_kind,
+		(rating_key, lang, status, stream_id, stream_title, reference_id, reference_lang, reference_kind, reference_codec,
 			score, aligned_score, fit, checked_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ratingKey, c.Lang, c.Status, c.StreamID, c.StreamTitle,
-		c.ReferenceID, c.ReferenceLang, c.ReferenceKind, c.Score, c.AlignedScore, c.Fit, c.CheckedAt)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ratingKey, c.Lang, c.Status, c.StreamID, c.StreamTitle,
+		c.ReferenceID, c.ReferenceLang, c.ReferenceKind, c.ReferenceCodec, c.Score, c.AlignedScore, c.Fit, c.CheckedAt)
 	return err
 }
 
@@ -216,7 +218,7 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 	rows, err := s.db.QueryContext(ctx, `SELECT i.rating_key, i.type, i.title, i.year, i.library_key, l.title,
 			COALESCE(gp.rating_key, ''), COALESCE(gp.title, ''), COALESCE(p.rating_key, ''), i.season_index, i.episode_index,
 			l.language, l.target_language, i.subtitle_languages, i.audio_languages, i.subtitle_embedded, i.subtitle_external, COALESCE(i.scanned_at, ''),
-			c.lang, c.status, c.stream_id, c.stream_title, c.reference_id, c.reference_lang, c.reference_kind, c.score, c.aligned_score, c.fit, c.checked_at,
+			c.lang, c.status, c.stream_id, c.stream_title, c.reference_id, c.reference_lang, c.reference_kind, c.reference_codec, c.score, c.aligned_score, c.fit, c.checked_at,
 			(SELECT COALESCE(MAX(d.saved_at), '') FROM subtitle_drafts d WHERE d.rating_key = i.rating_key)
 		FROM items i
 		JOIN libraries l ON l.key = i.library_key
@@ -234,11 +236,11 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 	for rows.Next() {
 		var r OverviewRow
 		var libLang, target, subs, audio, embedded, external string
-		var cLang, cStatus, cTitle, cFit, cAt, cRefLang, cRefKind sql.NullString
+		var cLang, cStatus, cTitle, cFit, cAt, cRefLang, cRefKind, cRefCodec sql.NullString
 		var cStream, cRef, cScore, cAligned sql.NullInt64
 		if err := rows.Scan(&r.RatingKey, &r.Type, &r.Title, &r.Year, &r.LibraryKey, &r.LibraryTitle,
 			&r.ShowKey, &r.ShowTitle, &r.SeasonKey, &r.SeasonIndex, &r.EpisodeIndex, &libLang, &target, &subs, &audio, &embedded, &external,
-			&r.ScannedAt, &cLang, &cStatus, &cStream, &cTitle, &cRef, &cRefLang, &cRefKind, &cScore, &cAligned, &cFit, &cAt, &r.AppliedAt); err != nil {
+			&r.ScannedAt, &cLang, &cStatus, &cStream, &cTitle, &cRef, &cRefLang, &cRefKind, &cRefCodec, &cScore, &cAligned, &cFit, &cAt, &r.AppliedAt); err != nil {
 			return nil, err
 		}
 		r.Lang = norm(target)
@@ -255,7 +257,7 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 		if cStatus.Valid && cLang.String == r.Lang && (cStatus.String == SyncMissing) != r.HasLang {
 			r.Check = &SyncCheck{Lang: cLang.String, Status: cStatus.String, StreamID: int(cStream.Int64),
 				StreamTitle: cTitle.String, ReferenceID: int(cRef.Int64),
-				ReferenceLang: cRefLang.String, ReferenceKind: cRefKind.String, Score: int(cScore.Int64),
+				ReferenceLang: cRefLang.String, ReferenceKind: cRefKind.String, ReferenceCodec: cRefCodec.String, Score: int(cScore.Int64),
 				AlignedScore: int(cAligned.Int64), Fit: cFit.String, CheckedAt: cAt.String}
 		}
 		// The scan's track kinds win over a stored check: an embedded track
