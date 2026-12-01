@@ -879,7 +879,9 @@ the source of an **AI translation** (#20).
   1.43.5, server setting "Generate voice activity data" on: a 1080p film was
   done in under a minute). On PMS 1.43.5 it fixed a constant +7.5 s offset (90 %,
   ours 92 %) but left a 4 min 34 s offset unchanged (57 %, ours 97 %): a
-  second opinion for small offsets, not a replacement.
+  second opinion for small offsets, not a replacement. On a film with no
+  subtitle at all (#69), a copy shifted by +5 s came back exactly on time
+  (every line −5.000 s), and the unshifted file was left unchanged.
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
   tracks in 100 ms bins, FFT cross-correlation for each frame-rate ratio
   (1, 25/23.976, 24/23.976, 25/24 and their inverses), refined to 10 ms, then
