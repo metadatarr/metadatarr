@@ -160,8 +160,20 @@
 
 	// Batch fix (#38): the No subtitle rows the filters show; drafts only, applied from the review list.
 	async function fixMissing() {
+		await startBatch(shown.map((r) => r.rating_key));
+	}
+	// Plex search (#65) writes to Plex in the background: confirmed in the page first.
+	let plexDialog = $state<HTMLDialogElement>();
+	let plexKeys = $state<string[]>([]);
+	function confirmPlex(keys: string[]) {
+		plexKeys = keys;
+		plexDialog?.showModal();
+	}
+	async function startBatch(keys: string[], source = 'opensubtitles') {
+		plexDialog?.close();
+		error = null;
 		try {
-			await api('POST', '/api/subtitles/batch', { keys: shown.map((r) => r.rating_key) });
+			await api('POST', '/api/subtitles/batch', { keys, source });
 			goto('/subtitles/batch');
 		} catch (e) {
 			if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/subtitles/batch');
@@ -226,16 +238,7 @@
 	// fix downloads the best OpenSubtitles.com candidates and measures their sync (drafts only).
 	const findable = $derived(rows.filter((r) => selected.has(r.rating_key) &&
 		['missing', 'missing_audio', 'desync', 'error'].includes(r.state)).map((r) => r.rating_key));
-	async function findSelected() {
-		error = null;
-		try {
-			await api('POST', '/api/subtitles/batch', { keys: findable });
-			goto('/subtitles/batch');
-		} catch (e) {
-			if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/subtitles/batch');
-			else error = (e as Error).message;
-		}
-	}
+	const findSelected = () => startBatch(findable);
 
 	// Re-check of the selected rows: queued on the server, measured in the background.
 	let measuring = $state<string[]>([]);
@@ -448,6 +451,10 @@
 			title="Prepares a draft for each item shown from OpenSubtitles.com, in the background; nothing is written to Plex until you apply them">
 			Fix missing subtitles… ({shown.length})
 		</button>
+		<button type="button" class="btn-sticker ml-2 bg-card px-3 py-1 text-ink" disabled={!shown.length} onclick={() => confirmPlex(shownKeys)}
+			title="Uses Plex's own subtitle search (no OpenSubtitles.com quota): writes to Plex, asks first">
+			With Plex search… ({shown.length})
+		</button>
 		<a href="/subtitles/batch" class="ml-2 text-muted underline">Review the last batch</a>
 	</p>
 {/if}
@@ -569,6 +576,8 @@
 			{#if findable.length}
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={findSelected}
 					title="Downloads the best OpenSubtitles.com candidates (up to 3 each, uses your download quota), aligns them and measures their sync: you review the drafts before anything is written to Plex">Find on OpenSubtitles ({findable.length})…</button>
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => confirmPlex(findable)}
+					title="Uses Plex's own subtitle search (no OpenSubtitles.com quota): writes to Plex, asks first">Find with Plex search ({findable.length})…</button>
 			{/if}
 			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
 				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
@@ -601,3 +610,17 @@
 {/if}
 	</div>
 {/if}
+
+<dialog bind:this={plexDialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="plex-title">
+	<h2 id="plex-title" class="text-lg font-semibold">Find {plexKeys.length === 1 ? 'a subtitle' : `${plexKeys.length} subtitles`} with Plex search?</h2>
+	<p class="mt-2 text-sm">
+		Plex downloads its best results (up to 3 per item, no OpenSubtitles.com quota used) onto the item. One already in sync
+		(score at or above the threshold) stays in Plex as a new subtitle track. Any other is deleted from Plex again, and its
+		aligned version is kept as a draft for you to apply. Deleting needs "Allow media deletion" on in Plex. It runs in the
+		background: you can leave the page.
+	</p>
+	<div class="mt-4 flex justify-end gap-2">
+		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => plexDialog?.close()}>Cancel</button>
+		<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => startBatch(plexKeys, 'plex')}>Start</button>
+	</div>
+</dialog>

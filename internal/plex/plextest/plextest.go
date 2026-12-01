@@ -176,10 +176,14 @@ type PMS struct {
 	searchable   map[string][]SearchResult // "ratingKey/lang" -> what Plex's subtitle search lists
 	pending      []pendingDownload
 	fetching     map[int]*pendingFile // downloaded stream id -> its file, not served yet
+	landed       map[int]bool         // downloaded stream ids not renumbered yet
 	partData     map[int][]byte       // part id -> file bytes served (with Range) at the part key
 	// DownloadReads is how many item reads a subtitle download takes to
 	// appear (Plex downloads asynchronously); 0 = at once.
 	DownloadReads int
+	// RenumberDownloads gives a downloaded stream a new id on the next
+	// selection change, as the real Plex does once a download has landed.
+	RenumberDownloads bool
 	// DownloadFileReads is how many more item reads a landed download's file
 	// takes to be served (404 until then, as PMS 1.43 does). A result with no
 	// Text never gets a file: its stream is removed instead (a failed download).
@@ -228,7 +232,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	p := &PMS{MachineID: machineID, Token: token,
 		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
 		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}, photos: map[string][]byte{},
-		options: map[string][]plex.ArtworkOption{}, subtitles: map[int][]byte{}, synced: map[int][]byte{}, nextStream: 9000,
+		options: map[string][]plex.ArtworkOption{}, subtitles: map[int][]byte{}, synced: map[int][]byte{}, landed: map[int]bool{}, nextStream: 9000,
 		searchable: map[string][]SearchResult{}, partData: map[int][]byte{}, fetching: map[int]*pendingFile{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
@@ -729,6 +733,23 @@ func (p *PMS) selectSubtitle(w http.ResponseWriter, r *http.Request) {
 			st.Selected = st.ID == streamID
 		}
 	})
+	for old := range p.landed {
+		if !p.RenumberDownloads {
+			break
+		}
+		delete(p.landed, old)
+		p.nextStream++
+		id := p.nextStream
+		p.eachStream(func(_ *plex.Metadata, _ *plex.Part, st *plex.Stream) {
+			if st.ID == old {
+				st.ID, st.Key = id, "/library/streams/"+strconv.Itoa(id)
+			}
+		})
+		if text, ok := p.subtitles[old]; ok {
+			p.subtitles[id] = text
+			delete(p.subtitles, old)
+		}
+	}
 	p.reindexLocked()
 }
 
@@ -806,6 +827,7 @@ func (p *PMS) landDownloadsLocked() {
 		p.nextStream++
 		id := p.nextStream
 		p.fetching[id] = &pendingFile{d.result.Text, p.DownloadFileReads}
+		p.landed[id] = true
 		for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
 			for _, list := range group {
 				for i := range list {

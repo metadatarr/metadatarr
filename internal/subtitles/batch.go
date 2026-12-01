@@ -16,6 +16,13 @@ const (
 	BatchReady   = "ready"   // a draft at or above the sync threshold
 	BatchPoor    = "poor"    // the best draft is below it
 	BatchSkipped = "skipped" // Reason says why
+	BatchKept    = "kept"    // Plex search: the file Plex downloaded is in sync and stays on the item (#65)
+)
+
+// Batch sources: where an item's candidates come from.
+const (
+	BatchFromOpenSubtitles = "opensubtitles"
+	BatchFromPlex          = "plex"
 )
 
 // BatchItem is one movie or episode of the batch, with its best draft.
@@ -42,13 +49,15 @@ type BatchItem struct {
 // Batch is the current job ("" State: none).
 type Batch struct {
 	State       string      `json:"state"`
+	Source      string      `json:"source"`
 	PausedUntil string      `json:"paused_until"`
 	StartedAt   string      `json:"started_at"`
 	Items       []BatchItem `json:"items"`
 }
 
-// StartBatch replaces the batch with items (RatingKey and Lang), all pending.
-func (s *Store) StartBatch(ctx context.Context, items []BatchItem) error {
+// StartBatch replaces the batch with items (RatingKey and Lang), all pending,
+// searched on source (BatchFromOpenSubtitles or BatchFromPlex).
+func (s *Store) StartBatch(ctx context.Context, items []BatchItem, source string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -63,9 +72,9 @@ func (s *Store) StartBatch(ctx context.Context, items []BatchItem) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO subtitle_batch (id, state, started_at) VALUES (1, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET state = excluded.state, paused_until = '', started_at = excluded.started_at`,
-		BatchRunning, s.stamp()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO subtitle_batch (id, state, source, started_at) VALUES (1, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET state = excluded.state, source = excluded.source, paused_until = '', started_at = excluded.started_at`,
+		BatchRunning, source, s.stamp()); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -74,8 +83,8 @@ func (s *Store) StartBatch(ctx context.Context, items []BatchItem) error {
 // GetBatch returns the job and its items in order.
 func (s *Store) GetBatch(ctx context.Context) (Batch, error) {
 	b := Batch{Items: []BatchItem{}}
-	err := s.db.QueryRowContext(ctx, `SELECT state, paused_until, started_at FROM subtitle_batch WHERE id = 1`).
-		Scan(&b.State, &b.PausedUntil, &b.StartedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT state, source, paused_until, started_at FROM subtitle_batch WHERE id = 1`).
+		Scan(&b.State, &b.Source, &b.PausedUntil, &b.StartedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, nil
 	} else if err != nil {

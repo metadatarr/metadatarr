@@ -1,9 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -13,16 +15,19 @@ import (
 
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
+	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/settings"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
 // Batch fix of missing subtitles (#38). The prepare phase runs in the
-// background, one item at a time, and only reads from Plex: OpenSubtitles.com
-// candidates are downloaded, aligned against the reference track and kept as
-// studio drafts. Plex's own search is not used here: Plex only hands over a
-// result's file by attaching it to the item (a write). Drafts reach Plex only
+// background, one item at a time: candidates are downloaded, aligned against
+// the reference track and kept as studio drafts. Drafts reach Plex only
 // through the studio's save route, on the user's click in the review list.
+// From OpenSubtitles.com it only reads from Plex. From Plex's own search
+// (#65, its own start click, confirmed) it writes: Plex only hands over a
+// result's file by attaching it to the item, so a file in sync as it is stays
+// there (kept), any other is deleted again and only its aligned draft is kept.
 
 // batchTries is how many candidates an item downloads at most.
 const batchTries = 3
@@ -34,6 +39,8 @@ type batchRunner struct {
 	wake   chan struct{}      // ends a pause early (resume click)
 	// refWait is how long to wait for a whole-file read of an embedded reference.
 	refWait time.Duration
+	// settle is how long Plex gets before the item is re-read after a delete.
+	settle time.Duration
 }
 
 // startBatchWorker replaces the worker; the caller holds s.batch.mu.
@@ -97,7 +104,7 @@ func (s *Server) runBatch(ctx context.Context) {
 			s.batch.mu.Unlock()
 			return
 		}
-		pause := s.prepareBatchItem(ctx, &it)
+		pause := s.prepareBatchItem(ctx, &it, b.Source)
 		if ctx.Err() != nil {
 			return
 		}
@@ -122,7 +129,7 @@ func skip(it *subtitles.BatchItem, reason string) time.Time {
 // prepareBatchItem finds, downloads and aligns up to batchTries candidates
 // for one item and keeps the best as a draft. It returns when the
 // OpenSubtitles.com quota resets if it ran out (the item stays pending).
-func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem) time.Time {
+func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, source string) time.Time {
 	d, err := s.checks.Detail(ctx, it.RatingKey)
 	if errors.Is(err, checks.ErrItemNotFound) {
 		return skip(it, "no longer in the library")
@@ -159,33 +166,98 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem) 
 	} else if apiErr != nil {
 		return skip(it, "reference: "+apiErr.msg)
 	}
-	c, err := s.opensubs.Client(ctx)
-	if err != nil {
-		return skip(it, "OpenSubtitles.com is not configured")
-	}
 	file := fileOf(m)
-	cands, err := s.searchOpenSubtitles(ctx, st, c, m, file, it.Lang)
-	if err != nil {
-		slog.Warn("subtitle batch: opensubtitles search", "item", it.RatingKey, "err", err)
-		return skip(it, openSubtitlesError(err))
+	var cands []subtitles.Candidate
+	var fetch func(subtitles.Candidate) ([]byte, string, int, time.Time, error)
+	if source == subtitles.BatchFromPlex {
+		res, err := st.pms.SearchSubtitles(ctx, it.RatingKey, it.Lang)
+		if err != nil {
+			slog.Warn("subtitle batch: plex search", "item", it.RatingKey, "err", err)
+			return skip(it, plexSearchError(err))
+		}
+		for _, x := range res {
+			if id := cmp.Or(x.Key, x.SourceKey); id != "" {
+				cands = append(cands, subtitles.Candidate{Source: subtitles.SourcePlex, ID: id, Release: cmp.Or(x.Title, x.DisplayTitle),
+					Provider: x.ProviderTitle, Downloads: int(x.Score), HearingImpaired: x.HearingImpaired})
+			}
+		}
+		fetch = func(cand subtitles.Candidate) ([]byte, string, int, time.Time, error) {
+			data, name, streamID, apiErr := s.downloadFromPlex(ctx, st, cand.ID)
+			if apiErr != nil {
+				return nil, "", 0, time.Time{}, errors.New(apiErr.msg)
+			}
+			return data, name, streamID, time.Time{}, nil
+		}
+	} else {
+		c, err := s.opensubs.Client(ctx)
+		if err != nil {
+			return skip(it, "OpenSubtitles.com is not configured")
+		}
+		if cands, err = s.searchOpenSubtitles(ctx, st, c, m, file, it.Lang); err != nil {
+			slog.Warn("subtitle batch: opensubtitles search", "item", it.RatingKey, "err", err)
+			return skip(it, openSubtitlesError(err))
+		}
+		fetch = func(cand subtitles.Candidate) ([]byte, string, int, time.Time, error) {
+			fileID, _ := strconv.ParseInt(cand.ID, 10, 64)
+			data, name, _, err := c.Download(ctx, fileID)
+			if errors.Is(err, opensubtitles.ErrQuota) {
+				return nil, "", 0, quotaReset(ctx, c), err
+			}
+			return data, "OpenSubtitles: " + name, 0, time.Time{}, err
+		}
 	}
 	subtitles.Rank(cands, file.release, file.fps)
 	if len(cands) == 0 {
+		if source == subtitles.BatchFromPlex {
+			return skip(it, "no result in Plex's subtitle search")
+		}
 		return skip(it, "no candidate on OpenSubtitles.com")
 	}
+	known := map[int]bool{} // the item's streams before Plex downloads anything
+	for _, x := range subtitleStreams(m) {
+		known[x.ID] = true
+	}
+	downloaded := false // by Plex: the item is refreshed and measured again after the loop
+	defer func() {
+		if downloaded {
+			s.afterBatchPlexWrite(context.WithoutCancel(ctx), st)
+		}
+	}()
 	for i := it.Tried; i < min(batchTries, len(cands)) && it.Score < st.threshold; i++ {
-		fileID, _ := strconv.ParseInt(cands[i].ID, 10, 64)
-		data, name, _, err := c.Download(ctx, fileID)
-		if errors.Is(err, opensubtitles.ErrQuota) {
-			return quotaReset(ctx, c)
+		data, name, streamID, pause, err := fetch(cands[i])
+		if !pause.IsZero() {
+			return pause
 		}
 		it.Tried++
+		if source == subtitles.BatchFromPlex {
+			downloaded = true // also a failed one: Plex may add it late
+		}
+		raw, perr := subtitles.Parse(data)
+		if err == nil && streamID != 0 && perr == nil {
+			// Plex's file in sync as it is stays on the item (#65).
+			if score := subtitles.Analyze(ref, raw).Score; score >= st.threshold {
+				if it.DraftID != "" {
+					_ = s.subtitles.Delete(ctx, it.RatingKey, it.DraftID) // not needed any more
+				}
+				it.Status, it.Reason, it.DraftID, it.Score, it.Release = subtitles.BatchKept, "", "", score, name
+				return time.Time{}
+			}
+		}
+		if source == subtitles.BatchFromPlex {
+			if derr := s.dropPlexDownloads(ctx, st, known); derr != nil {
+				slog.Warn("subtitle batch: delete plex download", "item", it.RatingKey, "err", derr)
+				msg := "Plex refused the delete"
+				if ae, ok := errors.AsType[*apiError](deleteStreamError(derr)); ok {
+					msg = ae.msg
+				}
+				return skip(it, "a subtitle Plex downloaded is out of sync and could not be deleted: "+msg)
+			}
+		}
 		if err != nil {
-			slog.Warn("subtitle batch: opensubtitles download", "file", fileID, "err", err)
+			slog.Warn("subtitle batch: download", "item", it.RatingKey, "candidate", cands[i].ID, "err", err)
 			continue
 		}
-		raw, err := subtitles.Parse(data)
-		if err != nil {
+		if perr != nil {
 			continue
 		}
 		cues, fit := subtitles.Align(ref, raw)
@@ -193,7 +265,7 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem) 
 		if it.DraftID != "" && score <= it.Score {
 			continue
 		}
-		draft := subtitles.Draft{RatingKey: it.RatingKey, Lang: it.Lang, Source: "OpenSubtitles: " + name, ReferenceID: refID,
+		draft := subtitles.Draft{RatingKey: it.RatingKey, Lang: it.Lang, Source: name, ReferenceID: refID,
 			Reference: ref, Raw: raw, Cues: cues, Fit: fit}
 		if err := s.subtitles.Create(ctx, &draft); err != nil {
 			slog.Error("create subtitle draft", "err", err)
@@ -217,6 +289,56 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem) 
 		it.Reason = "best of " + strconv.Itoa(it.Tried) + " candidates scores " + strconv.Itoa(it.Score) + " %, below " + strconv.Itoa(st.threshold) + " %"
 	}
 	return time.Time{}
+}
+
+// dropPlexDownloads deletes the external subtitles Plex added to the item
+// since known. They are found by re-reading the item, not by the id first
+// seen: Plex gives a downloaded stream a new id once it has landed (#65).
+func (s *Server) dropPlexDownloads(ctx context.Context, st *studio, known map[int]bool) error {
+	for try := 0; ; try++ {
+		m, err := st.pms.Item(ctx, st.item.RatingKey)
+		if err != nil {
+			return err
+		}
+		var added []int
+		for _, x := range subtitleStreams(m) {
+			if !known[x.ID] && x.Kind == "external" {
+				added = append(added, x.ID)
+			}
+		}
+		if len(added) == 0 {
+			return nil
+		}
+		if try == 3 {
+			return fmt.Errorf("plex still lists the downloaded subtitles %v", added)
+		}
+		for _, id := range added {
+			var he *plex.HTTPError
+			if err := st.pms.DeleteStream(ctx, id); err != nil && !(errors.As(err, &he) && he.Status == http.StatusNotFound) {
+				return err // a 404: renumbered meanwhile, found again on the next read
+			}
+		}
+		if err := sleepCtx(ctx, s.batch.settle); err != nil {
+			return err
+		}
+	}
+}
+
+// afterBatchPlexWrite refreshes the item after Plex downloads (and the
+// deletes of those out of sync), and measures its sync again.
+func (s *Server) afterBatchPlexWrite(ctx context.Context, st *studio) {
+	rk := st.item.RatingKey
+	if err := s.scanner.RefreshItem(ctx, rk); err != nil {
+		slog.Warn("refresh item after subtitle batch", "item", rk, "err", err)
+	}
+	if err := s.checks.RecomputeItems(ctx, []string{rk}); err != nil {
+		slog.Error("recompute item checks", "item", rk, "err", err)
+	}
+	streams, err := st.streams(ctx)
+	if err != nil {
+		slog.Warn("re-read item after subtitle batch", "item", rk, "err", err)
+	}
+	s.remeasureSync(ctx, st, streams)
 }
 
 // quotaReset is when the download quota comes back: the account's reset
@@ -263,28 +385,37 @@ func (s *Server) handleSubtitleBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleStartSubtitleBatch starts the prepare phase for the given items
-// (body {"keys": [...]}, those still without a subtitle in their library's
-// language), replacing a finished batch. Nothing is written to Plex.
+// (body {"keys": [...], "source": "opensubtitles"|"plex"}, those still without a
+// subtitle in their library's language), replacing a finished batch. Only the
+// "plex" source writes to Plex (see above).
 func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var body struct {
-		Keys []string `json:"keys"`
+		Keys   []string `json:"keys"`
+		Source string   `json:"source"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Keys) == 0 {
 		writeError(w, http.StatusBadRequest, `body must be {"keys": ["<rating key>", ...]}`)
 		return
 	}
-	ctx := r.Context()
-	if s.opensubs == nil {
-		writeError(w, http.StatusConflict, "OpenSubtitles.com is not configured: add its API key in the settings")
+	body.Source = cmp.Or(body.Source, subtitles.BatchFromOpenSubtitles)
+	if body.Source != subtitles.BatchFromOpenSubtitles && body.Source != subtitles.BatchFromPlex {
+		writeError(w, http.StatusBadRequest, `source must be "opensubtitles" or "plex"`)
 		return
 	}
-	if _, err := s.opensubs.Client(ctx); errors.Is(err, opensubtitles.ErrNoKey) {
-		writeError(w, http.StatusConflict, "OpenSubtitles.com is not configured: add its API key in the settings")
-		return
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not read the OpenSubtitles.com settings")
-		return
+	ctx := r.Context()
+	if body.Source == subtitles.BatchFromOpenSubtitles { // Plex's search needs no key
+		if s.opensubs == nil {
+			writeError(w, http.StatusConflict, "OpenSubtitles.com is not configured: add its API key in the settings")
+			return
+		}
+		if _, err := s.opensubs.Client(ctx); errors.Is(err, opensubtitles.ErrNoKey) {
+			writeError(w, http.StatusConflict, "OpenSubtitles.com is not configured: add its API key in the settings")
+			return
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not read the OpenSubtitles.com settings")
+			return
+		}
 	}
 	// Checked first: the rows of a running batch show as in progress, not as missing.
 	s.batch.mu.Lock()
@@ -321,7 +452,7 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "none of these items lacks a subtitle or has one out of sync")
 		return
 	}
-	if err := s.subtitles.StartBatch(ctx, items); err != nil {
+	if err := s.subtitles.StartBatch(ctx, items, body.Source); err != nil {
 		slog.Error("start subtitle batch", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not start the batch")
 		return

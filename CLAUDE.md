@@ -23,7 +23,9 @@ download it, then the selection is restored) and its deletion of an external sub
 (`internal/server/subtitles.go`: `DELETE /library/streams/{id}`, external tracks only,
 after a confirmation), on an explicit user action. The batch fix
 of missing subtitles (`internal/server/subtitle_batch.go`) only prepares drafts in the
-background (read-only for Plex); its review list applies them through that same save
+background (read-only for Plex), except when started with Plex search (#65, its own confirmed
+click): Plex downloads results onto the item, a file already in sync stays, any other is deleted
+again (`DELETE /library/streams/{id}`) and only its aligned draft is kept; its review list applies them through that same save
 route, after the user's "Apply" click. Batch actions from the lists
 (`internal/server/bulk.go`: library table selection, subtitle drafts ready to apply)
 prepare their changes in the background without writing (AI text actions ask the model),
