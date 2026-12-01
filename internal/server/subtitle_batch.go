@@ -314,7 +314,7 @@ func (s *Server) dropPlexDownloads(ctx context.Context, st *studio, known map[in
 		}
 		for _, id := range added {
 			var he *plex.HTTPError
-			if err := st.pms.DeleteStream(ctx, id); err != nil && !(errors.As(err, &he) && he.Status == http.StatusNotFound) {
+			if err := st.pms.DeleteStream(ctx, id); err != nil && (!errors.As(err, &he) || he.Status != http.StatusNotFound) {
 				return err // a 404: renumbered meanwhile, found again on the next read
 			}
 		}
