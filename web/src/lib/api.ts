@@ -458,7 +458,7 @@ export type SubtitleDraftView = {
 	downloads_left?: number; // OpenSubtitles.com quota left after this download
 	// Set when the draft was made with Plex sync (#114): its score, ours (when
 	// there is a reference) and whether Plex changed the timing at all.
-	plex_sync?: { plex: number; ours?: number; changed: boolean };
+	plex_sync?: { plex?: number; ours?: number; changed: boolean }; // plex: absent without a reference (not verified)
 	merged_from?: number; // the reference's cue count when roll-up captions were merged into lines (0: not)
 	lyrics?: number; // lines of song lyrics (♪) kept as they are, not translated
 	match?: { checked: number; mismatches: number; model: string; cost: number }; // an AI match check
@@ -649,6 +649,7 @@ export type SubtitleInfo = {
 	has_lang: boolean;
 	drafts: SubtitleDraft[];
 	threshold: number;
+	voice_activity: boolean; // Plex has analysed the voice of a version ("Plex sync" possible)
 };
 
 export type SyncCheck = {

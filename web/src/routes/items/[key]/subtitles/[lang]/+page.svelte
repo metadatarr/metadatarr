@@ -444,6 +444,31 @@
 			busy = false;
 		}
 	}
+	// Plex sync needs Plex's voice-activity analysis: started on a confirmed click
+	// (a write; Plex runs it in the background), then the info is re-read until it is done.
+	let voiceDialog: HTMLDialogElement;
+	let voiceAsked = $state(false);
+	let voiceError = $state<string | null>(null);
+	let voiceTimer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(voiceTimer));
+	async function analyseVoice() {
+		busy = true;
+		voiceError = null;
+		try {
+			await api('POST', `${base}/voice-activity`);
+			voiceDialog.close();
+			voiceAsked = true;
+			const poll = async () => {
+				info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`).catch(() => info);
+				if (!info?.voice_activity) voiceTimer = setTimeout(poll, 15_000);
+			};
+			voiceTimer = setTimeout(poll, 15_000);
+		} catch (e) {
+			voiceError = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
 	let copied = $state('');
 	const copy = (name: string) => navigator.clipboard.writeText(name).then(() => (copied = name)).catch(() => {});
 
@@ -587,6 +612,14 @@
 			{:else}
 				<p class="mt-2 text-sm">
 					No subtitle to time against (a text one, or PGS in the MKV): alignment and AI translation need one. Add an English sidecar subtitle in Plex to unlock them.
+				</p>
+			{/if}
+			{#if info && !info.voice_activity}
+				<p class="mt-2 text-sm">
+					{#if voiceAsked}Plex is analysing the voice in the background (checked every 15 s): “Plex sync” appears on external tracks once it is done.
+					{:else}Plex hasn't analysed this item's voice yet, so it can't re-time subtitles (“Plex sync”).
+						<button type="button" class="btn-sticker bg-card text-ink ml-1 px-2 py-0.5 text-xs" disabled={busy}
+							onclick={() => ((voiceError = null), voiceDialog.showModal())}>Ask Plex to analyse the voice</button>{/if}
 				</p>
 			{/if}
 			<p class="mt-2 text-xs text-muted">
@@ -851,7 +884,8 @@
 		{#if plexSync}
 			<p class="mt-2 text-sm" role="status">
 				{#if !plexSync.changed}Plex left the timing unchanged: its voice-activity sync found nothing to correct.
-				{:else}Plex sync (voice activity): <b>{plexSync.plex} %</b>{plexSync.ours !== undefined ? ` · our alignment: ${plexSync.ours} %` : ' (no reference track to score it against)'}.{/if}
+				{:else if plexSync.plex === undefined}Re-timed by Plex from its voice-activity analysis, not verified: there is no reference track to score it against, so only its length is checked.
+				{:else}Plex sync (voice activity): <b>{plexSync.plex} %</b>{plexSync.ours !== undefined ? ` · our alignment: ${plexSync.ours} %` : ''}.{/if}
 				{#if plexSync.ours !== undefined}“Reset to auto-alignment” switches to ours.{/if}
 			</p>
 		{/if}
@@ -997,4 +1031,18 @@
 			<button type="button" class="btn-sticker bg-cherry px-3 py-1 font-semibold" onclick={deleteTrack} disabled={busy}>{busy ? 'Deleting…' : 'Delete from Plex'}</button>
 		</div>
 	{/if}
+</dialog>
+
+<dialog bind:this={voiceDialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="voice-title">
+	<h2 id="voice-title" class="text-lg font-semibold">Ask Plex to analyse the voice?</h2>
+	<p class="mt-2 text-sm">
+		Plex reads the audio in the background to find where people speak (it can take a few minutes). Then “Plex sync” can re-time this item's
+		external subtitles. Nothing else changes in Plex.
+	</p>
+	<p class="mt-2 text-xs text-muted">Plex's re-timing fixes small offsets; without a reference track its result can't be verified.</p>
+	{#if voiceError}<p class="mt-2 text-sm text-danger" role="alert">{voiceError}</p>{/if}
+	<div class="mt-4 flex justify-end gap-2">
+		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => voiceDialog.close()}>Cancel</button>
+		<button type="button" class="btn-sticker bg-sun px-3 py-1 font-semibold" onclick={analyseVoice} disabled={busy}>{busy ? 'Asking…' : 'Analyse the voice'}</button>
+	</div>
 </dialog>

@@ -252,6 +252,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("DELETE /library/streams/{id}", p.auth(p.deleteStream))
 	mux.HandleFunc("GET /library/metadata/{key}/subtitles", p.auth(p.searchSubtitles))
 	mux.HandleFunc("PUT /library/metadata/{key}/subtitles", p.auth(p.downloadSubtitle))
+	mux.HandleFunc("PUT /library/metadata/{key}/voiceActivity", p.auth(p.analyseVoice))
 	mux.HandleFunc("GET /library/parts/{id}/{stamp}/{file}", p.auth(p.partFile))
 	mux.HandleFunc("PUT /library/parts/{id}", p.auth(p.selectSubtitle))
 	mux.HandleFunc("GET /library/metadata/{key}/{kind}", p.auth(p.listArtworkOptions))
@@ -884,6 +885,38 @@ func (p *PMS) removeStreamLocked(id int) {
 
 // deleteStream removes an external (keyed) stream; an embedded one answers
 // 400 (it is part of the file), an unknown id 404.
+// analyseVoice runs the voice-activity analysis at once: the item's media get
+// HasVoiceActivity and its external text tracks CanAutoSync.
+func (p *PMS) analyseVoice(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.writes = append(p.writes, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+	key := r.PathValue("key")
+	if _, ok := p.byKey[key]; !ok {
+		http.NotFound(w, r)
+		return
+	}
+	for _, group := range []map[string][]plex.Metadata{p.items, p.children} {
+		for _, list := range group {
+			for i := range list {
+				if list[i].RatingKey != key {
+					continue
+				}
+				for mi := range list[i].Media {
+					list[i].Media[mi].HasVoiceActivity = true
+					for _, part := range list[i].Media[mi].Part {
+						for si := range part.Stream {
+							st := &part.Stream[si]
+							st.CanAutoSync = st.CanAutoSync || (st.StreamType == 3 && st.Key != "" && st.Codec != "pgs")
+						}
+					}
+				}
+			}
+		}
+	}
+	p.reindexLocked()
+}
+
 func (p *PMS) deleteStream(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(r.PathValue("id"))
 	p.mu.Lock()

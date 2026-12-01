@@ -41,7 +41,7 @@ func filmMS(int) int { c := track(1, 300, 2500, ""); return c[len(c)-1].End + 30
 type plexSyncResponse struct {
 	draftResponse
 	PlexSync *struct {
-		Plex    int  `json:"plex"`
+		Plex    *int `json:"plex"`
 		Ours    *int `json:"ours"`
 		Changed bool `json:"changed"`
 	} `json:"plex_sync"`
@@ -62,7 +62,7 @@ func TestSubtitlePlexSync(t *testing.T) {
 	var d plexSyncResponse
 	r := e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"})
 	r.decode(t, &d)
-	if r.Code != http.StatusCreated || d.PlexSync == nil || !d.PlexSync.Changed || d.PlexSync.Plex < 95 ||
+	if r.Code != http.StatusCreated || d.PlexSync == nil || !d.PlexSync.Changed || d.PlexSync.Plex == nil || *d.PlexSync.Plex < 95 ||
 		d.PlexSync.Ours == nil || *d.PlexSync.Ours < 95 || d.Draft.Cues[0].Start != 3000 || d.Draft.Raw[0].Start != 5500 {
 		t.Fatalf("plex sync = %d %s", r.Code, r.Body)
 	}
@@ -87,9 +87,21 @@ func TestSubtitlePlexSyncWithoutReference(t *testing.T) {
 	var d plexSyncResponse
 	r := e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"})
 	r.decode(t, &d)
-	if r.Code != http.StatusCreated || d.PlexSync == nil || d.PlexSync.Ours != nil || d.Draft.ReferenceID != 0 ||
-		d.Draft.Reference == nil || d.Draft.Cues[0].Start != 3000 {
+	if r.Code != http.StatusCreated || d.PlexSync == nil || d.PlexSync.Ours != nil || d.PlexSync.Plex != nil ||
+		d.Draft.ReferenceID != 0 || d.Draft.Reference == nil || d.Draft.Cues[0].Start != 3000 {
 		t.Fatalf("plex sync = %d %s", r.Code, r.Body)
+	}
+	// Not scored against nothing: judged on the film's length, so it saves without the override.
+	var pv struct {
+		Poor   bool                   `json:"poor"`
+		Length *subtitles.LengthCheck `json:"length"`
+	}
+	r.decode(t, &pv)
+	if pv.Length == nil || !pv.Length.OK || pv.Poor {
+		t.Errorf("plex sync length check = %s", r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+d.Draft.ID+"/save", `{}`); r.Code != http.StatusOK {
+		t.Errorf("save plex sync without reference = %d %s", r.Code, r.Body)
 	}
 	// Without Plex sync, nothing to align against: the track is kept as is.
 	r = e.postDraft(map[string]string{"lang": "fr", "stream": "14"})
@@ -185,6 +197,33 @@ func TestSubtitlePlexSyncNotAnalysed(t *testing.T) {
 	e := seedPlexSync(t, false, true)
 	if r := e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"}); r.Code != http.StatusConflict {
 		t.Errorf("plex sync without analysis = %d %s, want 409", r.Code, r.Body)
+	}
+	voice := func() bool {
+		var v struct {
+			VoiceActivity bool `json:"voice_activity"`
+		}
+		r := e.do(http.MethodGet, "/api/items/101/subtitles?lang=fr", "")
+		r.decode(t, &v)
+		return v.VoiceActivity
+	}
+	if voice() {
+		t.Fatal("voice_activity before the analysis")
+	}
+	// The user's click asks Plex to analyse; once done, Plex sync works.
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/voice-activity", ""); r.Code != http.StatusAccepted {
+		t.Fatalf("analyse = %d %s", r.Code, r.Body)
+	}
+	if w := e.pms.Writes(); !slices.Contains(w, "PUT /library/metadata/101/voiceActivity?manual=1") {
+		t.Errorf("writes = %v", w)
+	}
+	if !voice() {
+		t.Error("voice_activity after the analysis")
+	}
+	if r := e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"}); r.Code != http.StatusCreated {
+		t.Errorf("plex sync after analysis = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/items/999/subtitles/voice-activity", ""); r.Code != http.StatusNotFound {
+		t.Errorf("unknown item = %d %s", r.Code, r.Body)
 	}
 }
 
