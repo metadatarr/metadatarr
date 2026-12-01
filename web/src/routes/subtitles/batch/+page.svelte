@@ -5,7 +5,8 @@
 	import { api, episodeCode, type BulkJob, type SubtitleBatch, type SubtitleBatchItem } from '#lib/api.ts';
 
 	// Batch fix of missing subtitles (#38). The job prepares drafts in the
-	// background (only reads from Plex); this list uploads them to Plex only
+	// background (from OpenSubtitles.com it only reads from Plex; from Plex search,
+	// #65, Plex keeps the files in sync); this list uploads the drafts to Plex only
 	// after the confirmation below, through the studio's save route.
 	let data = $state<SubtitleBatch | null>(null);
 	let error = $state<string | null>(null);
@@ -29,6 +30,7 @@
 
 	const items = $derived(data?.batch.items ?? []);
 	const threshold = $derived(data?.threshold ?? 80);
+	const fromPlex = $derived(data?.batch.source === 'plex');
 	const doneCount = $derived(items.filter((it) => it.status !== 'pending').length);
 	const canApply = (it: SubtitleBatchItem) => it.status === 'ready' && !it.saved_at;
 	const toApply = $derived(items.filter((it) => canApply(it) && !unchecked.has(it.rating_key)));
@@ -106,7 +108,8 @@
 		pending: 'bg-paper text-ink',
 		ready: 'bg-grass',
 		poor: 'bg-cherry',
-		skipped: 'bg-sun text-on-fill'
+		skipped: 'bg-sun text-on-fill',
+		kept: 'bg-grass'
 	};
 </script>
 
@@ -115,8 +118,14 @@
 <BackLink href="/subtitles" label="Subtitle studio" />
 <h1 class="mt-2 text-3xl font-bold">Find subtitles</h1>
 <p class="mt-2 max-w-2xl text-muted">
-	For each movie or episode without a subtitle, or whose subtitle is out of sync, the best OpenSubtitles.com candidates
-	(up to 3) are downloaded, aligned with the reference track and their sync measured; the best is kept as a studio draft. Nothing is written to Plex until you apply them below.
+	{#if fromPlex}
+		For each movie or episode without a subtitle, or whose subtitle is out of sync, Plex downloads its best search results
+		(up to 3). One in sync as it is stays in Plex ("Kept in Plex"); any other is deleted again and its aligned version kept as a
+		studio draft, written to Plex only when you apply it below.
+	{:else}
+		For each movie or episode without a subtitle, or whose subtitle is out of sync, the best OpenSubtitles.com candidates
+		(up to 3) are downloaded, aligned with the reference track and their sync measured; the best is kept as a studio draft. Nothing is written to Plex until you apply them below.
+	{/if}
 </p>
 
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
@@ -147,7 +156,7 @@
 			</button>
 			{#if data.batch.state === 'done' && skipped}
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy || applying} onclick={retry}
-					title="Searches OpenSubtitles.com again for the skipped rows (searching uses no download)">Retry skipped ({skipped})</button>
+					title={fromPlex ? "Searches Plex again for the skipped rows" : "Searches OpenSubtitles.com again for the skipped rows (searching uses no download)"}>Retry skipped ({skipped})</button>
 			{/if}
 			<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy || applying || !toApply.length} onclick={() => confirmApply(toApply)}>
 				Apply ({toApply.length})
@@ -167,7 +176,7 @@
 					class="h-15 w-10 rounded border-2 border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
 				<div class="min-w-0 flex-1">
 					<a href={studioOf(it)} class="font-semibold hover:underline">{label(it)}</a>
-					{#if it.release}<span class="block truncate text-xs text-muted" title={it.release}>{it.release} · OpenSubtitles.com</span>{/if}
+					{#if it.release}<span class="block truncate text-xs text-muted" title={it.release}>{it.release}{fromPlex ? '' : ' · OpenSubtitles.com'}</span>{/if}
 					{#if it.reason}<span class="block text-xs text-muted">{it.reason}</span>{/if}
 				</div>
 				{#if a?.status === 'failed'}<span class="max-w-60 text-xs text-danger">{a.reason}</span>{/if}
@@ -175,6 +184,7 @@
 					{#if it.saved_at || a?.status === 'applied'}✓ Applied
 					{:else if a?.status === 'failed'}Failed
 					{:else if applying && a && a.status !== 'skipped'}◐ Applying…
+					{:else if it.status === 'kept'}✓ Kept in Plex · {it.score} %
 					{:else}{it.status === 'pending' ? 'Waiting' : it.status === 'skipped' ? 'Skipped' : `${it.score} %`}{/if}
 				</span>
 				{#if canApply(it)}

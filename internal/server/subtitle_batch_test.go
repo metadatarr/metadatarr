@@ -11,6 +11,7 @@ import (
 
 	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
 	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/plex/plextest"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
@@ -288,5 +289,80 @@ func TestSubtitleBatchRequiresSession(t *testing.T) {
 		if r.Code != http.StatusUnauthorized {
 			t.Errorf("without a session = %d %s", r.Code, r.Body)
 		}
+	}
+}
+
+// TestSubtitleBatchPlexSearch: Plex's own search, no OpenSubtitles.com key (#65).
+// A file in sync as Plex downloads it stays on the item; any other is deleted again.
+func TestSubtitleBatchPlexSearch(t *testing.T) {
+	e := configured(t)
+	ref := string(subtitles.FormatSRT(track(1, 300, 0, "Hello")))
+	movie := func(key string) plex.Metadata {
+		n, _ := strconv.Atoi(key)
+		return plex.Metadata{RatingKey: key, Type: "movie", Title: "Movie " + key, Year: 2000,
+			Media: []plex.Media{{ID: 300 + n, Part: []plex.Part{{ID: 400 + n, File: "/movies/Movie." + key + ".mkv",
+				Stream: []plex.Stream{{ID: n, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: "/library/streams/" + key}}}}}}}
+	}
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1", movie("201"), movie("202"), movie("203"), movie("204"))
+	e.pms.RenumberDownloads = true // the real Plex: the id first seen is gone when deleting
+	result := func(key, text string) plextest.SearchResult {
+		return plextest.SearchResult{SubtitleResult: plex.SubtitleResult{Key: "/library/metadata/" + key + "/subtitles/os-" + key,
+			ProviderTitle: "OpenSubtitles", Title: "Movie." + key}, Text: text}
+	}
+	for _, k := range []string{"201", "202", "203", "204"} {
+		n, _ := strconv.Atoi(k)
+		e.pms.SetSubtitleText(n, ref)
+	}
+	e.pms.SetSearchResults("201", "fr", result("201", string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour")))))     // in sync: kept
+	e.pms.SetSearchResults("202", "fr", result("202", string(subtitles.FormatSRT(track(1, 300, -4000, "Bonjour"))))) // shifted: draft
+	e.pms.SetSearchResults("203", "fr", result("203", string(subtitles.FormatSRT(track(99, 300, 0, "Faux")))))       // poor
+	e.pms.SetSearchResults("204", "fr", result("204", string(subtitles.FormatSRT(track(99, 300, 0, "Faux")))))
+	e.scanAll()
+
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["201"],"source":"x"}`); r.Code != http.StatusBadRequest {
+		t.Fatalf("unknown source = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["201","202","203"],"source":"plex"}`); r.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", r.Code, r.Body)
+	}
+	b := e.waitBatch()
+	if b.Batch.State != subtitles.BatchDone || b.Batch.Source != subtitles.BatchFromPlex {
+		t.Fatalf("batch = %+v", b.Batch)
+	}
+	if it := batchItem(t, b, "201"); it.Status != subtitles.BatchKept || it.DraftID != "" || it.Score < 80 {
+		t.Errorf("201 = %+v", it)
+	}
+	if it := batchItem(t, b, "202"); it.Status != subtitles.BatchReady || it.DraftID == "" || it.Score < 80 {
+		t.Errorf("202 = %+v", it)
+	}
+	if it := batchItem(t, b, "203"); it.Status != subtitles.BatchPoor || it.DraftID == "" {
+		t.Errorf("203 = %+v", it)
+	}
+	w := strings.Join(e.pms.Writes(), "\n")
+	if strings.Count(w, "DELETE /library/streams/") != 2 || !strings.Contains(w, "PUT /library/metadata/201/subtitles") {
+		t.Errorf("writes = %s", w)
+	}
+	streams := func(key string) int {
+		var d struct {
+			Streams []subtitleStream `json:"streams"`
+		}
+		e.do(http.MethodGet, "/api/items/"+key+"/subtitles", "").decode(t, &d)
+		return len(d.Streams)
+	}
+	if n := streams("201"); n != 2 {
+		t.Errorf("201 has %d subtitle tracks, want the reference and the kept one", n)
+	}
+	if n := streams("202"); n != 1 {
+		t.Errorf("202 has %d subtitle tracks, want the download deleted", n)
+	}
+
+	// Plex refuses the delete ("Allow media deletion" off): the item is skipped, saying why.
+	e.pms.SetDeleteStatus(http.StatusForbidden)
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["204"],"source":"plex"}`); r.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", r.Code, r.Body)
+	}
+	if it := batchItem(t, e.waitBatch(), "204"); it.Status != subtitles.BatchSkipped || !strings.Contains(it.Reason, "Allow media deletion") {
+		t.Errorf("204 = %+v", it)
 	}
 }

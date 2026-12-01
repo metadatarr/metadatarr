@@ -821,10 +821,24 @@ the source of an **AI translation** (#20).
   rows again. The page applies the checked drafts itself ("Apply (N)", an
   in-page confirmation): the server's batch-action job uploads them in the
   background and each row shows *Applying…*, *✓ Applied* or *Failed* and why. One job at a time, in the
-  background, one item at a time, **read-only for Plex**:
-  - needs OpenSubtitles.com (`409` otherwise). Plex's own search is **not**
-    used here: Plex only hands over a result's file by attaching it to the
-    item (a write), so its candidates stay a studio action;
+  background, one item at a time, **read-only for Plex** from OpenSubtitles.com:
+  - needs OpenSubtitles.com (`409` otherwise), unless started with Plex search;
+  - **with Plex search** (#65): "With Plex search… (N)" next to "Fix missing
+    subtitles…" and "Find with Plex search (N)…" in the selection bar, after an
+    in-page confirmation, send `"source": "plex"` (no OpenSubtitles.com key or
+    quota needed, never paused). Plex only hands over a result's file by
+    attaching it to the item, so this source **writes to Plex in the
+    background**: per item, up to 3 of Plex's search results (ranked as in the
+    studio) are downloaded by Plex (`PUT …/subtitles?key=`, the selection
+    restored, as "Try this one"). A file whose raw sync score reaches the
+    threshold **stays in Plex** and the item ends *kept* ("✓ Kept in Plex ·
+    N %"); any other is deleted again (`DELETE /library/streams/{id}`; Plex
+    gives a downloaded stream a new id once it has landed, so the item is
+    re-read and every external track it did not have before is deleted) and
+    only its aligned version may become the item's draft, as below. A delete
+    Plex refuses ("Allow media deletion" off) skips the item with that reason.
+    The item is then refreshed and its sync measured again. A download Plex
+    finishes after the 30 s wait is not deleted (it shows as a track in the studio);
   - per item: the reference track (as in the studio; a whole-file read of an
     embedded one is waited for, up to 30 min), the OpenSubtitles search,
     ranked as in the studio, then up to **3** downloads, best first, each

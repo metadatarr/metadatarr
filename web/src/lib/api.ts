@@ -722,7 +722,7 @@ export type SubtitleWork = {
 export type SubtitleBatchItem = {
 	rating_key: string;
 	lang: string;
-	status: 'pending' | 'ready' | 'poor' | 'skipped';
+	status: 'pending' | 'ready' | 'poor' | 'skipped' | 'kept'; // kept: Plex's download, in sync, left on the item (#65)
 	reason: string;
 	draft_id: string;
 	release: string;
@@ -737,7 +737,7 @@ export type SubtitleBatchItem = {
 	episode_index?: number;
 };
 export type SubtitleBatch = {
-	batch: { state: '' | 'running' | 'paused' | 'done'; paused_until: string; started_at: string; items: SubtitleBatchItem[] };
+	batch: { state: '' | 'running' | 'paused' | 'done'; source: 'opensubtitles' | 'plex'; paused_until: string; started_at: string; items: SubtitleBatchItem[] };
 	threshold: number;
 };
 

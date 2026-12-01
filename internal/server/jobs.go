@@ -48,7 +48,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 	if b, err := s.subtitles.GetBatch(ctx); err == nil && b.State != "" {
 		j := otherJob{Kind: "find_subtitles", Title: fmt.Sprintf("Find subtitles · %d item%s", len(b.Items), plural(len(b.Items))),
 			State: ai.JobRunning, Href: "/subtitles/batch", UpdatedAt: b.StartedAt}
-		done, drafts, skipped := 0, 0, 0
+		done, drafts, skipped, kept := 0, 0, 0, 0
 		for _, it := range b.Items {
 			if it.Status != subtitles.BatchPending {
 				done++
@@ -56,8 +56,11 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 			if it.DraftID != "" && it.SavedAt == "" {
 				drafts++
 			}
-			if it.Status == subtitles.BatchSkipped {
+			switch it.Status {
+			case subtitles.BatchSkipped:
 				skipped++
+			case subtitles.BatchKept:
+				kept++
 			}
 		}
 		switch b.State {
@@ -65,6 +68,9 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 			j.Step, j.Until = fmt.Sprintf("waiting for the download quota (%d / %d)", done, len(b.Items)), b.PausedUntil
 		case subtitles.BatchDone:
 			j.State, j.Step = ai.JobReady, fmt.Sprintf("%d draft%s to apply, %d skipped", drafts, plural(drafts), skipped)
+			if kept > 0 {
+				j.Step = fmt.Sprintf("%d kept in Plex, ", kept) + j.Step
+			}
 		default:
 			j.Step = fmt.Sprintf("searching %d / %d", done, len(b.Items))
 		}

@@ -84,7 +84,7 @@ type Server struct {
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
 		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(),
-		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute}}
+		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute, settle: 2 * time.Second}}
 	s.resumeBatch()
 	if d.SyncMeasureIdle > 0 {
 		go s.measureSyncLoop(context.Background(), d.SyncMeasureIdle)
