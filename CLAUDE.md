@@ -21,7 +21,10 @@ the subtitle selection Plex changes) and its "Try this one" on a Plex search
 result (`internal/server/subtitle_sources.go`: `PUT …/subtitles?key=` makes Plex
 download it, then the selection is restored) and its deletion of an external subtitle
 (`internal/server/subtitles.go`: `DELETE /library/streams/{id}`, external tracks only,
-after a confirmation), on an explicit user action. The batch fix
+after a confirmation) and its request for Plex's voice-activity analysis
+(`internal/server/subtitle_plex.go`: `PUT /library/metadata/{id}/voiceActivity?manual=1`,
+after a confirmation, so that "Plex sync" can re-time an item with no reference track),
+on an explicit user action. The batch fix
 of missing subtitles (`internal/server/subtitle_batch.go`) only prepares drafts in the
 background (read-only for Plex), except when started with Plex search (#65, its own confirmed
 click): Plex downloads results onto the item, a file already in sync stays, any other is deleted

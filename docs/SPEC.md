@@ -859,16 +859,23 @@ the source of an **AI translation** (#20).
     list (Ctrl/⌘ or Shift: a new tab); a checkbox per *ready* row (all checked), "Apply (N)" and a
     per-row "Apply…", applied on this page (above). `DELETE /api/subtitles/batch` stops
     the job and clears the list (the drafts stay).
-- **Plex sync** (#114, only reads): once Plex has run its voice-activity
+- **Plex sync** (#114, reads; #69 starts the analysis): once Plex has run its voice-activity
   analysis (`hasVoiceActivity` on the Media), it marks the tracks it can
   re-time `canAutoSync` (external text tracks only, not embedded or image
   ones). On those, a "Plex sync" button makes a draft from Plex's re-timing
   (`GET /library/streams/{id}.srt?autoAdjustSubtitle=1`). The draft keeps
   Plex's timing (the original file is its "before"), shows Plex's score next
   to our alignment's, and "Reset to auto-alignment" switches to ours. It needs
-  no reference track (the score is then 0: saving needs the override).
-  Metadatarr does not start the analysis (a write): it runs as Plex's
-  scheduled task. On PMS 1.43.5 it fixed a constant +7.5 s offset (90 %,
+  no reference track: Plex's timing then can't be scored, so the draft is
+  judged on the film's length like any draft without a reference, and the
+  studio says it was re-timed by Plex, not verified.
+  The analysis otherwise runs as Plex's scheduled task. When no version of the
+  item has `hasVoiceActivity`, the studio offers "Ask Plex to analyse the
+  voice" (#69, a write, behind a confirmation):
+  `POST /api/items/{key}/subtitles/voice-activity` sends
+  `PUT /library/metadata/{ratingKey}/voiceActivity?manual=1` (Plex answers at
+  once and analyses in the background, `202`); the studio then re-reads the
+  item every 15 s until `voice_activity` (in `GET …/subtitles`) is true. On PMS 1.43.5 it fixed a constant +7.5 s offset (90 %,
   ours 92 %) but left a 4 min 34 s offset unchanged (57 %, ours 97 %): a
   second opinion for small offsets, not a replacement.
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
@@ -926,11 +933,12 @@ the source of an **AI translation** (#20).
 - **API** (all behind the session):
   - `GET /api/subtitles`: the overview rows (movies, target language, whether the scan saw it, last check) and the threshold.
   - `POST /api/items/{key}/subtitles/sync`: check one movie (read only), store and return the result.
-  - `GET /api/items/{key}/subtitles?lang=`: tracks, the media files' names (`files`, no path), default reference, whether the language exists, drafts; each track says whether Plex can re-time it (`can_auto_sync`).
+  - `GET /api/items/{key}/subtitles?lang=`: tracks, the media files' names (`files`, no path), default reference, whether the language exists, drafts; each track says whether Plex can re-time it (`can_auto_sync`), and `voice_activity`: Plex has analysed the voice of a version.
   - `GET /api/items/{key}/subtitles/scores?lang=&reference=`: each external track in `lang` scored as is against the reference (`{"reference_id", "scores": {"<id>": n}}`, read only; `409` without a readable reference).
+  - `POST /api/items/{key}/subtitles/voice-activity`: ask Plex to run its voice-activity analysis (see "Plex sync"; a write, `202`).
   - `DELETE /api/items/{key}/subtitles/streams/{id}`: delete an external track from Plex (see "Editing in Plex"); returns the item detail.
   - `GET /api/items/{key}/subtitles/candidates?lang=`: both sources ranked, each source's error, the movie's release name and fps, whether OpenSubtitles.com is configured, its quota (with a login).
-  - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`; `plex_sync=1` with `stream`: Plex's re-timing, kept as is): get the file (a candidate is downloaded now), parse, read the reference, align (kept as is when the item has no readable reference), store. An OpenSubtitles download returns `downloads_left`; Plex sync returns `plex_sync` `{"plex", "ours", "changed"}` (scores; `ours` only with a reference).
+  - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`; `plex_sync=1` with `stream`: Plex's re-timing, kept as is): get the file (a candidate is downloaded now), parse, read the reference, align (kept as is when the item has no readable reference), store. An OpenSubtitles download returns `downloads_left`; Plex sync returns `plex_sync` `{"plex", "ours", "changed"}` (scores, only with a reference).
   - `GET|PATCH|DELETE /api/items/{key}/subtitles/drafts/{id}`: read (with analysis), replace the cues (`{"cues": [...]}`), discard.
   - `POST …/drafts/{id}/align` `{"reference_id"}`: re-align the original file (replaces edits).
   - `POST …/drafts/{id}/save` `{"forced", "hearing_impaired", "select", "override"}`: upload to Plex (see "Editing in Plex").

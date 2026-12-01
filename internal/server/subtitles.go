@@ -307,6 +307,7 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 		"reference_id": pickReference(streams, st.prefs, lang),
 		"has_lang":     slices.ContainsFunc(streams, func(x subtitleStream) bool { return x.Language == lang }),
 		"drafts":       drafts, "threshold": st.threshold,
+		"voice_activity": slices.ContainsFunc(m.Media, func(x plex.Media) bool { return x.HasVoiceActivity }),
 	})
 }
 
@@ -399,8 +400,10 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 		}
 		// The original stays the draft's raw file: "Reset to auto-alignment" gives ours.
 		fit = subtitles.Fit{Ratio: 1, Segments: []subtitles.Segment{}}
-		compare = map[string]any{"plex": subtitles.Analyze(ref, cues).Score, "changed": !slices.Equal(cues, raw)}
-		if refID != 0 {
+		// Without a reference Plex's timing can't be scored: judged on the film's length (view).
+		compare = map[string]any{"changed": !slices.Equal(cues, raw)}
+		if !noRef {
+			compare["plex"] = subtitles.Analyze(ref, cues).Score
 			ours, _ := subtitles.Align(ref, raw)
 			compare["ours"] = subtitles.Analyze(ref, ours).Score
 		}

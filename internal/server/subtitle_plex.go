@@ -35,3 +35,19 @@ func (st *studio) plexSync(ctx context.Context, id int) (orig, synced []byte, _ 
 	}
 	return orig, synced, nil
 }
+
+// handleAnalyseVoice asks Plex to run its voice-activity analysis on the item
+// (a write, on the user's confirmed click; spec §8 "Plex sync"). Plex works in
+// the background: the studio's refresh shows voice_activity once it is done.
+func (s *Server) handleAnalyseVoice(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.openStudio(w, r)
+	if !ok {
+		return
+	}
+	if err := st.pms.AnalyseVoiceActivity(r.Context(), st.item.RatingKey); err != nil {
+		slog.Warn("voice activity analysis", "item", st.item.RatingKey, "err", err)
+		writeError(w, http.StatusBadGateway, "Plex refused to start the voice-activity analysis")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{})
+}

@@ -447,6 +447,13 @@ func (p *PMS) EditFields(ctx context.Context, ratingKey string, fields map[strin
 	return p.send(ctx, http.MethodPut, "/library/metadata/"+url.PathEscape(ratingKey), q)
 }
 
+// AnalyseVoiceActivity asks Plex to run its voice-activity analysis on an
+// item (PUT …/voiceActivity?manual=1). Plex answers at once and analyses in
+// the background; Media.HasVoiceActivity appears when it is done. A write.
+func (p *PMS) AnalyseVoiceActivity(ctx context.Context, ratingKey string) error {
+	return p.send(ctx, http.MethodPut, "/library/metadata/"+url.PathEscape(ratingKey)+"/voiceActivity", url.Values{"manual": {"1"}})
+}
+
 // SubtitleText reads a sidecar or downloaded subtitle stream as UTF-8 SRT
 // (Plex converts ASS/VTT and the encoding). Embedded tracks are refused by
 // Plex (501). It only reads.
