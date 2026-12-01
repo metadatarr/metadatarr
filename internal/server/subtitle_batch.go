@@ -182,7 +182,11 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			}
 		}
 		fetch = func(cand subtitles.Candidate) ([]byte, string, int, time.Time, error) {
-			data, name, streamID, apiErr := s.downloadFromPlex(ctx, st, cand.ID)
+			inSync := func(data []byte) bool { // kept in Plex, below
+				raw, err := subtitles.Parse(data)
+				return err == nil && subtitles.Analyze(ref, raw).Score >= st.threshold
+			}
+			data, name, streamID, apiErr := s.downloadFromPlex(ctx, st, cand.ID, inSync)
 			if apiErr != nil {
 				return nil, "", 0, time.Time{}, errors.New(apiErr.msg)
 			}

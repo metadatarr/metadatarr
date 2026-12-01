@@ -244,6 +244,30 @@ func (sel selection) newStream(m plex.Metadata) *subtitleStream {
 	return nil
 }
 
+// keepPlexDownload uploads a transient download as the item's own track:
+// Plex deletes a transient one as soon as the selection is restored (#71).
+// It returns the uploaded stream's id, 0 if the upload failed (the download
+// then goes with the restore; the draft keeps its text).
+func (s *Server) keepPlexDownload(ctx context.Context, st *studio, sel selection, got subtitleStream, data []byte) int {
+	rk := st.item.RatingKey
+	name := subtitleName(st.fileTitle(), got.Language, got.Forced, got.HearingImpaired, false)
+	if err := st.pms.UploadSubtitle(ctx, rk, name, data); err != nil {
+		slog.Warn("upload plex download as own track", "item", rk, "err", err)
+		return 0
+	}
+	m, err := st.pms.Item(ctx, rk)
+	if err != nil {
+		slog.Warn("re-read item after subtitle upload", "item", rk, "err", err)
+		return 0
+	}
+	for _, x := range subtitleStreams(m) {
+		if !sel.known[x.ID] && x.ID != got.ID && !x.transient {
+			return x.ID
+		}
+	}
+	return 0
+}
+
 // fetchCandidate gets a candidate's file ("plex:<key>" or
 // "opensubtitles:<file id>"): the source name for the draft, the stream Plex
 // downloaded (0 for OpenSubtitles), and OpenSubtitles' quota left (-1: n/a).
@@ -254,7 +278,7 @@ func (s *Server) fetchCandidate(ctx context.Context, st *studio, candidate strin
 		if id == "" || len(id) > 2048 {
 			break
 		}
-		data, name, streamID, apiErr := s.downloadFromPlex(ctx, st, id)
+		data, name, streamID, apiErr := s.downloadFromPlex(ctx, st, id, nil)
 		return data, name, streamID, -1, apiErr
 	case subtitles.SourceOpenSubtitles:
 		fileID, err := strconv.ParseInt(id, 10, 64)
@@ -283,8 +307,9 @@ func (s *Server) fetchCandidate(ctx context.Context, st *studio, candidate strin
 // downloadFromPlex makes Plex download one of its search results (a Plex
 // write, on the user's click), waits until the new stream's file can be read
 // (Plex lists the stream before it has fetched the file: 404 until then), then
-// puts the subtitle selection back.
-func (s *Server) downloadFromPlex(ctx context.Context, st *studio, key string) ([]byte, string, int, *apiError) {
+// puts the subtitle selection back. A transient download (#71) is kept as
+// the item's own track when keep is nil or says so.
+func (s *Server) downloadFromPlex(ctx context.Context, st *studio, key string, keep func([]byte) bool) ([]byte, string, int, *apiError) {
 	rk := st.item.RatingKey
 	before, err := st.pms.Item(ctx, rk)
 	if err != nil {
@@ -323,7 +348,11 @@ func (s *Server) downloadFromPlex(ctx context.Context, st *studio, key string) (
 		if got != nil {
 			data, err := st.pms.SubtitleText(ctx, got.ID)
 			if err == nil {
-				return data, "Plex search: " + cmp.Or(got.Title, "stream #"+strconv.Itoa(got.ID)), got.ID, nil
+				name, id := "Plex search: "+cmp.Or(got.Title, "stream #"+strconv.Itoa(got.ID)), got.ID
+				if got.transient && (keep == nil || keep(data)) {
+					id = s.keepPlexDownload(ctx, st, sel, *got, data)
+				}
+				return data, name, id, nil
 			}
 			slog.Debug("downloaded subtitle not readable yet", "item", rk, "stream", got.ID, "err", err)
 		}

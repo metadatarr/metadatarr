@@ -534,7 +534,13 @@ buckets, and it is the default tab.
     (subtitle studio, "Try this one"): makes Plex download one of its own
     search results (`PUT /library/metadata/{key}/subtitles?key=`), waits up
     to 30 s for the new stream, then restores the previous subtitle
-    selection. The raw download's stream id is recorded on the draft
+    selection. Plex marks such a download `transient`: with the server pref
+    `SubtitlesPersistIfAdmin` off (the default) it only exists while it is
+    selected, and any other selection deletes it (PMS 1.43.5, #71). So a
+    transient download, once read, is uploaded as the item's own track (the
+    save route's upload, named as there) before the selection is restored, and
+    Plex drops its copy. The raw track's stream id (that upload, or the
+    download on a server that persists it) is recorded on the draft
     (`raw_stream_id`); it stays in Plex until the user deletes it (below).
   - `DELETE /api/items/{key}/subtitles/streams/{id}` (subtitle studio, 🗑 on
     an external subtitle chip, after a confirmation, #37): deletes one of the
@@ -775,7 +781,8 @@ the source of an **AI translation** (#20).
     servers. Its `score` is shown; it can't tell a hash match. "Try this one"
     makes Plex download the file onto the item (a Plex write, see "Editing in
     Plex"), Metadatarr reads it back, aligns it and creates a draft. The raw
-    download stays in Plex as its own track; the studio says so, and it can
+    download stays in Plex as its own track (uploaded by Metadatarr when Plex's
+    copy is transient, see "Editing in Plex"); the studio says so, and it can
     be deleted from its chip (#37).
   - **OpenSubtitles.com** (optional): `opensubtitles_api_key`, and
     `opensubtitles_username` / `opensubtitles_password` for a login (all
@@ -831,8 +838,10 @@ the source of an **AI translation** (#20).
     background**: per item, up to 3 of Plex's search results (ranked as in the
     studio) are downloaded by Plex (`PUT …/subtitles?key=`, the selection
     restored, as "Try this one"). A file whose raw sync score reaches the
-    threshold **stays in Plex** and the item ends *kept* ("✓ Kept in Plex ·
-    N %"); any other is deleted again (`DELETE /library/streams/{id}`; Plex
+    threshold **stays in Plex** (a transient download is uploaded as the
+    item's own track first, as "Try this one", #71) and the item ends *kept*
+    ("✓ Kept in Plex · N %"); any other is dropped by Plex on the restore when
+    transient, else deleted again (`DELETE /library/streams/{id}`; Plex
     gives a downloaded stream a new id once it has landed, so the item is
     re-read and every external track it did not have before is deleted) and
     only its aligned version may become the item's draft, as below. A delete

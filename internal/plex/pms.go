@@ -81,6 +81,9 @@ type Stream struct {
 	// Key is set for sidecar and downloaded subtitles ("/library/streams/12"),
 	// empty for tracks embedded in the media file.
 	Key string `json:"key"`
+	// Transient is "1" on a subtitle Plex downloaded from its own search: with
+	// SubtitlesPersistIfAdmin off (the default) Plex deletes it once deselected.
+	Transient string `json:"transient"`
 	// Index is the track's position in the media file (0-based, as ffprobe numbers streams).
 	Index int `json:"index"`
 }
