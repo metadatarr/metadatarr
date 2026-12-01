@@ -188,6 +188,9 @@ type PMS struct {
 	// takes to be served (404 until then, as PMS 1.43 does). A result with no
 	// Text never gets a file: its stream is removed instead (a failed download).
 	DownloadFileReads int
+	// PersistDownloads keeps downloads that are deselected, as a server with
+	// SubtitlesPersistIfAdmin on does; by default they are transient (#71).
+	PersistDownloads bool
 	// Uploads are the images uploaded as a request body (posters, arts, clearLogos).
 	Uploads []Upload
 	// ImageRequests counts image requests (/library/metadata/{key}/{kind}/{id}).
@@ -717,6 +720,7 @@ func (p *PMS) uploadSubtitle(w http.ResponseWriter, r *http.Request) {
 		part.Stream = append(part.Stream, plex.Stream{ID: id, StreamType: plex.StreamSubtitle, Codec: "srt",
 			LanguageTag: lang, Title: q.Get("title"), Key: "/library/streams/" + strconv.Itoa(id), Selected: true})
 	})
+	p.dropTransientLocked()
 }
 
 func (p *PMS) selectSubtitle(w http.ResponseWriter, r *http.Request) {
@@ -734,6 +738,7 @@ func (p *PMS) selectSubtitle(w http.ResponseWriter, r *http.Request) {
 			st.Selected = st.ID == streamID
 		}
 	})
+	p.dropTransientLocked()
 	for old := range p.landed {
 		if !p.RenumberDownloads {
 			break
@@ -829,6 +834,10 @@ func (p *PMS) landDownloadsLocked() {
 		id := p.nextStream
 		p.fetching[id] = &pendingFile{d.result.Text, p.DownloadFileReads}
 		p.landed[id] = true
+		transient := "1"
+		if p.PersistDownloads {
+			transient = ""
+		}
 		for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
 			for _, list := range group {
 				for i := range list {
@@ -842,12 +851,31 @@ func (p *PMS) landDownloadsLocked() {
 						}
 					}
 					part.Stream = append(part.Stream, plex.Stream{ID: id, StreamType: plex.StreamSubtitle, Codec: "srt",
-						LanguageTag: d.lang, Title: d.result.Title, Key: "/library/streams/" + strconv.Itoa(id), Selected: true})
+						LanguageTag: d.lang, Title: d.result.Title, Key: "/library/streams/" + strconv.Itoa(id), Selected: true, Transient: transient})
 				}
 			}
 		}
 	}
 	p.pending = keep
+	p.dropTransientLocked()
+	p.reindexLocked()
+}
+
+// dropTransientLocked deletes the downloaded (transient) subtitles that are
+// not selected, as PMS 1.43.5 does with SubtitlesPersistIfAdmin off (#71).
+func (p *PMS) dropTransientLocked() {
+	var gone []int
+	p.eachStream(func(_ *plex.Metadata, _ *plex.Part, st *plex.Stream) {
+		if st.Transient == "1" && !st.Selected {
+			gone = append(gone, st.ID)
+		}
+	})
+	for _, id := range gone {
+		p.removeStreamLocked(id)
+		delete(p.subtitles, id)
+		delete(p.fetching, id)
+		delete(p.landed, id)
+	}
 	p.reindexLocked()
 }
 

@@ -339,8 +339,10 @@ func TestSubtitleBatchPlexSearch(t *testing.T) {
 	if it := batchItem(t, b, "203"); it.Status != subtitles.BatchPoor || it.DraftID == "" {
 		t.Errorf("203 = %+v", it)
 	}
+	// Plex drops its transient downloads itself; the one in sync is uploaded as 201's own track (#71).
 	w := strings.Join(e.pms.Writes(), "\n")
-	if strings.Count(w, "DELETE /library/streams/") != 2 || !strings.Contains(w, "PUT /library/metadata/201/subtitles") {
+	if strings.Contains(w, "DELETE /library/streams/") || !strings.Contains(w, "PUT /library/metadata/201/subtitles") ||
+		strings.Count(w, "POST /library/metadata/") != 1 || !strings.Contains(w, "POST /library/metadata/201/subtitles") {
 		t.Errorf("writes = %s", w)
 	}
 	streams := func(key string) int {
@@ -357,7 +359,9 @@ func TestSubtitleBatchPlexSearch(t *testing.T) {
 		t.Errorf("202 has %d subtitle tracks, want the download deleted", n)
 	}
 
-	// Plex refuses the delete ("Allow media deletion" off): the item is skipped, saying why.
+	// A server that persists downloads: an out-of-sync one is deleted, and
+	// when Plex refuses ("Allow media deletion" off) the item is skipped, saying why.
+	e.pms.PersistDownloads = true
 	e.pms.SetDeleteStatus(http.StatusForbidden)
 	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["204"],"source":"plex"}`); r.Code != http.StatusOK {
 		t.Fatalf("start = %d %s", r.Code, r.Body)

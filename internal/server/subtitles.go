@@ -58,6 +58,7 @@ type subtitleStream struct {
 	// Reading is the progress (%) of the whole-file read of an embedded track, while it runs.
 	Reading *int `json:"reading,omitempty"`
 
+	transient          bool // downloaded by Plex: deleted once deselected (#71)
 	partKey, container string
 	partSize           int64
 	index              int
@@ -76,7 +77,7 @@ func subtitleStreams(m plex.Metadata) []subtitleStream {
 					lang = checks.NormLang(st.LanguageCode)
 				}
 				v := subtitleStream{ID: st.ID, PartID: part.ID, Language: lang, Title: cmp.Or(st.DisplayTitle, st.Title),
-					Codec: st.Codec, Forced: st.Forced, HearingImpaired: st.HearingImpaired, Selected: st.Selected, CanAutoSync: st.CanAutoSync, Kind: "embedded",
+					Codec: st.Codec, Forced: st.Forced, HearingImpaired: st.HearingImpaired, Selected: st.Selected, CanAutoSync: st.CanAutoSync, Kind: "embedded", transient: st.Transient == "1",
 					partKey: part.Key, container: strings.ToLower(part.Container), partSize: part.Size, index: st.Index}
 				inFile := part.Size > 0 && strings.HasPrefix(part.Key, "/library/parts/")
 				switch codec := strings.ToLower(st.Codec); {

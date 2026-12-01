@@ -133,8 +133,13 @@ func TestSubtitleCandidates(t *testing.T) {
 		d.DownloadsLeft != nil || d.Draft.Fit.Segments[0].Offset != -1500 {
 		t.Fatalf("draft from Plex = %d %s", r.Code, r.Body[:min(len(r.Body), 300)])
 	}
+	// Plex deletes its transient download once deselected: the draft's track is our upload of it (#71).
+	if got := e.pms.SubtitleText(d.Draft.RawStreamID); !strings.Contains(got, "Bonjour") {
+		t.Errorf("raw track %d not kept in Plex: %q", d.Draft.RawStreamID, got)
+	}
 	writes := strings.Join(e.pms.Writes(), "\n")
 	for _, want := range []string{"PUT /library/metadata/101/subtitles?key=%2Flibrary%2Fmetadata%2F101%2Fsubtitles%2Fos-123",
+		"POST /library/metadata/101/subtitles?format=srt&title=The+Matrix.fr.srt",
 		"PUT /library/parts/501?allParts=1&subtitleStreamID=12"} {
 		if !strings.Contains(writes, want) {
 			t.Errorf("writes lack %q:\n%s", want, writes)

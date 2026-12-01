@@ -19,7 +19,8 @@ Metadatarr writes to Plex only from the item edit routes
 save route (`internal/server/subtitles.go`: the subtitle upload, then restoring
 the subtitle selection Plex changes) and its "Try this one" on a Plex search
 result (`internal/server/subtitle_sources.go`: `PUT …/subtitles?key=` makes Plex
-download it, then the selection is restored) and its deletion of an external subtitle
+download it, a transient download is uploaded as the item's own track (#71), then the
+selection is restored) and its deletion of an external subtitle
 (`internal/server/subtitles.go`: `DELETE /library/streams/{id}`, external tracks only,
 after a confirmation) and its request for Plex's voice-activity analysis
 (`internal/server/subtitle_plex.go`: `PUT /library/metadata/{id}/voiceActivity?manual=1`,
@@ -27,7 +28,8 @@ after a confirmation, so that "Plex sync" can re-time an item with no reference 
 on an explicit user action. The batch fix
 of missing subtitles (`internal/server/subtitle_batch.go`) only prepares drafts in the
 background (read-only for Plex), except when started with Plex search (#65, its own confirmed
-click): Plex downloads results onto the item, a file already in sync stays, any other is deleted
+click): Plex downloads results onto the item, a file already in sync stays (uploaded as the item's own
+track when Plex's copy is transient), any other is dropped by Plex or deleted
 again (`DELETE /library/streams/{id}`) and only its aligned draft is kept; its review list applies them through that same save
 route, after the user's "Apply" click. Batch actions from the lists
 (`internal/server/bulk.go`: library table selection, subtitle drafts ready to apply)
