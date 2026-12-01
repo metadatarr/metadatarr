@@ -875,7 +875,9 @@ the source of an **AI translation** (#20).
   `POST /api/items/{key}/subtitles/voice-activity` sends
   `PUT /library/metadata/{ratingKey}/voiceActivity?manual=1` (Plex answers at
   once and analyses in the background, `202`); the studio then re-reads the
-  item every 15 s until `voice_activity` (in `GET …/subtitles`) is true. On PMS 1.43.5 it fixed a constant +7.5 s offset (90 %,
+  item every 15 s until `voice_activity` (in `GET …/subtitles`) is true (PMS
+  1.43.5, server setting "Generate voice activity data" on: a 1080p film was
+  done in under a minute). On PMS 1.43.5 it fixed a constant +7.5 s offset (90 %,
   ours 92 %) but left a 4 min 34 s offset unchanged (57 %, ours 97 %): a
   second opinion for small offsets, not a replacement.
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
