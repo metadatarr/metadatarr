@@ -25,3 +25,10 @@ export function langName(lang: string): string {
 		return lang;
 	}
 }
+
+const formats: Record<string, string> = { subrip: 'SRT', ssa: 'ASS', webvtt: 'VTT', mov_text: 'TX3G', hdmv_pgs_subtitle: 'PGS' };
+/** A subtitle codec as its usual format name ("subrip" -> "SRT", "pgs" -> "PGS"). */
+export function subFormat(codec: string): string {
+	const c = codec.toLowerCase();
+	return formats[c] ?? c.toUpperCase();
+}

@@ -101,6 +101,9 @@ func (src translationSrc) lyricCount() int {
 // preferred one) and its language, and merges roll-up captions.
 func (st *studio) translationSource(ctx context.Context, refID int, lang string) (translationSrc, *apiError) {
 	ref, refID, apiErr := st.readReference(ctx, refID, lang)
+	if apiErr == nil && subtitles.TimingOnly(ref) {
+		apiErr = errTimingOnly
+	}
 	if apiErr != nil {
 		return translationSrc{}, apiErr
 	}
@@ -286,6 +289,10 @@ func (s *Server) handleSubtitleMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	st, d, ok := s.draft(w, r)
 	if !ok {
+		return
+	}
+	if subtitles.TimingOnly(d.Reference) {
+		writeError(w, errTimingOnly.status, errTimingOnly.msg)
 		return
 	}
 	pairs, idx := matchPairs(d, subtitles.Analyze(d.Reference, d.Cues))

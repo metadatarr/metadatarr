@@ -233,7 +233,7 @@ For each item (and season, for shows):
   |---|---|---|
   | Read a sidecar/downloaded/uploaded track | `GET /library/streams/{id}.srt?format=srt&encoding=utf-8` | ✅ SRT (Plex converts ASS/VTT and the encoding; sent as `text/html`) |
   | Read an embedded track | same route; subtitle-only transcoder | ❌ `501`; ❌ `400` |
-  | Read an embedded text track (#110) | the Part key with `Range`, demuxed in pure Go | ✅ MP4 `tx3g` (sample tables), Matroska SRT/ASS/WebVTT (blocks listed in `Cues`); otherwise the whole file with `download=1`, in the background |
+  | Read an embedded text track (#110) | the Part key with `Range`, demuxed in pure Go | ✅ MP4 `tx3g` (sample tables), Matroska SRT/ASS/WebVTT (blocks listed in `Cues`), and the timing of Matroska PGS (#67: the first 64 bytes of each listed block); otherwise the whole file with `download=1`, in the background |
   | Upload | `POST /library/metadata/{key}/subtitles?title=<name>.<lang>.srt&format=srt`, file as body | ✅ language guessed from `.<lang>.` in the title; adding `language`, `forced`, … gives `500`. Plex **selects** the new stream |
   | Selection | `PUT /library/parts/{id}?subtitleStreamID={id}&allParts=1` (0 = none) | ✅ |
   | Delete | `DELETE /library/streams/{id}` | `403` unless "Allow media deletion" is on |
@@ -245,8 +245,13 @@ For each item (and season, for shows):
   the file by its `index` (ffprobe order: Matroska `TrackEntry`, MP4 `trak`).
   Embedded text tracks of MKV/WebM/MP4/M4V/MOV parts are read out of the file
   and cached per part key (it holds the changestamp) and track
-  (`embedded_subtitles`), so a file is read once. Image codecs (PGS, VobSub)
-  are never usable as a reference (no OCR).
+  (`embedded_subtitles`), so a file is read once. **PGS in Matroska** (#67)
+  is read for its **timing only** (no OCR): each display set's composition
+  (PCS) shows objects or clears the screen, so a caption lasts from its show
+  to the next show or clear of its track (10 s at most), with the text
+  `[image subtitle]`. Alignment and scores only use timing, so it is a
+  reference; AI translation and the match check need text and refuse it
+  (`409`). VobSub, and image tracks outside Matroska, are never usable.
 - **Target language:** the primary subtag of the Plex library's language
   (`fr-FR` → `fr`), overridable per library. Plex ISO 639-2 stream codes
   (`fra`, `fre`) and BCP 47 tags (`fr`, `pt-BR`) are normalised to ISO 639-1.
@@ -605,7 +610,10 @@ the source of an **AI translation** (#20).
   tracks, which the scan records (#131), shown as flags (the language's main
   country; the code when there is none, the name on hover): the scored track is highlighted, the
   reference it is compared with outlined, at most four per list (library
-  language and reference first, "+N" for the rest). Sync quality is
+  language and reference first, "+N" for the rest); the row names the
+  reference with its **format** as a tag (`SRT`, `ASS`, `PGS`, …; PGS
+  highlighted: timing only, #67), for a measured subtitle and for a missing
+  one with a reference (`reference_codec` on the check). Sync quality is
   always measured for the library language. "Needs attention" (missing with a reference,
   out of sync, unchecked, failed; not *No reference*, which waits for a text
   subtitle to be added in Plex) is the default tab; "worst first" sorts missing, then by
@@ -632,11 +640,14 @@ the source of an **AI translation** (#20).
   explanation, the flags on one line, "After auto-alignment" only when set, a
   full-width action) and the tabs a `<select>`.
 - **Reference:** the item's text tracks, external ones read live from Plex,
-  embedded ones out of the file (§7, cached). The default follows
+  embedded ones out of the file (§7, cached), and Matroska PGS tracks for
+  their timing (#67), only when no text track is readable. The picker and a
+  tag next to it show each track's format; with a PGS reference AI
+  translation is hidden and the match check too (no text). The default follows
   `subtitle_reference_langs` (default `en`): earlier languages first, full
   before forced, then SDH, external before embedded; tracks in the target
   language are skipped. The user can switch and re-align. Image tracks are
-  dimmed flags whose hover gives the reason they can't be used. **Without a
+  dimmed flags whose hover gives the reason they can't be used (PGS: "timing only"). **Without a
   readable reference** (#37) only "Upload your own file" and "Find a
   subtitle" are offered, with one line saying why (no AI translation, no
   re-timing): a draft is then kept **as is** (no alignment) and judged on the

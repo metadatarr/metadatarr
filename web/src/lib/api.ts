@@ -417,6 +417,7 @@ export type SubtitleStream = {
 	selected: boolean;
 	kind: 'external' | 'embedded' | 'image'; // embedded: read out of the MKV/MP4 file
 	readable: boolean;
+	timing_only?: boolean; // PGS in an MKV: a reference for its timing, no text (#67)
 	reading?: number; // % of the whole-file read of an embedded track, while it runs
 	can_auto_sync: boolean; // Plex can re-time it from its voice-activity analysis ("Plex sync")
 };
@@ -658,6 +659,7 @@ export type SyncCheck = {
 	reference_id: number;
 	reference_lang: string; // '' for checks stored before it was recorded
 	reference_kind: '' | 'embedded' | 'external' | 'image';
+	reference_codec: string; // Plex's codec (srt, ass, pgs…): '' for checks stored before it was recorded
 	score: number; // as is
 	aligned_score: number; // after auto-alignment
 	fit: string;

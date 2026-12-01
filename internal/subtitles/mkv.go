@@ -21,8 +21,8 @@ import (
 // subtitle track: only a full read (ScanMKV) can find its blocks.
 var ErrNotIndexed = errors.New("the Matroska Cues don't index this subtitle track")
 
-// ErrNotText is returned for a track that isn't a text subtitle.
-var ErrNotText = errors.New("not a text subtitle track")
+// ErrNotText is returned for a track that is neither a text subtitle nor PGS.
+var ErrNotText = errors.New("not a text or PGS subtitle track")
 
 const (
 	idEBML         = 0x1A45DFA3
@@ -186,18 +186,25 @@ func parseTracks(data []byte) ([]mkvTrack, error) {
 	return out, err
 }
 
-// text returns the cue text of one block of a text subtitle track.
-func (t mkvTrack) text(payload []byte) (string, error) {
+// decode undoes the track's compression of a block's payload.
+func (t mkvTrack) decode(payload []byte) ([]byte, error) {
 	if t.zlib {
 		zr, err := zlib.NewReader(bytes.NewReader(payload))
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		if payload, err = io.ReadAll(io.LimitReader(zr, maxElement)); err != nil {
-			return "", err
-		}
+		return io.ReadAll(io.LimitReader(zr, maxElement))
 	} else if t.strip != nil {
-		payload = append(slices.Clip(t.strip), payload...)
+		return append(slices.Clip(t.strip), payload...), nil
+	}
+	return payload, nil
+}
+
+// text returns the cue text of one block of a text subtitle track.
+func (t mkvTrack) text(payload []byte) (string, error) {
+	payload, err := t.decode(payload)
+	if err != nil {
+		return "", err
 	}
 	s := Decode(payload)
 	switch t.codec {
@@ -220,6 +227,9 @@ func isTextCodec(codec string) bool {
 	}
 	return false
 }
+
+// readable: text tracks, and PGS for its timing.
+func readable(codec string) bool { return isTextCodec(codec) || codec == pgsCodec }
 
 // block splits a (Simple)Block into its track number, relative timestamp and
 // payload. Laced blocks (never used for text subtitles) are skipped.
@@ -244,6 +254,7 @@ type mkvScan struct {
 	tracks    []mkvTrack
 	cluster   int64
 	cues      map[int64][]Cue // track number -> cues
+	pgs       map[int64][]pgsEvent
 	pending   *pendingCue
 	progress  func(n int64)
 	read      int64
@@ -284,7 +295,7 @@ func (s *mkvScan) skip(n int64) error {
 
 func (s *mkvScan) track(number int64) (mkvTrack, bool) {
 	i := slices.IndexFunc(s.tracks, func(t mkvTrack) bool { return t.number == number })
-	if i < 0 || !isTextCodec(s.tracks[i].codec) {
+	if i < 0 || !readable(s.tracks[i].codec) {
 		return mkvTrack{}, false
 	}
 	return s.tracks[i], true
@@ -314,6 +325,14 @@ func (s *mkvScan) onBlock(data []byte) {
 	}
 	t, ok := s.track(num)
 	if !ok {
+		return
+	}
+	if t.codec == pgsCodec {
+		if payload, err := t.decode(payload); err == nil {
+			if show, ok := pgsShows(payload); ok {
+				s.pgs[num] = append(s.pgs[num], pgsEvent{at: int((s.cluster + int64(rel)) * s.timescale / 1e6), show: show})
+			}
+		}
 		return
 	}
 	if text, err := t.text(payload); err == nil {
@@ -402,11 +421,11 @@ func (s *mkvScan) isText(num int64) bool {
 }
 
 func newScan(r io.Reader, progress func(int64)) *mkvScan {
-	return &mkvScan{r: bufio.NewReaderSize(r, 256<<10), timescale: 1_000_000, cues: map[int64][]Cue{}, progress: progress}
+	return &mkvScan{r: bufio.NewReaderSize(r, 256<<10), timescale: 1_000_000, cues: map[int64][]Cue{}, pgs: map[int64][]pgsEvent{}, progress: progress}
 }
 
 // ScanMKV reads a whole Matroska file in order and returns the cues of each
-// of its text subtitle tracks, by track position (0-based, the order of the
+// of its text and PGS (timing only) subtitle tracks, by track position (0-based, the order of the
 // TrackEntry elements, as ffprobe numbers streams). progress, if set, is
 // called with the bytes read so far.
 func ScanMKV(ctx context.Context, r io.Reader, progress func(n int64)) (map[int][]Cue, error) {
@@ -416,8 +435,11 @@ func ScanMKV(ctx context.Context, r io.Reader, progress func(n int64)) (map[int]
 	}
 	out := map[int][]Cue{}
 	for i, t := range s.tracks {
-		if isTextCodec(t.codec) {
+		switch {
+		case isTextCodec(t.codec):
 			out[i] = sortCues(s.cues[t.number])
+		case t.codec == pgsCodec:
+			out[i] = pgsCues(s.pgs[t.number])
 		}
 	}
 	if len(s.tracks) == 0 {
@@ -461,10 +483,10 @@ func elementAt(r io.ReaderAt, off int64) (id int64, data []byte, err error) {
 	return id, data, nil
 }
 
-// ReadMKV reads the text subtitle track at position index (0-based, in
+// ReadMKV reads the text (or PGS, timing only) subtitle track at position index (0-based, in
 // TrackEntry order) of a Matroska file with random access: the Tracks, the
 // Cues, then each indexed block. It returns ErrNotIndexed when the Cues
-// don't list the track, and ErrNotText when it isn't a text subtitle.
+// don't list the track, and ErrNotText when it is neither.
 func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 	id, size, n, err := headerAt(r, 0)
 	if err != nil || id != idEBML {
@@ -529,7 +551,7 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 	if s.tracks, err = parseTracks(data); err != nil {
 		return nil, err
 	}
-	if index < 0 || index >= len(s.tracks) || !isTextCodec(s.tracks[index].codec) {
+	if index < 0 || index >= len(s.tracks) || !readable(s.tracks[index].codec) {
 		return nil, ErrNotText
 	}
 	t := s.tracks[index]
@@ -540,8 +562,7 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 	if _, data, err = elementAt(r, seg+p); err != nil {
 		return nil, err
 	}
-	type entry struct{ time, cluster, rel, dur int64 }
-	var entries []entry
+	var entries []cueEntry
 	_ = children(data, func(id int64, d []byte) error {
 		if id != idCuePoint {
 			return nil
@@ -552,7 +573,7 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 			case idCueTime:
 				time = uintOf(d)
 			case idCuePositions:
-				e := entry{time: time, rel: -1}
+				e := cueEntry{time: time, rel: -1}
 				var track int64
 				_ = children(d, func(id int64, d []byte) error {
 					switch id {
@@ -576,6 +597,9 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 	})
 	if len(entries) == 0 {
 		return nil, ErrNotIndexed
+	}
+	if t.codec == pgsCodec {
+		return readPGS(ctx, r, seg, t, s.timescale, entries)
 	}
 	// Each indexed block is a small read; a few at a time, as Plex serves ranges quickly.
 	var (
@@ -617,6 +641,9 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 	}
 	return dedupe(sortCues(cues)), nil
 }
+
+// cueEntry is one CuePosition of the track read.
+type cueEntry struct{ time, cluster, rel, dur int64 }
 
 func cmpErr(errs ...error) error {
 	for _, e := range errs {
