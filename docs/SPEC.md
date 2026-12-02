@@ -597,7 +597,10 @@ the source of an **AI translation** (#20).
   *No reference* (no readable text subtitle in another language: the
   external subtitle can't be measured, or, for a row with no subtitle,
   `missing_no_ref`, shown "No subtitle, no reference", a new one can't be
-  timed, checked or translated; add one in Plex). *No subtitle* keeps only
+  timed, checked or translated; add one in Plex), *Validated* (#73: no
+  reference, but the checked track was validated, automatically by Plex sync
+  and the character names, or by hand, see "Plex sync"; shown in the *In sync*
+  tab, out of *No reference*). *No subtitle* keeps only
   the rows with a reference, which Find on OpenSubtitles and AI translation
   can fix; those two bar actions leave the others out, *Forced only* or *Measure failed*, plus two tabs for
   the work in flight (#57): *In progress* (an AI translation is running, shown
@@ -887,8 +890,38 @@ the source of an **AI translation** (#20).
   Plex's timing (the original file is its "before"), shows Plex's score next
   to our alignment's, and "Reset to auto-alignment" switches to ours. It needs
   no reference track: Plex's timing then can't be scored, so the draft is
-  judged on the film's length like any draft without a reference, and the
-  studio says it was re-timed by Plex, not verified.
+  judged on the film's length like any draft without a reference, plus the
+  right-film check below.
+  **What Plex's answer means** (#73, measured on PMS 1.43.5, *Mademoiselle*,
+  analysed): Plex applies **one constant shift** to the whole file, in 0.5 s
+  steps, never per line (so it can't fix drift). Its own French subtitle came
+  back shifted −0.5 s; the same shifted +3 s came back −3.5 s (the same
+  −0.5 s in the end); the French subtitle of *The Beauty Inside* (another
+  film) came back **unchanged**, with no error, still unchanged a minute later.
+  So a track Plex leaves unchanged is shown as a **warning** ("Plex found no
+  match: this may be the wrong film"), never as a pass. Without a reference a
+  shift of at most 0.5 s counts as in sync only when the right-film check says
+  *right film*: the track (its stream id) is then **validated** automatically.
+  A larger shift means the track on Plex is off: save the draft, then run Plex
+  sync on the new track. A "Mark as validated" button (`POST …/validated`,
+  local only, nothing in Plex changes) records a track the user checked by hand.
+  A validation holds for that stream id only: a new file (another stream) is
+  not validated, and the list shows it under *No reference* again.
+  **Right-film check** (#73, free, no AI, `subtitles.CheckNames`): the TMDB
+  top-billed character names (movie, or the show for an episode; up to 15,
+  cached in `tmdb_entities.characters`; entities cached before that column
+  existed are refetched by the next scan, migration 0029) are lowercased,
+  accents folded, split into words; hyphenated names match with a hyphen, a
+  space or neither ("Woo-jin" = "woo jin" = "woojin"); words under 3 letters,
+  numbers and generic words (Lady, Uncle, Aunt, Maid, Young, Mother, Count,
+  Ms, Narrator, Himself, …) are dropped. Whole-word mentions in the subtitle
+  are counted: **right film** at 10 mentions or more, **wrong film** at 2 or
+  fewer with at least 2 usable names, else **can't tell** (no usable names:
+  documentaries, concerts; or 3 to 9 mentions). Prototype on the real data:
+  *Mademoiselle*'s subtitle names 7 of its 11 names (62 mentions) and none of
+  *The Beauty Inside*'s; *The Beauty Inside*'s names 1 of its 2 (Woo-jin, 39
+  mentions) and none of *Mademoiselle*'s. Not measured on episodes, where the
+  cast names are often thinner.
   The analysis otherwise runs as Plex's scheduled task. When no version of the
   item has `hasVoiceActivity`, the studio offers "Ask Plex to analyse the
   voice" (#69, a write, behind a confirmation):
@@ -959,10 +992,11 @@ the source of an **AI translation** (#20).
   - `POST /api/items/{key}/subtitles/sync`: check one movie (read only), store and return the result.
   - `GET /api/items/{key}/subtitles?lang=`: tracks, the media files' names (`files`, no path), default reference, whether the language exists, drafts; each track says whether Plex can re-time it (`can_auto_sync`), and `voice_activity`: Plex has analysed the voice of a version.
   - `GET /api/items/{key}/subtitles/scores?lang=&reference=`: each external track in `lang` scored as is against the reference (`{"reference_id", "scores": {"<id>": n}}`, read only; `409` without a readable reference).
+  - `POST /api/items/{key}/subtitles/validated` `{"lang", "stream"}`: mark a track as validated by hand, without a reference (see "Plex sync"; local only). `GET …/subtitles` returns `validated`, the track validated in `lang` (0: none), and each overview row `validated` (`auto` or `manual`) with the state `validated`.
   - `POST /api/items/{key}/subtitles/voice-activity`: ask Plex to run its voice-activity analysis (see "Plex sync"; a write, `202`).
   - `DELETE /api/items/{key}/subtitles/streams/{id}`: delete an external track from Plex (see "Editing in Plex"); returns the item detail.
   - `GET /api/items/{key}/subtitles/candidates?lang=`: both sources ranked, each source's error, the movie's release name and fps, whether OpenSubtitles.com is configured, its quota (with a login).
-  - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`; `plex_sync=1` with `stream`: Plex's re-timing, kept as is): get the file (a candidate is downloaded now), parse, read the reference, align (kept as is when the item has no readable reference), store. An OpenSubtitles download returns `downloads_left`; Plex sync returns `plex_sync` `{"plex", "ours", "changed"}` (scores, only with a reference).
+  - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`; `plex_sync=1` with `stream`: Plex's re-timing, kept as is): get the file (a candidate is downloaded now), parse, read the reference, align (kept as is when the item has no readable reference), store. An OpenSubtitles download returns `downloads_left`; Plex sync returns `plex_sync` `{"plex", "ours", "changed"}` (scores, only with a reference); without a reference `{"changed", "shift_ms", "names", "validated"}` (`names`: the right-film check, `{"verdict": "right"|"wrong"|"unknown", "names", "found", "mentions"}`).
   - `GET|PATCH|DELETE /api/items/{key}/subtitles/drafts/{id}`: read (with analysis), replace the cues (`{"cues": [...]}`), discard.
   - `POST …/drafts/{id}/align` `{"reference_id"}`: re-align the original file (replaces edits).
   - `POST …/drafts/{id}/save` `{"forced", "hearing_impaired", "select", "override"}`: upload to Plex (see "Editing in Plex").

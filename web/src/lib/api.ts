@@ -458,7 +458,8 @@ export type SubtitleDraftView = {
 	downloads_left?: number; // OpenSubtitles.com quota left after this download
 	// Set when the draft was made with Plex sync (#114): its score, ours (when
 	// there is a reference) and whether Plex changed the timing at all.
-	plex_sync?: { plex?: number; ours?: number; changed: boolean }; // plex: absent without a reference (not verified)
+	// plex: absent without a reference; then names (right-film check), shift_ms and validated (#73).
+	plex_sync?: { plex?: number; ours?: number; changed: boolean; names?: NameMatch; shift_ms?: number; validated?: boolean };
 	merged_from?: number; // the reference's cue count when roll-up captions were merged into lines (0: not)
 	lyrics?: number; // lines of song lyrics (♪) kept as they are, not translated
 	match?: { checked: number; mismatches: number; model: string; cost: number }; // an AI match check
@@ -650,6 +651,15 @@ export type SubtitleInfo = {
 	drafts: SubtitleDraft[];
 	threshold: number;
 	voice_activity: boolean; // Plex has analysed the voice of a version ("Plex sync" possible)
+	validated: number; // the track in lang validated without a reference (0: none)
+};
+
+// Right-film check without a reference (#73): mentions of the TMDB character names.
+export type NameMatch = {
+	verdict: 'right' | 'wrong' | 'unknown';
+	names: string[];
+	found: string[];
+	mentions: number;
 };
 
 export type SyncCheck = {
@@ -688,6 +698,7 @@ export type SubtitleOverviewRow = {
 	scanned_at: string;
 	check: SyncCheck | null;
 	applied_at?: string; // when Metadatarr last uploaded a subtitle for it
+	validated?: 'auto' | 'manual'; // no reference, but the checked track was validated (#73)
 	// The row's status, computed by the server (includes the work in flight).
 	state: SubtitleState;
 	work?: SubtitleWork;
@@ -701,6 +712,7 @@ export type SubtitleState =
 	| 'unchecked'
 	| 'synced'
 	| 'no_reference'
+	| 'validated' // no reference, validated (Plex sync + character names, or by hand)
 	| 'forced_only'
 	| 'error'
 	| 'in_progress'

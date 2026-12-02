@@ -48,19 +48,25 @@ func (s *Server) subtitleWork(ctx context.Context, d checks.ItemDetail, refID in
 			}
 		}
 	}
-	// A movie's characters, or the show's (an episode or season links to the show's TMDB id).
-	if d.Link.Status == "linked" && d.Link.Kind != "collection" && s.tmdb != nil {
-		kind := "tv"
-		if d.Link.Kind == "movie" {
-			kind = "movie"
-		}
-		chars, err := s.tmdb.Characters(ctx, kind, d.Link.ID)
-		if err != nil {
-			slog.Warn("tmdb characters", "item", d.RatingKey, "err", err)
-		}
-		wk.Characters = chars
-	}
+	wk.Characters = s.characters(ctx, d)
 	return wk
+}
+
+// characters returns a movie's main character names, or the show's (an
+// episode or season links to the show's TMDB id); none when it isn't linked.
+func (s *Server) characters(ctx context.Context, d checks.ItemDetail) []string {
+	if d.Link.Status != "linked" || d.Link.Kind == "collection" || s.tmdb == nil {
+		return nil
+	}
+	kind := "tv"
+	if d.Link.Kind == "movie" {
+		kind = "movie"
+	}
+	chars, err := s.tmdb.Characters(ctx, kind, d.Link.ID)
+	if err != nil {
+		slog.Warn("tmdb characters", "item", d.RatingKey, "err", err)
+	}
+	return chars
 }
 
 // translationSrc is what an AI translation starts from.

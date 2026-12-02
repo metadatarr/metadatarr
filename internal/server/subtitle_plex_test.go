@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
+	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
 )
 
 // seedPlexSync: movie 101 with an image track (13), an optional English
@@ -252,5 +254,87 @@ func TestSubtitleBlankDraft(t *testing.T) {
 	e = seedPlexSync(t, false, false)
 	if r := e.postDraft(map[string]string{"lang": "fr", "blank": "1"}); r.Code != http.StatusConflict {
 		t.Errorf("blank without reference = %d %s", r.Code, r.Body)
+	}
+}
+
+// Without a reference (#73): a small Plex shift on a track that names the
+// film's characters validates it; a new file resets that; a track Plex leaves
+// unchanged is not validated; "Mark as validated" sets it by hand.
+func TestSubtitleValidatedWithoutReference(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	item := func(id int) {
+		e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999, Guids: []plex.GUID{{ID: "tmdb://603"}},
+			Media: []plex.Media{{ID: 401, HasVoiceActivity: true, Duration: filmMS(14), Part: []plex.Part{{ID: 501, Stream: []plex.Stream{
+				{ID: 13, StreamType: 3, Codec: "pgs", LanguageCode: "eng"},
+				{ID: id, StreamType: 3, Codec: "srt", LanguageTag: "fr", Key: "/library/streams/" + strconv.Itoa(id), CanAutoSync: true}}}}}}})
+	}
+	item(14)
+	e.pms.SetSubtitleText(14, string(subtitles.FormatSRT(track(1, 300, 500, "Bonjour Neo"))))
+	e.pms.SetAutoSynced(14, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour Neo")))) // Plex: −0.5 s
+	e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: 603, Title: "The Matrix", Year: 1999, Language: "en",
+		Characters: []string{"Neo", "Trinity", "Morpheus"}})
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
+	if st := e.scanAll(); st.Scan.Status != "completed" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+	state := func() (string, string) {
+		e.do(http.MethodPost, "/api/items/101/subtitles/sync", "")
+		var o struct{ Items []subtitles.OverviewRow }
+		e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+		return o.Items[0].State, o.Items[0].Validated
+	}
+	type syncResult struct {
+		PlexSync struct {
+			Changed   bool                `json:"changed"`
+			ShiftMS   int                 `json:"shift_ms"`
+			Validated bool                `json:"validated"`
+			Names     subtitles.NameMatch `json:"names"`
+		} `json:"plex_sync"`
+	}
+	if s, _ := state(); s != subtitles.StateNoReference {
+		t.Fatalf("before = %s", s)
+	}
+	var d syncResult
+	e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"}).decode(t, &d)
+	if p := d.PlexSync; !p.Changed || p.ShiftMS != -500 || !p.Validated || p.Names.Verdict != subtitles.FilmRight {
+		t.Fatalf("plex sync = %+v", p)
+	}
+	if s, v := state(); s != subtitles.StateValidated || v != "auto" {
+		t.Errorf("after plex sync = %s %q", s, v)
+	}
+
+	// Another file (a new stream): no longer validated. Plex finds no match for it.
+	item(15)
+	e.pms.SetSubtitleText(15, string(subtitles.FormatSRT(track(1, 300, 500, "Bonjour"))))
+	e.pms.SetAutoSynced(15, string(subtitles.FormatSRT(track(1, 300, 500, "Bonjour"))))
+	if s, _ := state(); s != subtitles.StateNoReference {
+		t.Errorf("new file = %s", s)
+	}
+	d = syncResult{}
+	e.postDraft(map[string]string{"lang": "fr", "stream": "15", "plex_sync": "1"}).decode(t, &d)
+	if p := d.PlexSync; p.Changed || p.Validated || p.Names.Verdict != subtitles.FilmWrong {
+		t.Errorf("unchanged = %+v", p)
+	}
+	if s, _ := state(); s != subtitles.StateNoReference {
+		t.Errorf("after unchanged plex sync = %s", s)
+	}
+
+	// By hand.
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/validated", `{"lang":"fr","stream":0}`); r.Code != http.StatusBadRequest {
+		t.Errorf("no stream = %d", r.Code)
+	}
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/validated", `{"lang":"fr","stream":15}`); r.Code != http.StatusOK {
+		t.Fatalf("validate = %d %s", r.Code, r.Body)
+	}
+	if s, v := state(); s != subtitles.StateValidated || v != "manual" {
+		t.Errorf("after manual = %s %q", s, v)
+	}
+	var info struct {
+		Validated int `json:"validated"`
+	}
+	if e.do(http.MethodGet, "/api/items/101/subtitles?lang=fr", "").decode(t, &info); info.Validated != 15 {
+		t.Errorf("studio validated = %d", info.Validated)
 	}
 }

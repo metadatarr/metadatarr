@@ -94,6 +94,19 @@
 			busy = false;
 		}
 	}
+	// Without a reference (#73): "Mark as validated" records a track checked by hand (local only, nothing in Plex changes).
+	async function validate(stream: number) {
+		busy = true;
+		error = null;
+		try {
+			await api('POST', `${base}/validated`, { lang, stream });
+			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
 	// --- Candidates: Plex's own search and OpenSubtitles.com (listing only reads) ---
 	let found = $state<SubtitleCandidates | null>(null);
 	let searching = $state(false);
@@ -654,6 +667,11 @@
 						<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => upload(chosen, true)}
 							title="Plex re-times the track from its voice-activity analysis of the audio">Plex sync</button>
 					{/if}
+					{#if chosen && !hasRef && externals.some((s) => s.id === chosen)}
+						{#if info?.validated === chosen}<span class="badge-sticker rounded-full bg-grass px-2 py-0.5 text-xs font-semibold">✓ Validated</span>
+						{:else}<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => validate(chosen)}
+							title="You checked this track by hand: the list counts it as in sync (until its file changes). Nothing in Plex changes.">Mark as validated</button>{/if}
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -883,9 +901,15 @@
 		{#if aiNote}<p class="mt-2 text-sm" role="status">{aiNote}</p>{/if}
 		{#if plexSync}
 			<p class="mt-2 text-sm" role="status">
-				{#if !plexSync.changed}Plex left the timing unchanged: its voice-activity sync found nothing to correct.
-				{:else if plexSync.plex === undefined}Re-timed by Plex from its voice-activity analysis, not verified: there is no reference track to score it against, so only its length is checked.
+				{#if !plexSync.changed}<span class="text-danger">⚠ Plex found no match: this may be the wrong film.</span> Plex returns a track unchanged when its voice-activity sync can't fit it.
+				{:else if plexSync.plex === undefined}Re-timed by Plex (one shift of {((plexSync.shift_ms ?? 0) / 1000).toFixed(1)} s).
+					{#if plexSync.validated}<b class="text-ok">✓ Validated:</b> a small shift, and the film's character names are in it.
+					{:else if Math.abs(plexSync.shift_ms ?? 0) > 500}The track on Plex is off by that much: save this draft, then run Plex sync on the new track to validate it.{/if}
 				{:else}Plex sync (voice activity): <b>{plexSync.plex} %</b>{plexSync.ours !== undefined ? ` · our alignment: ${plexSync.ours} %` : ''}.{/if}
+				{#if plexSync.names}{@const n = plexSync.names}
+					{n.verdict === 'right' ? 'Right film' : n.verdict === 'wrong' ? '⚠ Probably another film' : "Can't tell the film"}
+					from the characters' names (TMDB): {n.names.length ? `${n.found.length} of ${n.names.length} found, ${n.mentions} mentions` : 'none usable'}.
+				{/if}
 				{#if plexSync.ours !== undefined}“Reset to auto-alignment” switches to ours.{/if}
 			</p>
 		{/if}
