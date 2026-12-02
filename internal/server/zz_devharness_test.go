@@ -45,13 +45,24 @@ func TestDevHarness(t *testing.T) {
 	alien := movie("101", "Alien", 1979, st(11, "en", true), st(21, "fr", true))
 	alien.Media[0].HasVoiceActivity = true
 	alien.Media[0].Part[0].Stream[1].CanAutoSync = true
+	// #73: no reference, but Plex can re-time the French track. Heat's names its
+	// characters and Plex shifts it by 0.5 s (validated); Ronin's Plex leaves unchanged.
+	heat := movie("105", "Heat", 1995, st(25, "fr", true))
+	ronin := movie("110", "Ronin", 1998, st(30, "fr", true))
+	for _, m := range []*plex.Metadata{&heat, &ronin} {
+		m.Media[0].HasVoiceActivity, m.Media[0].Part[0].Stream[0].CanAutoSync = true, true
+		m.Media[0].Duration = track(1, 300, 0, "")[299].End + 300_000
+	}
+	heat.Guids = []plex.GUID{{ID: "tmdb://949"}}
+	e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: 949, Title: "Heat", Year: 1995, Language: "en",
+		Characters: []string{"Lt. Vincent Hanna", "Neil McCauley", "Chris Shiherlis"}})
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1",
 		alien,
 		movie("102", "Blade Runner", 1982, st(12, "en", true)),
 		movie("103", "Casablanca", 1942, st(13, "en", true), st(23, "fr", false)),
 		movie("104", "Dune", 2021, st(14, "en", true), st(24, "fr", true)),
-		movie("105", "Heat", 1995, st(25, "fr", true)),
+		heat, ronin,
 		movie("106", "Inception", 2010, st(16, "en", true), st(26, "fr", true)),
 		eldorado(st(17, "en", true), st(27, "fr", true), st(28, "fr", true)),
 		// #37: no readable reference, only image tracks.
@@ -64,7 +75,11 @@ func TestDevHarness(t *testing.T) {
 	for _, id := range []int{11, 12, 13, 14, 16, 17} {
 		e.pms.SetSubtitleText(id, string(subtitles.FormatSRT(ref)))
 	}
-	for id, off := range map[int]int{21: 4000, 24: 0, 25: 0, 26: 1200} {
+	e.pms.SetSubtitleText(25, string(subtitles.FormatSRT(track(1, 300, 500, "Bonjour Neil, c'est Vincent"))))
+	e.pms.SetAutoSynced(25, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour Neil, c'est Vincent"))))
+	e.pms.SetSubtitleText(30, string(subtitles.FormatSRT(track(2, 300, 0, "Bonjour"))))
+	e.pms.SetAutoSynced(30, string(subtitles.FormatSRT(track(2, 300, 0, "Bonjour"))))
+	for id, off := range map[int]int{21: 4000, 24: 0, 26: 1200} {
 		e.pms.SetSubtitleText(id, string(subtitles.FormatSRT(track(1, 300, off, "Bonjour"))))
 	}
 	lines := []string{"Where were you?", "I waited all night.", "It's snowing again.", "Nobody saw anything.", "We should call the chief."}

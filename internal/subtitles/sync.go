@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 )
 
@@ -67,6 +68,26 @@ func (s *Store) ForgetSync(ctx context.Context, ratingKey string) error {
 	return err
 }
 
+// Validate records that the item's lang subtitle, track streamID, was
+// validated without a reference (source "auto" or "manual").
+func (s *Store) Validate(ctx context.Context, ratingKey, lang string, streamID int, source string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO subtitle_validated (rating_key, lang, stream_id, source, validated_at)
+		VALUES (?, ?, ?, ?, ?)`, ratingKey, lang, streamID, source, s.stamp())
+	return err
+}
+
+// Validated returns the item's validated track in lang (0: none) and how it was validated.
+func (s *Store) Validated(ctx context.Context, ratingKey, lang string) (int, string, error) {
+	var id int
+	var source string
+	err := s.db.QueryRowContext(ctx, `SELECT stream_id, source FROM subtitle_validated WHERE rating_key = ? AND lang = ?`,
+		ratingKey, lang).Scan(&id, &source)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", nil
+	}
+	return id, source, err
+}
+
 // OverviewRow is a movie or an episode in the Subtitles page: whether the
 // scan saw a subtitle in its library's target language, and its last sync check.
 type OverviewRow struct {
@@ -94,6 +115,9 @@ type OverviewRow struct {
 	Check     *SyncCheck `json:"check"`
 	// AppliedAt is when Metadatarr last uploaded a subtitle for the item ("" = never).
 	AppliedAt string `json:"applied_at,omitempty"`
+	// Validated is how the subtitle was validated without a reference ("auto",
+	// "manual"; "" = not validated): only while the checked track is the one validated.
+	Validated string `json:"validated,omitempty"`
 	// State is the row's status (a State… constant), set by SetState.
 	State string `json:"state"`
 	// Work is what Metadatarr is doing, or has ready, for the row (nil: nothing).
@@ -109,6 +133,7 @@ const (
 	StateUnchecked    = "unchecked"
 	StateSynced       = "synced"
 	StateNoReference  = "no_reference"
+	StateValidated    = "validated" // no reference, but validated (Plex sync + character names, or by hand)
 	StateForcedOnly   = "forced_only"
 	StateError        = "error"
 	StateInProgress   = "in_progress" // an AI translation or a batch-fix search is running
@@ -175,6 +200,8 @@ func (r *OverviewRow) SetState(threshold int) {
 		r.State = missing
 	case c.Status == SyncError:
 		r.State = StateError
+	case c.Status == SyncNoReference && r.Validated != "":
+		r.State = StateValidated
 	case c.Status == SyncNoReference:
 		r.State = StateNoReference
 	default:
@@ -219,12 +246,14 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 			COALESCE(gp.rating_key, ''), COALESCE(gp.title, ''), COALESCE(p.rating_key, ''), i.season_index, i.episode_index,
 			l.language, l.target_language, i.subtitle_languages, i.audio_languages, i.subtitle_embedded, i.subtitle_external, COALESCE(i.scanned_at, ''),
 			c.lang, c.status, c.stream_id, c.stream_title, c.reference_id, c.reference_lang, c.reference_kind, c.reference_codec, c.score, c.aligned_score, c.fit, c.checked_at,
-			(SELECT COALESCE(MAX(d.saved_at), '') FROM subtitle_drafts d WHERE d.rating_key = i.rating_key)
+			(SELECT COALESCE(MAX(d.saved_at), '') FROM subtitle_drafts d WHERE d.rating_key = i.rating_key),
+			COALESCE(v.lang, ''), COALESCE(v.stream_id, 0), COALESCE(v.source, '')
 		FROM items i
 		JOIN libraries l ON l.key = i.library_key
 		LEFT JOIN items p ON i.type = 'episode' AND p.rating_key = i.parent_key
 		LEFT JOIN items gp ON gp.rating_key = p.parent_key
 		LEFT JOIN subtitle_sync c ON c.rating_key = i.rating_key
+		LEFT JOIN subtitle_validated v ON v.rating_key = i.rating_key
 		WHERE i.type IN ('movie', 'episode')
 		ORDER BY COALESCE(gp.sort_title, i.sort_title) COLLATE NOCASE, COALESCE(gp.title, i.title) COLLATE NOCASE,
 			i.season_index, i.episode_index, i.title COLLATE NOCASE`)
@@ -235,12 +264,14 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 	out := []OverviewRow{}
 	for rows.Next() {
 		var r OverviewRow
-		var libLang, target, subs, audio, embedded, external string
+		var libLang, target, subs, audio, embedded, external, vLang, vSource string
+		var vStream int
 		var cLang, cStatus, cTitle, cFit, cAt, cRefLang, cRefKind, cRefCodec sql.NullString
 		var cStream, cRef, cScore, cAligned sql.NullInt64
 		if err := rows.Scan(&r.RatingKey, &r.Type, &r.Title, &r.Year, &r.LibraryKey, &r.LibraryTitle,
 			&r.ShowKey, &r.ShowTitle, &r.SeasonKey, &r.SeasonIndex, &r.EpisodeIndex, &libLang, &target, &subs, &audio, &embedded, &external,
-			&r.ScannedAt, &cLang, &cStatus, &cStream, &cTitle, &cRef, &cRefLang, &cRefKind, &cRefCodec, &cScore, &cAligned, &cFit, &cAt, &r.AppliedAt); err != nil {
+			&r.ScannedAt, &cLang, &cStatus, &cStream, &cTitle, &cRef, &cRefLang, &cRefKind, &cRefCodec, &cScore, &cAligned, &cFit, &cAt, &r.AppliedAt,
+			&vLang, &vStream, &vSource); err != nil {
 			return nil, err
 		}
 		r.Lang = norm(target)
@@ -269,6 +300,9 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 			r.Check = &c
 		case !embedded && r.Check != nil && r.Check.Fit == FitEmbedded && len(r.Embedded)+len(r.External) > 0:
 			r.Check = nil
+		}
+		if r.Check != nil && r.Check.Status == SyncNoReference && vLang == r.Lang && vStream == r.Check.StreamID {
+			r.Validated = vSource
 		}
 		if r.Check != nil && r.Check.Status == SyncChecked {
 			r.Source = "external"

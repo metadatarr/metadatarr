@@ -309,6 +309,10 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read the drafts")
 		return
 	}
+	validated, _, err := s.subtitles.Validated(r.Context(), st.item.RatingKey, lang)
+	if err != nil {
+		slog.Error("read subtitle validation", "err", err)
+	}
 	// The media files' names (not their paths), one per version.
 	files := []string{}
 	for _, media := range m.Media {
@@ -323,6 +327,7 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 		"reference_id": pickReference(streams, st.prefs, lang),
 		"has_lang":     slices.ContainsFunc(streams, func(x subtitleStream) bool { return x.Language == lang }),
 		"drafts":       drafts, "threshold": st.threshold,
+		"validated":      validated,
 		"voice_activity": slices.ContainsFunc(m.Media, func(x plex.Media) bool { return x.HasVoiceActivity }),
 	})
 }
@@ -416,9 +421,12 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 		}
 		// The original stays the draft's raw file: "Reset to auto-alignment" gives ours.
 		fit = subtitles.Fit{Ratio: 1, Segments: []subtitles.Segment{}}
-		// Without a reference Plex's timing can't be scored: judged on the film's length (view).
-		compare = map[string]any{"changed": !slices.Equal(cues, raw)}
-		if !noRef {
+		// Without a reference Plex's timing is judged on the characters' names and the film's length (view).
+		changed := !slices.Equal(cues, raw)
+		compare = map[string]any{"changed": changed}
+		if noRef {
+			compare["names"], compare["shift_ms"], compare["validated"] = s.plexSyncVerdict(r.Context(), st, lang, streamID, raw, cues, changed)
+		} else {
 			compare["plex"] = subtitles.Analyze(ref, cues).Score
 			ours, _ := subtitles.Align(ref, raw)
 			compare["ours"] = subtitles.Analyze(ref, ours).Score

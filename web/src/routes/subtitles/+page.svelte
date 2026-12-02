@@ -81,7 +81,7 @@
 		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: find one on OpenSubtitles, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
 		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
 		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was not measured yet. Metadatarr measures it in the background after each scan (it only reads from Plex); a file whose index does not list its subtitles needs a Re-check click (it reads the whole file).' },
-		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more.` },
+		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more, or it has no reference but was validated: Plex sync moved it by 0.5 s at most and it names the film's characters (TMDB), or you marked it in the studio. A new file is no longer validated.` },
 		{ value: 'no_reference', label: 'No reference', hint: 'No usable subtitle in another language (a text one, or PGS in an MKV for its timing; VobSub cannot be read): a new subtitle cannot be timed or checked, nor the existing one measured, and AI cannot translate. Add one in Plex, e.g. an English .srt, then re-check.' },
 		{ value: 'forced_only', label: 'Forced only', hint: 'The only subtitle in the library language is forced (a few lines, for foreign dialogue): there is no full subtitle to measure.' },
 		{ value: 'all', label: 'All', hint: 'Every movie and episode.' }
@@ -89,7 +89,7 @@
 	// The No subtitle tab also lists the warnings.
 	const inTab = (s: State, t: Tab) =>
 		t === 'all' || (t === 'attention' ? attention.includes(s) : s === t || (t === 'missing' && s === 'missing_audio') ||
-			(t === 'no_reference' && s === 'missing_no_ref'));
+			(t === 'no_reference' && s === 'missing_no_ref') || (t === 'synced' && s === 'validated'));
 	const tabCount = (t: Tab) => inLibrary.filter((r) => inTab(stateOf(r), t)).length;
 	const libraries = $derived([...new Map(rows.map((r) => [r.library_key, r.library_title])).entries()]);
 	// Episodes stay grouped by show and season (the server lists them in that
@@ -270,6 +270,7 @@
 		unchecked: { icon: '?', label: 'Not measured', cls: 'bg-paper text-ink' },
 		synced: { icon: '✓', label: 'In sync', cls: 'bg-grass' },
 		no_reference: { icon: '?', label: 'No reference', cls: 'bg-sun text-on-fill' },
+		validated: { icon: '✓', label: 'Validated', cls: 'bg-grass' },
 		forced_only: { icon: '–', label: 'Forced only', cls: 'bg-paper text-ink' },
 		error: { icon: '!', label: 'Measure failed', cls: 'bg-sun text-on-fill' },
 		in_progress: { icon: '◐', label: 'In progress', cls: 'bg-sky' },
@@ -344,6 +345,7 @@
 		{#if noRef(r)}<span class="block text-xs text-muted">no subtitle (text, or PGS in the MKV) to time a new one against</span>
 		{:else if c?.reference_lang}<span class="block text-xs text-muted">timed against {c.reference_kind} {flag(c.reference_lang)} <SubFormat codec={c.reference_codec} /></span>{/if}
 	{:else if s === 'no_reference'}<span class="block text-xs text-muted">add a text or PGS subtitle in another language</span>
+	{:else if s === 'validated'}<span class="block text-xs text-muted">no reference: {r.validated === 'manual' ? 'checked by hand' : 'Plex sync and character names'}</span>
 	{:else if r.source === 'embedded'}<span class="block text-xs text-muted">embedded: in sync by design</span>
 	{:else if r.source === 'external'}<span class="block text-xs text-muted">
 		external {flag(r.lang)} vs {c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}
