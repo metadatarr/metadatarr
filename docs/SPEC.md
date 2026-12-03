@@ -601,8 +601,8 @@ the source of an **AI translation** (#20).
   reference, but the checked track was validated, automatically by Plex sync
   and the character names, or by hand, see "Plex sync"; shown in the *In sync*
   tab, out of *No reference*). *No subtitle* keeps only
-  the rows with a reference, which Find on OpenSubtitles and AI translation
-  can fix; those two bar actions leave the others out, *Forced only* or *Measure failed*, plus two tabs for
+  the rows with a reference, which AI translation can fix (it leaves the
+  others out; Find on OpenSubtitles takes them too, scored on the audio, #75), *Forced only* or *Measure failed*, plus two tabs for
   the work in flight (#57): *In progress* (an AI translation is running, shown
   as its step and requests done, e.g. "AI translate 3/10", or the batch fix
   still has to search it; the badge opens the job) and *Ready to apply* (a
@@ -625,7 +625,7 @@ the source of an **AI translation** (#20).
   one with a reference (`reference_codec` on the check). Sync quality is
   always measured for the library language. "Needs attention" (missing with a reference,
   out of sync, unchecked, failed; not *No reference*, which waits for a text
-  subtitle to be added in Plex) is the default tab; "worst first" sorts missing, then by
+  subtitle to be added in Plex, or an audio spot-check) is the default tab; "worst first" sorts missing, then by
   score. An **embedded** library-language subtitle (text or image) is muxed
   with the video, so it counts as **100 %** with no read (#131). Otherwise the
   external track is scored; forced tracks are skipped (they cover little
@@ -882,6 +882,37 @@ the source of an **AI translation** (#20).
     list (Ctrl/⌘ or Shift: a new tab); a checkbox per *ready* row (all checked), "Apply (N)" and a
     per-row "Apply…", applied on this page (above). `DELETE /api/subtitles/batch` stops
     the job and clears the list (the drafts stay).
+- **Audio spot-check** (#75, reads): a subtitle with **no reference** is
+  scored on the film's own audio. Up to `SpotClips` = 8 clips of 30 s, one at
+  random in each eighth of the film's middle 80 % (no credits; fewer for a
+  short item, none under two), are read
+  through Plex's transcoder (`GET /video/:/transcode/universal/decision`
+  then `…/start` for the same session, which PMS needs (400 otherwise);
+  `protocol=http`, `copyts=1`, `X-Plex-Platform=Chrome` for an http target in
+  MKV, the video copied as is, so no CPU goes to it, and AAC ruled out so that
+  Plex sends mono MP3, decoded with `hajimehoshi/go-mp3`; PMS 1.43.5 refuses
+  PCM with a 500; the transcode is stopped after each clip). Measured on PMS
+  1.43.5: `copyts` holds (a clip starts at the keyframe before the offset, 1
+  to 5 s earlier, with its true time), about 0.7 s per clip. In each clip the speech energy
+  (20 ms frames, high-passed) is correlated with "a cue is shown" over shifts
+  of ±2 s: the best shift and how clear it is (its weight). The clear clips
+  agree on a shift (their weighted median); a clip more than 400 ms from it
+  is taken for noise (music or effects read as speech, seen on real films)
+  and only lowers the agreement. The **confidence %** is the agreed shift's
+  sync (full within 400 ms, none past 1.2 s: real subtitles in sync vary that much) × the evidence (two clear clips
+  for 100 %) × (½ + ½ agreement); -1: no clip had clear speech. It runs on a Re-check (the row's check becomes
+  `checked` with `fit` and `reference_kind` = `audio`, shown "vs clips of
+  the audio", no "after auto-alignment"), after a draft without a reference
+  is saved (queued as a Re-check), and in the **batch**: Find on
+  OpenSubtitles / with Plex search now takes rows without a reference too
+  (`missing_no_ref`, `no_reference`); their clips are read before any
+  download, the candidates are scored on them (not re-timed), and the best
+  becomes the draft (ready at or above the threshold). Never in the
+  background measure, and never while Plex lists a playback session
+  (`/status/sessions`): the batch waits, a Re-check keeps *No reference*.
+  It checks timing only, not the words: the right-film check below still
+  applies. Should Plex restart the timestamps at 0, the offset asked is
+  added (the keyframe error then falls into the shift).
 - **Plex sync** (#114, reads; #69 starts the analysis): once Plex has run its voice-activity
   analysis (`hasVoiceActivity` on the Media), it marks the tracks it can
   re-time `canAutoSync` (external text tracks only, not embedded or image

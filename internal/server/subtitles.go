@@ -140,6 +140,8 @@ type studio struct {
 	// noWholeFile: an embedded track the file's index doesn't list is not read
 	// (a 409), instead of reading the whole file (the background sync measure).
 	noWholeFile bool
+	// audio: a track without a reference is scored on the film's audio (#75).
+	audio bool
 }
 
 func (s *Server) openStudio(w http.ResponseWriter, r *http.Request) (*studio, bool) {
@@ -708,6 +710,9 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 			slog.Error("mark subtitle draft saved", "err", err)
 		}
 		s.remeasureSync(ctx, st, streams)
+		if d.ReferenceID == 0 {
+			s.queueRecheck([]string{st.item.RatingKey}) // its audio spot-check (#75), in the background
+		}
 		return nil
 	})
 }
@@ -870,6 +875,7 @@ func (s *Server) handleCheckSubtitleSync(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadGateway, "could not read the item from Plex")
 		return
 	}
+	st.audio = true
 	c, apiErr := s.measureSync(ctx, st, streams)
 	if apiErr != nil && apiErr.status == http.StatusConflict {
 		writeError(w, apiErr.status, apiErr.msg) // a whole-file read is running: nothing to store yet
@@ -927,6 +933,9 @@ func (s *Server) measureSync(ctx context.Context, st *studio, streams []subtitle
 				}
 			}
 			return c, s.scoreSync(ctx, st, streams, &c)
+		}
+		if st.audio {
+			s.audioSync(ctx, st, streams, &c)
 		}
 	}
 	return c, nil

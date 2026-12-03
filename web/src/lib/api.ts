@@ -669,7 +669,7 @@ export type SyncCheck = {
 	stream_title: string;
 	reference_id: number;
 	reference_lang: string; // '' for checks stored before it was recorded
-	reference_kind: '' | 'embedded' | 'external' | 'image';
+	reference_kind: '' | 'embedded' | 'external' | 'image' | 'audio'; // audio: the audio spot-check (#75), no reference track
 	reference_codec: string; // Plex's codec (srt, ass, pgs…): '' for checks stored before it was recorded
 	score: number; // as is
 	aligned_score: number; // after auto-alignment

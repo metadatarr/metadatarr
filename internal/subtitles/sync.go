@@ -22,6 +22,10 @@ const (
 // A SyncMissing check with a reference has ReferenceLang and ReferenceKind set.
 const FitNoReference = "no_reference"
 
+// FitAudio is the Fit (and ReferenceKind) of a check without a reference
+// track, scored on clips of the film's audio (#75).
+const FitAudio = "audio"
+
 // FitEmbedded is the Fit of a check on an embedded target-language subtitle:
 // it is muxed with the video, so it counts as 100 % in sync without a read.
 const FitEmbedded = "embedded"

@@ -198,6 +198,26 @@ type PMS struct {
 	// ItemRequests counts /library/metadata/{key} requests.
 	ItemRequests int
 	writes       []string
+	// AudioClip makes the transcoder's stream (/video/:/transcode/universal/start)
+	// of an item from offset (ms); nil: 404. Set it before the server is used.
+	AudioClip func(ratingKey string, offsetMS int) []byte
+	sessions  int
+	stops     int
+	decided   map[string]bool // transcode sessions with a decision
+}
+
+// SetSessions sets the number of playback sessions /status/sessions lists.
+func (p *PMS) SetSessions(n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sessions = n
+}
+
+// TranscodeStops counts the transcoder stop requests so far.
+func (p *PMS) TranscodeStops() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stops
 }
 
 // Upload is an image uploaded to the server.
@@ -236,7 +256,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 		items: map[string][]plex.Metadata{}, collections: map[string][]plex.Metadata{}, children: map[string][]plex.Metadata{},
 		byKey: map[string]plex.Metadata{}, images: map[string]plex.Size{}, photos: map[string][]byte{},
 		options: map[string][]plex.ArtworkOption{}, subtitles: map[int][]byte{}, synced: map[int][]byte{}, landed: map[int]bool{}, nextStream: 9000,
-		searchable: map[string][]SearchResult{}, partData: map[int][]byte{}, fetching: map[int]*pendingFile{}}
+		searchable: map[string][]SearchResult{}, partData: map[int][]byte{}, fetching: map[int]*pendingFile{}, decided: map[string]bool{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /identity", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"MediaContainer": map[string]any{
@@ -261,6 +281,41 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("GET /library/metadata/{key}/{kind}", p.auth(p.listArtworkOptions))
 	mux.HandleFunc("PUT /library/metadata/{key}/{kind}", p.auth(p.selectArtwork))
 	mux.HandleFunc("GET /library/metadata/{key}/{kind}/{id}", p.auth(p.serveImage))
+	mux.HandleFunc("GET /status/sessions", p.auth(func(w http.ResponseWriter, _ *http.Request) {
+		p.mu.Lock()
+		n := p.sessions
+		p.mu.Unlock()
+		writeJSON(w, map[string]any{"MediaContainer": map[string]any{"size": n}})
+	}))
+	mux.HandleFunc("GET /video/:/transcode/universal/decision", p.auth(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		p.decided[r.URL.Query().Get("session")] = true
+		p.mu.Unlock()
+		writeJSON(w, map[string]any{"MediaContainer": map[string]any{"generalDecisionCode": 1001}})
+	}))
+	// As PMS 1.43.5: 400 for a session without a decision.
+	mux.HandleFunc("GET /video/:/transcode/universal/start", p.auth(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		off, err := strconv.ParseFloat(q.Get("offset"), 64)
+		p.mu.Lock()
+		decided := p.decided[q.Get("session")]
+		p.mu.Unlock()
+		if !decided {
+			http.Error(w, "Bad Request", http.StatusBadRequest)
+			return
+		}
+		if p.AudioClip == nil || err != nil || q.Get("copyts") != "1" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "video/x-matroska")
+		_, _ = w.Write(p.AudioClip(strings.TrimPrefix(q.Get("path"), "/library/metadata/"), int(off*1000)))
+	}))
+	mux.HandleFunc("GET /video/:/transcode/universal/stop", p.auth(func(w http.ResponseWriter, _ *http.Request) {
+		p.mu.Lock()
+		p.stops++
+		p.mu.Unlock()
+	}))
 	mux.HandleFunc("GET /photo/:/transcode", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		if u := r.URL.Query().Get("url"); !strings.HasPrefix(u, "/library/metadata/") && !strings.HasPrefix(u, "https://") {
 			http.NotFound(w, r)
