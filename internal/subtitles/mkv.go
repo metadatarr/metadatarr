@@ -38,6 +38,10 @@ const (
 	idTrackNumber  = 0xD7
 	idTrackType    = 0x83
 	idCodecID      = 0x86
+	idAudio        = 0xE1
+	idSampling     = 0xB5
+	idChannels     = 0x9F
+	idBitDepth     = 0x6264
 	idEncodings    = 0x6D80
 	idEncoding     = 0x6240
 	idCompression  = 0x5034
@@ -136,6 +140,10 @@ type mkvTrack struct {
 	codec  string
 	zlib   bool
 	strip  []byte // header-stripping compression: bytes removed from each block
+	// An audio track's format.
+	rate     float64
+	channels int64
+	depth    int64
 }
 
 func parseTracks(data []byte) ([]mkvTrack, error) {
@@ -153,6 +161,18 @@ func parseTracks(data []byte) ([]mkvTrack, error) {
 				t.typ = uintOf(d)
 			case idCodecID:
 				t.codec = string(bytes.TrimRight(d, "\x00"))
+			case idAudio:
+				return children(d, func(id int64, d []byte) error {
+					switch id {
+					case idSampling:
+						t.rate = floatOf(d)
+					case idChannels:
+						t.channels = uintOf(d)
+					case idBitDepth:
+						t.depth = uintOf(d)
+					}
+					return nil
+				})
 			case idEncodings:
 				return children(d, func(id int64, d []byte) error {
 					return children(d, func(id int64, d []byte) error {

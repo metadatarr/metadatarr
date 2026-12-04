@@ -161,8 +161,20 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 		wait += 5 * time.Second
 		ref, refID, apiErr = st.readReference(ctx, 0, it.Lang)
 	}
-	if apiErr == errNoReference {
-		return skip(it, "no readable reference subtitle: can't verify the sync")
+	// Without a reference, candidates are scored on clips of the audio (#75), read before
+	// any download: no quota spent on an item the check can't be run on.
+	scoreOf := func(cues []subtitles.Cue) int { return subtitles.Analyze(ref, cues).Score }
+	noRef := apiErr == errNoReference
+	if noRef {
+		clips, err := st.waitAudioClips(ctx)
+		if ctx.Err() != nil {
+			return time.Time{}
+		} else if err != nil {
+			slog.Warn("subtitle batch: audio spot-check", "item", it.RatingKey, "err", err)
+			return skip(it, "no reference subtitle, and the audio check failed: "+err.Error())
+		}
+		ref, refID = []subtitles.Cue{}, 0
+		scoreOf = func(cues []subtitles.Cue) int { return audioScore(clips, cues) }
 	} else if apiErr != nil {
 		return skip(it, "reference: "+apiErr.msg)
 	}
@@ -184,7 +196,7 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 		fetch = func(cand subtitles.Candidate) ([]byte, string, int, time.Time, error) {
 			inSync := func(data []byte) bool { // kept in Plex, below
 				raw, err := subtitles.Parse(data)
-				return err == nil && subtitles.Analyze(ref, raw).Score >= st.threshold
+				return err == nil && scoreOf(raw) >= st.threshold
 			}
 			data, name, streamID, apiErr := s.downloadFromPlex(ctx, st, cand.ID, inSync)
 			if apiErr != nil {
@@ -239,7 +251,7 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 		raw, perr := subtitles.Parse(data)
 		if err == nil && streamID != 0 && perr == nil {
 			// Plex's file in sync as it is stays on the item (#65).
-			if score := subtitles.Analyze(ref, raw).Score; score >= st.threshold {
+			if score := scoreOf(raw); score >= st.threshold {
 				if it.DraftID != "" {
 					_ = s.subtitles.Delete(ctx, it.RatingKey, it.DraftID) // not needed any more
 				}
@@ -264,13 +276,19 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 		if perr != nil {
 			continue
 		}
-		cues, fit := subtitles.Align(ref, raw)
-		score := subtitles.Analyze(ref, cues).Score
+		cues, fit := raw, subtitles.Fit{Ratio: 1, Segments: []subtitles.Segment{}} // nothing to time against
+		if !noRef {
+			cues, fit = subtitles.Align(ref, raw)
+		}
+		score := scoreOf(cues)
 		if it.DraftID != "" && score <= it.Score {
 			continue
 		}
 		draft := subtitles.Draft{RatingKey: it.RatingKey, Lang: it.Lang, Source: name, ReferenceID: refID,
 			Reference: ref, Raw: raw, Cues: cues, Fit: fit}
+		if noRef {
+			draft.FilmMS = st.filmLength(ctx) // for the length check on save
+		}
 		if err := s.subtitles.Create(ctx, &draft); err != nil {
 			slog.Error("create subtitle draft", "err", err)
 			return skip(it, "could not store the draft")
@@ -288,6 +306,8 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 		return skip(it, "no candidate could be downloaded and read")
 	case it.Score >= st.threshold:
 		it.Status, it.Reason = subtitles.BatchReady, ""
+	case it.Score < 0:
+		it.Status, it.Reason = subtitles.BatchPoor, "no clear speech in the audio clips: check it by hand"
 	default:
 		it.Status = subtitles.BatchPoor
 		it.Reason = "best of " + strconv.Itoa(it.Tried) + " candidates scores " + strconv.Itoa(it.Score) + " %, below " + strconv.Itoa(st.threshold) + " %"

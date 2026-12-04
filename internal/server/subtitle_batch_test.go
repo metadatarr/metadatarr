@@ -108,7 +108,7 @@ func TestSubtitleBatch(t *testing.T) {
 	if it := batchItem(t, b, "101"); it.Status != subtitles.BatchReady || it.Tried != 2 || it.Release != "Other.DVDRip" || it.Score < 80 || it.DraftID == "" {
 		t.Errorf("101 = %+v", it)
 	}
-	if it := batchItem(t, b, "102"); it.Status != subtitles.BatchSkipped || !strings.Contains(it.Reason, "can't verify the sync") {
+	if it := batchItem(t, b, "102"); it.Status != subtitles.BatchSkipped || !strings.Contains(it.Reason, "audio check failed") {
 		t.Errorf("102 = %+v", it)
 	}
 	if it := batchItem(t, b, "103"); it.Status != subtitles.BatchSkipped || !strings.Contains(it.Reason, "no candidate") {
