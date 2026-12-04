@@ -332,6 +332,14 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   summary counts items per type, link status and score bucket.
 - `has_square_art` is off by default: only the mobile apps use square art,
   and on a server older than 1.43.0 it would fail for every item.
+- **Shared test cases** (#77): the rules above are pinned by
+  `internal/checks/testdata/shared/checks.json`, run by the Go tests and by
+  every other implementation of the checks (the iOS app). It holds the
+  catalog's rule fields (types, default enabled, weight, severity, minimum
+  size), at least one passing and one failing case per check, score cases
+  (weights, n/a checks left out, no score, one decimal rounded half away from
+  zero, the default rules) and the language, text and placeholder-title
+  normalisation. A rule change updates the file in the same PR.
 
 ### Navigation
 
