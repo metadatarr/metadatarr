@@ -176,8 +176,11 @@ Automated tests keep using the fakes (see Engineering conventions). On top of
   instead of `$lib`. Import with explicit extensions: `#lib/api.ts`,
   `#lib/session.svelte.ts`, `#lib/components/Login.svelte`.
 - A new check is one entry in `checks.Catalog` (pure function of `checks.Input`)
-  with a table-driven test in `internal/checks/catalog_test.go`. Document it
-  in the spec §8 table.
+  with its cases (at least one pass and one fail) in the shared fixtures
+  `internal/checks/testdata/shared/checks.json`, whose catalog section is
+  updated too (`TestSharedFixtures` prints it). Document it in the spec §8
+  table. A change to a check or to the score updates those fixtures: the iOS
+  app (`metadatarr/metadatarr-ios`) runs the same file.
 - New API routes are protected by default: wrap them in `s.requireSession(...)`.
   Only `health`, `version`, `auth/*` and the Plex webhook (`POST /api/webhooks/plex/{secret}`,
   authenticated by its secret and rate-limited) are public.
