@@ -204,13 +204,16 @@ var Catalog = []Check{
 	},
 	{
 		ID: "subtitle_target_lang", Name: "Subtitles in the library language",
-		Description: "At least one subtitle track is in the library language.",
+		Description: "At least one subtitle track is in the library language, unless the audio already is.",
 		AppliesTo:   playable, DefaultEnabled: false, DefaultWeight: 1,
 		eval: func(in Input) Result {
 			if in.TargetLanguage == "" {
 				return NA
 			}
-			return passIf(slices.Contains(in.SubtitleLanguages, in.TargetLanguage))
+			// Audio in the library language needs no subtitles: the problem
+			// is having neither (#82).
+			return passIf(slices.Contains(in.SubtitleLanguages, in.TargetLanguage) ||
+				slices.Contains(in.AudioLanguages, in.TargetLanguage))
 		},
 	},
 }
