@@ -279,7 +279,7 @@ enough data to decide). n/a checks don't count.
 | `summary_in_target_lang` | movie, show, collection, episode | on, 2 | see below |
 | `audio_target_lang` | movie, episode | on, 2 | an audio track in the target language |
 | `audio_original_lang` | movie | off, 1 | an audio track in TMDB's original language |
-| `subtitle_target_lang` | movie, episode | off, 1 | a subtitle track in the target language |
+| `subtitle_target_lang` | movie, episode | off, 1 | a subtitle track in the target language, or an audio track in it (an item with neither fails, #82) |
 
 "All" means movie, show, season and collection; checks on artwork other than
 the thumbnail do not apply to episodes. An episode's text checks compare with

@@ -92,6 +92,8 @@
     {"check": "audio_original_lang", "input": {"audio_languages": ["fr"], "type": "movie"}, "name": "not linked", "want": "na"},
     {"check": "subtitle_target_lang", "input": {"subtitle_languages": ["fr"], "target_language": "fr", "type": "movie"}, "name": "french subtitles", "want": "pass"},
     {"check": "subtitle_target_lang", "input": {"target_language": "fr", "type": "movie"}, "name": "no subtitles", "want": "fail"},
+    {"check": "subtitle_target_lang", "input": {"audio_languages": ["fr"], "target_language": "fr", "type": "movie"}, "name": "french audio, no subtitles", "want": "pass"},
+    {"check": "subtitle_target_lang", "input": {"audio_languages": ["en"], "subtitle_languages": ["en"], "target_language": "fr", "type": "episode"}, "name": "neither audio nor subtitles in french", "want": "fail"},
     {"check": "subtitle_target_lang", "input": {"type": "movie"}, "name": "no target", "want": "na"},
     {"check": "has_thumb", "input": {"thumb": "/library/metadata/1/thumb/1", "type": "episode"}, "name": "thumbnail", "want": "pass"},
     {"check": "has_thumb", "input": {"type": "episode"}, "name": "none", "want": "fail"},
