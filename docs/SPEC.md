@@ -33,7 +33,10 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 
 Metadatarr writes to Plex **only** when the user applies a change on an item
 (artwork or text, see "Editing in Plex" in §8, or a subtitle from the
-subtitle studio). Scans never write.
+subtitle studio). Scans never write. One exception, in the iOS app only
+(#84): a batch the user starts with **Download with AI checks** uploads each
+subtitle whose AI checks score is 85 or more without a review (the plan's
+Start is the confirmation; see "AI checks score" in §8).
 
 **Subtitles go through the Plex API, with no media mount** (#105): Plex
 accepts uploads, serves sidecar subtitles as SRT, and answers `Range`
@@ -943,6 +946,21 @@ the source of an **AI translation** (#20).
   second opinion for small offsets, not a replacement. On a film with no
   subtitle at all (#69), a copy shifted by +5 s came back exactly on time
   (every line −5.000 s), and the unshifted file was left unchanged.
+- **AI checks score** (#84, the iOS app's "Download with AI checks"): one
+  number for a downloaded file timed against a reference, from the quality
+  score below (sync) and the AI match check's confidence (0–1, as a
+  percentage): their mean, rounded half away from zero. A `partial` verdict
+  caps it at 84; a `wrong_file` verdict rejects the file and the next search
+  result is tried. Without a reference there is no AI checks score: the file
+  waits for review. In a batch started with **Download with AI checks** (the
+  plan sheet says what it will do; its Start is the confirmation), a file
+  scoring **85 or more** is uploaded to Plex as the item's own track with no
+  review, Plex's subtitle selection is put back, and the item is read again;
+  points and the score change count only after that read. The track is then
+  "Written by AI checks": the user can keep it (verified by you) or reject it
+  (the track is deleted after a confirmation). Below 85, and in a batch
+  started with **Download with manual check**, nothing is written until the
+  user validates the file. The server's batch fix does not write this way.
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
   tracks in 100 ms bins, FFT cross-correlation for each frame-rate ratio
   (1, 25/23.976, 24/23.976, 25/24 and their inverses), refined to 10 ms, then
