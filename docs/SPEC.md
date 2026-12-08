@@ -961,6 +961,28 @@ the source of an **AI translation** (#20).
   (the track is deleted after a confirmation). Below 85, and in a batch
   started with **Download with manual check**, nothing is written until the
   user validates the file. The server's batch fix does not write this way.
+- **AI timing fix** (#86, the iOS app only): for a downloaded file that is the
+  right one but badly timed, i.e. its AI match check says `match` or
+  `partial` with a confidence of 70 % or more while its quality score is
+  under 70. Lines the alignment below already placed (each overlaps a
+  reference line) stay as they are. Only the stretches it could not place go
+  to the model, both files' lines numbered: the model answers with pairs of
+  line numbers (a target-language line or range and the reference line or
+  range it says the same as), never with text. Each paired line then starts
+  on its reference line's start and keeps its duration (cut before the next
+  line); a line left unpaired inside a stretch moves by the offset of its
+  paired neighbours, interpolated. The words never change. The file is then
+  scored again; the AI match verdict still holds, as the lines are the same.
+  Undo puts the downloaded file back. The fix writes nothing to Plex. In a
+  batch started with **Download with AI checks** the fix is always part of
+  the checks (no switch), and a fixed file always waits for review: it is
+  written only when the user validates it, whatever its score.
+- **Guide track** (the iOS app's check on the video): any other subtitle
+  track of the item can be shown under the one being checked, as a guide.
+  A text track (sidecar, embedded or downloaded) is drawn by the app; a PGS
+  track is drawn into the clip by Plex's transcoder (the clip request names
+  it, nothing is written) and its timing is read from the Matroska file as
+  in #67, for the "line up with the guide" offset and the guide lane.
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
   tracks in 100 ms bins, FFT cross-correlation for each frame-rate ratio
   (1, 25/23.976, 24/23.976, 25/24 and their inverses), refined to 10 ms, then
