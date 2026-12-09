@@ -595,7 +595,20 @@ from Plex's own search or OpenSubtitles.com (#108). External
 (sidecar/downloaded) and embedded (#110) text tracks are the reference, or
 the source of an **AI translation** (#20).
 
-- **Overview** (nav "Subtitle studio", `/subtitles`): every movie and
+- **One list** (nav "Subtitle studio", `/subtitles`, #96): the count to fix
+  (no subtitle, out of sync, not measurable) and a bar of the rows in sync; the
+  last batch's line ("✦ Getting N · W written to Plex · R for you", to
+  `/subtitles/batch`); "N need your eyes" when drafts wait for review; **To do**:
+  one row per show (its episodes to fix) or movie, most to fix first, with a
+  badge and one action, **Get N** (the plan) or **Open** (no reference). Ticked
+  rows (Shift-click for a range) share a bar: "Get N…", "✦ Translate with AI…".
+  **The plan** sheet offers ✦ Download with AI checks (recommended; disabled
+  until AI is set up for subtitles), Download with manual check (batch `mode`
+  `manual`) and ✦ Translate with AI (estimated first, batch-mode jobs), the
+  source (OpenSubtitles.com or Plex search) and the downloads; its Start is the
+  confirmation for the files written without a review. **All tracks** opens the
+  table below.
+- **All tracks** (`/subtitles/all`, the former overview): every movie and
   episode (#21: grouped by show and season, episodes always by number; the
   sort orders the movies, the search also matches the show; a season row
   shows "N of M episodes", "Show all M" adds the episodes the tab or search

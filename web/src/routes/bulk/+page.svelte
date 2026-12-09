@@ -98,7 +98,7 @@
 {:else if !job}
 	<p class="mt-6 card-sticker p-6 text-center">
 		No batch action: select rows in a <a href="/" class="underline">library</a> or in the
-		<a href="/subtitles?tab=ready" class="underline">subtitle studio</a>, then pick an action.
+		<a href="/subtitles/all?tab=ready" class="underline">subtitle studio</a>, then pick an action.
 	</p>
 {:else}
 	<div class="sticky top-0 z-20 mt-6 flex flex-wrap items-center gap-2 border-b-2 border-line/15 bg-paper py-2 text-sm">

@@ -1,0 +1,174 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { api, usd, type ApiError, type SubtitleAIEstimate, type SubtitleState } from '#lib/api.ts';
+	import { langName } from '#lib/flags.ts';
+
+	// The plan (#96, storyboard 01b): how to get subtitles for the rows picked in
+	// the list. Download with AI checks writes the files scoring 85 or more to
+	// Plex with no review (#94): Start is that confirmation, and says so.
+	export type PlanItem = { rating_key: string; lang: string; state: SubtitleState; label: string };
+	export type PlanMode = 'ai_checks' | 'manual' | 'translate';
+
+	let { title, subtitle, items, mode: initial = 'ai_checks', onclose }: {
+		title: string;
+		subtitle: string;
+		items: PlanItem[];
+		mode?: PlanMode;
+		onclose: () => void;
+	} = $props();
+
+	const fixable: SubtitleState[] = ['missing', 'missing_audio', 'desync', 'error'];
+	const downloadable = $derived(items.filter((x) => fixable.includes(x.state)));
+	const translatable = $derived(items.filter((x) => x.state !== 'missing_no_ref'));
+
+	let dialog = $state<HTMLDialogElement>();
+	$effect(() => dialog?.showModal());
+
+	let aiReady = $state<boolean | null>(null);
+	api<{ configured: boolean; models?: Record<string, string> }>('GET', '/api/ai/status')
+		.then((s) => (aiReady = s.configured && !!s.models?.subtitle))
+		.catch(() => (aiReady = false));
+	// svelte-ignore state_referenced_locally
+	let mode = $state<PlanMode>(initial);
+	$effect(() => {
+		if (aiReady === false && mode === 'ai_checks') mode = 'manual';
+	});
+	let source = $state<'opensubtitles' | 'plex'>('opensubtitles');
+	let busy = $state('');
+	let error = $state<string | null>(null);
+
+	// AI translation: each item is estimated first (free, it only reads the reference from Plex).
+	let estimate = $state<{ cost: number; ok: PlanItem[]; skipped: string[] } | null>(null);
+	$effect(() => {
+		if (mode === 'translate' && !estimate && !busy) estimateAll();
+	});
+	async function estimateAll() {
+		const e = { cost: 0, ok: [] as PlanItem[], skipped: [] as string[] };
+		for (const [i, r] of translatable.entries()) {
+			busy = `Estimating ${i + 1} / ${translatable.length}…`;
+			try {
+				const x = await api<SubtitleAIEstimate>('GET', `/api/items/${r.rating_key}/subtitles/translate?lang=${r.lang}`);
+				e.ok.push(r);
+				e.cost += x.estimate.batch_cost;
+			} catch (err) {
+				e.skipped.push(`${r.label}: ${(err as Error).message}`);
+			}
+		}
+		busy = '';
+		estimate = e;
+	}
+
+	const count = $derived(mode === 'translate' ? (estimate?.ok.length ?? translatable.length) : downloadable.length);
+	const unit = $derived(items.every((x) => /S\d+E\d+/.test(x.label)) ? 'episode' : 'item');
+	const lang = $derived(langName(items[0]?.lang ?? ''));
+
+	async function start() {
+		error = null;
+		if (mode === 'translate') {
+			const failed: string[] = [];
+			for (const [i, r] of (estimate?.ok ?? []).entries()) {
+				busy = `Starting ${i + 1} / ${estimate!.ok.length}…`;
+				try {
+					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, mode: 'batch' });
+				} catch (e) {
+					failed.push(`${r.label}: ${(e as Error).message}`);
+				}
+			}
+			busy = '';
+			if (failed.length) error = `Not started: ${failed.join('; ')}`;
+			else goto('/jobs?state=running');
+			return;
+		}
+		busy = 'Starting…';
+		try {
+			await api('POST', '/api/subtitles/batch', { keys: downloadable.map((x) => x.rating_key), source, mode });
+			goto('/subtitles/batch');
+		} catch (e) {
+			if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/subtitles/batch');
+			else error = (e as Error).message;
+		} finally {
+			busy = '';
+		}
+	}
+	function close() {
+		dialog?.close();
+		onclose();
+	}
+</script>
+
+<dialog bind:this={dialog} onclose={onclose} class="m-auto w-[min(44rem,94vw)] card-sticker p-6 text-ink backdrop:bg-night/60" aria-labelledby="plan-title">
+	<div class="flex items-start justify-between gap-4">
+		<div>
+			<h2 id="plan-title" class="text-2xl font-semibold">{title}</h2>
+			<p class="text-sm text-muted">{subtitle}</p>
+		</div>
+		<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-ink" aria-label="Close" onclick={close}>×</button>
+	</div>
+
+	<div role="radiogroup" aria-label="How" class="mt-4 flex flex-col gap-2">
+		<label class="flex cursor-pointer gap-3 rounded-xl border-2 border-line p-3 {mode === 'ai_checks' ? 'bg-sun/30' : 'bg-card'} {aiReady === false ? 'opacity-60' : ''}">
+			<input type="radio" name="plan-mode" value="ai_checks" bind:group={mode} disabled={aiReady === false} class="mt-1" />
+			<span>
+				<b>✦ Download with AI checks</b> <span class="ml-1 rounded-full border border-line px-2 text-xs">Recommended</span>
+				<span class="block text-sm">Best file per {unit}, timed against the reference track, then checked by AI. A file scoring
+					<b>85 or more is written to Plex without a review</b>; the rest waits in Review.</span>
+				{#if aiReady === false}<span class="block text-xs text-warn">AI is not set up for subtitles: add an OpenRouter key and a subtitle model in <a href="/settings" class="underline">Settings</a>.</span>{/if}
+			</span>
+		</label>
+		<label class="flex cursor-pointer gap-3 rounded-xl border-2 border-line p-3 {mode === 'manual' ? 'bg-sun/30' : 'bg-card'}">
+			<input type="radio" name="plan-mode" value="manual" bind:group={mode} class="mt-1" />
+			<span><b>Download with manual check</b>
+				<span class="block text-sm">Same search and timing, no AI. Every file waits in Review.</span></span>
+		</label>
+		<label class="flex cursor-pointer gap-3 rounded-xl border-2 border-line p-3 {mode === 'translate' ? 'bg-sun/30' : 'bg-card'} {aiReady === false ? 'opacity-60' : ''}">
+			<input type="radio" name="plan-mode" value="translate" bind:group={mode} disabled={aiReady === false} class="mt-1" />
+			<span><b>✦ Translate with AI</b>
+				<span class="block text-sm">From the reference track. Always waits in Review, flagged lines first.</span></span>
+		</label>
+	</div>
+
+	<dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 rounded-xl border-2 border-line bg-paper p-3 text-sm">
+		{#if mode !== 'translate'}
+			<dt class="text-muted">Source</dt>
+			<dd>
+				<select bind:value={source} class="rounded border-2 border-line bg-card px-1" aria-label="Source">
+					<option value="opensubtitles">OpenSubtitles.com</option>
+					<option value="plex">Plex search</option>
+				</select>
+				{#if source === 'plex'}<span class="block text-xs text-muted">Plex downloads each result onto the item; one not kept is deleted again (needs "Allow media deletion" in Plex).</span>{/if}
+			</dd>
+			<dt class="text-muted">Downloads</dt>
+			<dd>up to {downloadable.length * 3} (3 tries each){source === 'opensubtitles' ? ', from your OpenSubtitles.com quota' : ''}</dd>
+			{#if mode === 'ai_checks'}
+				<dt class="text-muted">AI checks</dt>
+				<dd>one short check per file (about 30 lines) with your subtitle model</dd>
+			{/if}
+			{#if downloadable.length < items.length}
+				<dt class="text-muted">Left out</dt>
+				<dd>{items.length - downloadable.length} with no reference or already in sync</dd>
+			{/if}
+		{:else}
+			<dt class="text-muted">Cost</dt>
+			<dd>{#if estimate}about <b>{usd(estimate.cost)}</b> on OpenRouter (batch mode: usually minutes, up to 24 h){:else}{busy || 'Estimating…'}{/if}</dd>
+			{#if estimate?.skipped.length}
+				<dt class="text-muted">Left out</dt>
+				<dd><ul class="list-disc pl-4 text-xs text-muted">{#each estimate.skipped as m (m)}<li>{m}</li>{/each}</ul></dd>
+			{/if}
+		{/if}
+		<dt class="text-muted">Runs in the background</dt>
+		<dd>you can close this page; {mode === 'translate' ? 'Jobs' : 'the batch page'} shows it</dd>
+	</dl>
+
+	{#if error}<p class="mt-3 text-sm text-danger" role="alert">{error}</p>{/if}
+	<div class="mt-4 flex items-center justify-end gap-2">
+		{#if busy && mode !== 'translate'}<span class="mr-auto text-sm text-muted">{busy}</span>{/if}
+		<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={close}>Cancel</button>
+		<button type="button" class="btn-sticker px-4 py-1.5 font-semibold" disabled={!!busy || count === 0 || (mode === 'translate' && !estimate)}
+			onclick={start}>Start · {count} {unit}{count === 1 ? '' : 's'}</button>
+	</div>
+	{#if mode === 'ai_checks'}
+		<p class="mt-3 text-xs text-muted">Start is your confirmation for the {lang} files written without a review. Each one can be kept or deleted later from its {unit}.</p>
+	{:else}
+		<p class="mt-3 text-xs text-muted">Nothing is written to Plex before you review it.</p>
+	{/if}
+</dialog>
