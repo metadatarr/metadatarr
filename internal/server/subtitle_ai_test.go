@@ -345,7 +345,7 @@ func TestSubtitleDraftReview(t *testing.T) {
 			subtitles.Cue{Start: at + 1200, End: at + 2200, Text: "♪ LA LA LA ♪"})
 	}
 	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
-	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key"}`)
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	e.scanAll()
 	e.ai.Reply = fakeSubtitleModel
 	job, tr := e.translate(`{"lang":"fr","reference":11}`)
