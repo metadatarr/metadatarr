@@ -607,7 +607,20 @@ the source of an **AI translation** (#20).
   `manual`) and ✦ Translate with AI (estimated first, batch-mode jobs), the
   source (OpenSubtitles.com or Plex search) and the downloads; its Start is the
   confirmation for the files written without a review. **All tracks** opens the
-  table below.
+  table below. "Review" opens the **review queue** (#98, `/subtitles/review`,
+  "Review · 1 of N": the ready drafts, downloads first). A download shows its
+  file, sync score and fit, its AI check (the batch's verdict and AI checks
+  score, or "Check with AI", the match check), the drift graph, and its lines
+  as *Doubtful* (issues, AI mismatches, reference lines nothing lines up with)
+  or *Whole file* (reference and download side by side); Validate · write to
+  Plex (the save route, selected) when the sync is at the threshold, else "Fix
+  the timing in the studio" and "Validate anyway"; Reject deletes the draft
+  (nothing was written). An AI translation shows its lines, the flags still
+  open, the lines the review fixed ("was: …"), the cost and models
+  (`GET /api/items/{key}/subtitles/drafts/{id}/ai`: the job's flags and
+  corrections mapped onto the draft's lines, lyrics left out, its bible), tabs
+  *Flagged and fixed*, *Fixed by the review* and *Whole file* with each line
+  editable, the bible, and Validate · write to Plex or Reject.
 - **All tracks** (`/subtitles/all`, the former overview): every movie and
   episode (#21: grouped by show and season, episodes always by number; the
   sort orders the movies, the search also matches the show; a season row

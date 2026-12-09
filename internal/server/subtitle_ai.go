@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -343,4 +345,83 @@ func flagMismatches(d subtitles.Draft, rep *subtitles.Report) {
 			rep.Issues[subtitles.IssueMeaning]++
 		}
 	}
+}
+
+// jobOfDraft reads the job number from an AI draft's source ("…, job #12").
+var jobOfDraft = regexp.MustCompile(`job #(\d+)$`)
+
+// handleSubtitleDraftReview gives what the review of an AI translation shows
+// (#98, storyboard 01d): the job's bible, cost and models, and its remaining
+// flags and the review's corrections mapped onto the draft's cue indexes
+// (the job numbers the lines sent, lyrics left out).
+func (s *Server) handleSubtitleDraftReview(w http.ResponseWriter, r *http.Request) {
+	_, d, ok := s.draft(w, r)
+	if !ok {
+		return
+	}
+	m := jobOfDraft.FindStringSubmatch(d.Source)
+	if s.ai == nil || m == nil {
+		writeError(w, http.StatusNotFound, "this draft is not an AI translation")
+		return
+	}
+	id, _ := strconv.ParseInt(m[1], 10, 64)
+	j, err := s.ai.GetJob(r.Context(), id)
+	if errors.Is(err, ai.ErrJobNotFound) || (err == nil && j.RatingKey != d.RatingKey) {
+		writeError(w, http.StatusNotFound, "the translation job is gone")
+		return
+	} else if err != nil {
+		slog.Error("read job", "job", id, "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the job")
+		return
+	}
+	var p jobPayload
+	_ = json.Unmarshal(j.Payload, &p)
+	cueOf := []int{} // sent line n (1-based) -> cue index
+	for i := range p.Cues {
+		if i >= len(p.Lyrics) || !p.Lyrics[i] {
+			cueOf = append(cueOf, i)
+		}
+	}
+	at := func(n int) int {
+		if n >= 1 && n <= len(cueOf) {
+			return cueOf[n-1]
+		}
+		return -1
+	}
+	type flag struct {
+		Cue    int      `json:"cue"`
+		Issues []string `json:"issues"`
+	}
+	type fix struct {
+		Cue    int    `json:"cue"`
+		Step   string `json:"step"`
+		Before string `json:"before"`
+		After  string `json:"after"`
+		Why    string `json:"why"`
+	}
+	flags, fixes := []flag{}, []fix{}
+	for _, f := range j.Flags {
+		if c := at(f.N); c >= 0 {
+			flags = append(flags, flag{c, f.Issues})
+		}
+	}
+	for _, c := range j.Corrections {
+		if i := at(c.N); i >= 0 {
+			fixes = append(fixes, fix{i, c.Step, c.Before, c.After, c.Why})
+		}
+	}
+	models := map[string]string{}
+	for st, c := range j.Steps {
+		if c.Model != "" {
+			models[st] = c.Model
+		}
+	}
+	lyrics := 0
+	for _, l := range p.Lyrics {
+		if l {
+			lyrics++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job_id": j.ID, "cost": j.Cost, "models": models, "bible": j.Bible,
+		"bible_key": j.Input.BibleKey, "flags": flags, "corrections": fixes, "lyrics": lyrics})
 }

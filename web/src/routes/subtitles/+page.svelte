@@ -179,7 +179,7 @@
 					readyAI && `${readyAI} AI translation${readyAI === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
 			</span>
 		</div>
-		<a href="/subtitles/all?tab=ready" class="btn-sticker px-5 py-2 font-semibold">Review</a>
+		<a href="/subtitles/review" class="btn-sticker px-5 py-2 font-semibold">Review</a>
 	</section>
 {/if}
 
