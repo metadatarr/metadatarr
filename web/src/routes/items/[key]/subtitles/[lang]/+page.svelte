@@ -6,6 +6,7 @@
 	import { flag, langName, subFormat } from '#lib/flags.ts';
 	import SubFormat from '#lib/components/SubFormat.svelte';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
+	import DriftGraph from '#lib/components/DriftGraph.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 
 	// Subtitle studio (#105): a target-language subtitle aligned against a
@@ -308,6 +309,10 @@
 		const from = selected;
 		commit(cues.map((c, j) => (j >= from ? { ...c, start: Math.max(0, c.start + d), end: Math.max(0, c.end + d) } : c)));
 		shiftBy = '';
+	}
+	// Shift only a stretch of lines (a slip found by the drift graph).
+	function shiftRange(from: number, to: number, d: number) {
+		commit(cues.map((c, j) => (j >= from && j <= to ? { ...c, start: Math.max(0, c.start + d), end: Math.max(0, c.end + d) } : c)));
 	}
 	function snap(i: number) {
 		const m = view?.analysis.cues[i]?.match ?? -1;
@@ -918,6 +923,11 @@
 			<p class="mt-2 text-xs text-muted">Plex's raw download of this subtitle (track #{view.draft.raw_stream_id}) stays in Plex next to what you save: delete it with 🗑 on its chip above.</p>
 		{/if}
 
+		{#if fresh && view.draft.reference.length}
+			<div class="mt-3">
+				<DriftGraph reference={view.draft.reference} {cues} matches={report!.cues.map((c) => c.match)} onselect={selectCue} onshift={shiftRange} />
+			</div>
+		{/if}
 		<div class="mt-3">
 			<SubtitleTimeline reference={view.draft.reference} {cues} raw={view.draft.raw} fit={view.draft.fit}
 				refMatched={view.analysis.ref_matched} {cueMatched} {cueIssues} {selected} onselect={selectCue}
