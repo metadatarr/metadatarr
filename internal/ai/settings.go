@@ -45,6 +45,15 @@ func SettingsConfig(st *settings.Service) ConfigFunc {
 				cfg.Reasoning[st] = r
 			}
 		}
+		cfg.ReviewScope = get(settings.KeyAISubtitleReviewScope)
+		if get(settings.KeyAISubtitleMix) != "custom" {
+			cfg.Saver = map[string]string{
+				CaseSubtitlePrepare:   settings.DefaultAIModelSubtitleStrong,
+				CaseSubtitleTranslate: settings.DefaultAIModelSubtitleCheap,
+				CaseSubtitleReview:    settings.DefaultAIModelSubtitleStrong,
+				CaseSubtitleEscalate:  settings.DefaultAIModelSubtitleStrong,
+			}
+		}
 		cfg.WebSearch = get(settings.KeyAIWebSearch) != "off"
 		cfg.WebMaxResults, _ = strconv.Atoi(get(settings.KeyAIWebMaxResults))
 		return cfg, err

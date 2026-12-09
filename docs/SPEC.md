@@ -703,8 +703,9 @@ the source of an **AI translation** (#20).
        translation **bible** as JSON (characters with gender, how each
        addresses another (tu/vous), a glossary of names and terms with their
        fixed translation, tone, running jokes). It is kept per film, or per
-       **show** for episodes (`ai_bibles`, key `show:<rating key>`), so the
-       next episode reuses it at no cost.
+       **season** of a show for episodes (#90: `ai_bibles`, key
+       `show:<rating key>:season:<n>`; characters and terms change between
+       seasons), so the next episode reuses it at no cost.
     2. **translate**: chunks of 100 cues (a real episode drifted at 300),
        each request repeating its own cues' text after the cached script (with
        only their numbers a model loses its place), with a stop sequence at
@@ -728,7 +729,13 @@ the source of an **AI translation** (#20).
        too), no cue missing
        or left untranslated (identical and at least two words), balanced
        `<i>` tags, the bible's glossary terms used.
-    4. **review**: chunks of 600 cues with their draft and the flagged cues;
+    4. **review**: by default (#90, `ai_subtitle_review_scope` `flagged`)
+       only the cues the checks flagged plus 1 in 20 (cue 10, 30, …: a
+       meaning error the checks can't see may still be caught). Such a review
+       sends **no script**: its prompt is the rules, the bible and each cue as
+       `n|source|draft|flags` with the source line before it (the script
+       would cost more than the cues). `all` reads every cue, with the script
+       prefix, in chunks of 600 cues;
        the model answers **corrections only**, `n|text|reason` (or `NONE`):
        meaning, address, gender, names and terms, wording, flagged cues.
     5. **escalate**: only when cues still break a rule other than reading
@@ -1168,7 +1175,9 @@ retried with backoff.
   | Logos (upscale, translate, from the poster) | `ai_model_logo` / `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image`; `off` disables it |
   | Subtitle translation and match check (#20) | `ai_model_subtitle` / `METADATARR_AI_MODEL_SUBTITLE` | empty = same as translation |
   | Subtitle translation steps (#40): prepare, translate, review, escalate | `ai_model_subtitle_<step>` / `METADATARR_AI_MODEL_SUBTITLE_<STEP>` | empty = same as the subtitle model; `off` skips the step |
-  | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `medium`, translate `none`, review `medium`, escalate `low` |
+  | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `low`, translate `none`, review `low`, escalate `low` |
+  | Saver mix (#90, as the iOS app) | `ai_subtitle_mix` / `METADATARR_AI_SUBTITLE_MIX` | `saver`: a step whose model is empty uses `anthropic/claude-sonnet-5.5` (prepare, review, escalate) or `anthropic/claude-haiku-5.5` (translate), and the subtitle model once that one leaves the model list; `custom`: the subtitle model |
+  | Review scope (#90) | `ai_subtitle_review_scope` / `METADATARR_AI_SUBTITLE_REVIEW_SCOPE` | `flagged`: the cues the checks flagged and 1 in 20; `all`: every cue |
 
   The dropdowns list the endpoint's models (`GET {base}/models`, cached in
   SQLite for 24 h, "Refresh list" reloads it) that fit the case: text cases

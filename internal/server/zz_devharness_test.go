@@ -167,6 +167,9 @@ func TestDevHarness(t *testing.T) {
 			Pricing: ai.Pricing{Prompt: "0.0000001", Completion: "0.0000005", InputCacheRead: "0.00000001", InputCacheWrite: "0.000000125"}},
 		ai.Model{ID: "anthropic/claude-haiku-5.5:batch", Name: "Anthropic: Claude Haiku 5.5 (batch)", Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.00000005", Completion: "0.00000025", InputCacheRead: "0.000000005", InputCacheWrite: "0.0000000625"}},
+		// The Saver mix's strong model (#90).
+		ai.Model{ID: "anthropic/claude-sonnet-5.5", Name: "Anthropic: Claude Sonnet 5.5", Architecture: text,
+			Pricing: ai.Pricing{Prompt: "0.000002", Completion: "0.00001", InputCacheRead: "0.0000002", InputCacheWrite: "0.0000025"}},
 		ai.Model{ID: "deepseek/deepseek-v4.1-flash", Name: "DeepSeek: V4.1 Flash", Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.000000051", Completion: "0.000000567", InputCacheRead: "0.000000018"}},
 		ai.Model{ID: "deepseek/deepseek-v4.1-flash:batch", Name: "DeepSeek: V4.1 Flash (batch)", Architecture: text,

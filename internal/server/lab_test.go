@@ -27,7 +27,7 @@ func TestTranslationLab(t *testing.T) {
 			{ID: 14, StreamType: 3, Codec: "srt", LanguageCode: "fra", Key: "/library/streams/14"},
 		}}}}}})
 	e.pms.SetSubtitleText(14, string(subtitles.FormatSRT(human)))
-	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key"}`)
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	if st := e.scanAll(); st.Scan.Status != "completed" {
 		t.Fatalf("scan = %+v", st.Scan)
 	}

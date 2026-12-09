@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -249,16 +250,22 @@ func translateMessage(w SubtitleWork, bible string, src []string, lo, hi int) st
 // the next cue's number, so a model that runs on past its cues is cut there.
 func stopAfter(hi int) string { return fmt.Sprintf("\n%d|", hi+1) }
 
-func reviewMessage(bible string, lo, hi int, draft []string, flags []Flag) string {
+func reviewMessage(bible string, nums []int, draft []string, flags []Flag) string {
 	var b strings.Builder
 	b.WriteString(bibleSection(bible))
-	fmt.Fprintf(&b, "Draft translation of cues %d to %d:\n", lo, hi)
-	for n := lo; n <= hi; n++ {
+	if len(nums) > 0 && nums[len(nums)-1]-nums[0] == len(nums)-1 {
+		fmt.Fprintf(&b, "Draft translation of cues %d to %d:\n", nums[0], nums[len(nums)-1])
+	} else {
+		b.WriteString("Draft translation of the cues to review (the others are not shown):\n")
+	}
+	in := map[int]bool{}
+	for _, n := range nums {
+		in[n] = true
 		fmt.Fprintf(&b, "%d|%s\n", n, encodeLine(draft[n-1]))
 	}
 	var flagged []string
 	for _, f := range flags {
-		if f.N >= lo && f.N <= hi {
+		if in[f.N] {
 			flagged = append(flagged, fmt.Sprintf("%d (%s)", f.N, strings.Join(f.Issues, ", ")))
 		}
 	}
@@ -267,6 +274,33 @@ func reviewMessage(bible string, lo, hi int, draft []string, flags []Flag) strin
 	}
 	b.WriteString("\nReview the draft against the script as a senior subtitle editor: wrong meaning, wrong address (tu/vous) " +
 		"or gender, names or terms not as in the bible, unnatural wording, and the flagged cues. Answer only with " +
+		"corrections, one per line: number|corrected translation|short reason. Answer NONE when nothing needs fixing.")
+	return b.String()
+}
+
+// reviewPairsHeader starts the list of a review without the script (#90):
+// chatRequest sends such a request without the script prefix.
+const reviewPairsHeader = "Cues to review (number|source|draft translation|what the checks flagged):\n"
+
+// reviewPairsMessage is a whole prompt with no script prefix, for a review of
+// some cues only (ReviewFlagged): the script would cost more than the cues
+// (on Claude Sonnet 5.5, $0.03 of a $0.035 review of a 650-cue episode).
+// Each cue comes with its source line and the line before it, for context.
+func reviewPairsMessage(w SubtitleWork, bible string, nums []int, src, draft []string, flags []Flag) string {
+	issues := map[int]string{}
+	for _, f := range flags {
+		issues[f.N] = strings.Join(f.Issues, ", ")
+	}
+	var b strings.Builder
+	b.WriteString(subtitleRules(w) + "\n" + bibleSection(bible) + reviewPairsHeader)
+	for _, n := range nums {
+		if n > 1 {
+			fmt.Fprintf(&b, "(before: %s)\n", encodeLine(src[n-2]))
+		}
+		fmt.Fprintf(&b, "%d|%s|%s|%s\n", n, encodeLine(src[n-1]), encodeLine(draft[n-1]), cmp.Or(issues[n], "-"))
+	}
+	b.WriteString("\nReview these translations as a senior subtitle editor: wrong meaning, wrong address (tu/vous) " +
+		"or gender, names or terms not as in the bible, unnatural wording, and what the checks flagged. Answer only with " +
 		"corrections, one per line: number|corrected translation|short reason. Answer NONE when nothing needs fixing.")
 	return b.String()
 }
@@ -523,6 +557,36 @@ func tokens(s string) int { return (utf8.RuneCountInString(s)*2 + 6) / 7 }
 type StepConfig struct {
 	Model     string `json:"model"`
 	Reasoning string `json:"reasoning"`
+	// Scope of the review step (#90): ReviewFlagged (also "") or ReviewAll.
+	Scope string `json:"scope,omitempty"`
+}
+
+// Review scopes.
+const (
+	ReviewFlagged = "flagged" // the cues the checks flagged, and 1 in reviewSample
+	ReviewAll     = "all"     // every cue
+)
+
+// reviewSample: with ReviewFlagged, 1 cue in this many is reviewed even when
+// no check flagged it, so a meaning error the checks can't see may be caught.
+const reviewSample = 20
+
+// reviewNums lists the cues (1-based, of n) the review reads.
+func reviewNums(n int, flags []Flag, scope string) []int {
+	if scope == ReviewAll {
+		return span(1, n)
+	}
+	flagged := map[int]bool{}
+	for _, f := range flags {
+		flagged[f.N] = true
+	}
+	var out []int
+	for i := 1; i <= n; i++ {
+		if flagged[i] || i%reviewSample == reviewSample/2 {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // StepEstimate is the expected size and cost of one step. Costs are -1 when
@@ -600,9 +664,17 @@ func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, mode
 			se.InputTokens = se.Requests*(prefix+bible+80) + sent // each chunk's cues are sent again
 			se.OutputTokens = out
 		case StepReview:
-			se.Requests = chunks(reviewChunk)
-			se.InputTokens = se.Requests*(prefix+bible+250) + out
-			se.OutputTokens = len(us)*5/100*25 + 50*se.Requests // ~5 % of the cues corrected
+			reviewed, reviewOut := len(us), out
+			if c.Scope != ReviewAll { // flags aren't known yet: about 1 cue in 6 flagged, plus the sample
+				reviewed = (len(us)*(100/6+100/reviewSample) + 99) / 100
+				reviewOut = out * reviewed / max(1, len(us))
+			}
+			se.Requests = (reviewed + reviewChunk - 1) / reviewChunk
+			se.InputTokens = se.Requests*(prefix+bible+250) + reviewOut
+			if c.Scope != ReviewAll { // no script: the rules, and each cue with its source and the line before
+				se.InputTokens = se.Requests*(tokens(subtitleRules(in.Work))+bible+250) + reviewOut + 2*sent*reviewed/max(1, len(us))
+			}
+			se.OutputTokens = reviewed*15/100*25 + 50*se.Requests // ~15 % of the reviewed cues corrected
 		case StepEscalate:
 			se.Requests = 1 // at most: only when cues still break a rule; no script prefix
 			se.InputTokens = tokens(subtitleRules(in.Work)) + bible + len(us)*2/100*60
