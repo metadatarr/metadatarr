@@ -48,6 +48,7 @@ type estimateResponse struct {
 	ReferenceLang string         `json:"reference_lang"`
 	MergedFrom    int            `json:"merged_from"`
 	Lyrics        int            `json:"lyrics"`
+	Mode          string         `json:"mode"`
 }
 
 // translate starts a "now" translation job and waits for its draft.
@@ -104,6 +105,15 @@ func TestSubtitleStudioAI(t *testing.T) {
 		len(est.Estimate.Steps) != 4 || est.Estimate.Cost <= 0 || len(e.ai.Chats()) != 0 {
 		t.Fatalf("estimate = %d %+v, chats %d", r.Code, est, len(e.ai.Chats()))
 	}
+	// The default mode is the Batch API, unless ai_subtitle_batch is off (#102).
+	if est.Mode != ai.ModeBatch {
+		t.Errorf("default mode = %q, want batch", est.Mode)
+	}
+	e.do(http.MethodPut, "/api/settings", `{"ai_subtitle_batch":"off"}`)
+	e.do(http.MethodGet, "/api/items/101/subtitles/translate?lang=fr", "").decode(t, &est)
+	if est.Mode != ai.ModeNow {
+		t.Errorf("mode with ai_subtitle_batch off = %q, want now", est.Mode)
+	}
 
 	// Translate: a job, then a draft with the reference's timing, labelled as AI.
 	job, tr := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
@@ -140,7 +150,7 @@ func TestSubtitleStudioAI(t *testing.T) {
 	}
 	// Translating again reads the cache.
 	n := len(e.ai.Chats())
-	if j, _ := e.translate(`{"lang":"fr","reference":11}`); len(e.ai.Chats()) != n || j.Cost != 0 {
+	if j, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`); len(e.ai.Chats()) != n || j.Cost != 0 {
 		t.Errorf("second translation: chats %d → %d, cost %v", n, len(e.ai.Chats()), j.Cost)
 	}
 	// The second translation's draft is ready; a third one applied supersedes it.
@@ -148,7 +158,7 @@ func TestSubtitleStudioAI(t *testing.T) {
 	if o.Items[0].State != subtitles.StateReady {
 		t.Errorf("with an unapplied draft: %s", o.Items[0].State)
 	}
-	_, tr3 := e.translate(`{"lang":"fr","reference":11}`)
+	_, tr3 := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
 	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+tr3.Draft.ID+"/save", `{}`); r.Code != http.StatusOK {
 		t.Fatalf("save the third draft = %d %s", r.Code, r.Body)
 	}
@@ -281,7 +291,7 @@ func TestSubtitleTranslateRollUp(t *testing.T) {
 	if r.Code != http.StatusOK || est.MergedFrom != 240 || est.Estimate.Sent != 60 {
 		t.Fatalf("estimate = %d %+v", r.Code, est)
 	}
-	_, tr := e.translate(`{"lang":"fr","reference":11}`)
+	_, tr := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
 	c := tr.Draft.Cues
 	if len(c) != 60 || c[1].Text != "FR line 1 goes here" || c[1].Start != cues[4].Start || c[1].End != cues[7].End ||
 		len(tr.Draft.Reference) != 240 {
@@ -313,7 +323,7 @@ func TestSubtitleTranslateKeepsLyrics(t *testing.T) {
 	if est.Lyrics != 40 || est.Estimate.Sent != 20 {
 		t.Fatalf("estimate = %+v", est)
 	}
-	_, tr := e.translate(`{"lang":"fr","reference":11}`)
+	_, tr := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
 	c := tr.Draft.Cues
 	if len(c) != 60 || c[0].Text != "FR Hello number 0" || c[1].Text != "♪ SING A LONG SONG AND" ||
 		c[2].Text != "ALONG WITH ME 0 ♪" || c[3].Text != "FR Hello number 1" {
@@ -348,7 +358,7 @@ func TestSubtitleDraftReview(t *testing.T) {
 	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	e.scanAll()
 	e.ai.Reply = fakeSubtitleModel
-	job, tr := e.translate(`{"lang":"fr","reference":11}`)
+	job, tr := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
 
 	var rev struct {
 		JobID       int64             `json:"job_id"`

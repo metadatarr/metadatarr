@@ -75,11 +75,13 @@ const (
 	KeyAIReasoningSubtitleEscalate  = "ai_reasoning_subtitle_escalate"
 	KeyAISubtitleReviewScope        = "ai_subtitle_review_scope"
 	KeyAISubtitleMix                = "ai_subtitle_mix"
+	KeyAISubtitleBatch              = "ai_subtitle_batch"
 	KeyAIWebSearch                  = "ai_web_search"
 	KeyAIWebMaxResults              = "ai_web_max_results"
 
 	KeySubtitleReferenceLangs = "subtitle_reference_langs"
 	KeySubtitleSyncThreshold  = "subtitle_sync_threshold"
+	KeySubtitleAIChecksMin    = "subtitle_ai_checks_min"
 
 	KeyOpenSubtitlesAPIKey   = "opensubtitles_api_key"
 	KeyOpenSubtitlesUsername = "opensubtitles_username"
@@ -241,6 +243,13 @@ var Definitions = []Definition{
 		Validate:    oneOf("saver", "custom"),
 	},
 	{
+		Key:         KeyAISubtitleBatch,
+		Env:         "METADATARR_AI_SUBTITLE_BATCH",
+		Default:     "on",
+		Description: "Subtitle translation: on = a translation runs through OpenRouter's Batch API by default (about half the price, usually minutes, up to 24 h); off = at once. The studio can still pick the other for one job.",
+		Validate:    oneOf("on", "off"),
+	},
+	{
 		Key:         KeyAISubtitleReviewScope,
 		Env:         "METADATARR_AI_SUBTITLE_REVIEW_SCOPE",
 		Default:     "flagged",
@@ -274,6 +283,13 @@ var Definitions = []Definition{
 		Default:     "80",
 		Description: "Subtitle studio: sync quality (0–100) below which a subtitle is shown as poor and needs an explicit override to be saved to Plex.",
 		Validate:    intBetween(0, 100),
+	},
+	{
+		Key:         KeySubtitleAIChecksMin,
+		Env:         "METADATARR_SUBTITLE_AI_CHECKS_MIN",
+		Default:     "85",
+		Description: "Download with AI checks: the AI checks score (sync and the AI's confidence that the lines are the same) from which a downloaded subtitle is written to Plex without a review (70–100). Below it, the file waits for review.",
+		Validate:    intBetween(70, 100),
 	},
 	{
 		Key:         KeyOpenSubtitlesAPIKey,
