@@ -826,7 +826,9 @@ the source of an **AI translation** (#20).
     cached in SQLite for 24 h (`opensubtitles_searches`); requests are
     throttled (4 per second), 429/5xx retried with backoff. A download costs
     one of the daily quota, so it happens only on "Try this one".
-  - **Ranking:** hash match, then release-name similarity to the movie's file
+  - **Ranking:** hash match, then a result whose name doesn't name another
+    episode or film (#88: `name_check` `same|other` and `name_says`, e.g.
+    `S03E05`, on each candidate; the studio still lists them), then release-name similarity to the movie's file
     name (word overlap, in tenths), then frame rate (same as the video stream,
     unknown, different), then downloads (Plex: score).
   - After a poor sync, "Try the next one" takes the next candidate in one click.
@@ -880,6 +882,16 @@ the source of an **AI translation** (#20).
     Plex refuses ("Allow media deletion" off) skips the item with that reason.
     The item is then refreshed and its sync measured again. A download Plex
     finishes after the 30 s wait is not deleted (it shows as a track in the studio);
+  - **release names first** (#88, as the iOS app): a result whose file or
+    release name names another episode or season (`S03E05`, `3x05`,
+    `Season 2`) or, for a film, a year more than one year off (a year in the
+    title doesn't count) is never downloaded, unless it matches the file's
+    hash; when every result does, the item is skipped ("every result names
+    another episode or film (S03E05, 1984)");
+  - Plex's subtitle search and its download request are given up after
+    **20 s** (with its subtitle quota used up, Plex can hang for minutes); a
+    Plex-search batch then goes on with OpenSubtitles.com for that item when
+    it is configured (the skip reason starts with Plex's failure otherwise);
   - per item: the reference track (as in the studio; a whole-file read of an
     embedded one is waited for, up to 30 min), the OpenSubtitles search,
     ranked as in the studio, then up to **3** downloads, best first, each
