@@ -1024,7 +1024,14 @@ the source of an **AI translation** (#20).
   **written by hand** (`blank=1`): the reference's timing with empty lines to
   fill in, a count of the lines written, and empty lines never saved
   (`FormatSRT` skips them).
-  Then the upload zone; a timeline with a reference lane, a proposed lane and a
+  Then the upload zone; above the timeline, a **drift graph** (#92): one dot per
+  matched line at its start time, its offset from its reference line (±3 s, a
+  green band for ±0.3 s), zoomed with the wheel or a pinch (whole film down to
+  30 s) and moved by dragging, Shift + wheel or an overview strip; a hover shows
+  both lines, a click selects the line. Three or more lines in a row off by more
+  than 0.3 s on the same side are a **slip**: listed with "Go to the slip" and
+  "Shift these lines by x s" (their median offset, those lines only, undoable).
+  Then a timeline with a reference lane, a proposed lane and a
   faint "Downloaded" lane (the file's own timing) on a shared axis, the
   fit's offsets and cuts drawn on it, matched / missing / extra lines told
   apart by colour *and* dashed borders, zoom, pan and a mini-map; a
