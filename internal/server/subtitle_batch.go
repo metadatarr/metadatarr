@@ -10,9 +10,12 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
+	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
 	"github.com/metadatarr/metadatarr/internal/plex"
@@ -104,7 +107,7 @@ func (s *Server) runBatch(ctx context.Context) {
 			s.batch.mu.Unlock()
 			return
 		}
-		pause := s.prepareBatchItem(ctx, &it, b.Source)
+		pause := s.prepareBatchItem(ctx, &it, b.Source, b.Mode)
 		if ctx.Err() != nil {
 			return
 		}
@@ -129,7 +132,7 @@ func skip(it *subtitles.BatchItem, reason string) time.Time {
 // prepareBatchItem finds, downloads and aligns up to batchTries candidates
 // for one item and keeps the best as a draft. It returns when the
 // OpenSubtitles.com quota resets if it ran out (the item stays pending).
-func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, source string) time.Time {
+func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, source, mode string) time.Time {
 	d, err := s.checks.Detail(ctx, it.RatingKey)
 	if errors.Is(err, checks.ErrItemNotFound) {
 		return skip(it, "no longer in the library")
@@ -227,6 +230,8 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			s.afterBatchPlexWrite(context.WithoutCancel(ctx), st)
 		}
 	}()
+	rejected := 0 // files the AI check found to be for another film or episode
+retry:
 	for i := it.Tried; i < min(batchTries, len(cands)) && it.Score < st.threshold; i++ {
 		data, name, streamID, pause, err := fetch(cands[i])
 		if !pause.IsZero() {
@@ -279,11 +284,42 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			_ = s.subtitles.Delete(ctx, it.RatingKey, it.DraftID) // the worse one
 		}
 		it.DraftID, it.Score, it.Release = draft.ID, score, cands[i].Release
+		it.AIScore, it.AIVerdict, it.AIReason = -1, "", ""
 		if err := s.subtitles.UpdateBatchItem(ctx, *it); err != nil { // kept across a pause or a restart
 			slog.Error("update subtitle batch item", "err", err)
 		}
 	}
+	if mode == subtitles.BatchAIChecks && it.DraftID != "" && it.AIScore < 0 {
+		v, err := s.aiCheckDraft(ctx, st, it)
+		switch {
+		case err != nil:
+			slog.Warn("subtitle batch: AI check", "item", it.RatingKey, "err", err)
+			it.AIReason = "the AI check failed: " + err.Error()
+		case v.Kind == ai.VerdictWrongFile:
+			// Rejected: the next search result is tried (spec §8 "AI checks score").
+			_ = s.subtitles.Delete(ctx, it.RatingKey, it.DraftID)
+			it.DraftID, it.Score, it.Release = "", 0, ""
+			rejected++
+			if it.Tried < min(batchTries, len(cands)) {
+				goto retry
+			}
+			return skip(it, "the AI check says every file found is for another film or episode ("+v.Reason+")")
+		default:
+			it.AIScore, it.AIVerdict, it.AIReason = subtitles.AIChecksScore(it.Score, v.Kind, v.Confidence), v.Kind, v.Reason
+		}
+		if it.AIScore >= subtitles.AutoWriteScore && it.Score >= st.threshold {
+			if err := s.writeCheckedDraft(ctx, st, it); err != nil {
+				slog.Warn("subtitle batch: write checked subtitle", "item", it.RatingKey, "err", err)
+				it.AIReason = "scored " + strconv.Itoa(it.AIScore) + " but Plex refused the upload: review it"
+			} else {
+				it.Status, it.Reason = subtitles.BatchWritten, ""
+				return time.Time{}
+			}
+		}
+	}
 	switch {
+	case it.DraftID == "" && rejected > 0:
+		return skip(it, "the AI check says every file found is for another film or episode")
 	case it.DraftID == "":
 		return skip(it, "no candidate could be downloaded and read")
 	case it.Score >= st.threshold:
@@ -397,6 +433,7 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 	var body struct {
 		Keys   []string `json:"keys"`
 		Source string   `json:"source"`
+		Mode   string   `json:"mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Keys) == 0 {
 		writeError(w, http.StatusBadRequest, `body must be {"keys": ["<rating key>", ...]}`)
@@ -407,7 +444,16 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, `source must be "opensubtitles" or "plex"`)
 		return
 	}
+	body.Mode = cmp.Or(body.Mode, subtitles.BatchManual)
+	if body.Mode != subtitles.BatchManual && body.Mode != subtitles.BatchAIChecks {
+		writeError(w, http.StatusBadRequest, `mode must be "manual" or "ai_checks"`)
+		return
+	}
 	ctx := r.Context()
+	if body.Mode == subtitles.BatchAIChecks && !s.aiReady(ctx) {
+		writeError(w, http.StatusConflict, "AI is not set up for subtitles: add an OpenRouter key and a subtitle model in Settings")
+		return
+	}
 	if body.Source == subtitles.BatchFromOpenSubtitles { // Plex's search needs no key
 		if s.opensubs == nil {
 			writeError(w, http.StatusConflict, "OpenSubtitles.com is not configured: add its API key in the settings")
@@ -456,7 +502,7 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "none of these items lacks a subtitle or has one out of sync")
 		return
 	}
-	if err := s.subtitles.StartBatch(ctx, items, body.Source); err != nil {
+	if err := s.subtitles.StartBatch(ctx, items, body.Source, body.Mode); err != nil {
 		slog.Error("start subtitle batch", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not start the batch")
 		return
@@ -549,4 +595,92 @@ func (s *Server) handleClearSubtitleBatch(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// aiReady reports whether the AI check can run: a key and a subtitle model.
+func (s *Server) aiReady(ctx context.Context) bool {
+	if s.ai == nil {
+		return false
+	}
+	_, cfg, err := s.ai.Client(ctx)
+	return err == nil && cfg.Model(ai.CaseSubtitle) != ""
+}
+
+// aiCheckDraft runs the AI check (spec §8 "AI checks score") on the item's
+// draft: about 30 line pairs from the start, middle and end of the reference.
+func (s *Server) aiCheckDraft(ctx context.Context, st *studio, it *subtitles.BatchItem) (ai.Verdict, error) {
+	d, err := s.subtitles.Get(ctx, it.RatingKey, it.DraftID)
+	if err != nil {
+		return ai.Verdict{}, err
+	}
+	pairs := checkPairs(d, subtitles.Analyze(d.Reference, d.Cues))
+	if len(pairs) < 5 {
+		return ai.Verdict{}, errors.New("too few lines line up with the reference")
+	}
+	from := ""
+	if streams, err := st.streams(ctx); err == nil {
+		for _, x := range streams {
+			if x.ID == d.ReferenceID {
+				from = x.Language
+			}
+		}
+	}
+	return s.ai.CheckSubtitle(ctx, from, d.Lang, pairs)
+}
+
+// checkPairs takes 10 consecutive reference lines (with letters) around 15 %,
+// 50 % and 85 % of the reference, each with the draft line aligned with it.
+func checkPairs(d subtitles.Draft, rep subtitles.Report) []ai.CheckPair {
+	line := map[int]int{} // reference index -> first cue matched with it
+	for i, c := range rep.Cues {
+		if _, ok := line[c.Match]; c.Match >= 0 && !ok {
+			line[c.Match] = i
+		}
+	}
+	var refs []int
+	for i, c := range d.Reference {
+		if strings.ContainsFunc(c.Text, unicode.IsLetter) {
+			refs = append(refs, i)
+		}
+	}
+	const perPart = 10
+	var out []ai.CheckPair
+	seen := map[int]bool{}
+	for _, f := range []float64{0.15, 0.5, 0.85} {
+		mid := int(float64(len(refs)) * f)
+		from := max(0, min(mid-perPart/2, len(refs)-perPart))
+		for _, ri := range refs[from:min(len(refs), from+perPart)] {
+			if seen[ri] {
+				continue
+			}
+			seen[ri] = true
+			p := ai.CheckPair{Reference: d.Reference[ri].Text}
+			if ci, ok := line[ri]; ok {
+				p.Line, p.GapMS, p.HasLine = d.Cues[ci].Text, d.Cues[ci].Start-d.Reference[ri].Start, true
+			}
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// writeCheckedDraft uploads a draft that scored AutoWriteScore or more, with
+// no review (Download with AI checks, #94: the plan's Start was the
+// confirmation), then refreshes the item and its checks.
+func (s *Server) writeCheckedDraft(ctx context.Context, st *studio, it *subtitles.BatchItem) error {
+	d, err := s.subtitles.Get(ctx, it.RatingKey, it.DraftID)
+	if err != nil {
+		return err
+	}
+	name := subtitleName(st.fileTitle(), d.Lang, false, false, false)
+	if err := s.uploadDraft(ctx, st.pms, st, &d, name, false); err != nil {
+		return err
+	}
+	if err := s.scanner.RefreshItem(ctx, it.RatingKey); err != nil {
+		slog.Warn("refresh item after AI-checked subtitle", "item", it.RatingKey, "err", err)
+	}
+	if err := s.checks.RecomputeItems(ctx, []string{it.RatingKey}); err != nil {
+		slog.Error("recompute item checks", "item", it.RatingKey, "err", err)
+	}
+	return nil
 }

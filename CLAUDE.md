@@ -36,10 +36,10 @@ route, after the user's "Apply" click. Batch actions from the lists
 prepare their changes in the background without writing (AI text actions ask the model),
 then, after the review page's "Write to Plex" confirmation, replay those same item
 routes (artwork, fields, TMDB link, subtitle save) for the checked rows. Scans and the
-background sync measure stay read-only. The iOS app (`metadatarr/metadatarr-ios`) has one more
-write, not in the server (#84, spec §8 "AI checks score"): a batch started with "Download with AI
-checks" uploads a subtitle scoring 85 or more without a review, the plan's Start being the
-confirmation. Do not add other writes unless an issue asks for it.
+background sync measure stay read-only. One batch writes without a review per file (#84, #94,
+spec §8 "AI checks score"): a subtitle batch started with "Download with AI checks"
+(`internal/server/subtitle_batch.go`, `mode: "ai_checks"`) uploads each subtitle scoring 85 or
+more, the plan's Start being the confirmation; the iOS app (`metadatarr/metadatarr-ios`) does the same. Do not add other writes unless an issue asks for it.
 
 ## Layout
 
