@@ -238,7 +238,7 @@ func TestMessageJSON(t *testing.T) {
 	f.Reply = func(req ai.ChatRequest) aitest.Answer {
 		return aitest.Answer{Text: req.Messages[0].Content + "|" + strings.Join(req.Messages[0].Images, ",")}
 	}
-	res, err := f.Client("", key).Chat(context.Background(), ai.ChatRequest{Model: "google/gemini-2.5-flash",
+	res, err := f.Client("", key).Chat(context.Background(), ai.ChatRequest{Model: "google/gemini-3.1-flash-lite",
 		Messages: []ai.Message{{Role: "user", Content: "hi", Images: []string{"data:image/png;base64,AA=="}}}})
 	if err != nil || res.Text != "hi|data:image/png;base64,AA==" {
 		t.Errorf("round trip = %q %v", res.Text, err)

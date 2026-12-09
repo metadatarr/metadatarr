@@ -21,7 +21,7 @@ func TestClientModelsAndValidate(t *testing.T) {
 	f := aitest.New(t, key)
 	ctx := context.Background()
 	models, err := f.Client("", key).Models(ctx)
-	if err != nil || len(models) != 4 || models[0].ID != "google/gemini-2.5-flash" {
+	if err != nil || len(models) != 4 || models[0].ID != "google/gemini-2.5-flash-image" {
 		t.Fatalf("models = %+v, %v", models, err)
 	}
 	if err := f.Client("", key).Validate(ctx); err != nil {
@@ -106,7 +106,7 @@ func newService(t *testing.T) *env {
 	}
 	f := aitest.New(t, key)
 	cfg := &ai.Config{BaseURL: f.URL, APIKey: secret.String(key), WebSearch: true, WebMaxResults: 4,
-		Models: map[string]string{ai.CaseTranslate: "google/gemini-2.5-flash", ai.CaseWeb: "openai/gpt-4.1-mini"}}
+		Models: map[string]string{ai.CaseTranslate: "google/gemini-3.1-flash-lite", ai.CaseWeb: "openai/gpt-4.1-mini"}}
 	svc := ai.NewService(db, func(context.Context) (ai.Config, error) { return *cfg, nil })
 	svc.NewClient = f.Client
 	return &env{f: f, svc: svc, cfg: cfg, db: db}
@@ -156,7 +156,7 @@ func TestDraft(t *testing.T) {
 				return it
 			},
 			web: true, answer: aitest.Answer{Text: `"Un hacker découvre la vérité."`, Cost: 0.0001},
-			wantBasis: ai.BasisTranslation, wantModel: "google/gemini-2.5-flash", wantText: "Un hacker découvre la vérité.",
+			wantBasis: ai.BasisTranslation, wantModel: "google/gemini-3.1-flash-lite", wantText: "Un hacker découvre la vérité.",
 			check: func(t *testing.T, req ai.ChatRequest, d ai.Draft) {
 				if len(req.Plugins) != 0 || d.SourceLang != "en" || !strings.Contains(req.Messages[1].Content, "A hacker learns the truth.") {
 					t.Errorf("req = %+v, draft = %+v", req, d)
@@ -192,7 +192,7 @@ func TestDraft(t *testing.T) {
 				}
 			}},
 		{name: "web search off in settings",
-			web: false, answer: aitest.Answer{Text: "Un film."}, wantBasis: ai.BasisMetadata, wantModel: "google/gemini-2.5-flash", wantText: "Un film.",
+			web: false, answer: aitest.Answer{Text: "Un film."}, wantBasis: ai.BasisMetadata, wantModel: "google/gemini-3.1-flash-lite", wantText: "Un film.",
 			check: func(t *testing.T, req ai.ChatRequest, d ai.Draft) {
 				if len(req.Plugins) != 0 || len(d.Citations) != 0 {
 					t.Errorf("req = %+v", req)
@@ -200,7 +200,7 @@ func TestDraft(t *testing.T) {
 			}},
 		{name: "web search off for one request",
 			web: true, opt: ai.Options{Web: &no}, answer: aitest.Answer{Text: "Un film.", Citations: []ai.Citation{{URL: "https://x.example"}}},
-			wantBasis: ai.BasisMetadata, wantModel: "google/gemini-2.5-flash", wantText: "Un film.",
+			wantBasis: ai.BasisMetadata, wantModel: "google/gemini-3.1-flash-lite", wantText: "Un film.",
 			check: func(t *testing.T, req ai.ChatRequest, d ai.Draft) {
 				if len(req.Plugins) != 0 || len(d.Citations) != 0 {
 					t.Errorf("req = %+v, draft = %+v", req, d)
@@ -295,5 +295,49 @@ func TestDraftErrors(t *testing.T) {
 	}
 	if n := len(e.f.Chats()); n != 0 {
 		t.Errorf("requests = %d, want 0", n)
+	}
+}
+
+func TestRetiredModelFallsBack(t *testing.T) {
+	t.Parallel()
+	e := newService(t)
+	ctx := context.Background()
+	e.cfg.Models[ai.CaseTranslate] = "google/retired-model"
+	e.cfg.Models[ai.CaseSubtitleReview] = "vendor/gone"
+	e.cfg.Models[ai.CaseLogo] = ai.ModelOff
+	e.cfg.Defaults = map[string]string{ai.CaseTranslate: "google/gemini-3.1-flash-lite", ai.CaseWeb: "vendor/not-listed-either"}
+
+	// No cached model list yet: nothing is replaced (no request is made).
+	if cfg, err := e.svc.Config(ctx); err != nil || cfg.Model(ai.CaseTranslate) != "google/retired-model" || cfg.Replaced != nil {
+		t.Fatalf("without a list: %q %v %v", cfg.Model(ai.CaseTranslate), cfg.Replaced, err)
+	}
+	if _, _, err := e.svc.Models(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.Models[ai.CaseWeb] = "vendor/retired-web" // its default isn't listed either: kept
+	cfg, err := e.svc.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for cs, want := range map[string]string{
+		ai.CaseTranslate:      "google/gemini-3.1-flash-lite",
+		ai.CaseSubtitleReview: "google/gemini-3.1-flash-lite", // no default of its own: its parent's model
+		ai.CaseWeb:            "vendor/retired-web",
+		ai.CaseLogo:           "",
+	} {
+		if got := cfg.Model(cs); got != want {
+			t.Errorf("Model(%s) = %q, want %q", cs, got, want)
+		}
+	}
+	want := map[string]string{ai.CaseTranslate: "google/retired-model", ai.CaseSubtitleReview: "vendor/gone"}
+	if fmt.Sprint(cfg.Replaced) != fmt.Sprint(want) {
+		t.Errorf("Replaced = %v, want %v", cfg.Replaced, want)
+	}
+	if e.cfg.Models[ai.CaseTranslate] != "google/retired-model" {
+		t.Error("the fallback changed the configured map")
+	}
+	_, cfg2, err := e.svc.Client(ctx)
+	if err != nil || cfg2.Model(ai.CaseTranslate) != "google/gemini-3.1-flash-lite" {
+		t.Errorf("Client's config: %q %v", cfg2.Model(ai.CaseTranslate), err)
 	}
 }

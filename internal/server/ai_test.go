@@ -183,10 +183,18 @@ func TestAIText(t *testing.T) {
 		}
 	}
 
+	// A model the endpoint no longer lists falls back to the case's default (#81).
 	e.do(http.MethodPut, "/api/settings", `{"ai_model_web":"gone/model"}`)
-	r = e.do(http.MethodPost, "/api/items/102/ai/text", `{"field":"tagline"}`)
-	if r.Code != http.StatusBadGateway || !strings.Contains(r.Body, "not a valid model ID") {
-		t.Errorf("unknown model = %d %s", r.Code, r.Body)
+	e.do(http.MethodGet, "/api/ai/models", "") // the model list is cached
+	r = e.do(http.MethodPost, "/api/items/102/ai/text", `{"field":"tagline","regenerate":true}`)
+	if r.Code != http.StatusOK || !strings.Contains(r.Body, `"model":"openai/gpt-4.1-mini"`) {
+		t.Errorf("unlisted model = %d %s", r.Code, r.Body)
+	}
+	var status struct {
+		Replaced map[string]string `json:"replaced"`
+	}
+	if e.do(http.MethodGet, "/api/ai/status", "").decode(t, &status); status.Replaced["web"] != "gone/model" {
+		t.Errorf("status replaced = %v", status.Replaced)
 	}
 	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":null}`)
 	if r := e.do(http.MethodPost, "/api/items/101/ai/text", `{"field":"tagline"}`); r.Code != http.StatusConflict {

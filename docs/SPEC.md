@@ -729,8 +729,9 @@ the source of an **AI translation** (#20).
        translation **bible** as JSON (characters with gender, how each
        addresses another (tu/vous), a glossary of names and terms with their
        fixed translation, tone, running jokes). It is kept per film, or per
-       **show** for episodes (`ai_bibles`, key `show:<rating key>`), so the
-       next episode reuses it at no cost.
+       **season** of a show for episodes (#90: `ai_bibles`, key
+       `show:<rating key>:season:<n>`; characters and terms change between
+       seasons), so the next episode reuses it at no cost.
     2. **translate**: chunks of 100 cues (a real episode drifted at 300),
        each request repeating its own cues' text after the cached script (with
        only their numbers a model loses its place), with a stop sequence at
@@ -754,7 +755,13 @@ the source of an **AI translation** (#20).
        too), no cue missing
        or left untranslated (identical and at least two words), balanced
        `<i>` tags, the bible's glossary terms used.
-    4. **review**: chunks of 600 cues with their draft and the flagged cues;
+    4. **review**: by default (#90, `ai_subtitle_review_scope` `flagged`)
+       only the cues the checks flagged plus 1 in 20 (cue 10, 30, …: a
+       meaning error the checks can't see may still be caught). Such a review
+       sends **no script**: its prompt is the rules, the bible and each cue as
+       `n|source|draft|flags` with the source line before it (the script
+       would cost more than the cues). `all` reads every cue, with the script
+       prefix, in chunks of 600 cues;
        the model answers **corrections only**, `n|text|reason` (or `NONE`):
        meaning, address, gender, names and terms, wording, flagged cues.
     5. **escalate**: only when cues still break a rule other than reading
@@ -845,7 +852,9 @@ the source of an **AI translation** (#20).
     cached in SQLite for 24 h (`opensubtitles_searches`); requests are
     throttled (4 per second), 429/5xx retried with backoff. A download costs
     one of the daily quota, so it happens only on "Try this one".
-  - **Ranking:** hash match, then release-name similarity to the movie's file
+  - **Ranking:** hash match, then a result whose name doesn't name another
+    episode or film (#88: `name_check` `same|other` and `name_says`, e.g.
+    `S03E05`, on each candidate; the studio still lists them), then release-name similarity to the movie's file
     name (word overlap, in tenths), then frame rate (same as the video stream,
     unknown, different), then downloads (Plex: score).
   - After a poor sync, "Try the next one" takes the next candidate in one click.
@@ -909,6 +918,16 @@ the source of an **AI translation** (#20).
     Plex refuses ("Allow media deletion" off) skips the item with that reason.
     The item is then refreshed and its sync measured again. A download Plex
     finishes after the 30 s wait is not deleted (it shows as a track in the studio);
+  - **release names first** (#88, as the iOS app): a result whose file or
+    release name names another episode or season (`S03E05`, `3x05`,
+    `Season 2`) or, for a film, a year more than one year off (a year in the
+    title doesn't count) is never downloaded, unless it matches the file's
+    hash; when every result does, the item is skipped ("every result names
+    another episode or film (S03E05, 1984)");
+  - Plex's subtitle search and its download request are given up after
+    **20 s** (with its subtitle quota used up, Plex can hang for minutes); a
+    Plex-search batch then goes on with OpenSubtitles.com for that item when
+    it is configured (the skip reason starts with Plex's failure otherwise);
   - per item: the reference track (as in the studio; a whole-file read of an
     embedded one is waited for, up to 30 min), the OpenSubtitles search,
     ranked as in the studio, then up to **3** downloads, best first, each
@@ -1198,13 +1217,15 @@ retried with backoff.
 
   | Case | Setting / env var | Default |
   |---|---|---|
-  | Translation of TMDB's text | `ai_model_translate` / `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-2.5-flash` |
+  | Translation of TMDB's text | `ai_model_translate` / `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-3.1-flash-lite` |
   | Description from a web search | `ai_model_web` / `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` |
   | Draft from the metadata only | `ai_model_draft` / `METADATARR_AI_MODEL_DRAFT` | empty = same as translation |
   | Logos (upscale, translate, from the poster) | `ai_model_logo` / `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image`; `off` disables it |
   | Subtitle translation and match check (#20) | `ai_model_subtitle` / `METADATARR_AI_MODEL_SUBTITLE` | empty = same as translation |
   | Subtitle translation steps (#40): prepare, translate, review, escalate | `ai_model_subtitle_<step>` / `METADATARR_AI_MODEL_SUBTITLE_<STEP>` | empty = same as the subtitle model; `off` skips the step |
-  | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `medium`, translate `none`, review `medium`, escalate `low` |
+  | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `low`, translate `none`, review `low`, escalate `low` |
+  | Saver mix (#90, as the iOS app) | `ai_subtitle_mix` / `METADATARR_AI_SUBTITLE_MIX` | `saver`: a step whose model is empty uses `anthropic/claude-sonnet-5.5` (prepare, review, escalate) or `anthropic/claude-haiku-5.5` (translate), and the subtitle model once that one leaves the model list; `custom`: the subtitle model |
+  | Review scope (#90) | `ai_subtitle_review_scope` / `METADATARR_AI_SUBTITLE_REVIEW_SCOPE` | `flagged`: the cues the checks flagged and 1 in 20; `all`: every cue |
 
   The dropdowns list the endpoint's models (`GET {base}/models`, cached in
   SQLite for 24 h, "Refresh list" reloads it) that fit the case: text cases
@@ -1213,7 +1234,13 @@ retried with backoff.
   `input_modalities` and `output_modalities`. They are searchable and show each model's
   price. A "Batch only" checkbox (#44, shown when some listed model has a
   `:batch` variant) keeps only the models that can run through the Batch API. A saved model that is no longer listed stays selected with a
-  warning. An env var makes the dropdown read-only. Without a model list
+  warning, and calls use a **fallback** instead (#81): the case's default
+  (translation, web, logo) when the cached list has it, else, for a case
+  without a default of its own, the model it inherits (a subtitle step: the
+  subtitle model, then the translation model). Only the cached list is read
+  (no request); without one nothing is replaced. The server logs the
+  replacement once and `GET /api/ai/status` returns it as
+  `"replaced": {case: saved model}`. An env var makes the dropdown read-only. Without a model list
   (a gateway without `/models`), the dropdown is a text input.
   `GET /api/ai/models?case=translate|web|draft|logo|subtitle|subtitle_<step>[&refresh=1]` →
   `{"models": [{id, name, context_length, pricing, architecture, batch}], "fetched_at"}`

@@ -42,6 +42,8 @@ type Deps struct {
 	OpenSubtitles *opensubtitles.Service
 	// PlexDownloadWait bounds the wait for a subtitle Plex downloads (default 30 s).
 	PlexDownloadWait time.Duration
+	// PlexSearchTimeout bounds Plex's subtitle search and download request (default 20 s).
+	PlexSearchTimeout time.Duration
 	// WebhookLimit and BadWebhookLimit rate-limit the Plex webhook endpoint
 	// (requests with the right and a wrong secret; default: 10/s and 1/s).
 	WebhookLimit, BadWebhookLimit *webhook.Limiter
@@ -72,6 +74,9 @@ type Server struct {
 	opensubs *opensubtitles.Service
 	// plexDownloadWait bounds the wait for a subtitle Plex downloads (default 30 s).
 	plexDownloadWait time.Duration
+	// plexSearchTimeout bounds Plex's subtitle search and its download
+	// request (default 20 s): with its quota used up, Plex can take minutes (#88).
+	plexSearchTimeout time.Duration
 	// hookLimit and badHookLimit rate-limit the Plex webhook endpoint.
 	hookLimit, badHookLimit *webhook.Limiter
 	// fetchImage downloads a provider image to redraw.
@@ -83,7 +88,7 @@ type Server struct {
 // URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
-		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(),
+		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), plexSearchTimeout: cmp.Or(d.PlexSearchTimeout, 20*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(),
 		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute, settle: 2 * time.Second}}
 	s.resumeBatch()
 	if d.SyncMeasureIdle > 0 {
