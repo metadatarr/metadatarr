@@ -92,6 +92,14 @@ const (
 // DefaultOpenRouterBaseURL is the OpenRouter API root.
 const DefaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
 
+// Default AI models. A configured model that OpenRouter no longer lists falls
+// back to these (#81).
+const (
+	DefaultAIModelTranslate = "google/gemini-3.1-flash-lite"
+	DefaultAIModelWeb       = "openai/gpt-4.1-mini"
+	DefaultAIModelLogo      = "google/gemini-2.5-flash-image"
+)
+
 // Definitions is the registry of every setting the application knows about.
 var Definitions = []Definition{
 	{
@@ -135,14 +143,14 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIModelTranslate,
 		Env:         "METADATARR_AI_MODEL_TRANSLATE",
-		Default:     "google/gemini-2.5-flash",
+		Default:     DefaultAIModelTranslate,
 		Description: "Model that translates TMDB's text into the target language.",
 		Options:     OptionsAIModels,
 	},
 	{
 		Key:         KeyAIModelWeb,
 		Env:         "METADATARR_AI_MODEL_WEB",
-		Default:     "openai/gpt-4.1-mini",
+		Default:     DefaultAIModelWeb,
 		Description: "Model that writes a description from a web search.",
 		Options:     OptionsAIModels,
 	},
@@ -155,7 +163,7 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIModelLogo,
 		Env:         "METADATARR_AI_MODEL_LOGO",
-		Default:     "google/gemini-2.5-flash-image",
+		Default:     DefaultAIModelLogo,
 		Description: "Image model for AI logos: redraws a logo larger or in another language, or from the poster (takes and returns an image). off turns AI logos off.",
 		Options:     OptionsAIModels,
 	},
