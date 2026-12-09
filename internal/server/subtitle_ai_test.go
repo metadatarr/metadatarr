@@ -327,3 +327,56 @@ func TestSubtitleTranslateKeepsLyrics(t *testing.T) {
 		}
 	}
 }
+
+// The review of an AI translation (#98) maps the job's corrections onto the
+// draft's lines, lyrics (not sent) counted.
+func TestSubtitleDraftReview(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	seedSubtitles(e)
+	var cues []subtitles.Cue
+	for k := range 20 {
+		at := 1000 + k*4000
+		text := fmt.Sprintf("Hello number %d", k)
+		if k == 5 {
+			text = "Welcome to the Matrix"
+		}
+		cues = append(cues, subtitles.Cue{Start: at, End: at + 1000, Text: text},
+			subtitles.Cue{Start: at + 1200, End: at + 2200, Text: "♪ LA LA LA ♪"})
+	}
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
+	e.scanAll()
+	e.ai.Reply = fakeSubtitleModel
+	job, tr := e.translate(`{"lang":"fr","reference":11}`)
+
+	var rev struct {
+		JobID       int64             `json:"job_id"`
+		Bible       string            `json:"bible"`
+		Lyrics      int               `json:"lyrics"`
+		Models      map[string]string `json:"models"`
+		Corrections []struct {
+			Cue          int
+			Step, Before string
+			After        string
+		} `json:"corrections"`
+	}
+	r := e.do(http.MethodGet, "/api/items/101/subtitles/drafts/"+tr.Draft.ID+"/ai", "")
+	r.decode(t, &rev)
+	if r.Code != http.StatusOK || rev.JobID != job.ID || rev.Lyrics != 20 || !strings.Contains(rev.Bible, "Matrice") || len(rev.Models) == 0 {
+		t.Fatalf("review = %d %+v", r.Code, rev)
+	}
+	if len(rev.Corrections) != 1 || rev.Corrections[0].Cue != 10 || !strings.Contains(rev.Corrections[0].After, "Matrice") ||
+		!strings.Contains(tr.Draft.Cues[10].Text, "Matrice") {
+		t.Errorf("corrections = %+v (cue 10: %q)", rev.Corrections, tr.Draft.Cues[10].Text)
+	}
+	// A draft that is not an AI translation.
+	var up draftResponse
+	e.uploadDraft(subtitles.FormatSRT(cues), map[string]string{"lang": "fr"}).decode(t, &up)
+	if up.Draft.ID == "" {
+		t.Fatal("upload made no draft")
+	}
+	if r := e.do(http.MethodGet, "/api/items/101/subtitles/drafts/"+up.Draft.ID+"/ai", ""); r.Code != http.StatusNotFound {
+		t.Errorf("upload's review = %d %s", r.Code, r.Body)
+	}
+}
