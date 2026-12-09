@@ -131,6 +131,11 @@ func TestSubtitleStudio(t *testing.T) {
 		} `json:"item"`
 	}
 	r.decode(t, &detail)
+	var saved draftResponse
+	e.do(http.MethodGet, base, "").decode(t, &saved)
+	if saved.Draft.WrittenBy != subtitles.WrittenByYou || saved.Draft.CheckedAt == "" || saved.Draft.AIScore != -1 {
+		t.Errorf("saved draft origin = %q %q %d", saved.Draft.WrittenBy, saved.Draft.CheckedAt, saved.Draft.AIScore)
+	}
 	if !strings.Contains(strings.Join(detail.Item.SubtitleLanguages, ","), "fr") {
 		t.Errorf("subtitle languages = %v", detail.Item.SubtitleLanguages)
 	}

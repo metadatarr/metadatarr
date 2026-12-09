@@ -416,6 +416,32 @@
 	const trackOf = (d: SubtitleDraft) =>
 		d.plex_stream_id || Number(d.source.match(/^Plex (?:sync of )?track #(\d+)$/)?.[1] ?? 0);
 	const looseDrafts = $derived(info?.drafts.filter((d) => !externals.some((s) => s.id === trackOf(d))) ?? []);
+	// Where each track came from (#100): the draft Metadatarr wrote it from, if any.
+	const draftOf = (s: SubtitleStream) => info?.drafts.find((d) => d.saved_at && d.plex_stream_id === s.id);
+	const unchecked = $derived(externals.flatMap((s) => {
+		const d = draftOf(s);
+		return d && d.written_by === 'ai_checks' && !d.checked_at ? [{ s, d }] : [];
+	}));
+	function origin(s: SubtitleStream): { label: string; cls: string } {
+		const d = draftOf(s);
+		if (!d) return { label: 'Not from Metadatarr', cls: 'bg-paper' };
+		const ai = d.source.startsWith('AI translation');
+		if (d.written_by === 'ai_checks')
+			return { label: `✦ Written by AI checks · ${d.ai_score}${d.checked_at ? ' · checked by you' : ''}`, cls: d.checked_at ? 'bg-grass' : 'bg-sky' };
+		return { label: ai ? '✦ AI translation · checked by you' : 'Downloaded · checked by you', cls: 'bg-grass' };
+	}
+	const when = (t: string) => new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+	async function keep(d: SubtitleDraft) {
+		busy = true;
+		try {
+			await api('POST', `${base}/drafts/${d.id}/keep`);
+			info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`);
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
 	// The subtitle Plex plays in this language now (external or in the file), if any.
 	const onPlex = $derived(streams.find((s) => s.selected && s.language === lang));
 	// Selecting a track reopens its draft, or makes one (aligned to the reference when there is one).
@@ -711,6 +737,38 @@
 			</div>
 		{/if}
 	</header>
+
+	{#each unchecked as { s, d } (s.id)}
+		<section class="mt-4 card-sticker bg-sky/20 p-4" aria-label="Written by AI checks">
+			<div class="flex flex-wrap items-center gap-3">
+				<span class="badge-sticker rounded-full bg-sky px-2.5 py-0.5 text-sm font-semibold">✦ Written by AI checks · {d.ai_score}</span>
+				<span class="text-sm text-muted">Not checked by you yet</span>
+				<span class="flex-1"></span>
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={() => keep(d)}>Keep · checked by me</button>
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={() => pick(s)}>Check</button>
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={() => askDelete(s)}>Reject…</button>
+			</div>
+			<p class="mt-2 text-sm">{d.source} · sync {chipScore(s)}</p>
+			<p class="text-xs text-muted">Written to Plex on {when(d.saved_at)} by a “Download with AI checks” batch, without a review.</p>
+		</section>
+	{/each}
+
+	{#if streams.length}
+		<details class="mt-4 card-sticker p-3 text-sm">
+			<summary class="cursor-pointer font-semibold">All subtitle tracks ({streams.length}) · where each came from</summary>
+			<ul class="mt-2 flex flex-col gap-1">
+				{#each streams as s (s.id)}
+					{@const o = origin(s)}
+					<li class="flex flex-wrap items-center gap-3 border-t border-line/15 pt-1">
+						<b class="w-24">{langName(s.language)}</b>
+						<span class="min-w-0 flex-1 truncate">{draftOf(s)?.source || s.title || s.codec.toUpperCase()}
+							<span class="text-xs text-muted">· {s.kind === 'external' ? 'external' : 'in the file'}{s.selected ? ' · selected in Plex' : ''}{s.id === info?.reference_id ? ' · the reference' : ''}</span></span>
+						<span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold {o.cls}">{o.label}</span>
+					</li>
+				{/each}
+			</ul>
+		</details>
+	{/if}
 
 	<!-- Sources: each opens in a dialog -->
 	<section class="mt-4 flex flex-wrap items-center gap-2 text-sm">

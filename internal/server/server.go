@@ -183,6 +183,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/items/{key}/subtitles/drafts/{id}", s.requireSession(s.handleDeleteSubtitleDraft))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/align", s.requireSession(s.handleAlignSubtitleDraft))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/save", s.requireSession(s.handleSaveSubtitle))
+	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/keep", s.requireSession(s.handleKeepSubtitle))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/drafts/{id}/file", s.requireSession(s.handleSubtitleFile))
 	mux.HandleFunc("POST /api/items/{key}/lab/estimate", s.requireSession(s.handleLabEstimate))
 	mux.HandleFunc("POST /api/items/{key}/lab/runs", s.requireSession(s.handleLabRun))

@@ -662,14 +662,14 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 	}
 	name := subtitleName(st.fileTitle(), d.Lang, body.Forced, body.HearingImpaired, strings.HasPrefix(d.Source, aiSourcePrefix))
 	s.writeToPlex(w, r, func(pms *plex.PMS) error {
-		return s.uploadDraft(r.Context(), pms, st, &d, name, body.Select)
+		return s.uploadDraft(r.Context(), pms, st, &d, name, body.Select, subtitles.WrittenByYou, -1)
 	})
 }
 
 // uploadDraft uploads the draft to Plex as the item's own track named name,
 // puts Plex's subtitle selection back unless sel, marks the draft saved and
 // measures the sync again. Shared by the save route and Download with AI checks (#94).
-func (s *Server) uploadDraft(ctx context.Context, pms *plex.PMS, st *studio, d *subtitles.Draft, name string, sel bool) error {
+func (s *Server) uploadDraft(ctx context.Context, pms *plex.PMS, st *studio, d *subtitles.Draft, name string, sel bool, by string, aiScore int) error {
 	before, err := pms.Item(ctx, d.RatingKey)
 	if err != nil {
 		return err
@@ -711,11 +711,30 @@ func (s *Server) uploadDraft(ctx context.Context, pms *plex.PMS, st *studio, d *
 			}
 		}
 	}
-	if err := s.subtitles.MarkSaved(ctx, d, newID); err != nil {
+	if err := s.subtitles.MarkSaved(ctx, d, newID, by, aiScore); err != nil {
 		slog.Error("mark subtitle draft saved", "err", err)
 	}
 	s.remeasureSync(ctx, st, streams)
 	return nil
+}
+
+// handleKeepSubtitle marks a track written without a review (Download with
+// AI checks) as checked by you (#100). Local only: nothing is sent to Plex.
+func (s *Server) handleKeepSubtitle(w http.ResponseWriter, r *http.Request) {
+	st, d, ok := s.draft(w, r)
+	if !ok {
+		return
+	}
+	if d.SavedAt == "" {
+		writeError(w, http.StatusConflict, "this draft was not written to Plex")
+		return
+	}
+	if err := s.subtitles.MarkChecked(r.Context(), &d); err != nil {
+		slog.Error("mark subtitle checked", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not store it")
+		return
+	}
+	writeJSON(w, http.StatusOK, st.view(d))
 }
 
 // remeasureSync measures the sync again after the item's subtitles changed
