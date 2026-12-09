@@ -90,7 +90,7 @@ func New(t *testing.T, apiKey string) *Fake {
 func DefaultModels() []ai.Model {
 	text := ai.Architecture{InputModalities: []string{"text"}, OutputModalities: []string{"text"}}
 	return []ai.Model{
-		{ID: "google/gemini-2.5-flash", Name: "Google: Gemini 2.5 Flash", ContextLength: 1048576, Architecture: text,
+		{ID: "google/gemini-3.1-flash-lite", Name: "Google: Gemini 3.1 Flash Lite", ContextLength: 1048576, Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.0000003", Completion: "0.0000025"}},
 		{ID: "openai/gpt-4.1-mini", Name: "OpenAI: GPT-4.1 Mini", ContextLength: 1047576, Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.0000004", Completion: "0.0000016", WebSearch: "0.01"}},

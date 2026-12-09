@@ -75,7 +75,7 @@ func TestLabRun(t *testing.T) {
 	human[3], human[5] = "", "Tout autre chose." // no human line; a different one
 	strong := ai.StepConfig{Model: "anthropic/claude-haiku-5.5"}
 	vs := []ai.LabVariant{
-		{Name: "A", Steps: map[string]ai.StepConfig{ai.StepPrepare: strong, ai.StepTranslate: {Model: "google/gemini-2.5-flash", Reasoning: "none"}, ai.StepReview: strong}},
+		{Name: "A", Steps: map[string]ai.StepConfig{ai.StepPrepare: strong, ai.StepTranslate: {Model: "google/gemini-3.1-flash-lite", Reasoning: "none"}, ai.StepReview: strong}},
 		{Name: "B", Steps: map[string]ai.StepConfig{ai.StepTranslate: {Model: "anthropic/claude-haiku-5.5", Reasoning: "low"}}},
 	}
 	run, err := e.svc.CreateLabRun(ctx, ai.NewLabRun{Title: "Matrix (1999)", Mode: ai.ModeNow, NewBible: true, Input: in,

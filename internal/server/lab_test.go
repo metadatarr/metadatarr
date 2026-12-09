@@ -32,8 +32,8 @@ func TestTranslationLab(t *testing.T) {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
 	e.ai.Reply = fakeSubtitleModel
-	variants := `[{"name":"A","steps":{"translate":{"model":"google/gemini-2.5-flash","reasoning":"none"},"review":{"model":"google/gemini-2.5-flash"}}},` +
-		`{"name":"B","steps":{"translate":{"model":"google/gemini-2.5-flash","reasoning":"low"},"review":{"model":"off"}}}]`
+	variants := `[{"name":"A","steps":{"translate":{"model":"google/gemini-3.1-flash-lite","reasoning":"none"},"review":{"model":"google/gemini-3.1-flash-lite"}}},` +
+		`{"name":"B","steps":{"translate":{"model":"google/gemini-3.1-flash-lite","reasoning":"low"},"review":{"model":"off"}}}]`
 
 	// Estimate: the default sample is 100 cues from the middle; no model call.
 	var est struct {
