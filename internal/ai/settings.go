@@ -10,7 +10,11 @@ import (
 // SettingsConfig reads the AI configuration from the settings.
 func SettingsConfig(st *settings.Service) ConfigFunc {
 	return func(ctx context.Context) (Config, error) {
-		cfg := Config{Models: map[string]string{}}
+		cfg := Config{Models: map[string]string{}, Defaults: map[string]string{
+			CaseTranslate: settings.DefaultAIModelTranslate,
+			CaseWeb:       settings.DefaultAIModelWeb,
+			CaseLogo:      settings.DefaultAIModelLogo,
+		}}
 		var err error
 		if cfg.APIKey, err = st.GetSecret(ctx, settings.KeyOpenRouterAPIKey); err != nil {
 			return cfg, err

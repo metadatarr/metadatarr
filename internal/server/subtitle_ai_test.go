@@ -105,7 +105,7 @@ func TestSubtitleStudioAI(t *testing.T) {
 	// Translate: a job, then a draft with the reference's timing, labelled as AI.
 	job, tr := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
 	d := tr.Draft
-	if !strings.HasPrefix(d.Source, "AI translation (google/gemini-2.5-flash) of track #11, job #") ||
+	if !strings.HasPrefix(d.Source, "AI translation (google/gemini-3.1-flash-lite) of track #11, job #") ||
 		len(d.Cues) != 300 || d.Cues[7].Text != "FR Hello" || d.Cues[7].Start != d.Reference[7].Start ||
 		d.Cues[7].End != d.Reference[7].End || tr.Analysis.Score != 100 || job.Cost < 0.03 || job.Title != "The Matrix (1999)" {
 		t.Fatalf("translate: source %q score %d job %s cost %v", d.Source, tr.Analysis.Score, job.Title, job.Cost)

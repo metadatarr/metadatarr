@@ -53,7 +53,7 @@ admin, and from then on only it can sign in.
 | `METADATARR_OPENROUTER_API_KEY` | — | Optional OpenRouter key: AI drafts of missing text |
 | `METADATARR_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenAI-compatible API root |
 | `METADATARR_ART_LANGS_POSTER` / `_BACKGROUND` / `_LOGO` / `_SQUARE` | all | Item page artwork languages per kind, e.g. `fr,en,none` (`none` = no text) |
-| `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-2.5-flash` | Model that translates TMDB's text |
+| `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-3.1-flash-lite` | Model that translates TMDB's text |
 | `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` | Model that writes a description from a web search |
 | `METADATARR_AI_MODEL_DRAFT` | same as translation | Model for drafts from the metadata only |
 | `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image` | Image model for AI logos: upscaled, translated or from the poster (`off` to disable) |

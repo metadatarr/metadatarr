@@ -22,7 +22,7 @@ func jobEnv(t *testing.T) *env {
 			Pricing: ai.Pricing{Prompt: "0.0000001", Completion: "0.0000005", InputCacheRead: "0.00000001"}},
 		ai.Model{ID: "anthropic/claude-haiku-5.5:batch", Name: "Haiku (batch)", Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.00000005", Completion: "0.00000025", InputCacheRead: "0.000000005"}})
-	e.cfg.Models[ai.CaseSubtitle] = "google/gemini-2.5-flash"
+	e.cfg.Models[ai.CaseSubtitle] = "google/gemini-3.1-flash-lite"
 	e.cfg.Models[ai.CaseSubtitlePrepare] = "anthropic/claude-haiku-5.5"
 	e.cfg.Models[ai.CaseSubtitleReview] = "anthropic/claude-haiku-5.5"
 	e.cfg.Models[ai.CaseSubtitleEscalate] = "anthropic/claude-haiku-5.5"
@@ -125,7 +125,7 @@ func TestJobNow(t *testing.T) {
 		if strings.Contains(c.Messages[1].Content, "Translate cues") && strings.Contains(c.Messages[1].Content, "Line 5.") {
 			t.Errorf("translate message repeats the script")
 		}
-		want := map[string]string{"google/gemini-2.5-flash": "none"}[c.Model]
+		want := map[string]string{"google/gemini-3.1-flash-lite": "none"}[c.Model]
 		switch {
 		case strings.Contains(c.Messages[1].Content, "Draft translation"):
 			want = "medium"
@@ -224,7 +224,7 @@ func TestJobBatch(t *testing.T) {
 		t.Fatalf("job = %s %q %v\n%v", j.State, j.Error, err, j.Log)
 	}
 	// prepare, translate, review, escalate: one batch each (one model per batch).
-	if len(batches) != 4 || batches[1].Model != "google/gemini-2.5-flash" || batches[0].Provider != "FakeProvider" {
+	if len(batches) != 4 || batches[1].Model != "google/gemini-3.1-flash-lite" || batches[0].Provider != "FakeProvider" {
 		t.Fatalf("batches = %+v", batches)
 	}
 	// Each batch's real cost (0.004) is shared over its requests.
