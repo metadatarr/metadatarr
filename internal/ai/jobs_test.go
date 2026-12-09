@@ -1,9 +1,11 @@
 package ai_test
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,8 +115,9 @@ func TestJobNow(t *testing.T) {
 	// own message, the step's reasoning; translate requests don't repeat the text.
 	chats := e.f.Chats()
 	for _, c := range chats {
-		if len(c.Messages) == 1 { // escalate: its own whole prompt, no script
-			if !strings.Contains(c.Messages[0].Content, "still break the subtitle rules") || strings.Contains(c.Messages[0].Content, "The whole source subtitle") {
+		if len(c.Messages) == 1 { // escalate, and a review of the flagged cues (#90): its own whole prompt, no script
+			if !strings.Contains(c.Messages[0].Content, "still break the subtitle rules") && !strings.Contains(c.Messages[0].Content, "Cues to review") ||
+				strings.Contains(c.Messages[0].Content, "The whole source subtitle") {
 				t.Errorf("escalate prompt: %.200s", c.Messages[0].Content)
 			}
 			continue
@@ -301,5 +304,83 @@ func TestJobBatchFailedSaysWhy(t *testing.T) {
 	j, _ = e.svc.GetJob(ctx, j.ID)
 	if j.State != ai.JobFailed || !strings.Contains(j.Error, "failed without an answer for it: Reasoning is mandatory") {
 		t.Fatalf("job = %s %q", j.State, j.Error)
+	}
+}
+
+// #90: by default the review reads the cues the checks flagged and 1 in 20;
+// ai_subtitle_review_scope "all" reads every cue, as before.
+func TestJobReviewScope(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		scope string
+		want  func(nums []int) bool
+	}{
+		{"", func(nums []int) bool {
+			// 349 units: 1 in 20 sampled (10, 30, …, 330), with the flagged 10 (glossary) and 20 (too long).
+			return len(nums) == 18 && slices.Contains(nums, 10) && slices.Contains(nums, 20) && slices.Contains(nums, 330) &&
+				!slices.Contains(nums, 11)
+		}},
+		{ai.ReviewAll, func(nums []int) bool { return len(nums) == 349 }},
+	} {
+		e := jobEnv(t)
+		e.cfg.ReviewScope = tc.scope
+		ctx := context.Background()
+		tr := &aitest.Translator{Cost: 0.001}
+		e.f.Reply = tr.Reply
+		e.svc.OnJobReady = func(context.Context, ai.Job) (string, error) { return "d1", nil }
+		j, err := e.svc.CreateJob(ctx, ai.NewJob{Title: "Matrix (1999)", Mode: ai.ModeNow, Input: film()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tick(t, e, 1)
+		j, reqs, _, _, err := e.svc.JobDetail(ctx, j.ID)
+		if err != nil || j.State != ai.JobReady {
+			t.Fatalf("%q: job = %s %q %v", tc.scope, j.State, j.Error, err)
+		}
+		var nums []int
+		for _, r := range reqs {
+			if r.Step == ai.StepReview {
+				nums = append(nums, r.Nums...)
+				if tc.scope == "" && (!strings.Contains(r.User, "Cues to review") || !strings.Contains(r.User, "30|Line 30.|FR Line 30.|-")) {
+					t.Errorf("review prompt:\n%.3000s", r.User[strings.Index(r.User, "Cues to review"):])
+				}
+			}
+		}
+		if !tc.want(nums) {
+			t.Errorf("%q: reviewed %d cues: %v", tc.scope, len(nums), nums)
+		}
+		if got := j.Steps[ai.StepReview].Scope; got != cmp.Or(tc.scope, ai.ReviewFlagged) {
+			t.Errorf("%q: job's review scope = %q", tc.scope, got)
+		}
+		// The review still corrects the flagged glossary cue.
+		if len(j.Corrections) == 0 || j.Corrections[0].Why != "glossary" {
+			t.Errorf("%q: corrections = %+v", tc.scope, j.Corrections)
+		}
+	}
+}
+
+// #90: a step without a model of its own uses the Saver mix's, and the
+// subtitle model once the Saver model leaves the endpoint's list.
+func TestSaverMix(t *testing.T) {
+	t.Parallel()
+	e := newService(t)
+	ctx := context.Background()
+	e.cfg.Models[ai.CaseSubtitleReview] = "openai/gpt-4.1-mini" // set by hand: kept
+	e.cfg.Saver = map[string]string{ai.CaseSubtitlePrepare: "vendor/strong", ai.CaseSubtitleTranslate: "google/gemini-3.1-flash-lite",
+		ai.CaseSubtitleReview: "vendor/strong"}
+	cfg, err := e.svc.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model(ai.CaseSubtitlePrepare) != "vendor/strong" || cfg.Model(ai.CaseSubtitleReview) != "openai/gpt-4.1-mini" ||
+		cfg.Model(ai.CaseSubtitleEscalate) != "google/gemini-3.1-flash-lite" || cfg.Model(ai.CaseSubtitle) != "google/gemini-3.1-flash-lite" {
+		t.Errorf("models = %q %q %q", cfg.Model(ai.CaseSubtitlePrepare), cfg.Model(ai.CaseSubtitleReview), cfg.Model(ai.CaseSubtitleEscalate))
+	}
+	if _, _, err := e.svc.Models(ctx, false); err != nil { // the fake doesn't list vendor/strong
+		t.Fatal(err)
+	}
+	if cfg, _ = e.svc.Config(ctx); cfg.Model(ai.CaseSubtitlePrepare) != "google/gemini-3.1-flash-lite" ||
+		cfg.Replaced[ai.CaseSubtitlePrepare] != "vendor/strong" || e.cfg.Saver[ai.CaseSubtitlePrepare] != "vendor/strong" {
+		t.Errorf("after the list: prepare %q, replaced %v", cfg.Model(ai.CaseSubtitlePrepare), cfg.Replaced)
 	}
 }

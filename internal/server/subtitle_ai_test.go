@@ -87,7 +87,7 @@ func TestSubtitleStudioAI(t *testing.T) {
 	e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: 603, Title: "The Matrix", Year: 1999, Language: "en",
 		Translations: []tmdb.Translation{{Language: "en", Overview: "A hacker learns the truth."}},
 		Characters:   []string{"Neo", "Morpheus (voice)", "Trinity", "Neo"}})
-	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key"}`)
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	if st := e.scanAll(); st.Scan.Status != "completed" {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
@@ -268,7 +268,7 @@ func TestSubtitleTranslateRollUp(t *testing.T) {
 		prev = strings.Join(words, " ")
 	}
 	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
-	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key"}`)
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	e.scanAll()
 	e.ai.Reply = fakeSubtitleModel
 
@@ -301,7 +301,7 @@ func TestSubtitleTranslateKeepsLyrics(t *testing.T) {
 		}
 	}
 	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
-	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key"}`)
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	e.scanAll()
 	e.ai.Reply = fakeSubtitleModel
 
