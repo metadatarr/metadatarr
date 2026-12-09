@@ -41,8 +41,8 @@ type Draft struct {
 	WrittenBy string `json:"written_by"`
 	AIScore   int    `json:"ai_score"`
 	CheckedAt string `json:"checked_at"`
-	CreatedAt    string   `json:"created_at"`
-	UpdatedAt    string   `json:"updated_at"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // Store keeps drafts in SQLite.
