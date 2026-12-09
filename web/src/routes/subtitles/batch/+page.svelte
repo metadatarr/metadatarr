@@ -109,7 +109,8 @@
 		ready: 'bg-grass',
 		poor: 'bg-cherry',
 		skipped: 'bg-sun text-on-fill',
-		kept: 'bg-grass'
+		kept: 'bg-grass',
+		written: 'bg-grass'
 	};
 </script>
 
@@ -124,7 +125,12 @@
 		studio draft, written to Plex only when you apply it below.
 	{:else}
 		For each movie or episode without a subtitle, or whose subtitle is out of sync, the best OpenSubtitles.com candidates
-		(up to 3) are downloaded, aligned with the reference track and their sync measured; the best is kept as a studio draft. Nothing is written to Plex until you apply them below.
+		(up to 3) are downloaded, aligned with the reference track and their sync measured; the best is kept as a studio draft.
+		{#if data?.batch.mode !== 'ai_checks'}Nothing is written to Plex until you apply them below.{/if}
+	{/if}
+	{#if data?.batch.mode === 'ai_checks'}
+		<b class="text-ink">Download with AI checks:</b> each best file is checked by AI; one scoring 85 or more is written to Plex with no review
+		("Written by AI checks"), one for another film or episode is dropped and the next result tried, the rest waits for you below.
 	{/if}
 </p>
 
@@ -178,10 +184,13 @@
 					<a href={studioOf(it)} class="font-semibold hover:underline">{label(it)}</a>
 					{#if it.release}<span class="block truncate text-xs text-muted" title={it.release}>{it.release}{fromPlex ? '' : ' · OpenSubtitles.com'}</span>{/if}
 					{#if it.reason}<span class="block text-xs text-muted">{it.reason}</span>{/if}
+					{#if it.ai_score >= 0 && it.status !== 'written'}<span class="block text-xs text-muted">AI checks {it.ai_score} (below 85, waits for you){it.ai_reason ? `: ${it.ai_reason}` : ''}</span>
+					{:else if it.ai_reason && it.status !== 'written'}<span class="block text-xs text-muted">{it.ai_reason}</span>{/if}
 				</div>
 				{#if a?.status === 'failed'}<span class="max-w-60 text-xs text-danger">{a.reason}</span>{/if}
 				<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {a?.status === 'failed' ? 'bg-cherry' : badge[it.status]}">
-					{#if it.saved_at || a?.status === 'applied'}✓ Applied
+					{#if it.status === 'written'}✓ Written by AI checks · {it.ai_score}
+					{:else if it.saved_at || a?.status === 'applied'}✓ Applied
 					{:else if a?.status === 'failed'}Failed
 					{:else if applying && a && a.status !== 'skipped'}◐ Applying…
 					{:else if it.status === 'kept'}✓ Kept in Plex · {it.score} %

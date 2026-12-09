@@ -737,12 +737,16 @@ export type SubtitleWork = {
 export type SubtitleBatchItem = {
 	rating_key: string;
 	lang: string;
-	status: 'pending' | 'ready' | 'poor' | 'skipped' | 'kept'; // kept: Plex's download, in sync, left on the item (#65)
+	// kept: Plex's download, in sync, left on the item (#65); written: Download with AI checks uploaded it (#94)
+	status: 'pending' | 'ready' | 'poor' | 'skipped' | 'kept' | 'written';
 	reason: string;
 	draft_id: string;
 	release: string;
 	score: number;
 	tried: number;
+	ai_score: number; // Download with AI checks (#94): -1 not checked
+	ai_verdict: '' | 'match' | 'partial' | 'wrong_file';
+	ai_reason: string;
 	saved_at: string; // the draft was uploaded to Plex ('' = not yet)
 	type: 'movie' | 'episode';
 	title: string;
@@ -752,7 +756,7 @@ export type SubtitleBatchItem = {
 	episode_index?: number;
 };
 export type SubtitleBatch = {
-	batch: { state: '' | 'running' | 'paused' | 'done'; source: 'opensubtitles' | 'plex'; paused_until: string; started_at: string; items: SubtitleBatchItem[] };
+	batch: { state: '' | 'running' | 'paused' | 'done'; source: 'opensubtitles' | 'plex'; mode: '' | 'manual' | 'ai_checks'; paused_until: string; started_at: string; items: SubtitleBatchItem[] };
 	threshold: number;
 };
 
