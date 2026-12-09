@@ -131,3 +131,30 @@ func TestSubtitleBatchAIChecks(t *testing.T) {
 		t.Errorf("keep an unsaved draft = %d %s", r.Code, r.Body)
 	}
 }
+
+// The threshold is a setting (#102): at 96 a file scoring 95 waits for review.
+func TestSubtitleBatchAIChecksMin(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	n := 301
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1", plex.Metadata{RatingKey: "301", Type: "movie", Title: "Movie 301", Year: 2000, Guids: []plex.GUID{{ID: "imdb://tt301"}},
+		Media: []plex.Media{{ID: n, Part: []plex.Part{{ID: 400 + n, File: "/movies/Movie.301.1080p.BluRay.mkv",
+			Stream: []plex.Stream{{ID: n, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: "/library/streams/301"}}}}}}})
+	e.pms.SetSubtitleText(n, string(subtitles.FormatSRT(track(1, 300, 0, "Hello"))))
+	e.opensubs.Add(opensubtitlestest.Sub{FileID: 1, FileName: "a.srt", Release: "Movie.301.1080p.BluRay", Language: "fr", IMDbID: "301",
+		Text: string(subtitles.FormatSRT(track(1, 300, -800, "Bonjour")))})
+	e.do(http.MethodPut, "/api/settings", `{"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion",`+
+		`"openrouter_api_key":"sk-or-key","subtitle_ai_checks_min":"96"}`)
+	if r := e.do(http.MethodPut, "/api/settings", `{"subtitle_ai_checks_min":"60"}`); r.Code != http.StatusBadRequest {
+		t.Errorf("threshold 60 = %d %s", r.Code, r.Body)
+	}
+	e.scanAll()
+	e.ai.Reply = fakeAICheck
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["301"],"mode":"ai_checks"}`); r.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", r.Code, r.Body)
+	}
+	if it := batchItem(t, e.waitBatch(), "301"); it.Status != subtitles.BatchReady || it.AIScore != 95 {
+		t.Errorf("301 = %+v", it)
+	}
+}

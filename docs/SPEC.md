@@ -33,10 +33,11 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 
 Metadatarr writes to Plex **only** when the user applies a change on an item
 (artwork or text, see "Editing in Plex" in §8, or a subtitle from the
-subtitle studio). Scans never write. One exception, in the iOS app only
-(#84): a batch the user starts with **Download with AI checks** uploads each
-subtitle whose AI checks score is 85 or more without a review (the plan's
-Start is the confirmation; see "AI checks score" in §8).
+subtitle studio). Scans never write. One exception, in the iOS app (#84) and on the server
+(#94): a batch the user starts with **Download with AI checks** uploads each
+subtitle whose AI checks score is 85 or more (on the server, the setting
+`subtitle_ai_checks_min`, #102) without a review (the plan's Start is the
+confirmation; see "AI checks score" in §8).
 
 **Subtitles go through the Plex API, with no media mount** (#105): Plex
 accepts uploads, serves sidecar subtitles as SRT, and answers `Range`
@@ -1017,7 +1018,8 @@ the source of an **AI translation** (#20).
   result is tried. Without a reference there is no AI checks score: the file
   waits for review. In a batch started with **Download with AI checks** (the
   plan sheet says what it will do; its Start is the confirmation), a file
-  scoring **85 or more** is uploaded to Plex as the item's own track with no
+  scoring **85 or more** (on the server the setting `subtitle_ai_checks_min` /
+  `METADATARR_SUBTITLE_AI_CHECKS_MIN`, 70–100, default 85, #102) is uploaded to Plex as the item's own track with no
   review, Plex's subtitle selection is put back, and the item is read again;
   points and the score change count only after that read. The track is then
   "Written by AI checks": the user can keep it (verified by you) or reject it
@@ -1234,6 +1236,13 @@ retried with backoff.
   | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `low`, translate `none`, review `low`, escalate `low` |
   | Saver mix (#90, as the iOS app) | `ai_subtitle_mix` / `METADATARR_AI_SUBTITLE_MIX` | `saver`: a step whose model is empty uses `anthropic/claude-sonnet-5.5` (prepare, review, escalate) or `anthropic/claude-haiku-5.5` (translate), and the subtitle model once that one leaves the model list; `custom`: the subtitle model |
   | Review scope (#90) | `ai_subtitle_review_scope` / `METADATARR_AI_SUBTITLE_REVIEW_SCOPE` | `flagged`: the cues the checks flagged and 1 in 20; `all`: every cue |
+  | Batch API by default (#102) | `ai_subtitle_batch` / `METADATARR_AI_SUBTITLE_BATCH` | `on`: a translation started without a mode (the plan sheet, the studio's default choice) runs through OpenRouter's Batch API; `off`: at once. Settings → AI then lists only models with a batch variant for the four steps |
+
+  Settings → AI groups the subtitle translation (#102): the Saver mix or
+  "My own models" (under Saver the step pickers are greyed and show the mix's
+  model), "Run through the Batch API", the review scope, the Download with AI
+  checks score, a link to the translation lab, and the models OpenRouter no
+  longer lists with the one used instead (`GET /api/ai/status` `replaced`).
 
   The dropdowns list the endpoint's models (`GET {base}/models`, cached in
   SQLite for 24 h, "Refresh list" reloads it) that fit the case: text cases

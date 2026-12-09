@@ -38,18 +38,19 @@
 	let error = $state<string | null>(null);
 
 	// AI translation: each item is estimated first (free, it only reads the reference from Plex).
-	let estimate = $state<{ cost: number; ok: PlanItem[]; skipped: string[] } | null>(null);
+	let estimate = $state<{ cost: number; batch: boolean; ok: PlanItem[]; skipped: string[] } | null>(null);
 	$effect(() => {
 		if (mode === 'translate' && !estimate && !busy) estimateAll();
 	});
 	async function estimateAll() {
-		const e = { cost: 0, ok: [] as PlanItem[], skipped: [] as string[] };
+		const e = { cost: 0, batch: true, ok: [] as PlanItem[], skipped: [] as string[] };
 		for (const [i, r] of translatable.entries()) {
 			busy = `Estimating ${i + 1} / ${translatable.length}…`;
 			try {
 				const x = await api<SubtitleAIEstimate>('GET', `/api/items/${r.rating_key}/subtitles/translate?lang=${r.lang}`);
 				e.ok.push(r);
-				e.cost += x.estimate.batch_cost;
+				e.batch = x.mode !== 'now'; // the ai_subtitle_batch setting (#102)
+				e.cost += e.batch ? x.estimate.batch_cost : x.estimate.cost;
 			} catch (err) {
 				e.skipped.push(`${r.label}: ${(err as Error).message}`);
 			}
@@ -69,7 +70,7 @@
 			for (const [i, r] of (estimate?.ok ?? []).entries()) {
 				busy = `Starting ${i + 1} / ${estimate!.ok.length}…`;
 				try {
-					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, mode: 'batch' });
+					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0 });
 				} catch (e) {
 					failed.push(`${r.label}: ${(e as Error).message}`);
 				}
@@ -149,7 +150,7 @@
 			{/if}
 		{:else}
 			<dt class="text-muted">Cost</dt>
-			<dd>{#if estimate}about <b>{usd(estimate.cost)}</b> on OpenRouter (batch mode: usually minutes, up to 24 h){:else}{busy || 'Estimating…'}{/if}</dd>
+			<dd>{#if estimate}about <b>{usd(estimate.cost)}</b> on OpenRouter {estimate.batch ? '(batch mode: usually minutes, up to 24 h)' : '(run at once)'}{:else}{busy || 'Estimating…'}{/if}</dd>
 			{#if estimate?.skipped.length}
 				<dt class="text-muted">Left out</dt>
 				<dd><ul class="list-disc pl-4 text-xs text-muted">{#each estimate.skipped as m (m)}<li>{m}</li>{/each}</ul></dd>

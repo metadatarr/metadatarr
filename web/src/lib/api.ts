@@ -81,7 +81,9 @@ export type Setting = {
 // AI assist (OpenRouter).
 export type AICase = 'translate' | 'web' | 'draft' | 'logo' | 'subtitle' | 'subtitle_prepare' | 'subtitle_translate' | 'subtitle_review' | 'subtitle_escalate';
 
-export type AIStatus = { configured: boolean; web_search: boolean; models?: Record<AICase, string> };
+// models: each case's effective model (a step under the Saver mix: the mix's model);
+// replaced: a case whose configured model OpenRouter no longer lists -> that model (#81).
+export type AIStatus = { configured: boolean; web_search: boolean; models?: Record<AICase, string>; replaced?: Partial<Record<AICase, string>> | null };
 
 export type AIModel = {
 	id: string;
@@ -491,6 +493,7 @@ export type SubtitleAIEstimate = {
 	reference_lang: string;
 	merged_from: number; // the reference's cue count when it was roll-up captions merged into lines, else 0
 	lyrics: number; // lines of song lyrics (♪) kept as they are: estimate.cues counts the others
+	mode: 'now' | 'batch'; // the default mode (setting ai_subtitle_batch)
 };
 
 // AI translation jobs (#40).

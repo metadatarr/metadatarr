@@ -15,6 +15,7 @@ import (
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/checks"
+	"github.com/metadatarr/metadatarr/internal/settings"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
@@ -175,7 +176,16 @@ func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"estimate": e, "reference_id": src.refID, "reference_lang": src.refLang,
-		"merged_from": src.mergedFrom, "lyrics": src.lyricCount()})
+		"merged_from": src.mergedFrom, "lyrics": src.lyricCount(), "mode": s.translateMode(r.Context())})
+}
+
+// translateMode is the default mode of a translation job: batch unless the
+// setting ai_subtitle_batch is off (#102).
+func (s *Server) translateMode(ctx context.Context) string {
+	if v, err := s.settings.Get(ctx, settings.KeyAISubtitleBatch); err == nil && v == "off" {
+		return ai.ModeNow
+	}
+	return ai.ModeBatch
 }
 
 // jobPayload is what a translation job keeps to make its draft.
@@ -188,7 +198,8 @@ type jobPayload struct {
 
 // handleSubtitleTranslate starts a translation job of the reference into
 // lang (#40). Body: {"lang": "fr", "reference": 11, "mode": "now|batch",
-// "regenerate": false}. The finished job makes a draft; nothing is written to Plex.
+// "regenerate": false}; no mode = the ai_subtitle_batch setting. The finished
+// job makes a draft; nothing is written to Plex.
 func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	var body struct {
@@ -198,7 +209,7 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		Regenerate bool   `json:"regenerate"`
 	}
 	err := json.NewDecoder(r.Body).Decode(&body)
-	body.Mode = cmp.Or(body.Mode, ai.ModeNow)
+	body.Mode = cmp.Or(body.Mode, s.translateMode(r.Context()))
 	if err != nil || !langParam.MatchString(body.Lang) || (body.Mode != ai.ModeNow && body.Mode != ai.ModeBatch) {
 		writeError(w, http.StatusBadRequest, `body must be {"lang": "fr", "reference": 11, "mode": "now|batch", "regenerate": false}`)
 		return

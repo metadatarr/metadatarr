@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, type AICase, type AIModel, type Setting } from '#lib/api.ts';
+	import { api, type AICase, type AIModel, type AIStatus, type Setting } from '#lib/api.ts';
 	import ChecksSettings from '#lib/components/ChecksSettings.svelte';
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import PlexWebhook from '#lib/components/PlexWebhook.svelte';
@@ -107,7 +107,34 @@
 			help: 'Rewrites the few cues that still break a subtitle rule after the review (line too long, missing, untranslated).',
 			empty: 'Same as Subtitles' }
 	];
+	const generalCases = $derived(cases.filter((c) => !c.reasoning));
+	const stepCases = $derived(cases.filter((c) => c.reasoning));
 	const reasoningLevels = ['default', 'none', 'low', 'medium', 'high'];
+
+	// Subtitle translation (#102, storyboard 01f): the mix, the Batch API, the
+	// review scope and the AI checks score from which a download is written.
+	const mixSetting = $derived(find('ai_subtitle_mix'));
+	const batchSetting = $derived(find('ai_subtitle_batch'));
+	const scopeSetting = $derived(find('ai_subtitle_review_scope'));
+	const checksMinSetting = $derived(find('subtitle_ai_checks_min'));
+	const saver = $derived((mixSetting?.value || 'saver') === 'saver');
+	const batchOn = $derived((batchSetting?.value || 'on') === 'on');
+	let checksMin = $state('85');
+	let aiStatus = $state<AIStatus | null>(null);
+	async function loadAIStatus() {
+		aiStatus = await api<AIStatus>('GET', '/api/ai/status').catch(() => null);
+	}
+	const modelName = (c: AICase, id: string | undefined) =>
+		(id && models[c]?.find((m) => m.id === id || m.id === `${id}:batch`)?.name) || id || '';
+	const replacedList = $derived(Object.entries(aiStatus?.replaced ?? {}).map(([c, m]) => ({
+		label: cases.find((x) => x.key === c)?.label ?? c, from: m as string, to: aiStatus?.models?.[c as AICase] ?? '' })));
+	// Steps with a model of their own: it wins over the Saver mix.
+	const ownSteps = $derived(stepCases.filter((c) => find(c.setting)?.value).map((c) => c.label.replace('Subtitle translation: ', '')));
+	// Batch models among the subtitle step's list, for "Run through the Batch API".
+	const batchCount = $derived.by(() => {
+		const l = models.subtitle_translate;
+		return l ? { batch: l.filter((m) => m.batch).length, all: l.length } : null;
+	});
 	let reasoning = $state<Record<string, string>>({});
 
 	async function loadModels(refresh = false) {
@@ -147,12 +174,14 @@
 		orKey = '';
 		syncAI();
 		if (reload && find('openrouter_api_key')?.is_set) loadModels();
+		loadAIStatus();
 	}
 
 	function syncAI() {
 		baseURL = find('openrouter_base_url')?.value ?? '';
 		webSearch = find('ai_web_search')?.value ?? 'on';
 		maxResults = find('ai_web_max_results')?.value ?? '5';
+		checksMin = find('subtitle_ai_checks_min')?.value || '85';
 	}
 
 	const status = (st: Setting | undefined) =>
@@ -181,7 +210,10 @@
 			logLevel = settings.find((s) => s.key === 'log_level')?.value ?? 'info';
 			artLangs = Object.fromEntries(artKinds.map((k) => [k.key, find(k.key)?.value ?? '']));
 			syncAI();
-			if (find('openrouter_api_key')?.is_set) loadModels();
+			if (find('openrouter_api_key')?.is_set) {
+				loadModels();
+				loadAIStatus();
+			}
 		} catch (e) {
 			error = (e as Error).message;
 		}
@@ -452,12 +484,7 @@
 			{#if modelsError}
 				<p class="mt-2 text-sm text-danger">Could not load the model list: {modelsError}. Type a model ID instead.</p>
 			{/if}
-			<p class="mt-3 rounded-xl border-2 border-line/30 p-3 text-sm">
-				Not sure which models to pick for the subtitle translation?
-				<a href="/settings/lab" class="font-semibold underline">Try them in the translation lab →</a>
-				<span class="block text-xs text-muted">Up to 4 configurations on the same sample of a subtitle, compared on cost, tokens and quality, without changing these settings.</span>
-			</p>
-			{#each cases as c (c.key)}
+			{#each generalCases as c (c.key)}
 				{@const st = find(c.setting)}
 				{#if st}
 					<ModelPicker setting={st} label={c.label} help={c.help} models={models[c.key]} emptyLabel={c.empty} emptyValue={c.emptyValue}
@@ -479,6 +506,101 @@
 					{/if}
 				{/if}
 			{/each}
+
+			<h3 class="mt-8 font-semibold">Subtitle translation</h3>
+			<fieldset class="mt-2 space-y-2 text-sm" disabled={mixSetting?.read_only}>
+				<legend class="sr-only">Models for the subtitle translation</legend>
+				<label class="flex gap-2 rounded-xl border-2 p-3 {saver ? 'border-line' : 'border-line/20'}">
+					<input type="radio" name="mix" checked={saver} onchange={() => saveAI({ ai_subtitle_mix: 'saver' }, 'Saver mix saved')} />
+					<span><b>Saver mix</b>
+						<span class="block text-xs text-muted">A strong model where the answer is short, a cheap one for the translation. About $0.04 an episode (half in batch), more for the first of a season.</span></span>
+				</label>
+				<label class="flex gap-2 rounded-xl border-2 p-3 {!saver ? 'border-line' : 'border-line/20'}">
+					<input type="radio" name="mix" checked={!saver} onchange={() => saveAI({ ai_subtitle_mix: 'custom' }, 'My own models saved')} />
+					<span><b>My own models</b>
+						<span class="block text-xs text-muted">Pick a model per step. An empty step uses the Subtitles model.</span></span>
+				</label>
+			</fieldset>
+			{#if mixSetting?.read_only}<p class="mt-1 text-xs text-muted">Set by {mixSetting.env}.</p>{/if}
+
+			<label class="mt-3 flex gap-2 text-sm">
+				<input type="checkbox" checked={batchOn} disabled={batchSetting?.read_only}
+					onchange={(e) => saveAI({ ai_subtitle_batch: e.currentTarget.checked ? 'on' : 'off' }, 'Batch API saved')} />
+				<span><b>Run through the Batch API</b>
+					<span class="block text-xs text-muted">Half price, usually done within minutes, at most 24 h. The studio can still run one translation at once.
+						{#if batchOn}Only models that have a batch endpoint are listed below{batchCount ? ` (${batchCount.batch} of ${batchCount.all})` : ''}.{/if}</span></span>
+			</label>
+
+			{#if saver}
+				<p class="mt-3 text-xs text-muted">With the Saver mix the step models are shown greyed; pick “My own models” to change them.
+					{#if ownSteps.length}{ownSteps.join(', ')} {ownSteps.length === 1 ? 'keeps its' : 'keep their'} own model, which wins over the mix.{/if}</p>
+			{/if}
+			{#each stepCases as c (c.key)}
+				{@const st = find(c.setting)}
+				{#if st}
+					<ModelPicker setting={st} label={c.label} help={c.help} models={models[c.key]} emptyValue={c.emptyValue}
+						emptyLabel={saver ? `Saver mix: ${modelName(c.key, aiStatus?.models?.[c.key]) || '…'}` : c.empty}
+						batch={batchOn ? true : undefined} disabled={saver}
+						onsave={(v) => saveAI({ [c.setting]: v }, `${c.label} model saved`)} />
+					{@const rs = c.reasoning ? find(c.reasoning) : undefined}
+					{#if c.reasoning && rs}
+						<div class="mt-1 flex flex-wrap items-center gap-2 text-sm" class:opacity-50={saver}>
+							<label for={rs.key} class="text-xs">Reasoning</label>
+							<select id={rs.key} class="input-sticker px-2 py-1 text-sm" disabled={rs.read_only || saver}
+								value={reasoning[rs.key] ?? rs.value ?? ''} onchange={(e) => (reasoning[rs.key] = e.currentTarget.value)}>
+								{#each reasoningLevels as l (l)}<option value={l}>{l === 'default' ? "the model's default" : l}</option>{/each}
+							</select>
+							{#if !rs.read_only}
+								<button class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={saver || !reasoning[rs.key] || reasoning[rs.key] === rs.value}
+									onclick={() => saveAI({ [rs.key]: reasoning[rs.key] }, `${c.label} reasoning saved`)}>Save</button>
+							{/if}
+							<span class="text-xs text-muted">Reasoning tokens are billed as output.</span>
+						</div>
+					{/if}
+				{/if}
+			{/each}
+
+			{#if scopeSetting}
+				<fieldset class="mt-6 text-sm" disabled={scopeSetting.read_only}>
+					<legend class="font-medium">Review reads</legend>
+					<label class="mt-1 flex items-center gap-2"><input type="radio" name="scope" checked={(scopeSetting.value || 'flagged') === 'flagged'}
+						onchange={() => saveAI({ ai_subtitle_review_scope: 'flagged' }, 'Review scope saved')} /> Flagged lines and 1 in 20 <span class="text-xs text-muted">(cheaper)</span></label>
+					<label class="mt-1 flex items-center gap-2"><input type="radio" name="scope" checked={scopeSetting.value === 'all'}
+						onchange={() => saveAI({ ai_subtitle_review_scope: 'all' }, 'Review scope saved')} /> Every line</label>
+				</fieldset>
+			{/if}
+
+			{#if checksMinSetting}
+				<h3 class="mt-6 font-semibold">Download with AI checks</h3>
+				<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
+					<label for="checks-min">Write to Plex without a review from a score of</label>
+					<input id="checks-min" type="number" min="70" max="100" bind:value={checksMin} disabled={checksMinSetting.read_only}
+						class="w-20 input-sticker px-2 py-1 text-sm" />
+					{#if !checksMinSetting.read_only}
+						<button class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink"
+							disabled={String(checksMin) === (checksMinSetting.value || '85') || +checksMin < 70 || +checksMin > 100}
+							onclick={() => saveAI({ subtitle_ai_checks_min: String(checksMin) }, 'AI checks score saved')}>Save</button>
+					{/if}
+				</div>
+				<p class="mt-1 text-xs text-muted">Score = sync and the AI's confidence that the lines are the same (70 to 100). Below it, the file waits in Review.</p>
+			{/if}
+
+			<p class="mt-6 rounded-xl border-2 border-line/30 p-3 text-sm">
+				<b>Not sure which mix?</b>
+				<span class="block text-xs text-muted">The translation lab runs up to 4 mixes on the same lines of one episode and compares quality against price, without changing these settings.</span>
+				<a href="/settings/lab" class="mt-1 inline-block font-semibold underline">Open the lab →</a>
+			</p>
+			{#if replacedList.length}
+				<div class="mt-3 rounded-xl border-2 border-warn/40 p-3 text-xs">
+					<p>OpenRouter no longer lists these models, so a working one is used instead:</p>
+					<ul class="mt-1 list-disc pl-5">
+						{#each replacedList as r (r.label)}<li>{r.label}: <span class="font-mono">{r.from}</span> → <span class="font-mono">{r.to || 'the model it inherits'}</span></li>{/each}
+					</ul>
+				</div>
+			{:else}
+				<p class="mt-3 text-xs text-muted">A model OpenRouter no longer lists is replaced by a working one; this page says which.</p>
+			{/if}
+
 
 			<details class="mt-6 text-sm">
 				<summary class="cursor-pointer text-muted">Endpoint</summary>

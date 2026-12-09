@@ -328,7 +328,7 @@ retry:
 		default:
 			it.AIScore, it.AIVerdict, it.AIReason = subtitles.AIChecksScore(it.Score, v.Kind, v.Confidence), v.Kind, v.Reason
 		}
-		if it.AIScore >= subtitles.AutoWriteScore && it.Score >= st.threshold {
+		if it.AIScore >= s.aiChecksMin(ctx) && it.Score >= st.threshold {
 			if err := s.writeCheckedDraft(ctx, st, it); err != nil {
 				slog.Warn("subtitle batch: write checked subtitle", "item", it.RatingKey, "err", err)
 				it.AIReason = "scored " + strconv.Itoa(it.AIScore) + " but Plex refused the upload: review it"
@@ -633,6 +633,17 @@ func (s *Server) handleClearSubtitleBatch(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// aiChecksMin is the AI checks score from which Download with AI checks
+// writes without a review (setting subtitle_ai_checks_min, #102).
+func (s *Server) aiChecksMin(ctx context.Context) int {
+	if v, err := s.settings.Get(ctx, settings.KeySubtitleAIChecksMin); err == nil {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return subtitles.AutoWriteScore
 }
 
 // aiReady reports whether the AI check can run: a key and a subtitle model.

@@ -154,6 +154,7 @@
 	const estimateAI = () =>
 		runAI('estimate', async () => {
 			estimate = await api<SubtitleAIEstimate>('GET', `${base}/translate?lang=${lang}&reference=${refChoice}`);
+			mode = estimate.mode ?? 'batch'; // the ai_subtitle_batch setting (#102)
 		});
 	// A translation is a job (#40): "now" runs at once and opens its draft here
 	// when done; "batch" runs in the background at about half the price.

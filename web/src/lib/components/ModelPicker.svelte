@@ -11,6 +11,8 @@
 		models,
 		emptyLabel,
 		emptyValue = '',
+		batch,
+		disabled = false,
 		onsave
 	}: {
 		setting: Setting;
@@ -19,6 +21,8 @@
 		models: AIModel[] | null | undefined;
 		emptyLabel?: string; // an option for emptyValue (e.g. "Same as Translation")
 		emptyValue?: string; // "" (the default) or e.g. "off"
+		batch?: boolean; // set: list only models with a batch variant (the page's "Run through the Batch API")
+		disabled?: boolean; // shown greyed, e.g. a step the Saver mix chooses
 		onsave: (value: string | null) => void;
 	} = $props();
 
@@ -26,7 +30,8 @@
 	const current = $derived(setting.value ?? '');
 	let value = $state('');
 	let query = $state('');
-	let batchOnly = $state(false);
+	let batchFilter = $state(false);
+	const batchOnly = $derived(batch ?? batchFilter);
 	// Only models with a ":batch" variant can run as an OpenRouter batch (#44).
 	const hasBatch = $derived(!!models?.some((m) => m.batch));
 	$effect(() => {
@@ -44,7 +49,7 @@
 	});
 </script>
 
-<div class="mt-4">
+<div class="mt-4" class:opacity-50={disabled}>
 	<label class="block text-sm font-medium" for={id}>{label}</label>
 	<p class="text-xs text-muted">{help}</p>
 	{#if setting.read_only}
@@ -59,8 +64,8 @@
 					placeholder={setting.default || 'vendor/model'} />
 			{:else}
 				<input type="search" aria-label="Filter {label} models" placeholder="Filter…" bind:value={query}
-					class="w-32 input-sticker px-3 py-1.5 text-sm" disabled={!models} />
-				<select {id} bind:value class="min-w-0 flex-1 input-sticker px-3 py-1.5 text-sm" disabled={!models}>
+					class="w-32 input-sticker px-3 py-1.5 text-sm" disabled={!models || disabled} />
+				<select {id} bind:value class="min-w-0 flex-1 input-sticker px-3 py-1.5 text-sm" disabled={!models || disabled}>
 					{#if emptyLabel}<option value={emptyValue}>{emptyLabel}</option>{/if}
 					{#if missing || (!models && value && value !== emptyValue)}<option value={value}>{value}{missing ? ' (no longer listed)' : ''}</option>{/if}
 					{#if listed && !filtered.includes(listed)}<option value={listed.id}>{listed.name}</option>{/if}
@@ -68,16 +73,16 @@
 						<option value={m.id}>{m.name}{modelPrice(m) ? ` · ${modelPrice(m)}` : ''}</option>
 					{/each}
 				</select>
-				{#if hasBatch}
+				{#if hasBatch && batch === undefined}
 					<label class="flex items-center gap-1 text-xs text-muted" title="Only models that can run through OpenRouter's Batch API (about half the price)">
-						<input type="checkbox" bind:checked={batchOnly} /> Batch only
+						<input type="checkbox" bind:checked={batchFilter} /> Batch only
 					</label>
 				{/if}
 			{/if}
-			<button class="btn-sticker px-3 py-1.5 text-sm" disabled={value === current}
+			<button class="btn-sticker px-3 py-1.5 text-sm" disabled={value === current || disabled}
 				onclick={() => onsave(value)}>Save</button>
 			{#if setting.source === 'db'}
-				<button class="rounded-xl px-3 py-1.5 text-sm text-muted hover:bg-paper" onclick={() => onsave(null)}
+				<button class="rounded-xl px-3 py-1.5 text-sm text-muted hover:bg-paper" {disabled} onclick={() => onsave(null)}
 					title="Back to {setting.default || emptyLabel || 'the default'}">Default</button>
 			{/if}
 		</div>
