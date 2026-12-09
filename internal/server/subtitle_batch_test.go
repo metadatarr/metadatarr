@@ -370,3 +370,67 @@ func TestSubtitleBatchPlexSearch(t *testing.T) {
 		t.Errorf("204 = %+v", it)
 	}
 }
+
+// #88: Plex's search hanging (its quota used up) gives way to OpenSubtitles.com,
+// and a result whose name says another film is never downloaded.
+func TestSubtitleBatchReleaseNamesAndPlexFallback(t *testing.T) {
+	e := configured(t)
+	ref := string(subtitles.FormatSRT(track(1, 300, 0, "Hello")))
+	good := string(subtitles.FormatSRT(track(1, 300, -800, "Bonjour")))
+	movie := func(key string) plex.Metadata {
+		n, _ := strconv.Atoi(key)
+		return plex.Metadata{RatingKey: key, Type: "movie", Title: "Movie " + key, Year: 2000, Guids: []plex.GUID{{ID: "imdb://tt" + key}},
+			Media: []plex.Media{{ID: 300 + n, Part: []plex.Part{{ID: 400 + n, File: "/movies/Movie." + key + ".mkv",
+				Stream: []plex.Stream{{ID: n, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: "/library/streams/" + key}}}}}}}
+	}
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1", movie("301"), movie("302"))
+	for _, n := range []int{301, 302} {
+		e.pms.SetSubtitleText(n, ref)
+	}
+	e.opensubs.Add(
+		// Ranked first on its name's likeness, but it names another year: never downloaded.
+		opensubtitlestest.Sub{FileID: 1, FileName: "Movie.301.1984.srt", Release: "Movie.301.1984", Language: "fr", IMDbID: "301", Text: good, Downloads: 900},
+		opensubtitlestest.Sub{FileID: 2, FileName: "fr.srt", Release: "Movie.301.2000.DVDRip", Language: "fr", IMDbID: "301", Text: good},
+		opensubtitlestest.Sub{FileID: 3, FileName: "Movie.302.1984.srt", Release: "Movie.302.1984", Language: "fr", IMDbID: "302", Text: good},
+		opensubtitlestest.Sub{FileID: 4, FileName: "Movie.302.S01E02.srt", Release: "Movie.302.S01E02", Language: "fr", IMDbID: "302", Text: good},
+	)
+	e.scanAll()
+	e.pms.SearchHangs = true
+
+	// Without OpenSubtitles.com, the item is skipped once Plex's search times out.
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["301"],"source":"plex"}`); r.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", r.Code, r.Body)
+	}
+	if it := batchItem(t, e.waitBatch(), "301"); it.Status != subtitles.BatchSkipped || !strings.Contains(it.Reason, "did not answer in time") {
+		t.Errorf("301 without OpenSubtitles = %+v", it)
+	}
+
+	if r := e.do(http.MethodPut, "/api/settings", `{"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion"}`); r.Code != http.StatusOK {
+		t.Fatalf("settings = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["301","302"],"source":"plex"}`); r.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", r.Code, r.Body)
+	}
+	b := e.waitBatch()
+	if it := batchItem(t, b, "301"); it.Status != subtitles.BatchReady || it.Tried != 1 || it.Release != "Movie.301.2000.DVDRip" {
+		t.Errorf("301 = %+v", it)
+	}
+	if it := batchItem(t, b, "302"); it.Status != subtitles.BatchSkipped || it.Reason != "every result names another episode or film (1984, S01E02)" {
+		t.Errorf("302 = %+v", it)
+	}
+	if w := e.pms.Writes(); len(w) != 0 {
+		t.Errorf("writes to Plex = %v", w)
+	}
+
+	// The studio's list keeps them, last, saying what their name says.
+	var c struct {
+		Candidates []subtitles.Candidate `json:"candidates"`
+		Errors     map[string]string     `json:"errors"`
+	}
+	e.do(http.MethodGet, "/api/items/301/subtitles/candidates?lang=fr", "").decode(t, &c)
+	if len(c.Candidates) != 2 || c.Candidates[0].ID != "2" || c.Candidates[0].NameCheck != subtitles.NameSame ||
+		c.Candidates[1].NameCheck != subtitles.NameOther || c.Candidates[1].NameSays != "1984" || c.Errors["plex"] == "" {
+		t.Errorf("candidates = %+v", c)
+	}
+}

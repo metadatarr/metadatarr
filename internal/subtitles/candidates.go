@@ -21,6 +21,7 @@ type Candidate struct {
 	// ID picks it: the key Plex downloads, or the OpenSubtitles file id.
 	ID              string  `json:"id"`
 	Release         string  `json:"release"`
+	FileName        string  `json:"file_name,omitempty"` // OpenSubtitles: the file's own name
 	Provider        string  `json:"provider,omitempty"`
 	HashMatch       bool    `json:"hash_match"`
 	FPS             float64 `json:"fps,omitempty"`
@@ -30,6 +31,10 @@ type Candidate struct {
 	MachineMade     bool    `json:"machine_made"`
 	// Similarity of Release to the movie's file name, 0–1.
 	Similarity float64 `json:"similarity"`
+	// NameCheck is what the names say about the item (CheckReleaseNames): NameSame,
+	// NameOther or NameUnknown, with NameSays the reason ("S03E05").
+	NameCheck string `json:"name_check,omitempty"`
+	NameSays  string `json:"name_says,omitempty"`
 }
 
 var mediaExt = map[string]bool{"srt": true, "ass": true, "ssa": true, "vtt": true, "sub": true,
@@ -62,7 +67,8 @@ func ReleaseSimilarity(a, b string) float64 {
 }
 
 // Rank fills Similarity and FPSMatch against the movie's file name and
-// frame rate (0: unknown) and sorts best first: hash match, release-name
+// frame rate (0: unknown) and sorts best first: hash match, then a name
+// that doesn't name another episode or film (CheckReleaseNames, when run), release-name
 // similarity (in tenths, so close names tie), frame rate, then downloads.
 func Rank(cands []Candidate, release string, fps float64) {
 	for i := range cands {
@@ -85,6 +91,7 @@ func Rank(cands []Candidate, release string, fps float64) {
 	slices.SortStableFunc(cands, func(a, b Candidate) int {
 		return cmp.Or(
 			cmp.Compare(b2i(b.HashMatch), b2i(a.HashMatch)),
+			cmp.Compare(b2i(a.NameCheck == NameOther), b2i(b.NameCheck == NameOther)),
 			cmp.Compare(math.Round(b.Similarity*10), math.Round(a.Similarity*10)),
 			cmp.Compare(b.FPSMatch, a.FPSMatch),
 			cmp.Compare(b.Downloads, a.Downloads))

@@ -71,6 +71,33 @@ func guidOf(m plex.Metadata, scheme string) string {
 	return ""
 }
 
+// searchPlexSubtitles is Plex's subtitle search, given up after
+// plexSearchTimeout: with its quota used up Plex answers very late (#88).
+func (s *Server) searchPlexSubtitles(ctx context.Context, st *studio, lang string) ([]subtitles.Candidate, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.plexSearchTimeout)
+	defer cancel()
+	res, err := st.pms.SearchSubtitles(ctx, st.item.RatingKey, lang)
+	if err != nil {
+		return nil, err
+	}
+	var cands []subtitles.Candidate
+	for _, x := range res {
+		if id := cmp.Or(x.Key, x.SourceKey); id != "" {
+			cands = append(cands, subtitles.Candidate{Source: subtitles.SourcePlex, ID: id, Release: cmp.Or(x.Title, x.DisplayTitle),
+				Provider: x.ProviderTitle, Downloads: int(x.Score), HearingImpaired: x.HearingImpaired})
+		}
+	}
+	return cands, nil
+}
+
+// releaseWork is what the release-name check compares candidates with.
+func releaseWork(m plex.Metadata) subtitles.ReleaseWork {
+	if m.Type == "episode" {
+		return subtitles.ReleaseWork{Episode: true, Season: m.ParentIndex, Number: m.Index, Title: m.Title}
+	}
+	return subtitles.ReleaseWork{Title: m.Title, OriginalTitle: m.OriginalTitle, Year: m.Year}
+}
+
 // handleSubtitleCandidates lists subtitles to try for ?lang=, from both
 // sources, ranked. A failing source is reported in "errors", not fatal.
 func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request) {
@@ -94,16 +121,11 @@ func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request
 	cands := []subtitles.Candidate{}
 	errs := map[string]string{}
 
-	if res, err := st.pms.SearchSubtitles(ctx, st.item.RatingKey, lang); err != nil {
+	if found, err := s.searchPlexSubtitles(ctx, st, lang); err != nil {
 		slog.Warn("plex subtitle search", "item", st.item.RatingKey, "err", err)
 		errs[subtitles.SourcePlex] = plexSearchError(err)
 	} else {
-		for _, x := range res {
-			if id := cmp.Or(x.Key, x.SourceKey); id != "" {
-				cands = append(cands, subtitles.Candidate{Source: subtitles.SourcePlex, ID: id, Release: cmp.Or(x.Title, x.DisplayTitle),
-					Provider: x.ProviderTitle, Downloads: int(x.Score), HearingImpaired: x.HearingImpaired})
-			}
-		}
+		cands = append(cands, found...)
 	}
 
 	var quota *opensubtitles.Quota
@@ -127,6 +149,7 @@ func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request
 			cands = append(cands, found...)
 		}
 	}
+	subtitles.CheckReleaseNames(cands, releaseWork(m))
 	subtitles.Rank(cands, file.release, file.fps)
 	writeJSON(w, http.StatusOK, map[string]any{"candidates": cands, "errors": errs, "release": file.release, "fps": file.fps,
 		"opensubtitles": configured, "quota": quota})
@@ -165,7 +188,7 @@ func (s *Server) searchOpenSubtitles(ctx context.Context, st *studio, c *opensub
 	out := make([]subtitles.Candidate, 0, len(subs))
 	for _, x := range subs {
 		out = append(out, subtitles.Candidate{Source: subtitles.SourceOpenSubtitles, ID: strconv.FormatInt(x.FileID, 10),
-			Release: cmp.Or(x.Release, x.FileName), HashMatch: x.HashMatch, FPS: x.FPS, Downloads: x.Downloads,
+			Release: cmp.Or(x.Release, x.FileName), FileName: x.FileName, HashMatch: x.HashMatch, FPS: x.FPS, Downloads: x.Downloads,
 			HearingImpaired: x.HearingImpaired, MachineMade: x.MachineMade})
 	}
 	return out, nil
@@ -317,7 +340,10 @@ func (s *Server) downloadFromPlex(ctx context.Context, st *studio, key string, k
 		return nil, "", 0, &apiError{http.StatusBadGateway, "could not read the item from Plex"}
 	}
 	sel := selectionOf(before)
-	if err := st.pms.DownloadSubtitle(ctx, rk, key); err != nil {
+	dctx, cancel := context.WithTimeout(ctx, s.plexSearchTimeout)
+	err = st.pms.DownloadSubtitle(dctx, rk, key)
+	cancel()
+	if err != nil {
 		slog.Warn("plex subtitle download", "item", rk, "err", err)
 		return nil, "", 0, &apiError{http.StatusBadGateway, "Plex could not download the subtitle"}
 	}
