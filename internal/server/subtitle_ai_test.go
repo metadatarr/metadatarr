@@ -90,7 +90,7 @@ func TestSubtitleStudioAI(t *testing.T) {
 	e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: 603, Title: "The Matrix", Year: 1999, Language: "en",
 		Translations: []tmdb.Translation{{Language: "en", Overview: "A hacker learns the truth."}},
 		Characters:   []string{"Neo", "Morpheus (voice)", "Trinity", "Neo"}})
-	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key"}`)
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	if st := e.scanAll(); st.Scan.Status != "completed" {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
@@ -108,7 +108,7 @@ func TestSubtitleStudioAI(t *testing.T) {
 	// Translate: a job, then a draft with the reference's timing, labelled as AI.
 	job, tr := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
 	d := tr.Draft
-	if !strings.HasPrefix(d.Source, "AI translation (google/gemini-2.5-flash) of track #11, job #") ||
+	if !strings.HasPrefix(d.Source, "AI translation (google/gemini-3.1-flash-lite) of track #11, job #") ||
 		len(d.Cues) != 300 || d.Cues[7].Text != "FR Hello" || d.Cues[7].Start != d.Reference[7].Start ||
 		d.Cues[7].End != d.Reference[7].End || tr.Analysis.Score != 100 || job.Cost < 0.03 || job.Title != "The Matrix (1999)" {
 		t.Fatalf("translate: source %q score %d job %s cost %v", d.Source, tr.Analysis.Score, job.Title, job.Cost)
@@ -271,7 +271,7 @@ func TestSubtitleTranslateRollUp(t *testing.T) {
 		prev = strings.Join(words, " ")
 	}
 	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
-	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key"}`)
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	e.scanAll()
 	e.ai.Reply = fakeSubtitleModel
 
@@ -304,7 +304,7 @@ func TestSubtitleTranslateKeepsLyrics(t *testing.T) {
 		}
 	}
 	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
-	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key"}`)
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	e.scanAll()
 	e.ai.Reply = fakeSubtitleModel
 

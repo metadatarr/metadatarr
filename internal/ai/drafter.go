@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/secret"
@@ -38,6 +41,18 @@ type Config struct {
 	Reasoning     map[string]string
 	WebSearch     bool
 	WebMaxResults int
+	// ReviewScope of the subtitle review step: ReviewFlagged ("") or ReviewAll.
+	ReviewScope string
+	// Saver maps a subtitle step's case to the model it uses when its own
+	// setting is empty (the Saver mix, #90); nil: the subtitle model.
+	Saver map[string]string
+	// Defaults maps a case to the model it falls back to when its configured
+	// model is no longer in the endpoint's model list ("" = the case's
+	// parent, as for an empty setting).
+	Defaults map[string]string
+	// Replaced maps a case whose configured model is no longer listed to that
+	// model; its entry in Models then holds the fallback (#81).
+	Replaced map[string]string
 }
 
 // Model returns the model for a case.
@@ -51,7 +66,10 @@ func (c Config) Model(cs string) string {
 	if cs == CaseDraft || cs == CaseSubtitle {
 		return c.Models[CaseTranslate]
 	}
-	if strings.HasPrefix(cs, CaseSubtitle+"_") { // a subtitle step: the subtitle model
+	if strings.HasPrefix(cs, CaseSubtitle+"_") { // a subtitle step: the Saver mix's model, else the subtitle model
+		if m := c.Saver[cs]; m != "" {
+			return m
+		}
 		return c.Model(CaseSubtitle)
 	}
 	return ""
@@ -77,6 +95,8 @@ type Service struct {
 	// PollInterval is how often the job worker polls OpenRouter batches.
 	PollInterval time.Duration
 	jobs         jobWorker
+	warnMu       sync.Mutex
+	warned       map[string]bool // case|model pairs already logged as replaced
 }
 
 // NewService returns a Service using the real API.
@@ -85,12 +105,83 @@ func NewService(db *sql.DB, config ConfigFunc) *Service {
 		PollInterval: time.Minute, jobs: jobWorker{wake: make(chan struct{}, 1)}}
 }
 
-// Config returns the current configuration.
-func (s *Service) Config(ctx context.Context) (Config, error) { return s.config(ctx) }
+// Config returns the current configuration, with a model the endpoint no
+// longer lists replaced by its fallback.
+func (s *Service) Config(ctx context.Context) (Config, error) {
+	cfg, err := s.config(ctx)
+	if err != nil {
+		return cfg, err
+	}
+	s.fallback(ctx, &cfg)
+	return cfg, nil
+}
+
+// fallback replaces each configured model missing from the cached model list
+// (whatever its age; no request is made) by the case's default when that one
+// is listed, else by the model the case inherits (a subtitle step: the
+// subtitle model). Without a cached list nothing changes.
+func (s *Service) fallback(ctx context.Context, cfg *Config) {
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT models FROM ai_models WHERE base_url = ?`, cfg.BaseURL).Scan(&raw); err != nil {
+		return
+	}
+	var models []Model
+	if err := json.Unmarshal([]byte(raw), &models); err != nil || len(models) == 0 {
+		return
+	}
+	listed := map[string]bool{}
+	for _, m := range models {
+		listed[strings.TrimSuffix(m.ID, ":batch")] = true
+	}
+	for cs, m := range cfg.Saver {
+		if !listed[m] && cfg.Models[cs] == "" { // the Saver mix's model left the list: the subtitle model
+			if cfg.Replaced == nil {
+				cfg.Models, cfg.Replaced = maps.Clone(cfg.Models), map[string]string{}
+			}
+			cfg.Saver = maps.Clone(cfg.Saver)
+			delete(cfg.Saver, cs)
+			cfg.Replaced[cs] = m
+		}
+	}
+	for _, cs := range Cases {
+		m := cfg.Models[cs]
+		if m == "" || m == ModelOff || listed[m] {
+			continue
+		}
+		to := cfg.Defaults[cs]
+		if to == m || (to != "" && !listed[to]) {
+			if !inherits(cs) {
+				continue // nothing better to use: the call fails as before
+			}
+			to = "" // the model the case inherits
+		}
+		if cfg.Replaced == nil { // the first change: don't touch the caller's map
+			cfg.Models = maps.Clone(cfg.Models)
+			cfg.Replaced = map[string]string{}
+		}
+		cfg.Models[cs] = to
+		cfg.Replaced[cs] = m
+		s.warnMu.Lock()
+		if !s.warned[cs+"|"+m] {
+			if s.warned == nil {
+				s.warned = map[string]bool{}
+			}
+			s.warned[cs+"|"+m] = true
+			slog.Warn("ai model no longer listed, using the fallback", "case", cs, "model", m, "fallback", cfg.Model(cs))
+		}
+		s.warnMu.Unlock()
+	}
+}
+
+// inherits reports whether an empty model setting of the case means another
+// case's model.
+func inherits(cs string) bool {
+	return cs == CaseDraft || cs == CaseSubtitle || strings.HasPrefix(cs, CaseSubtitle+"_")
+}
 
 // Client returns a client with the configured key, or ErrNoKey.
 func (s *Service) Client(ctx context.Context) (*Client, Config, error) {
-	cfg, err := s.config(ctx)
+	cfg, err := s.Config(ctx)
 	if err != nil {
 		return nil, cfg, err
 	}

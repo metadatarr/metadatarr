@@ -73,6 +73,8 @@ const (
 	KeyAIReasoningSubtitleTranslate = "ai_reasoning_subtitle_translate"
 	KeyAIReasoningSubtitleReview    = "ai_reasoning_subtitle_review"
 	KeyAIReasoningSubtitleEscalate  = "ai_reasoning_subtitle_escalate"
+	KeyAISubtitleReviewScope        = "ai_subtitle_review_scope"
+	KeyAISubtitleMix                = "ai_subtitle_mix"
 	KeyAIWebSearch                  = "ai_web_search"
 	KeyAIWebMaxResults              = "ai_web_max_results"
 
@@ -91,6 +93,20 @@ const (
 
 // DefaultOpenRouterBaseURL is the OpenRouter API root.
 const DefaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
+
+// Default AI models. A configured model that OpenRouter no longer lists falls
+// back to these (#81).
+const (
+	DefaultAIModelTranslate = "google/gemini-3.1-flash-lite"
+	DefaultAIModelWeb       = "openai/gpt-4.1-mini"
+	DefaultAIModelLogo      = "google/gemini-2.5-flash-image"
+	// The Saver mix of the subtitle translation steps (#90, as metadatarr-ios#59),
+	// used by a step whose model is empty while ai_subtitle_mix is saver: a
+	// strong model where the output is small (bible, review), a cheap one for
+	// the translation itself.
+	DefaultAIModelSubtitleStrong = "anthropic/claude-sonnet-5.5"
+	DefaultAIModelSubtitleCheap  = "anthropic/claude-haiku-5.5"
+)
 
 // Definitions is the registry of every setting the application knows about.
 var Definitions = []Definition{
@@ -135,14 +151,14 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIModelTranslate,
 		Env:         "METADATARR_AI_MODEL_TRANSLATE",
-		Default:     "google/gemini-2.5-flash",
+		Default:     DefaultAIModelTranslate,
 		Description: "Model that translates TMDB's text into the target language.",
 		Options:     OptionsAIModels,
 	},
 	{
 		Key:         KeyAIModelWeb,
 		Env:         "METADATARR_AI_MODEL_WEB",
-		Default:     "openai/gpt-4.1-mini",
+		Default:     DefaultAIModelWeb,
 		Description: "Model that writes a description from a web search.",
 		Options:     OptionsAIModels,
 	},
@@ -155,7 +171,7 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIModelLogo,
 		Env:         "METADATARR_AI_MODEL_LOGO",
-		Default:     "google/gemini-2.5-flash-image",
+		Default:     DefaultAIModelLogo,
 		Description: "Image model for AI logos: redraws a logo larger or in another language, or from the poster (takes and returns an image). off turns AI logos off.",
 		Options:     OptionsAIModels,
 	},
@@ -168,20 +184,20 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIModelSubtitlePrepare,
 		Env:         "METADATARR_AI_MODEL_SUBTITLE_PREPARE",
-		Description: "Subtitle translation, prepare step: reads the whole script once and writes the translation bible (characters, tu/vous, glossary), reused by every episode of a show. Empty = same as the subtitle model; off skips the step.",
+		Description: "Subtitle translation, prepare step: reads the whole script once and writes the translation bible (characters, tu/vous, glossary), reused by every episode of a show's season. Empty = the Saver mix's model (ai_subtitle_mix saver) or the subtitle model (custom); off skips the step.",
 		Options:     OptionsAIModels,
 	},
 	{
 		Key:         KeyAIReasoningSubtitlePrepare,
 		Env:         "METADATARR_AI_REASONING_SUBTITLE_PREPARE",
-		Default:     "medium",
+		Default:     "low",
 		Description: "Subtitle translation, prepare step: reasoning effort (default = the model's own, none, low, medium or high). Reasoning tokens are billed as output.",
 		Validate:    oneOf("default", "none", "low", "medium", "high"),
 	},
 	{
 		Key:         KeyAIModelSubtitleTranslate,
 		Env:         "METADATARR_AI_MODEL_SUBTITLE_TRANSLATE",
-		Description: "Subtitle translation, translate step: translates the script in chunks of 100 cues; most of the output tokens, so most of the cost. Empty = same as the subtitle model; off skips the step.",
+		Description: "Subtitle translation, translate step: translates the script in chunks of 100 cues; most of the output tokens, so most of the cost. Empty = the Saver mix's model (ai_subtitle_mix saver) or the subtitle model (custom); off skips the step.",
 		Options:     OptionsAIModels,
 	},
 	{
@@ -194,20 +210,20 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIModelSubtitleReview,
 		Env:         "METADATARR_AI_MODEL_SUBTITLE_REVIEW",
-		Description: "Subtitle translation, review step: reviews the draft against the script and returns corrections only. Empty = same as the subtitle model; off skips the step.",
+		Description: "Subtitle translation, review step: reviews the draft against the script and returns corrections only, on the cues the checks flagged and 1 in 20 (ai_subtitle_review_scope). Empty = the Saver mix's model (ai_subtitle_mix saver) or the subtitle model (custom); off skips the step.",
 		Options:     OptionsAIModels,
 	},
 	{
 		Key:         KeyAIReasoningSubtitleReview,
 		Env:         "METADATARR_AI_REASONING_SUBTITLE_REVIEW",
-		Default:     "medium",
+		Default:     "low",
 		Description: "Subtitle translation, review step: reasoning effort (default = the model's own, none, low, medium or high). Reasoning tokens are billed as output.",
 		Validate:    oneOf("default", "none", "low", "medium", "high"),
 	},
 	{
 		Key:         KeyAIModelSubtitleEscalate,
 		Env:         "METADATARR_AI_MODEL_SUBTITLE_ESCALATE",
-		Description: "Subtitle translation, escalate step: rewrites the cues that still break a subtitle rule after the review. Empty = same as the subtitle model; off skips the step.",
+		Description: "Subtitle translation, escalate step: rewrites the cues that still break a subtitle rule after the review. Empty = the Saver mix's model (ai_subtitle_mix saver) or the subtitle model (custom); off skips the step.",
 		Options:     OptionsAIModels,
 	},
 	{
@@ -216,6 +232,20 @@ var Definitions = []Definition{
 		Default:     "low",
 		Description: "Subtitle translation, escalate step: reasoning effort (default = the model's own, none, low, medium or high). Reasoning tokens are billed as output.",
 		Validate:    oneOf("default", "none", "low", "medium", "high"),
+	},
+	{
+		Key:         KeyAISubtitleMix,
+		Env:         "METADATARR_AI_SUBTITLE_MIX",
+		Default:     "saver",
+		Description: "Subtitle translation: saver = a step with no model of its own uses the Saver mix (Claude Sonnet 5.5 prepares, reviews and escalates, Claude Haiku 5.5 translates); custom = it uses the subtitle model.",
+		Validate:    oneOf("saver", "custom"),
+	},
+	{
+		Key:         KeyAISubtitleReviewScope,
+		Env:         "METADATARR_AI_SUBTITLE_REVIEW_SCOPE",
+		Default:     "flagged",
+		Description: "Subtitle translation, review step: flagged = only the cues the checks flagged plus 1 in 20 (cheaper), all = every cue.",
+		Validate:    oneOf("flagged", "all"),
 	},
 	{
 		Key:         KeyAIWebSearch,

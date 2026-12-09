@@ -79,9 +79,18 @@ func TestDevHarness(t *testing.T) {
 	e.pms.SetAutoSynced(25, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour Neil, c'est Vincent"))))
 	e.pms.SetSubtitleText(30, string(subtitles.FormatSRT(track(2, 300, 0, "Bonjour"))))
 	e.pms.SetAutoSynced(30, string(subtitles.FormatSRT(track(2, 300, 0, "Bonjour"))))
-	for id, off := range map[int]int{21: 4000, 24: 0, 26: 1200} {
+	for id, off := range map[int]int{21: 4000, 26: 1200} {
 		e.pms.SetSubtitleText(id, string(subtitles.FormatSRT(track(1, 300, off, "Bonjour"))))
 	}
+	// #92: Dune's French slips on five lines (a short cut the alignment keeps), for the drift graph.
+	dune := track(1, 300, 0, "")
+	for i := range dune {
+		dune[i].Text = fmt.Sprintf("Ligne %d", i+1)
+		if i >= 120 && i < 125 {
+			dune[i].Start, dune[i].End = dune[i].Start+1800, dune[i].End+1800
+		}
+	}
+	e.pms.SetSubtitleText(24, string(subtitles.FormatSRT(dune)))
 	lines := []string{"Where were you?", "I waited all night.", "It's snowing again.", "Nobody saw anything.", "We should call the chief."}
 	fargo, human := track(3, 300, 0, ""), track(3, 300, 0, "")
 	for i := range fargo {
@@ -167,6 +176,9 @@ func TestDevHarness(t *testing.T) {
 			Pricing: ai.Pricing{Prompt: "0.0000001", Completion: "0.0000005", InputCacheRead: "0.00000001", InputCacheWrite: "0.000000125"}},
 		ai.Model{ID: "anthropic/claude-haiku-5.5:batch", Name: "Anthropic: Claude Haiku 5.5 (batch)", Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.00000005", Completion: "0.00000025", InputCacheRead: "0.000000005", InputCacheWrite: "0.0000000625"}},
+		// The Saver mix's strong model (#90).
+		ai.Model{ID: "anthropic/claude-sonnet-5.5", Name: "Anthropic: Claude Sonnet 5.5", Architecture: text,
+			Pricing: ai.Pricing{Prompt: "0.000002", Completion: "0.00001", InputCacheRead: "0.0000002", InputCacheWrite: "0.0000025"}},
 		ai.Model{ID: "deepseek/deepseek-v4.1-flash", Name: "DeepSeek: V4.1 Flash", Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.000000051", Completion: "0.000000567", InputCacheRead: "0.000000018"}},
 		ai.Model{ID: "deepseek/deepseek-v4.1-flash:batch", Name: "DeepSeek: V4.1 Flash (batch)", Architecture: text,
@@ -180,6 +192,9 @@ func TestDevHarness(t *testing.T) {
 	e.opensubs.Add(
 		opensubtitlestest.Sub{FileID: 1, FileName: "br.fr.srt", Release: "Blade Runner 1982 Final Cut", Language: "fr",
 			Text: string(subtitles.FormatSRT(track(1, 300, -900, "Bonjour")))},
+		// #88: the 2017 sequel's file, which the release-name check never downloads.
+		opensubtitlestest.Sub{FileID: 3, FileName: "Blade.Runner.2049.2017.fr.srt", Release: "Blade Runner 2049 2017 Final Cut", Language: "fr",
+			Downloads: 5000, Text: string(subtitles.FormatSRT(track(1, 300, 0, "Autre film")))},
 		opensubtitlestest.Sub{FileID: 2, FileName: "dark.s01e02.fr.srt", Release: "Dark Épisode 2 WEB", Language: "fr",
 			Text: string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour")))})
 	e.opensubs.SetQuota(1, "2099-01-01T06:30:00.000Z")
