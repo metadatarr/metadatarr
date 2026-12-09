@@ -180,6 +180,9 @@ func TestDevHarness(t *testing.T) {
 	e.opensubs.Add(
 		opensubtitlestest.Sub{FileID: 1, FileName: "br.fr.srt", Release: "Blade Runner 1982 Final Cut", Language: "fr",
 			Text: string(subtitles.FormatSRT(track(1, 300, -900, "Bonjour")))},
+		// #88: the 2017 sequel's file, which the release-name check never downloads.
+		opensubtitlestest.Sub{FileID: 3, FileName: "Blade.Runner.2049.2017.fr.srt", Release: "Blade Runner 2049 2017 Final Cut", Language: "fr",
+			Downloads: 5000, Text: string(subtitles.FormatSRT(track(1, 300, 0, "Autre film")))},
 		opensubtitlestest.Sub{FileID: 2, FileName: "dark.s01e02.fr.srt", Release: "Dark Épisode 2 WEB", Language: "fr",
 			Text: string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour")))})
 	e.opensubs.SetQuota(1, "2099-01-01T06:30:00.000Z")
