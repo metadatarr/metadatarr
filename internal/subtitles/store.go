@@ -36,6 +36,11 @@ type Draft struct {
 	AIMismatches []string `json:"ai_mismatches"`
 	AICheckedAt  string   `json:"ai_checked_at"`
 	SavedAt      string   `json:"saved_at"`
+	// Origin (#100): who wrote it to Plex (WrittenByYou, WrittenByAIChecks),
+	// its AI checks score (-1: none) and when you marked it checked.
+	WrittenBy string `json:"written_by"`
+	AIScore   int    `json:"ai_score"`
+	CheckedAt string `json:"checked_at"`
 	CreatedAt    string   `json:"created_at"`
 	UpdatedAt    string   `json:"updated_at"`
 }
@@ -68,13 +73,14 @@ func (s *Store) Create(ctx context.Context, d *Draft) error {
 }
 
 const draftCols = `id, rating_key, lang, source, reference_id, reference, raw, cues, fit, plex_stream_id, raw_stream_id, film_ms,
-	ai_mismatches, ai_checked_at, saved_at, created_at, updated_at`
+	ai_mismatches, ai_checked_at, saved_at, created_at, updated_at, written_by, ai_score, checked_at`
 
 func scanDraft(row interface{ Scan(...any) error }, withCues bool) (Draft, error) {
 	var d Draft
 	var ref, raw, cues, fit, mismatches string
 	if err := row.Scan(&d.ID, &d.RatingKey, &d.Lang, &d.Source, &d.ReferenceID, &ref, &raw, &cues, &fit,
-		&d.PlexStreamID, &d.RawStreamID, &d.FilmMS, &mismatches, &d.AICheckedAt, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		&d.PlexStreamID, &d.RawStreamID, &d.FilmMS, &mismatches, &d.AICheckedAt, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt,
+		&d.WrittenBy, &d.AIScore, &d.CheckedAt); err != nil {
 		return d, err
 	}
 	err := errors.Join(json.Unmarshal([]byte(fit), &d.Fit), json.Unmarshal([]byte(mismatches), &d.AIMismatches))
@@ -130,11 +136,28 @@ func (s *Store) SaveMatch(ctx context.Context, d *Draft, mismatches []string) er
 	return affected(res, err)
 }
 
-// MarkSaved records the Plex stream a draft was uploaded as.
-func (s *Store) MarkSaved(ctx context.Context, d *Draft, streamID int) error {
-	d.PlexStreamID, d.SavedAt = streamID, s.stamp()
-	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET plex_stream_id = ?, saved_at = ? WHERE id = ? AND rating_key = ?`,
-		streamID, d.SavedAt, d.ID, d.RatingKey)
+// Who wrote a draft to Plex (#100).
+const (
+	WrittenByYou      = "you"
+	WrittenByAIChecks = "ai_checks"
+)
+
+// MarkSaved records the Plex stream a draft was uploaded as, who wrote it and
+// its AI checks score (-1: none). A draft you save counts as checked by you.
+func (s *Store) MarkSaved(ctx context.Context, d *Draft, streamID int, by string, aiScore int) error {
+	d.PlexStreamID, d.SavedAt, d.WrittenBy, d.AIScore, d.CheckedAt = streamID, s.stamp(), by, aiScore, ""
+	if by == WrittenByYou {
+		d.CheckedAt = d.SavedAt
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET plex_stream_id = ?, saved_at = ?, written_by = ?, ai_score = ?, checked_at = ?
+		WHERE id = ? AND rating_key = ?`, streamID, d.SavedAt, by, aiScore, d.CheckedAt, d.ID, d.RatingKey)
+	return affected(res, err)
+}
+
+// MarkChecked records that you kept a track written without a review.
+func (s *Store) MarkChecked(ctx context.Context, d *Draft) error {
+	d.CheckedAt = s.stamp()
+	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET checked_at = ? WHERE id = ? AND rating_key = ?`, d.CheckedAt, d.ID, d.RatingKey)
 	return affected(res, err)
 }
 

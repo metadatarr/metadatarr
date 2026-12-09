@@ -436,6 +436,10 @@ export type SubtitleDraft = {
 	ai_mismatches: string[]; // line texts the AI match check flagged (#20)
 	ai_checked_at: string; // '' = never checked
 	saved_at: string;
+	// Origin (#100): who wrote it to Plex, its AI checks score (-1: none), when you checked it.
+	written_by: '' | 'you' | 'ai_checks';
+	ai_score: number;
+	checked_at: string;
 	created_at: string;
 	updated_at: string;
 };

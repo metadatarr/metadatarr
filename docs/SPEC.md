@@ -877,6 +877,14 @@ the source of an **AI translation** (#20).
   put back, the item refreshed and its checks recomputed): status `written`.
   Otherwise the draft waits for review with `ai_score`, `ai_verdict` and
   `ai_reason` (`ai_score` -1: not checked, e.g. the AI call failed).
+  **Where each track came from** (#100): a draft written to Plex records
+  `written_by` (`you`: the save route, checked by you at once; `ai_checks`: this
+  batch), `ai_score` and `checked_at`. The studio shows a card for each track
+  written by AI checks and not checked yet (its score, file, sync, when):
+  **Keep · checked by me** (`POST …/drafts/{id}/keep`, local only), **Check**
+  (opens it) and **Reject…** (the track's delete, confirmed); and "All subtitle
+  tracks" with each track's origin: ✦ Written by AI checks, ✦ AI translation ·
+  checked by you, Downloaded · checked by you, Not from Metadatarr.
   Applying a draft that replaces an out-of-sync subtitle selects it in Plex
   (the old track stays; delete it from the studio). An episode with no result
   under its own ids is searched again under its show's ids with its season

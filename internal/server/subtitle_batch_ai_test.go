@@ -110,4 +110,24 @@ func TestSubtitleBatchAIChecks(t *testing.T) {
 			t.Errorf("%s: %d French tracks on Plex, want %d (%+v)", key, n, want, info.Streams)
 		}
 	}
+	// Origin (#100): the draft says the AI checks wrote it, not checked yet; Keep marks it.
+	var info struct {
+		Drafts []subtitles.Draft `json:"drafts"`
+	}
+	e.do(http.MethodGet, "/api/items/201/subtitles?lang=fr", "").decode(t, &info)
+	if len(info.Drafts) != 1 || info.Drafts[0].WrittenBy != subtitles.WrittenByAIChecks || info.Drafts[0].AIScore < subtitles.AutoWriteScore ||
+		info.Drafts[0].CheckedAt != "" || info.Drafts[0].PlexStreamID == 0 {
+		t.Fatalf("201 drafts = %+v", info.Drafts)
+	}
+	var kept draftResponse
+	if r := e.do(http.MethodPost, "/api/items/201/subtitles/drafts/"+info.Drafts[0].ID+"/keep", ""); r.Code != http.StatusOK {
+		t.Fatalf("keep = %d %s", r.Code, r.Body)
+	} else if r.decode(t, &kept); kept.Draft.CheckedAt == "" {
+		t.Errorf("kept = %+v", kept.Draft)
+	}
+	// A draft never written can't be kept.
+	b = e.waitBatch()
+	if r := e.do(http.MethodPost, "/api/items/202/subtitles/drafts/"+batchItem(t, b, "202").DraftID+"/keep", ""); r.Code != http.StatusConflict {
+		t.Errorf("keep an unsaved draft = %d %s", r.Code, r.Body)
+	}
 }

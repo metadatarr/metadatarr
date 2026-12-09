@@ -673,7 +673,7 @@ func (s *Server) writeCheckedDraft(ctx context.Context, st *studio, it *subtitle
 		return err
 	}
 	name := subtitleName(st.fileTitle(), d.Lang, false, false, false)
-	if err := s.uploadDraft(ctx, st.pms, st, &d, name, false); err != nil {
+	if err := s.uploadDraft(ctx, st.pms, st, &d, name, false, subtitles.WrittenByAIChecks, it.AIScore); err != nil {
 		return err
 	}
 	if err := s.scanner.RefreshItem(ctx, it.RatingKey); err != nil {
