@@ -21,6 +21,9 @@ import (
 // "FR <text>") and, for a match check, flags the pairs whose subtitle starts
 // with "Wrong".
 func fakeSubtitleModel(req ai.ChatRequest) aitest.Answer {
+	if strings.HasPrefix(req.Messages[0].Content, "Subtitle check.") {
+		return fakeAICheck(req)
+	}
 	if strings.HasPrefix(req.Messages[0].Content, "You check") {
 		var pairs []struct {
 			N        int    `json:"n"`

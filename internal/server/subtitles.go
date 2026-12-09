@@ -662,54 +662,60 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 	}
 	name := subtitleName(st.fileTitle(), d.Lang, body.Forced, body.HearingImpaired, strings.HasPrefix(d.Source, aiSourcePrefix))
 	s.writeToPlex(w, r, func(pms *plex.PMS) error {
-		ctx := r.Context()
-		before, err := pms.Item(ctx, d.RatingKey)
-		if err != nil {
-			return err
-		}
-		// Every part, even one without subtitles: Plex may attach the upload there.
-		prev, known := map[int]int{}, map[int]bool{}
-		for _, m := range before.Media {
-			for _, p := range m.Part {
-				prev[p.ID] = 0
-			}
-		}
-		for _, x := range subtitleStreams(before) {
-			known[x.ID] = true
-			if x.Selected {
-				prev[x.PartID] = x.ID
-			}
-		}
-		if err := pms.UploadSubtitle(ctx, d.RatingKey, name, subtitles.FormatSRT(d.Cues)); err != nil {
-			return err
-		}
-		// Uploaded: from here on failures are logged, not reported as a refusal
-		// (a retry would upload a second copy).
-		if !body.Select {
-			for part, id := range prev {
-				if err := pms.SelectSubtitle(ctx, part, id); err != nil {
-					slog.Warn("restore subtitle selection", "item", d.RatingKey, "part", part, "err", err)
-				}
-			}
-		}
-		newID := 0
-		var streams []subtitleStream
-		if after, err := pms.Item(ctx, d.RatingKey); err != nil {
-			slog.Warn("re-read item after subtitle upload", "item", d.RatingKey, "err", err)
-		} else {
-			streams = subtitleStreams(after)
-			for _, x := range streams {
-				if !known[x.ID] && newID == 0 {
-					newID = x.ID
-				}
-			}
-		}
-		if err := s.subtitles.MarkSaved(ctx, &d, newID); err != nil {
-			slog.Error("mark subtitle draft saved", "err", err)
-		}
-		s.remeasureSync(ctx, st, streams)
-		return nil
+		return s.uploadDraft(r.Context(), pms, st, &d, name, body.Select)
 	})
+}
+
+// uploadDraft uploads the draft to Plex as the item's own track named name,
+// puts Plex's subtitle selection back unless sel, marks the draft saved and
+// measures the sync again. Shared by the save route and Download with AI checks (#94).
+func (s *Server) uploadDraft(ctx context.Context, pms *plex.PMS, st *studio, d *subtitles.Draft, name string, sel bool) error {
+	before, err := pms.Item(ctx, d.RatingKey)
+	if err != nil {
+		return err
+	}
+	// Every part, even one without subtitles: Plex may attach the upload there.
+	prev, known := map[int]int{}, map[int]bool{}
+	for _, m := range before.Media {
+		for _, p := range m.Part {
+			prev[p.ID] = 0
+		}
+	}
+	for _, x := range subtitleStreams(before) {
+		known[x.ID] = true
+		if x.Selected {
+			prev[x.PartID] = x.ID
+		}
+	}
+	if err := pms.UploadSubtitle(ctx, d.RatingKey, name, subtitles.FormatSRT(d.Cues)); err != nil {
+		return err
+	}
+	// Uploaded: from here on failures are logged, not reported as a refusal
+	// (a retry would upload a second copy).
+	if !sel {
+		for part, id := range prev {
+			if err := pms.SelectSubtitle(ctx, part, id); err != nil {
+				slog.Warn("restore subtitle selection", "item", d.RatingKey, "part", part, "err", err)
+			}
+		}
+	}
+	newID := 0
+	var streams []subtitleStream
+	if after, err := pms.Item(ctx, d.RatingKey); err != nil {
+		slog.Warn("re-read item after subtitle upload", "item", d.RatingKey, "err", err)
+	} else {
+		streams = subtitleStreams(after)
+		for _, x := range streams {
+			if !known[x.ID] && newID == 0 {
+				newID = x.ID
+			}
+		}
+	}
+	if err := s.subtitles.MarkSaved(ctx, d, newID); err != nil {
+		slog.Error("mark subtitle draft saved", "err", err)
+	}
+	s.remeasureSync(ctx, st, streams)
+	return nil
 }
 
 // remeasureSync measures the sync again after the item's subtitles changed

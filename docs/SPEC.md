@@ -850,6 +850,16 @@ the source of an **AI translation** (#20).
   selected rows (#59). Rows with no subtitle, *Out of sync* or *Measure
   failed* are taken (the page is titled "Find subtitles"); the others are
   left out, and an item with an embedded subtitle in the language is skipped.
+  `"mode"` (#94): `"manual"` (default, every file waits for review) or
+  `"ai_checks"` (**Download with AI checks**, refused with `409` until an
+  OpenRouter key and a subtitle model are set): the item's best timed draft gets
+  the AI check (below, "AI checks score"); a `wrong_file` verdict deletes the
+  draft and the next result is tried ("the AI check says every file found is
+  for another film or episode" when none is left); a score of 85 or more, with
+  the sync at the threshold, is uploaded like the save route (the selection
+  put back, the item refreshed and its checks recomputed): status `written`.
+  Otherwise the draft waits for review with `ai_score`, `ai_verdict` and
+  `ai_reason` (`ai_score` -1: not checked, e.g. the AI call failed).
   Applying a draft that replaces an out-of-sync subtitle selects it in Plex
   (the old track stays; delete it from the studio). An episode with no result
   under its own ids is searched again under its show's ids with its season
@@ -979,7 +989,12 @@ the source of an **AI translation** (#20).
   "Written by AI checks": the user can keep it (verified by you) or reject it
   (the track is deleted after a confirmation). Below 85, and in a batch
   started with **Download with manual check**, nothing is written until the
-  user validates the file. The server's batch fix does not write this way.
+  user validates the file. The server's batch fix does the same when started
+  in `ai_checks` mode (#94). The AI check is the iOS prompt: 10 consecutive
+  reference lines (with letters) around 15 %, 50 % and 85 % of the reference,
+  each with the draft line aligned with it and the gap, one user message
+  (`index|reference|line|gap`), `max_tokens` 150, temperature 0, answer
+  `{"verdict", "confidence", "reason", "bad"}`; an invalid answer is retried once.
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
   tracks in 100 ms bins, FFT cross-correlation for each frame-rate ratio
   (1, 25/23.976, 24/23.976, 25/24 and their inverses), refined to 10 ms, then
