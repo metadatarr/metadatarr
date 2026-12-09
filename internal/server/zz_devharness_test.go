@@ -79,9 +79,18 @@ func TestDevHarness(t *testing.T) {
 	e.pms.SetAutoSynced(25, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour Neil, c'est Vincent"))))
 	e.pms.SetSubtitleText(30, string(subtitles.FormatSRT(track(2, 300, 0, "Bonjour"))))
 	e.pms.SetAutoSynced(30, string(subtitles.FormatSRT(track(2, 300, 0, "Bonjour"))))
-	for id, off := range map[int]int{21: 4000, 24: 0, 26: 1200} {
+	for id, off := range map[int]int{21: 4000, 26: 1200} {
 		e.pms.SetSubtitleText(id, string(subtitles.FormatSRT(track(1, 300, off, "Bonjour"))))
 	}
+	// #92: Dune's French slips on five lines (a short cut the alignment keeps), for the drift graph.
+	dune := track(1, 300, 0, "")
+	for i := range dune {
+		dune[i].Text = fmt.Sprintf("Ligne %d", i+1)
+		if i >= 120 && i < 125 {
+			dune[i].Start, dune[i].End = dune[i].Start+1800, dune[i].End+1800
+		}
+	}
+	e.pms.SetSubtitleText(24, string(subtitles.FormatSRT(dune)))
 	lines := []string{"Where were you?", "I waited all night.", "It's snowing again.", "Nobody saw anything.", "We should call the chief."}
 	fargo, human := track(3, 300, 0, ""), track(3, 300, 0, "")
 	for i := range fargo {
