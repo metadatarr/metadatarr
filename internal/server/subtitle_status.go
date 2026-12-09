@@ -209,9 +209,14 @@ func (s *Server) handleRecheckSubtitles(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, `body must be {"keys": ["…"]} (1 to 2000)`)
 		return
 	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"measuring": s.queueRecheck(body.Keys)})
+}
+
+// queueRecheck adds keys to the re-check queue and returns the rows in it.
+func (s *Server) queueRecheck(keys []string) []string {
 	q := &s.recheck
 	q.mu.Lock()
-	for _, k := range body.Keys {
+	for _, k := range keys {
 		if !slices.Contains(q.keys, k) {
 			q.keys = append(q.keys, k)
 		}
@@ -221,7 +226,7 @@ func (s *Server) handleRecheckSubtitles(w http.ResponseWriter, r *http.Request) 
 		go s.runRecheck()
 	}
 	q.mu.Unlock()
-	writeJSON(w, http.StatusAccepted, map[string]any{"measuring": q.measuring()})
+	return q.measuring()
 }
 
 func (s *Server) runRecheck() {
@@ -254,7 +259,7 @@ func (s *Server) recheckOne(ctx context.Context, key string) {
 	if err != nil {
 		return
 	}
-	st.noWholeFile = true
+	st.noWholeFile, st.audio = true, true
 	streams, err := st.streams(ctx)
 	if err != nil {
 		slog.Warn("re-check: read item", "item", key, "err", err)

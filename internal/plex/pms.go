@@ -3,6 +3,8 @@ package plex
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -504,6 +506,60 @@ func (p *PMS) open(ctx context.Context, path string, q url.Values, accept string
 		return nil, ErrUnauthorized
 	}
 	return nil, fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+}
+
+// Playing is the number of playback sessions on the server (/status/sessions). It only reads.
+func (p *PMS) Playing(ctx context.Context) (int, error) {
+	mc, err := p.get(ctx, "/status/sessions", nil)
+	if err != nil {
+		return 0, err
+	}
+	return mc.MediaContainer.Size, nil
+}
+
+// audioClipProfile, on top of the Chrome profile (its http target, MKV),
+// rules out AAC so that Plex picks its next codec, mono MP3; the video stays
+// copied as is (no CPU spent on it). PMS 1.43.5 refuses PCM (500).
+const audioClipProfile = "add-limitation(scope=videoAudioCodec&scopeName=aac&type=upperBound&name=audio.channels&value=0)" +
+	"+add-limitation(scope=videoAudioCodec&scopeName=mp3&type=upperBound&name=audio.channels&value=1)"
+
+// AudioClip streams an item's audio from offset (ms) through Plex's
+// transcoder (see audioClipProfile), with the file's own timestamps
+// (copyts). Plex wants a decision for the session before it starts. The
+// caller reads what it needs, then closes: Close also stops the transcode.
+// It only reads.
+func (p *PMS) AudioClip(ctx context.Context, ratingKey string, offsetMS int) (io.ReadCloser, error) {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	session := hex.EncodeToString(b[:])
+	q := url.Values{"path": {"/library/metadata/" + ratingKey}, "protocol": {"http"}, "offset": {strconv.FormatFloat(float64(offsetMS)/1000, 'f', 3, 64)},
+		"copyts": {"1"}, "directPlay": {"0"}, "directStream": {"1"}, "directStreamAudio": {"0"}, "fastSeek": {"1"},
+		"mediaIndex": {"0"}, "partIndex": {"0"}, "location": {"lan"}, "session": {session}, "X-Plex-Platform": {"Chrome"},
+		"X-Plex-Session-Identifier": {session}, "X-Plex-Client-Profile-Extra": {audioClipProfile}}
+	if err := p.send(ctx, http.MethodGet, "/video/:/transcode/universal/decision", q); err != nil {
+		return nil, err
+	}
+	resp, err := p.open(ctx, "/video/:/transcode/universal/start", q, "*/*")
+	if err != nil {
+		return nil, err
+	}
+	return &transcode{ReadCloser: resp.Body, stop: func() {
+		// A fresh context: the caller's may be done already.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = p.send(ctx, http.MethodGet, "/video/:/transcode/universal/stop", url.Values{"session": {session}})
+	}}, nil
+}
+
+type transcode struct {
+	io.ReadCloser
+	stop func()
+}
+
+func (t *transcode) Close() error {
+	err := t.ReadCloser.Close()
+	t.stop()
+	return err
 }
 
 // UploadSubtitle uploads an SRT file (the request body) to an item, the way

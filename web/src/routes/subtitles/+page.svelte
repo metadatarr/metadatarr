@@ -82,7 +82,7 @@
 		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
 		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was not measured yet. Metadatarr measures it in the background after each scan (it only reads from Plex); a file whose index does not list its subtitles needs a Re-check click (it reads the whole file).' },
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more, or it has no reference but was validated: Plex sync moved it by 0.5 s at most and it names the film's characters (TMDB), or you marked it in the studio. A new file is no longer validated.` },
-		{ value: 'no_reference', label: 'No reference', hint: 'No usable subtitle in another language (a text one, or PGS in an MKV for its timing; VobSub cannot be read): a new subtitle cannot be timed or checked, nor the existing one measured, and AI cannot translate. Add one in Plex, e.g. an English .srt, then re-check.' },
+		{ value: 'no_reference', label: 'No reference', hint: 'No usable subtitle in another language (a text one, or PGS in an MKV for its timing; VobSub cannot be read): AI cannot translate. Find on OpenSubtitles or with Plex search scores the candidates on clips of the audio, and Re-check scores an existing subtitle that way (the audio spot-check). Or add a subtitle in Plex, e.g. an English .srt, then re-check.' },
 		{ value: 'forced_only', label: 'Forced only', hint: 'The only subtitle in the library language is forced (a few lines, for foreign dialogue): there is no full subtitle to measure.' },
 		{ value: 'all', label: 'All', hint: 'Every movie and episode.' }
 	]);
@@ -237,8 +237,9 @@
 	const readySelected = $derived(rows.filter((r) => selected.has(r.rating_key) && r.state === 'ready').map((r) => r.rating_key));
 	// Find a subtitle for the selected rows without one, out of sync or not measurable: the batch
 	// fix downloads the best OpenSubtitles.com candidates and measures their sync (drafts only).
+	// Without a reference (#75), the candidates are scored on clips of the audio.
 	const findable = $derived(rows.filter((r) => selected.has(r.rating_key) &&
-		['missing', 'missing_audio', 'desync', 'error'].includes(r.state)).map((r) => r.rating_key));
+		['missing', 'missing_audio', 'missing_no_ref', 'no_reference', 'desync', 'error'].includes(r.state)).map((r) => r.rating_key));
 	const findSelected = () => startBatch(findable);
 
 	// Re-check of the selected rows: queued on the server, measured in the background.
@@ -344,11 +345,11 @@
 		{#if s === 'missing_audio'}<span class="block text-xs text-muted">{flag(r.lang)} audio: a warning only</span>{/if}
 		{#if noRef(r)}<span class="block text-xs text-muted">no subtitle (text, or PGS in the MKV) to time a new one against</span>
 		{:else if c?.reference_lang}<span class="block text-xs text-muted">timed against {c.reference_kind} {flag(c.reference_lang)} <SubFormat codec={c.reference_codec} /></span>{/if}
-	{:else if s === 'no_reference'}<span class="block text-xs text-muted">add a text or PGS subtitle in another language</span>
+	{:else if s === 'no_reference'}<span class="block text-xs text-muted">Re-check scores it on the audio</span>
 	{:else if s === 'validated'}<span class="block text-xs text-muted">no reference: {r.validated === 'manual' ? 'checked by hand' : 'Plex sync and character names'}</span>
 	{:else if r.source === 'embedded'}<span class="block text-xs text-muted">embedded: in sync by design</span>
 	{:else if r.source === 'external'}<span class="block text-xs text-muted">
-		external {flag(r.lang)} vs {c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}
+		external {flag(r.lang)} vs {c!.reference_kind === 'audio' ? 'clips of the audio' : c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}
 		<SubFormat codec={c!.reference_codec} /></span>{/if}
 	{#if r.work?.state === 'skipped'}<span class="block max-w-48 text-xs text-muted">batch fix: {r.work.reason}</span>{/if}
 	{#if r.applied_at && s !== 'ready'}<span class="block text-xs text-muted">applied {new Date(r.applied_at).toLocaleDateString()}</span>{/if}
@@ -373,7 +374,7 @@
 	{:else if r.source !== 'embedded'}
 		<button type="button" class="{cls} rounded border border-line px-2 py-0.5 text-xs disabled:opacity-50"
 			disabled={checking.has(r.rating_key) || measuring.includes(r.rating_key)} onclick={() => check(r.rating_key)}
-			title="Measures the sync now (reads the subtitle and its reference from Plex)">
+			title="Measures the sync now (reads the subtitle and its reference from Plex; without a reference, clips of the audio)">
 			{checking.has(r.rating_key) || measuring.includes(r.rating_key) ? 'Measuring…' : 'Re-check'}
 		</button>
 	{/if}
@@ -480,6 +481,7 @@
 		<span><span class="rounded border border-line bg-sun px-1 py-0.5 font-bold text-on-fill">{flag('fr')}</span> scored track (library language)</span>
 		<span><span class="rounded border border-dashed border-current px-1 py-0.5">{flag('en')}</span> reference track it is compared with</span>
 		<span>An embedded subtitle is in sync by design: 100 %, no reference.</span>
+		<span>Without a reference, the sync is scored on up to 8 clips of 30 s of the audio (speech against the cues).</span>
 	</p>
 	<div class="mt-2 hidden overflow-x-auto card-sticker md:block">
 		<table class="w-full text-sm">
@@ -522,7 +524,7 @@
 						{#each kinds as k (k.kind)}<td class="max-w-36 p-2">{@render flags(r, k.kind)}</td>{/each}
 						<td class="p-2">{@render sync(r, s)}</td>
 						<td class="p-2">
-							{#if r.source !== 'embedded' && r.check?.status === 'checked'}{@render aligned(r)}{:else}<span class="text-muted">—</span>{/if}
+							{#if r.source !== 'embedded' && r.check?.status === 'checked' && r.check.reference_kind !== 'audio'}{@render aligned(r)}{:else}<span class="text-muted">—</span>{/if}
 						</td>
 					</tr>
 					{/if}
@@ -552,7 +554,7 @@
 								{#if r[k.kind].length}<span class="flex items-center gap-1">{k.label.replace(' subs', '')} {@render flags(r, k.kind)}</span>{/if}
 							{/each}
 						</div>
-						{#if r.source !== 'embedded' && r.check?.status === 'checked'}
+						{#if r.source !== 'embedded' && r.check?.status === 'checked' && r.check.reference_kind !== 'audio'}
 							<p class="text-xs"><span class="text-muted">After auto-alignment:</span> {@render aligned(r)}</p>
 						{/if}
 						{@render action(r, s, 'w-full py-1.5')}
@@ -580,7 +582,7 @@
 				title="Measures the sync of the selected rows again, in the background (only reads from Plex)">Re-check</button>
 			{#if findable.length}
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={findSelected}
-					title="Downloads the best OpenSubtitles.com candidates (up to 3 each, uses your download quota), aligns them and measures their sync: you review the drafts before anything is written to Plex">Find on OpenSubtitles ({findable.length})…</button>
+					title="Downloads the best OpenSubtitles.com candidates (up to 3 each, uses your download quota), aligns them and measures their sync (without a reference: on clips of the audio): you review the drafts before anything is written to Plex">Find on OpenSubtitles ({findable.length})…</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => confirmPlex(findable)}
 					title="Uses Plex's own subtitle search (no OpenSubtitles.com quota): writes to Plex, asks first">Find with Plex search ({findable.length})…</button>
 			{/if}
