@@ -1,6 +1,7 @@
 package aitest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -34,7 +35,7 @@ type Translator struct {
 
 var (
 	askTranslate = regexp.MustCompile(`(?s)Translate these cues of the script.*one for every cue from (\d+) to (\d+),`)
-	askReview    = regexp.MustCompile(`Draft translation of cues (\d+) to (\d+):`)
+	askReview    = regexp.MustCompile(`Draft translation of (?:cues (\d+) to (\d+)|the cues to review)`)
 	scriptLine   = regexp.MustCompile(`(?m)^(\d+)\|(.*)$`)
 )
 
@@ -72,6 +73,14 @@ func (tr *Translator) Reply(req ai.ChatRequest) Answer {
 		}
 		tr.mu.Unlock()
 		a.Text = b.String()
+	case strings.Contains(user, "Cues to review (number|source|draft translation"): // a review without the script (#90)
+		var b strings.Builder
+		for _, m := range scriptLine.FindAllStringSubmatch(user, -1) {
+			if f := strings.Split(m[2], "|"); len(f) >= 2 && strings.Contains(f[1], "Matrix") {
+				fmt.Fprintf(&b, "%s|%s|glossary\n", m[1], strings.ReplaceAll(f[1], "Matrix", "Matrice"))
+			}
+		}
+		a.Text = cmp.Or(b.String(), "NONE")
 	case askReview.MatchString(user):
 		var b strings.Builder
 		for _, m := range scriptLine.FindAllStringSubmatch(user[strings.Index(user, "Draft translation"):], -1) {

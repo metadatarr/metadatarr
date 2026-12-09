@@ -115,7 +115,7 @@ func newEnv(t *testing.T) *testEnv {
 	}
 	e.deps = Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
 		Checks: engine, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db),
-		OpenSubtitles: osSvc, PlexDownloadWait: time.Second}
+		OpenSubtitles: osSvc, PlexDownloadWait: time.Second, PlexSearchTimeout: 300 * time.Millisecond}
 	e.srv = httptest.NewServer(New(testUI(), e.deps))
 	t.Cleanup(e.srv.Close)
 	return e

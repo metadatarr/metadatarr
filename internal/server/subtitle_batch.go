@@ -171,19 +171,20 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 	}
 	file := fileOf(m)
 	var cands []subtitles.Candidate
+	plexFailed := "" // why Plex's search was given up for OpenSubtitles.com
 	var fetch func(subtitles.Candidate) ([]byte, string, int, time.Time, error)
 	if source == subtitles.BatchFromPlex {
-		res, err := st.pms.SearchSubtitles(ctx, it.RatingKey, it.Lang)
-		if err != nil {
+		var err error
+		if cands, err = s.searchPlexSubtitles(ctx, st, it.Lang); err != nil {
 			slog.Warn("subtitle batch: plex search", "item", it.RatingKey, "err", err)
-			return skip(it, plexSearchError(err))
-		}
-		for _, x := range res {
-			if id := cmp.Or(x.Key, x.SourceKey); id != "" {
-				cands = append(cands, subtitles.Candidate{Source: subtitles.SourcePlex, ID: id, Release: cmp.Or(x.Title, x.DisplayTitle),
-					Provider: x.ProviderTitle, Downloads: int(x.Score), HearingImpaired: x.HearingImpaired})
+			if !s.openSubtitlesConfigured(ctx) {
+				return skip(it, plexSearchError(err))
 			}
+			// Go on with OpenSubtitles.com (#88): Plex's search fails or hangs once its quota is used up.
+			source, plexFailed = subtitles.BatchFromOpenSubtitles, plexSearchError(err)
 		}
+	}
+	if source == subtitles.BatchFromPlex {
 		fetch = func(cand subtitles.Candidate) ([]byte, string, int, time.Time, error) {
 			inSync := func(data []byte) bool { // kept in Plex, below
 				raw, err := subtitles.Parse(data)
@@ -202,7 +203,7 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 		}
 		if cands, err = s.searchOpenSubtitles(ctx, st, c, m, file, it.Lang); err != nil {
 			slog.Warn("subtitle batch: opensubtitles search", "item", it.RatingKey, "err", err)
-			return skip(it, openSubtitlesError(err))
+			return skip(it, withPlexFailure(plexFailed, openSubtitlesError(err)))
 		}
 		fetch = func(cand subtitles.Candidate) ([]byte, string, int, time.Time, error) {
 			fileID, _ := strconv.ParseInt(cand.ID, 10, 64)
@@ -213,12 +214,32 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			return data, "OpenSubtitles: " + name, 0, time.Time{}, err
 		}
 	}
+	// A result whose name says another episode or film is not downloaded (#88),
+	// unless it matches the file's hash.
+	subtitles.CheckReleaseNames(cands, releaseWork(m))
+	found := len(cands)
+	var others []string
+	cands = slices.DeleteFunc(cands, func(c subtitles.Candidate) bool {
+		if c.NameCheck == subtitles.NameOther && !c.HashMatch {
+			if !slices.Contains(others, c.NameSays) {
+				others = append(others, c.NameSays)
+			}
+			return true
+		}
+		return false
+	})
 	subtitles.Rank(cands, file.release, file.fps)
 	if len(cands) == 0 {
-		if source == subtitles.BatchFromPlex {
+		switch {
+		case found > 0:
+			if len(others) > 3 {
+				others = append(others[:3], "…")
+			}
+			return skip(it, "every result names another episode or film ("+strings.Join(others, ", ")+")")
+		case source == subtitles.BatchFromPlex:
 			return skip(it, "no result in Plex's subtitle search")
 		}
-		return skip(it, "no candidate on OpenSubtitles.com")
+		return skip(it, withPlexFailure(plexFailed, "no candidate on OpenSubtitles.com"))
 	}
 	known := map[int]bool{} // the item's streams before Plex downloads anything
 	for _, x := range subtitleStreams(m) {
@@ -329,6 +350,23 @@ retry:
 		it.Reason = "best of " + strconv.Itoa(it.Tried) + " candidates scores " + strconv.Itoa(it.Score) + " %, below " + strconv.Itoa(st.threshold) + " %"
 	}
 	return time.Time{}
+}
+
+// withPlexFailure puts why Plex's search was given up in front of reason.
+func withPlexFailure(plexFailed, reason string) string {
+	if plexFailed == "" {
+		return reason
+	}
+	return plexFailed + "; " + reason
+}
+
+// openSubtitlesConfigured reports whether OpenSubtitles.com has a key.
+func (s *Server) openSubtitlesConfigured(ctx context.Context) bool {
+	if s.opensubs == nil {
+		return false
+	}
+	_, err := s.opensubs.Client(ctx)
+	return err == nil
 }
 
 // dropPlexDownloads deletes the external subtitles Plex added to the item

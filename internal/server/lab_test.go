@@ -27,13 +27,13 @@ func TestTranslationLab(t *testing.T) {
 			{ID: 14, StreamType: 3, Codec: "srt", LanguageCode: "fra", Key: "/library/streams/14"},
 		}}}}}})
 	e.pms.SetSubtitleText(14, string(subtitles.FormatSRT(human)))
-	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key"}`)
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
 	if st := e.scanAll(); st.Scan.Status != "completed" {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
 	e.ai.Reply = fakeSubtitleModel
-	variants := `[{"name":"A","steps":{"translate":{"model":"google/gemini-2.5-flash","reasoning":"none"},"review":{"model":"google/gemini-2.5-flash"}}},` +
-		`{"name":"B","steps":{"translate":{"model":"google/gemini-2.5-flash","reasoning":"low"},"review":{"model":"off"}}}]`
+	variants := `[{"name":"A","steps":{"translate":{"model":"google/gemini-3.1-flash-lite","reasoning":"none"},"review":{"model":"google/gemini-3.1-flash-lite"}}},` +
+		`{"name":"B","steps":{"translate":{"model":"google/gemini-3.1-flash-lite","reasoning":"low"},"review":{"model":"off"}}}]`
 
 	// Estimate: the default sample is 100 cues from the middle; no model call.
 	var est struct {

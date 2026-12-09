@@ -53,13 +53,15 @@ admin, and from then on only it can sign in.
 | `METADATARR_OPENROUTER_API_KEY` | — | Optional OpenRouter key: AI drafts of missing text |
 | `METADATARR_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenAI-compatible API root |
 | `METADATARR_ART_LANGS_POSTER` / `_BACKGROUND` / `_LOGO` / `_SQUARE` | all | Item page artwork languages per kind, e.g. `fr,en,none` (`none` = no text) |
-| `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-2.5-flash` | Model that translates TMDB's text |
+| `METADATARR_AI_MODEL_TRANSLATE` | `google/gemini-3.1-flash-lite` | Model that translates TMDB's text |
 | `METADATARR_AI_MODEL_WEB` | `openai/gpt-4.1-mini` | Model that writes a description from a web search |
 | `METADATARR_AI_MODEL_DRAFT` | same as translation | Model for drafts from the metadata only |
 | `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image` | Image model for AI logos: upscaled, translated or from the poster (`off` to disable) |
 | `METADATARR_AI_MODEL_SUBTITLE` | same as translation | Subtitle studio: model that checks a subtitle matches the film, and the default of the translation steps |
-| `METADATARR_AI_MODEL_SUBTITLE_PREPARE` / `_TRANSLATE` / `_REVIEW` / `_ESCALATE` | same as the subtitle model | Subtitle translation: model of each step (`off` skips it) |
-| `METADATARR_AI_REASONING_SUBTITLE_PREPARE` / `_TRANSLATE` / `_REVIEW` / `_ESCALATE` | `medium` / `none` / `medium` / `low` | Reasoning effort of each step: `default`, `none`, `low`, `medium` or `high` |
+| `METADATARR_AI_MODEL_SUBTITLE_PREPARE` / `_TRANSLATE` / `_REVIEW` / `_ESCALATE` | the Saver mix's | Subtitle translation: model of each step (`off` skips it) |
+| `METADATARR_AI_SUBTITLE_MIX` | `saver` | `saver`: a step with no model of its own uses Claude Sonnet 5.5 (prepare, review, escalate) or Claude Haiku 5.5 (translate); `custom`: the subtitle model |
+| `METADATARR_AI_SUBTITLE_REVIEW_SCOPE` | `flagged` | Review step: `flagged` (the cues the checks flagged, and 1 in 20) or `all` |
+| `METADATARR_AI_REASONING_SUBTITLE_PREPARE` / `_TRANSLATE` / `_REVIEW` / `_ESCALATE` | `low` / `none` / `low` / `low` | Reasoning effort of each step: `default`, `none`, `low`, `medium` or `high` |
 | `METADATARR_SUBTITLE_REFERENCE_LANGS` | `en` | Subtitle studio: reference track languages, in order of preference |
 | `METADATARR_SUBTITLE_SYNC_THRESHOLD` | `80` | Subtitle studio: sync quality (0-100) below which saving needs an override |
 | `METADATARR_OPENSUBTITLES_API_KEY` | — | Optional OpenSubtitles.com API key: subtitle studio candidates by file hash |

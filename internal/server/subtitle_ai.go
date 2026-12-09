@@ -145,8 +145,8 @@ func (s *Server) jobInput(ctx context.Context, st *studio, src translationSrc, l
 			in.Durations = append(in.Durations, c.End-c.Start)
 		}
 	}
-	if st.item.Show != nil {
-		in.BibleKey = "show:" + st.item.Show.RatingKey
+	if st.item.Show != nil { // one bible per season (#90): characters and terms change between seasons
+		in.BibleKey = fmt.Sprintf("show:%s:season:%d", st.item.Show.RatingKey, st.item.SeasonIndex)
 	}
 	return in
 }

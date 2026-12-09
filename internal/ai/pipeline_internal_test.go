@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -152,9 +153,15 @@ func TestEstimate(t *testing.T) {
 		byStep[s.Step] = s
 	}
 	tr, rv := byStep[StepTranslate], byStep[StepReview]
-	if tr.Requests != 7 || rv.Requests != 2 || tr.CachedTokens == 0 || tr.HasBatch || !rv.HasBatch ||
+	if tr.Requests != 7 || rv.Requests != 1 || tr.CachedTokens == 0 || tr.HasBatch || !rv.HasBatch ||
 		rv.BatchCost >= rv.Cost || tr.BatchCost != tr.Cost || e.BatchCost >= e.Cost || e.Cost <= 0 {
 		t.Errorf("steps = %+v", e.Steps)
+	}
+	// A full review (#90): every cue, in chunks of 600, costs more.
+	all := maps.Clone(steps)
+	all[StepReview] = StepConfig{Model: "a/strong", Scope: ReviewAll}
+	if full := estimate(in, all, "", models, nil); full.Steps[2].Requests != 2 || full.Steps[2].Cost <= rv.Cost*2 {
+		t.Errorf("full review = %+v, flagged %+v", full.Steps[2], rv)
 	}
 	// A reused bible: no prepare request.
 	if e := estimate(in, steps, `{"tone":"dry"}`, models, nil); !e.Steps[0].Reused || e.Steps[0].Requests != 0 {

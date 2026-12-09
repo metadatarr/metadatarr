@@ -176,6 +176,9 @@ func TestDevHarness(t *testing.T) {
 			Pricing: ai.Pricing{Prompt: "0.0000001", Completion: "0.0000005", InputCacheRead: "0.00000001", InputCacheWrite: "0.000000125"}},
 		ai.Model{ID: "anthropic/claude-haiku-5.5:batch", Name: "Anthropic: Claude Haiku 5.5 (batch)", Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.00000005", Completion: "0.00000025", InputCacheRead: "0.000000005", InputCacheWrite: "0.0000000625"}},
+		// The Saver mix's strong model (#90).
+		ai.Model{ID: "anthropic/claude-sonnet-5.5", Name: "Anthropic: Claude Sonnet 5.5", Architecture: text,
+			Pricing: ai.Pricing{Prompt: "0.000002", Completion: "0.00001", InputCacheRead: "0.0000002", InputCacheWrite: "0.0000025"}},
 		ai.Model{ID: "deepseek/deepseek-v4.1-flash", Name: "DeepSeek: V4.1 Flash", Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.000000051", Completion: "0.000000567", InputCacheRead: "0.000000018"}},
 		ai.Model{ID: "deepseek/deepseek-v4.1-flash:batch", Name: "DeepSeek: V4.1 Flash (batch)", Architecture: text,
@@ -189,6 +192,9 @@ func TestDevHarness(t *testing.T) {
 	e.opensubs.Add(
 		opensubtitlestest.Sub{FileID: 1, FileName: "br.fr.srt", Release: "Blade Runner 1982 Final Cut", Language: "fr",
 			Text: string(subtitles.FormatSRT(track(1, 300, -900, "Bonjour")))},
+		// #88: the 2017 sequel's file, which the release-name check never downloads.
+		opensubtitlestest.Sub{FileID: 3, FileName: "Blade.Runner.2049.2017.fr.srt", Release: "Blade Runner 2049 2017 Final Cut", Language: "fr",
+			Downloads: 5000, Text: string(subtitles.FormatSRT(track(1, 300, 0, "Autre film")))},
 		opensubtitlestest.Sub{FileID: 2, FileName: "dark.s01e02.fr.srt", Release: "Dark Épisode 2 WEB", Language: "fr",
 			Text: string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour")))})
 	e.opensubs.SetQuota(1, "2099-01-01T06:30:00.000Z")

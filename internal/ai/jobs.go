@@ -61,8 +61,8 @@ type JobInput struct {
 	Work      SubtitleWork `json:"work"`
 	Texts     []string     `json:"texts"`
 	Durations []int        `json:"durations"`
-	// BibleKey names the bible this job shares: "show:<key>" for a show's
-	// episodes, "item:<key>" for a film.
+	// BibleKey names the bible this job shares: "show:<key>:season:<n>" for
+	// the episodes of a season (#90), "item:<key>" for a film.
 	BibleKey string `json:"bible_key"`
 }
 
@@ -182,6 +182,10 @@ func (c Config) steps() map[string]StepConfig {
 	for _, st := range ModelSteps {
 		out[st] = StepConfig{Model: c.Model(subtitleCase(st)), Reasoning: c.Reasoning[st]}
 	}
+	if r := out[StepReview]; r.Model != "" {
+		r.Scope = cmp.Or(c.ReviewScope, ReviewFlagged)
+		out[StepReview] = r
+	}
 	return out
 }
 
@@ -189,7 +193,11 @@ func (c Config) steps() map[string]StepConfig {
 func modelsKey(steps map[string]StepConfig) string {
 	var parts []string
 	for _, st := range ModelSteps {
-		parts = append(parts, st+"="+steps[st].Model+"/"+steps[st].Reasoning)
+		k := st + "=" + steps[st].Model + "/" + steps[st].Reasoning
+		if sc := steps[st].Scope; sc != "" && sc != ReviewAll { // a full review keeps its key from before #90
+			k += "/" + sc
+		}
+		parts = append(parts, k)
 	}
 	return strings.Join(parts, ";")
 }
@@ -199,6 +207,19 @@ func (s *Service) wake() {
 	case s.jobs.wake <- struct{}{}:
 	default:
 	}
+}
+
+// bibleLabel names a bible key in the job log: "123", "show 45 season 2".
+func bibleLabel(key string) string {
+	key = strings.TrimPrefix(key, "item:")
+	if k, ok := strings.CutPrefix(key, "show:"); ok {
+		show, season, _ := strings.Cut(k, ":season:")
+		if season != "" {
+			return "show " + show + " season " + season
+		}
+		return "show " + show
+	}
+	return key
 }
 
 // bibleFor returns a stored bible for a job's key, language and model ("" if none).
@@ -391,7 +412,7 @@ func (s *Service) firstStep(ctx context.Context, j *Job) string {
 	}
 	if b, err := s.bibleFor(ctx, j.Input, m); err == nil && b != "" {
 		j.Bible = b
-		j.logf(s.now(), "prepare: reused the bible made for %s", strings.TrimPrefix(strings.TrimPrefix(j.Input.BibleKey, "show:"), "item:"))
+		j.logf(s.now(), "prepare: reused the bible made for %s", bibleLabel(j.Input.BibleKey))
 		return StepTranslate
 	}
 	return StepPrepare
@@ -686,10 +707,15 @@ func (s *Service) buildStep(j Job) []spec {
 				maxTokens: min(64000, mt)})
 		}
 	case StepReview:
-		for lo := 1; lo <= n; lo += reviewChunk {
-			hi := min(lo+reviewChunk-1, n)
-			specs = append(specs, spec{chunk: len(specs), nums: span(lo, hi), user: reviewMessage(j.Bible, lo, hi, out, j.Flags),
-				maxTokens: 16000 + room(j.Steps[StepReview])})
+		scope := j.Steps[StepReview].Scope
+		nums := reviewNums(n, j.Flags, scope)
+		for lo := 0; lo < len(nums); lo += reviewChunk {
+			part := nums[lo:min(lo+reviewChunk, len(nums))]
+			user := reviewMessage(j.Bible, part, out, j.Flags)
+			if scope != ReviewAll {
+				user = reviewPairsMessage(j.Input.Work, j.Bible, part, src, out, j.Flags)
+			}
+			specs = append(specs, spec{chunk: len(specs), nums: part, user: user, maxTokens: 16000 + room(j.Steps[StepReview])})
 		}
 	case StepEscalate:
 		if hard := hardFlags(j.Flags); len(hard) > 0 {
@@ -1021,7 +1047,7 @@ func chatRequest(prefix string, r JobRequest, structured bool) ChatRequest {
 	req := ChatRequest{Model: r.Model, Temperature: ptr(0.2), MaxTokens: r.MaxTokens, Messages: []Message{
 		{Role: "system", Content: prefix, Cache: strings.HasPrefix(r.Model, "anthropic/")},
 		{Role: "user", Content: r.User}}}
-	if r.Step == StepEscalate {
+	if r.Step == StepEscalate || r.Step == StepReview && strings.Contains(r.User, reviewPairsHeader) {
 		req.Messages = req.Messages[1:] // its message is the whole prompt: no script
 	}
 	if r.Reasoning != "" {

@@ -158,6 +158,9 @@ type PMS struct {
 	*httptest.Server
 	MachineID string
 	Token     string
+	// SearchHangs makes the subtitle search answer only when the request is
+	// cancelled, like a Plex whose subtitle quota is used up.
+	SearchHangs bool
 
 	mu           sync.Mutex
 	sections     []plex.Section
@@ -780,8 +783,12 @@ func (p *PMS) searchSubtitles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Lock()
-	res := p.searchable[r.PathValue("key")+"/"+q.Get("language")]
+	res, hangs := p.searchable[r.PathValue("key")+"/"+q.Get("language")], p.SearchHangs
 	p.mu.Unlock()
+	if hangs {
+		<-r.Context().Done()
+		return
+	}
 	list := []plex.SubtitleResult{}
 	for _, x := range res {
 		list = append(list, x.SubtitleResult)
