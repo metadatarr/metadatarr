@@ -156,6 +156,14 @@
 		}
 	}
 
+	// An item Plex holds more than once (#117): its external tracks per file, "French ×2".
+	function tracksOf(langs: string[]): string {
+		if (!langs.length) return 'No external subtitle';
+		const n = new Map<string, number>();
+		for (const l of langs) n.set(l, (n.get(l) ?? 0) + 1);
+		return 'External: ' + [...n].map(([l, k]) => `${langName(l)}${k > 1 ? ` ×${k}` : ''}`).join(', ');
+	}
+
 	// Delete external subtitles… (#115): counts first, deletes after the red button.
 	let deleting = $state<{ keys: string[]; lang: string; unit: string } | null>(null);
 	// Re-check: queued on the server, measured in the background.
@@ -265,6 +273,8 @@
 								<button type="button" class="text-left font-semibold hover:underline" onclick={() => toggleOpen(g.key)}>{g.title}</button>
 							{:else}
 								<a href={studio(g.rows[0])} class="font-semibold hover:underline">{g.title}</a>
+								{@const vs = g.rows[0].versions ?? []}
+								{#if vs.length > 1}<span class="ml-1 rounded-full border border-line bg-sky/40 px-2 text-xs" title={vs.map((v) => `${v.resolution || 'version'}: ${tracksOf(v.external)}`).join('\n')}>{vs.length} versions · {vs.map((v) => v.resolution).filter(Boolean).join(' / ')}</span>{/if}
 							{/if}
 							<span class="block truncate text-sm text-muted">{detail(g)}</span>
 						</div>
@@ -279,12 +289,22 @@
 						<ul class="border-t border-line/20 bg-paper/50 pb-1" aria-label="Episodes of {g.title} to fix">
 							{#each g.fix.toSorted((a, b) => (a.season_index ?? 0) - (b.season_index ?? 0) || (a.episode_index ?? 0) - (b.episode_index ?? 0)) as r (r.rating_key)}
 								{@const st = epState(r)}
+								{@const vs = r.versions ?? []}
 								<li class="flex items-center gap-3 py-1.5 pr-4 pl-[5.75rem] text-sm">
 									<span class="w-16 shrink-0 font-mono text-xs text-muted">{episodeCode(r)}</span>
-									<a href={studio(r)} class="min-w-0 flex-1 truncate hover:underline">{r.title}</a>
-									<span class="hidden w-40 truncate text-xs text-muted sm:block">{r.external.length ? `External: ${r.external.map(langName).join(', ')}` : 'No external subtitle'}</span>
+									<a href={studio(r)} class="min-w-0 flex-1 truncate hover:underline">{r.title}
+										{#if vs.length > 1}<span class="ml-2 rounded-full border border-line bg-sky/40 px-2 text-xs" title="Plex holds {vs.length} files of this episode">{vs.length} versions{vs[0].resolution ? ` · ${vs[0].resolution}` : ''}</span>{/if}</a>
+									<span class="hidden w-44 truncate text-xs text-muted sm:block">{vs.length > 1 ? tracksOf(vs[0].external) : r.external.length ? `External: ${r.external.map(langName).join(', ')}` : 'No external subtitle'}</span>
 									<a href={studio(r)} class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {st.cls}">{st.text}</a>
 								</li>
+								{#each vs.slice(1) as v, k (k)}
+									<li class="flex items-center gap-3 py-1 pr-4 pl-[5.75rem] text-sm" aria-label="{r.title}, version {k + 2}">
+										<span class="w-16 shrink-0"></span>
+										<span class="min-w-0 flex-1 truncate"><span class="ml-0 rounded-full border border-line bg-paper px-2 text-xs">{v.resolution || `Version ${k + 2}`}</span></span>
+										<span class="hidden w-44 truncate text-xs text-muted sm:block">{tracksOf(v.external)}</span>
+										<span class="w-[7.5rem]"></span>
+									</li>
+								{/each}
 							{/each}
 						</ul>
 					{/if}

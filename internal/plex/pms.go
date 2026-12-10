@@ -108,9 +108,11 @@ type Media struct {
 	ID int `json:"id"`
 	// HasVoiceActivity is set once Plex has run voice-activity analysis
 	// (needed by AutoSyncedSubtitle).
-	HasVoiceActivity bool   `json:"hasVoiceActivity"`
-	Duration         int    `json:"duration"` // ms
-	Part             []Part `json:"Part"`
+	HasVoiceActivity bool `json:"hasVoiceActivity"`
+	Duration         int  `json:"duration"` // ms
+	// VideoResolution is Plex's label for the file's resolution: "4k", "1080", "720", "sd".
+	VideoResolution string `json:"videoResolution"`
+	Part            []Part `json:"Part"`
 }
 
 // Metadata is a Plex item (movie, show, season, collection).

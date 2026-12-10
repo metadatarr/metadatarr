@@ -301,13 +301,24 @@
 	</div>
 {/snippet}
 
+<!-- An item Plex holds more than once (#117): a small badge, each file's external tracks on hover. -->
+{#snippet versions(r: SubtitleOverviewRow)}
+	{#if (r.versions?.length ?? 0) > 1}
+		<span class="ml-1 whitespace-nowrap rounded-full border border-line bg-sky/40 px-2 text-xs"
+			title={r.versions!.map((v) => `${v.resolution || 'version'}: ${v.external.length ? v.external.map(langName).join(', ') : 'no external subtitle'}`).join('\n')}>
+			{r.versions!.length} versions · {r.versions!.map((v) => v.resolution).filter(Boolean).join(' / ')}</span>
+	{/if}
+{/snippet}
+
 {#snippet title(r: SubtitleOverviewRow)}
 	{#if r.type === 'episode'}
 		<span class="text-xs text-muted">{episodeCode(r)}</span>
 		<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
+		{@render versions(r)}
 	{:else}
 		<a href="/items/{r.rating_key}" class="font-semibold hover:underline">{r.title}</a>
 		<span class="text-muted">{r.year || ''}</span>
+		{@render versions(r)}
 		{#if !library && libraries.length > 1}<span class="block text-xs text-muted">{r.library_title}</span>{/if}
 	{/if}
 {/snippet}

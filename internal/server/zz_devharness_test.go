@@ -140,7 +140,11 @@ func TestDevHarness(t *testing.T) {
 		for _, a := range audio {
 			streams = append(streams, plex.Stream{StreamType: 2, LanguageTag: a})
 		}
-		m.Media = []plex.Media{{Part: []plex.Part{{ID: 600, Stream: streams}}}}
+		m.Media = []plex.Media{{VideoResolution: "4k", Part: []plex.Part{{ID: 600, Stream: streams}}}}
+		if key == "20111" { // two versions (#117): a 1080p copy with two French tracks of its own
+			m.Media = append(m.Media, plex.Media{VideoResolution: "1080", Part: []plex.Part{{ID: 601, Stream: []plex.Stream{
+				st(40100, "en", true), st(30100, "fr", true), st(30101, "fr", true)}}}})
+		}
 		return m
 	}
 	e.pms.SetChildren("2010", episode("20101", 0, 1, "Making of", "", false, "de"))

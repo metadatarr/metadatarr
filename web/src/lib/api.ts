@@ -711,6 +711,8 @@ export type SubtitleOverviewRow = {
 	audio: string[]; // languages of the audio tracks
 	embedded: string[]; // languages of the full (not forced) embedded tracks
 	external: string[]; // and of the external ones
+	// One entry per file when Plex holds the item more than once (#117).
+	versions?: { resolution: string; external: string[]; embedded: string[] }[];
 	source: '' | 'embedded' | 'external'; // the kind of track check was scored on
 	scanned_at: string;
 	check: SyncCheck | null;

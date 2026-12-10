@@ -615,7 +615,12 @@ the source of an **AI translation** (#20).
   one row per show (its episodes to fix) or movie, most to fix first, with a
   badge and one action, **Auto download** (the plan) or **Open** (no reference).
   A show's row opens in place on its episodes to fix (#115: code, title, external
-  tracks, state; each opens the studio). Ticked rows (Shift-click for a range)
+  tracks, state; each opens the studio). An item Plex holds more than once (#117:
+  two Media, e.g. 2160p and 1080p; the scan records each file's resolution and
+  subtitle languages in `items.versions`, returned as `versions` when there are
+  two or more) shows a small "2 versions · 2160p" badge, and each other file on
+  a line of its own with its resolution and external tracks ("French ×2"); All
+  tracks shows the badge, each file's tracks on hover. Ticked rows (Shift-click for a range)
   share a bar: "Auto download (N)…", "✦ Translate with AI…", "Delete external
   subtitles…" (below) and "Re-check". **The plan** sheet for Auto download (#115,
   storyboard 03b) lists its steps (Plex's subtitle search, then OpenSubtitles.com

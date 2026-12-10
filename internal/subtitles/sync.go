@@ -108,6 +108,8 @@ type OverviewRow struct {
 	Audio        []string `json:"audio"`    // languages of the audio tracks
 	Embedded     []string `json:"embedded"` // languages of the full embedded subtitle tracks
 	External     []string `json:"external"` // and of the full external ones
+	// Versions: one entry per file when Plex holds the item more than once (#117).
+	Versions []Version `json:"versions,omitempty"`
 	// Source is the kind of the track Check was scored on: "embedded",
 	// "external", or "" when there is no score.
 	Source    string     `json:"source"`
@@ -244,7 +246,7 @@ func (s *Store) UnsavedDrafts(ctx context.Context) (map[string]bool, error) {
 func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]OverviewRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT i.rating_key, i.type, i.title, i.year, i.library_key, l.title,
 			COALESCE(gp.rating_key, ''), COALESCE(gp.title, ''), COALESCE(p.rating_key, ''), i.season_index, i.episode_index,
-			l.language, l.target_language, i.subtitle_languages, i.audio_languages, i.subtitle_embedded, i.subtitle_external, COALESCE(i.scanned_at, ''),
+			l.language, l.target_language, i.subtitle_languages, i.audio_languages, i.subtitle_embedded, i.subtitle_external, i.versions, COALESCE(i.scanned_at, ''),
 			c.lang, c.status, c.stream_id, c.stream_title, c.reference_id, c.reference_lang, c.reference_kind, c.reference_codec, c.score, c.aligned_score, c.fit, c.checked_at,
 			(SELECT COALESCE(MAX(d.saved_at), '') FROM subtitle_drafts d WHERE d.rating_key = i.rating_key),
 			COALESCE(v.lang, ''), COALESCE(v.stream_id, 0), COALESCE(v.source, '')
@@ -264,12 +266,12 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 	out := []OverviewRow{}
 	for rows.Next() {
 		var r OverviewRow
-		var libLang, target, subs, audio, embedded, external, vLang, vSource string
+		var libLang, target, subs, audio, embedded, external, versions, vLang, vSource string
 		var vStream int
 		var cLang, cStatus, cTitle, cFit, cAt, cRefLang, cRefKind, cRefCodec sql.NullString
 		var cStream, cRef, cScore, cAligned sql.NullInt64
 		if err := rows.Scan(&r.RatingKey, &r.Type, &r.Title, &r.Year, &r.LibraryKey, &r.LibraryTitle,
-			&r.ShowKey, &r.ShowTitle, &r.SeasonKey, &r.SeasonIndex, &r.EpisodeIndex, &libLang, &target, &subs, &audio, &embedded, &external,
+			&r.ShowKey, &r.ShowTitle, &r.SeasonKey, &r.SeasonIndex, &r.EpisodeIndex, &libLang, &target, &subs, &audio, &embedded, &external, &versions,
 			&r.ScannedAt, &cLang, &cStatus, &cStream, &cTitle, &cRef, &cRefLang, &cRefKind, &cRefCodec, &cScore, &cAligned, &cFit, &cAt, &r.AppliedAt,
 			&vLang, &vStream, &vSource); err != nil {
 			return nil, err
@@ -285,6 +287,15 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 		_ = json.Unmarshal([]byte(subs), &langs)
 		r.HasLang = slices.ContainsFunc(langs, func(l string) bool { return norm(l) == r.Lang })
 		r.Audio, r.Embedded, r.External = normList(audio, norm), normList(embedded, norm), normList(external, norm)
+		if versions != "" && versions != "[]" {
+			_ = json.Unmarshal([]byte(versions), &r.Versions)
+			for i := range r.Versions {
+				for j, l := range r.Versions[i].External {
+					r.Versions[i].External[j] = norm(l)
+				}
+				r.Versions[i].Embedded = normList(toJSONList(r.Versions[i].Embedded), norm)
+			}
+		}
 		if cStatus.Valid && cLang.String == r.Lang && (cStatus.String == SyncMissing) != r.HasLang {
 			r.Check = &SyncCheck{Lang: cLang.String, Status: cStatus.String, StreamID: int(cStream.Int64),
 				StreamTitle: cTitle.String, ReferenceID: int(cRef.Int64),
@@ -313,6 +324,18 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// Version is one file of an item Plex holds more than once (#117), as the scan records it.
+type Version struct {
+	Resolution string   `json:"resolution"`
+	External   []string `json:"external"` // languages, once per external track
+	Embedded   []string `json:"embedded"`
+}
+
+func toJSONList(l []string) string {
+	b, _ := json.Marshal(l)
+	return string(b)
 }
 
 // normList decodes a JSON list of language codes, normalised, deduplicated and sorted.
