@@ -152,7 +152,7 @@ func TestSubtitleCandidates(t *testing.T) {
 		SubtitleResult: plex.SubtitleResult{Key: plexKey, ProviderTitle: "OpenSubtitles", Title: "The.Matrix.1999.720p", Score: 40}, Text: "1"},
 		plextest.SearchResult{SubtitleResult: plex.SubtitleResult{Key: broken, ProviderTitle: "OpenSubtitles", Title: "Gone", Score: 1}})
 	before := len(e.pms.Writes())
-	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + broken}); r.Code != http.StatusBadGateway ||
+	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + broken}); r.Code != http.StatusFailedDependency ||
 		!strings.Contains(r.Body, "could not download this subtitle") {
 		t.Errorf("failed Plex download = %d %s", r.Code, r.Body)
 	}
@@ -162,13 +162,13 @@ func TestSubtitleCandidates(t *testing.T) {
 
 	// Plex too slow: a clear timeout.
 	e.pms.DownloadReads = 1000
-	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + plexKey}); r.Code != http.StatusGatewayTimeout ||
+	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + plexKey}); r.Code != http.StatusFailedDependency ||
 		!strings.Contains(r.Body, "has not added this subtitle yet") {
 		t.Errorf("slow Plex download = %d %s", r.Code, r.Body)
 	}
 	// Listed but its file not served yet.
 	e.pms.DownloadReads, e.pms.DownloadFileReads = 0, 1000
-	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + plexKey}); r.Code != http.StatusGatewayTimeout ||
+	if r := e.postDraft(map[string]string{"lang": "fr", "candidate": "plex:" + plexKey}); r.Code != http.StatusFailedDependency ||
 		!strings.Contains(r.Body, "open its chip") {
 		t.Errorf("slow Plex file = %d %s", r.Code, r.Body)
 	}

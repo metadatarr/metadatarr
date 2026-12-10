@@ -254,7 +254,19 @@ func (st *studio) readTrackOf(ctx context.Context, streams []subtitleStream, id 
 		return nil, &apiError{http.StatusBadRequest, "not one of this item's readable subtitle tracks"}
 	}
 	if streams[i].Kind == "embedded" {
-		return st.readEmbedded(ctx, streams[i])
+		data, apiErr := st.readEmbedded(ctx, streams[i])
+		if apiErr == nil || apiErr.status == http.StatusConflict { // 409: a whole-file read is under way
+			return data, apiErr
+		}
+		// An item with two versions (#108): the old one's file is often gone
+		// while Plex still lists it. The same track of another version will do.
+		for _, twin := range twinTracks(streams, streams[i]) {
+			if d, err := st.readEmbedded(ctx, twin); err == nil {
+				slog.Info("read the same track from another version", "item", st.item.RatingKey, "stream", id, "from", twin.ID)
+				return d, nil
+			}
+		}
+		return nil, apiErr
 	}
 	data, err := st.pms.SubtitleText(ctx, id)
 	if err != nil {
@@ -262,6 +274,19 @@ func (st *studio) readTrackOf(ctx context.Context, streams []subtitleStream, id 
 		return nil, &apiError{http.StatusBadGateway, "Plex could not serve the subtitle track"}
 	}
 	return data, nil
+}
+
+// twinTracks are the embedded tracks of the item's other versions that look
+// like x: same language, codec, title, forced and SDH flags.
+func twinTracks(streams []subtitleStream, x subtitleStream) []subtitleStream {
+	var out []subtitleStream
+	for _, y := range streams {
+		if y.PartID != x.PartID && y.Kind == "embedded" && y.Readable && y.Language == x.Language &&
+			strings.EqualFold(y.Codec, x.Codec) && y.Title == x.Title && y.Forced == x.Forced && y.HearingImpaired == x.HearingImpaired {
+			out = append(out, y)
+		}
+	}
+	return out
 }
 
 // view is a draft as the API returns it, with its live analysis.
@@ -392,8 +417,18 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	// The reference first (#108): a Plex download made before a reference
+	// that can't be read would stay on the item for nothing.
+	ref, refID, apiErr := st.readReference(r.Context(), refID, lang)
+	noRef := apiErr == errNoReference
+	if noRef {
+		ref, apiErr = []subtitles.Cue{}, nil // nothing to time against: kept as is
+	}
+	if apiErr != nil {
+		writeError(w, apiErr.status, apiErr.msg)
+		return
+	}
 	rawStreamID, quotaLeft := 0, -1
-	var apiErr *apiError
 	var synced []byte
 	switch {
 	case plexSync:
@@ -412,15 +447,6 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 	raw, err := subtitles.Parse(data)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	ref, refID, apiErr := st.readReference(r.Context(), refID, lang)
-	noRef := apiErr == errNoReference
-	if noRef {
-		ref, apiErr = []subtitles.Cue{}, nil // nothing to time against: kept as is
-	}
-	if apiErr != nil {
-		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
 	var cues []subtitles.Cue
