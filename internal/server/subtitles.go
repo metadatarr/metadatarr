@@ -18,6 +18,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/auth"
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/scanner"
 	"github.com/metadatarr/metadatarr/internal/settings"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
@@ -334,8 +335,27 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// An item Plex holds more than once (#121): each file, for the studio's version switch.
+	type version struct {
+		Resolution string `json:"resolution"`
+		File       string `json:"file"`
+		PartIDs    []int  `json:"part_ids"`
+	}
+	versions := []version{}
+	if len(m.Media) > 1 {
+		for _, media := range m.Media {
+			v := version{Resolution: scanner.ResolutionLabel(media.VideoResolution), PartIDs: []int{}}
+			for _, p := range media.Part {
+				v.PartIDs = append(v.PartIDs, p.ID)
+				if v.File == "" {
+					v.File = p.File[strings.LastIndexAny(p.File, `/\`)+1:]
+				}
+			}
+			versions = append(versions, v)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"lang": lang, "target_language": st.item.TargetLanguage, "streams": streams, "files": files,
+		"lang": lang, "target_language": st.item.TargetLanguage, "streams": streams, "files": files, "versions": versions,
 		"reference_id": pickReference(streams, st.prefs, lang),
 		"has_lang":     slices.ContainsFunc(streams, func(x subtitleStream) bool { return x.Language == lang }),
 		"drafts":       drafts, "threshold": st.threshold,

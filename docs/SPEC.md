@@ -1036,15 +1036,10 @@ the source of an **AI translation** (#20).
   *The Beauty Inside*'s; *The Beauty Inside*'s names 1 of its 2 (Woo-jin, 39
   mentions) and none of *Mademoiselle*'s. Not measured on episodes, where the
   cast names are often thinner.
-  The analysis otherwise runs as Plex's scheduled task. When no version of the
-  item has `hasVoiceActivity`, the studio offers "Ask Plex to analyse the
-  voice" (#69, a write, behind a confirmation):
-  `POST /api/items/{key}/subtitles/voice-activity` sends
-  `PUT /library/metadata/{ratingKey}/voiceActivity?manual=1` (Plex answers at
-  once and analyses in the background, `202`); the studio then re-reads the
-  item every 15 s until `voice_activity` (in `GET …/subtitles`) is true (PMS
-  1.43.5, server setting "Generate voice activity data" on: a 1080p film was
-  done in under a minute). On PMS 1.43.5 it fixed a constant +7.5 s offset (90 %,
+  The analysis runs as Plex's scheduled task ("Generate voice activity data"
+  on). The studio no longer asks Plex to run it (#121: "Ask Plex to analyse
+  the voice", #69, and its route are gone; it changed nothing a reviewer could
+  see); `voice_activity` in `GET …/subtitles` still says whether it ran. On PMS 1.43.5 it fixed a constant +7.5 s offset (90 %,
   ours 92 %) but left a 4 min 34 s offset unchanged (57 %, ours 97 %): a
   second opinion for small offsets, not a replacement. On a film with no
   subtitle at all (#69), a copy shifted by +5 s came back exactly on time
@@ -1086,20 +1081,27 @@ the source of an **AI translation** (#20).
 - **Per-line issues:** empty, overlaps the previous line, < 0.8 s or > 7 s on
   screen, more than 2 lines, a line over 42 characters, more than 21
   characters per second, no reference line at that time.
-- **Screen** (as wide as the library page, #37): header (poster, the media
-  file name with a copy button, the audio / embedded / external flags as in
+- **Screen** (as wide as the library page, #37; storyboard 03c, #121): header
+  (poster, title, then **the actions on top**: Auto download (the list's plan
+  for this item), Find a subtitle…, ✦ Translate…, Upload a file, Write by hand;
+  the media file name with a copy button, or for an item Plex holds more than
+  once a **version switch** (`versions` in `GET …/subtitles`: each file's
+  resolution, name and part ids) whose chosen file's tracks the tabs show, the audio / embedded / external flags as in
   the overview, one per language with each track on hover, so a full and a
   forced track, or two versions of the file, show once; reference picker,
-  sync quality, saved state). The **external subtitles in the target
-  language are chips**, `🇫🇷 French (86 %)`: their score as is against the
+  sync quality, saved state). Right under it, the **external subtitles in the
+  target language are tabs** (#121), `▶ 🇫🇷 French · 86 %` over "in Plex · where
+  it came from"; the open tab's panel says its sync, whether Plex selected it and
+  its origin, with its actions (Plex sync, Mark as validated without a
+  reference, Delete from Plex…), and the editor below shows it: their score as is against the
   current reference (`GET …/subtitles/scores`, red below the threshold, `—`
   when not measured); a click opens the track's draft (made from it the first
-  time), 🗑 deletes it from Plex after a confirmation (see "Editing in
+  time), Delete from Plex… deletes it after a confirmation (see "Editing in
   Plex"); after a save the new track is the selected chip, and a click on the
   open chip closes it. The track Plex plays is marked `▶ Plex`, and a line says
   which subtitle in the language Plex has selected (external, in the file, or
   none). Drafts no track stands for (an upload, a download, an AI
-  translation) are dashed `✎` chips beside them, ✕ discards one; there is no
+  translation) are dashed `✎` tabs beside them, whose panel discards one; there is no
   separate drafts list. With no draft, the studio opens on none: the
   user picks a source. "✍ Write it by hand" (with a reference) starts a draft
   **written by hand** (`blank=1`): the reference's timing with empty lines to
@@ -1135,7 +1137,6 @@ the source of an **AI translation** (#20).
   - `GET /api/items/{key}/subtitles?lang=`: tracks, the media files' names (`files`, no path), default reference, whether the language exists, drafts; each track says whether Plex can re-time it (`can_auto_sync`), and `voice_activity`: Plex has analysed the voice of a version.
   - `GET /api/items/{key}/subtitles/scores?lang=&reference=`: each external track in `lang` scored as is against the reference (`{"reference_id", "scores": {"<id>": n}}`, read only; `409` without a readable reference).
   - `POST /api/items/{key}/subtitles/validated` `{"lang", "stream"}`: mark a track as validated by hand, without a reference (see "Plex sync"; local only). `GET …/subtitles` returns `validated`, the track validated in `lang` (0: none), and each overview row `validated` (`auto` or `manual`) with the state `validated`.
-  - `POST /api/items/{key}/subtitles/voice-activity`: ask Plex to run its voice-activity analysis (see "Plex sync"; a write, `202`).
   - `DELETE /api/items/{key}/subtitles/streams/{id}`: delete an external track from Plex (see "Editing in Plex"); returns the item detail.
   - `GET /api/items/{key}/subtitles/candidates?lang=`: both sources ranked, each source's error, the movie's release name and fps, whether OpenSubtitles.com is configured, its quota (with a login).
   - `POST /api/items/{key}/subtitles/drafts` (multipart `file`, `stream` = an external track's id, or `candidate` = `plex:<key>` / `opensubtitles:<file id>`; `lang`, optional `reference`; `plex_sync=1` with `stream`: Plex's re-timing, kept as is): get the file (a candidate is downloaded now), parse, read the reference, align (kept as is when the item has no readable reference), store. An OpenSubtitles download returns `downloads_left`; Plex sync returns `plex_sync` `{"plex", "ours", "changed"}` (scores, only with a reference); without a reference `{"changed", "shift_ms", "names", "validated"}` (`names`: the right-film check, `{"verdict": "right"|"wrong"|"unknown", "names", "found", "mentions"}`).

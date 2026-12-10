@@ -659,6 +659,8 @@ export type SubtitleInfo = {
 	drafts: SubtitleDraft[];
 	threshold: number;
 	voice_activity: boolean; // Plex has analysed the voice of a version ("Plex sync" possible)
+	// An item Plex holds more than once (#121): each file, for the version switch.
+	versions?: { resolution: string; file: string; part_ids: number[] }[];
 	validated: number; // the track in lang validated without a reference (0: none)
 };
 

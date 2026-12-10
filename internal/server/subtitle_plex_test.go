@@ -211,21 +211,12 @@ func TestSubtitlePlexSyncNotAnalysed(t *testing.T) {
 	if voice() {
 		t.Fatal("voice_activity before the analysis")
 	}
-	// The user's click asks Plex to analyse; once done, Plex sync works.
-	if r := e.do(http.MethodPost, "/api/items/101/subtitles/voice-activity", ""); r.Code != http.StatusAccepted {
-		t.Fatalf("analyse = %d %s", r.Code, r.Body)
+	// No route asks Plex to analyse the voice any more (#121): nothing to click.
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/voice-activity", ""); r.Code < 400 {
+		t.Errorf("analyse = %d %s", r.Code, r.Body)
 	}
-	if w := e.pms.Writes(); !slices.Contains(w, "PUT /library/metadata/101/voiceActivity?manual=1") {
+	if w := e.pms.Writes(); len(w) != 0 {
 		t.Errorf("writes = %v", w)
-	}
-	if !voice() {
-		t.Error("voice_activity after the analysis")
-	}
-	if r := e.postDraft(map[string]string{"lang": "fr", "stream": "14", "plex_sync": "1"}); r.Code != http.StatusCreated {
-		t.Errorf("plex sync after analysis = %d %s", r.Code, r.Body)
-	}
-	if r := e.do(http.MethodPost, "/api/items/999/subtitles/voice-activity", ""); r.Code != http.StatusNotFound {
-		t.Errorf("unknown item = %d %s", r.Code, r.Body)
 	}
 }
 
