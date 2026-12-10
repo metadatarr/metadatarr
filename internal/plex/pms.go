@@ -486,6 +486,30 @@ func (p *PMS) subtitleText(ctx context.Context, streamID int, autoAdjust bool) (
 	return io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 }
 
+// ClipPlaylist opens Plex's HLS stream of an item's version (mediaIndex)
+// from offset seconds, transcoded to 720p H.264 and AAC so a browser plays it
+// (#125, as the iOS app's clip). It changes nothing in the library; Plex ends
+// the session on its own. The caller closes the body.
+func (p *PMS) ClipPlaylist(ctx context.Context, ratingKey string, mediaIndex, offset int, session string) (*http.Response, error) {
+	q := url.Values{}
+	for k, v := range map[string]string{
+		"path": "/library/metadata/" + ratingKey, "mediaIndex": strconv.Itoa(mediaIndex), "partIndex": "0",
+		"protocol": "hls", "offset": strconv.Itoa(offset), "fastSeek": "1", "directPlay": "0", "directStream": "0",
+		"directStreamAudio": "0", "audioCodec": "aac", "videoCodec": "h264", "videoResolution": "1280x720",
+		"maxVideoBitrate": "3000", "subtitles": "none", "session": session, "X-Plex-Session-Identifier": session,
+		"X-Plex-Platform": "Chrome", "X-Plex-Device": "Web",
+	} {
+		q.Set(k, v)
+	}
+	return p.open(ctx, "/video/:/transcode/universal/start.m3u8", q, "*/*")
+}
+
+// ClipFile opens a file of a clip's HLS session (a playlist or a segment),
+// rest being its path under /video/:/transcode/universal/session/.
+func (p *PMS) ClipFile(ctx context.Context, rest string) (*http.Response, error) {
+	return p.open(ctx, "/video/:/transcode/universal/session/"+rest, url.Values{}, "*/*")
+}
+
 // open makes a GET request and returns the 200 answer; the caller closes its body.
 func (p *PMS) open(ctx context.Context, path string, q url.Values, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.BaseURL, "/")+path+"?"+q.Encode(), nil)

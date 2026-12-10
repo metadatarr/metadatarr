@@ -1126,7 +1126,21 @@ the source of an **AI translation** (#20).
   zoom in on that stretch (a click on the ribbon goes there), double-click to
   zoom out, Ctrl + wheel zooms, Shift + wheel moves. Blocks wide enough show
   their **text**; a hover shows the whole line and its times; the selected line
-  is named under the lanes. The review queue shows the same view. Then a
+  is named under the lanes, with **▶ Watch this moment** (#125, storyboard
+  03e, as the iOS app's clip; also under a zoomed view with no line selected):
+  a dialog plays 30 s of the real video from 5 s before the line, the reference
+  line on top (blue, can be hidden) and the draft's line at the bottom, drawn
+  over the picture from the film's time, with "−0.5 s / +0.5 s" moving the
+  draft's lines of those 30 s (undoable; nothing goes to Plex from there). The
+  video is Plex's HLS transcode (720p H.264, AAC, the chosen version's media
+  index) **streamed through Metadatarr**: `GET
+  /api/items/{key}/clip/start.m3u8?at=&version=` starts a session (an id the
+  server makes, kept 30 min) and answers its playlist, and `GET
+  /api/items/{key}/clip/session/{session}/…` proxies its playlists and
+  segments, only for a session this server started for that item; playlist
+  URIs are rewritten to those routes without the token, which never reaches the
+  browser. Read-only for the library. The browser plays it natively or with
+  hls.js (loaded only for the dialog). The review queue shows the same view. Then a
   side-by-side line list (time, with the downloaded time and the shift under
   it when they differ, reference text, proposed text, issues). The list
   follows the timeline's window ("142 lines between 12:33 and 22:57"): **5

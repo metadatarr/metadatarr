@@ -23,7 +23,8 @@
 		onselect,
 		onretime,
 		onshift,
-		onwindow
+		onwindow,
+		onwatch
 	}: {
 		reference: Cue[];
 		cues: Cue[];
@@ -40,6 +41,7 @@
 		onretime: (i: number, start: number, end: number) => void;
 		onshift: (from: number, to: number, ms: number) => void;
 		onwindow?: (w: { start: number; end: number; whole: boolean }) => void;
+		onwatch?: (at: number) => void; // ▶ Watch this moment (#125)
 	} = $props();
 
 	// --- Stretches out of sync (as the drift graph found them, #92) ---
@@ -345,7 +347,10 @@
 	</div>
 
 	{#if selected !== null && cues[selected]}
-		<p class="mt-2 text-sm"><b>Selected: line {selected + 1}</b> · {plain(cues[selected].text)} · {precise(cues[selected].start)} → {precise(cues[selected].end)}</p>
+		<p class="mt-2 flex flex-wrap items-center gap-2 text-sm"><span><b>Selected: line {selected + 1}</b> · {plain(cues[selected].text)} · {precise(cues[selected].start)} → {precise(cues[selected].end)}</span>
+			{#if onwatch}<button type="button" class="btn-sticker px-2 py-0.5 text-xs font-semibold" onclick={() => onwatch(cues[selected!].start)}>▶ Watch this moment</button>{/if}</p>
+	{:else if onwatch && span !== 0}
+		<p class="mt-2 text-sm"><button type="button" class="btn-sticker px-2 py-0.5 text-xs font-semibold" onclick={() => onwatch(start + 5_000)}>▶ Watch this moment</button></p>
 	{/if}
 	<p class="mt-2 text-xs text-muted">
 		Hover any block for its whole line · drag a {label} block to move it, its edges to re-time it (or focus it and use ← →, Shift: 1 s) ·
