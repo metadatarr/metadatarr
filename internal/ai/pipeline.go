@@ -353,7 +353,7 @@ func checkCues(src, out []string, dur []int, bible string) []Flag {
 		switch {
 		case t == "":
 			is = append(is, IssueMissing)
-		case t == strings.TrimSpace(src[k]) && strings.Contains(strings.TrimSpace(t), " "):
+		case t == strings.TrimSpace(src[k]) && strings.Contains(t, " ") && !onlyNames(t):
 			is = append(is, IssueUntranslated)
 		}
 		lines := strings.Split(visible(t), "\n")
@@ -383,6 +383,18 @@ func checkCues(src, out []string, dur []int, bible string) []Flag {
 		}
 	}
 	return flags
+}
+
+// onlyNames tells whether every word of t starts with a capital letter, as
+// in a person's name kept as is ("Jay Poots."): not an untranslated line (#111).
+func onlyNames(t string) bool {
+	words := strings.FieldsFunc(visible(t), func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' && r != '-' })
+	for _, w := range words {
+		if r, _ := utf8.DecodeRuneInString(w); !unicode.IsUpper(r) {
+			return false
+		}
+	}
+	return len(words) > 0
 }
 
 func visibleLen(t string) int {

@@ -24,6 +24,10 @@
 	let queue = $state<SubtitleOverviewRow[]>([]);
 	let batchItems = $state<Map<string, SubtitleBatchItem>>(new Map());
 	let at = $state(0);
+	// The count stays put while files leave the queue (#113): "3 of 10", not "1 of 8".
+	let total = $state(0);
+	let applied = $state(0);
+	let rejected = $state(0);
 	let view = $state<SubtitleDraftView | null>(null);
 	let ai = $state<AIReview | null>(null);
 	let error = $state<string | null>(null);
@@ -46,6 +50,7 @@
 			// Downloads first, then AI translations.
 			queue = r.items.filter((x) => x.state === 'ready' && x.work?.draft_id)
 				.toSorted((a, b) => Number(a.work!.kind === 'ai') - Number(b.work!.kind === 'ai'));
+			total = queue.length;
 			batchItems = new Map(b.batch.items.filter((x) => x.draft_id).map((x) => [x.draft_id, x]));
 			const want = page.url.searchParams.get('draft');
 			at = Math.max(0, queue.findIndex((x) => x.work?.draft_id === want));
@@ -84,7 +89,9 @@
 		else goto('/subtitles');
 	}
 	// Validate and Reject take the file out of the queue.
-	function drop() {
+	function drop(kept = true) {
+		if (kept) applied++;
+		else rejected++;
 		queue = queue.filter((_, i) => i !== at);
 		if (at >= queue.length) {
 			if (!queue.length) goto('/subtitles');
@@ -112,7 +119,7 @@
 		try {
 			await api('DELETE', `${base}/drafts/${view!.draft.id}`);
 			confirmReject = false;
-			drop();
+			drop(false);
 		} catch (e) {
 			error = (e as Error).message;
 		} finally {
@@ -246,8 +253,12 @@
 <div class="flex flex-wrap items-center gap-4">
 	<a href="/subtitles" class="btn-sticker bg-card px-3 py-1 text-ink">← Subtitles</a>
 	{#if queue.length}
-		<span class="font-semibold">Review · {at + 1} of {queue.length}</span>
-		<div class="h-3 w-40 overflow-hidden rounded-full border-2 border-line bg-card"><div class="h-full bg-grass" style="width:{((at + 1) / queue.length) * 100}%"></div></div>
+		<span class="font-semibold">Review · {applied + rejected + at + 1} of {total}</span>
+		<div class="flex h-3 w-40 overflow-hidden rounded-full border-2 border-line bg-card">
+			<div class="h-full bg-grass" style="width:{(applied / total) * 100}%"></div>
+			<div class="h-full bg-sun" style="width:{(rejected / total) * 100}%"></div>
+		</div>
+		<span class="text-sm text-muted">{applied} applied · {rejected} rejected · {queue.length} left</span>
 		<span class="flex-1"></span>
 		{#if at > 0}<button type="button" class="underline" onclick={() => at--}>← Previous file</button>{/if}
 	{/if}
@@ -337,7 +348,7 @@
 					<span class="flex-1"></span>
 					<input bind:value={find} type="search" placeholder="Find a line" aria-label="Find a line" class="w-48 rounded-lg border-2 border-line bg-card px-2 py-0.5 text-sm" />
 				</div>
-				<div class="max-h-[60vh] overflow-y-auto">
+				<div class="max-h-[calc(100vh-9rem)] min-h-[60vh] overflow-y-auto">
 					<table class="w-full text-sm">
 						<thead class="sticky top-0 bg-paper text-left text-xs text-muted">
 							<tr><th class="w-20 p-2">Time</th><th class="p-2">Reference</th><th class="p-2">{lang}{isAI ? ' (AI) · click to edit' : ' (downloaded)'}</th><th class="w-48 p-2">Note</th></tr>
