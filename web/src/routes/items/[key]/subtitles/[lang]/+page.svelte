@@ -6,6 +6,7 @@
 	import { flag, langName, subFormat } from '#lib/flags.ts';
 	import SubFormat from '#lib/components/SubFormat.svelte';
 	import SyncView from '#lib/components/SyncView.svelte';
+	import ClipDialog from '#lib/components/ClipDialog.svelte';
 	import PgsTextCard from '#lib/components/PgsTextCard.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import PlanSheet from '#lib/components/PlanSheet.svelte';
@@ -516,6 +517,9 @@
 	const openTrack = $derived(tabTracks.find((s) => s.id === chosen) ?? null);
 	const openDraft = $derived(looseDrafts.find((d) => d.id === view?.draft.id) ?? null);
 
+	// ▶ Watch this moment (#125): the clip dialog, at that time (ms).
+	let watchAt = $state<number | null>(null);
+
 	// Auto download for this item (#121): the list's plan sheet, for one item.
 	let autoPlan = $state(false);
 	const planLabel = $derived(item ? (item.show ? `${item.show.title} ${episodeCode(item)}` : item.title) : '');
@@ -1020,7 +1024,8 @@
 				matches={fresh && view.draft.reference.length ? report!.cues.map((c) => c.match) : null}
 				refMatched={view.analysis.ref_matched} {cueMatched} {cueIssues} {selected}
 				refLabel={langName(streams.find((s) => s.id === view?.draft.reference_id)?.language ?? '') || 'Reference'} label={langName(lang)}
-				onselect={selectCue} onretime={(i, start, end) => at(i, { start, end })} onshift={shiftRange} onwindow={(w) => (win = w)} />
+				onselect={selectCue} onretime={(i, start, end) => at(i, { start, end })} onshift={shiftRange} onwindow={(w) => (win = w)}
+				onwatch={(t) => (watchAt = t)} />
 		</div>
 
 		{#if selected !== null && cues[selected]}
@@ -1159,4 +1164,9 @@
 {#if autoPlan && item}
 	<PlanSheet title="Auto download · 1 {item.show ? 'episode' : 'item'}" subtitle={planLabel} mode="ai_checks"
 		items={[{ rating_key: key, lang, state: externals.length ? 'desync' : 'missing', label: planLabel }]} onclose={() => (autoPlan = false)} />
+{/if}
+{#if watchAt !== null && view}
+	<ClipDialog itemKey={key} version={Math.max(0, version)} at={watchAt} reference={view.draft.reference} {cues}
+		refLabel={langName(streams.find((s) => s.id === view?.draft.reference_id)?.language ?? '') || 'Reference'} label={langName(lang)}
+		onnudge={shiftRange} onclose={() => (watchAt = null)} />
 {/if}

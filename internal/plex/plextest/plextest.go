@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"net/http"
@@ -200,7 +201,9 @@ type PMS struct {
 	ImageRequests int
 	// ItemRequests counts /library/metadata/{key} requests.
 	ItemRequests int
-	writes       []string
+	// Clips lists the offsets of the clip streams started (#125).
+	Clips  []string
+	writes []string
 }
 
 // Upload is an image uploaded to the server.
@@ -260,6 +263,35 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("PUT /library/metadata/{key}/subtitles", p.auth(p.downloadSubtitle))
 	mux.HandleFunc("PUT /library/metadata/{key}/voiceActivity", p.auth(p.analyseVoice))
 	mux.HandleFunc("GET /library/parts/{id}/{stamp}/{file}", p.auth(p.partFile))
+	// A clip's HLS stream (#125): a master playlist, its media playlist and one segment.
+	mux.HandleFunc("GET /video/:/transcode/universal/start.m3u8", p.auth(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		p.mu.Lock()
+		_, ok := p.byKey[strings.TrimPrefix(q.Get("path"), "/library/metadata/")]
+		if ok {
+			p.Clips = append(p.Clips, q.Get("offset"))
+		}
+		p.mu.Unlock()
+		if !ok || q.Get("session") == "" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nsession/%s/base/index.m3u8\n", q.Get("session"))
+	}))
+	mux.HandleFunc("GET /video/:/transcode/universal/session/{session}/base/{file}", p.auth(func(w http.ResponseWriter, r *http.Request) {
+		switch r.PathValue("file") {
+		case "index.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n00000.ts\n#EXTINF:4,\n/video/:/transcode/universal/session/%s/base/00001.ts?X-Plex-Token=%s\n#EXT-X-ENDLIST\n",
+				r.PathValue("session"), p.Token)
+		case "00000.ts", "00001.ts":
+			w.Header().Set("Content-Type", "video/mp2t")
+			_, _ = w.Write([]byte("TS segment"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	mux.HandleFunc("PUT /library/parts/{id}", p.auth(p.selectSubtitle))
 	mux.HandleFunc("GET /library/metadata/{key}/{kind}", p.auth(p.listArtworkOptions))
 	mux.HandleFunc("PUT /library/metadata/{key}/{kind}", p.auth(p.selectArtwork))
@@ -298,6 +330,13 @@ func (p *PMS) auth(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r)
 	}
+}
+
+// ClipsSoFar returns Clips, safe to call while the server runs.
+func (p *PMS) ClipsSoFar() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.Clips)
 }
 
 // ItemRequestsSoFar returns ItemRequests, safe to call while the server runs.
