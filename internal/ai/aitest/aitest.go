@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -85,13 +86,14 @@ func New(t *testing.T, apiKey string) *Fake {
 	return f
 }
 
-// DefaultModels are two text models, an image editing model (logo case) and
-// a text-to-image model.
+// DefaultModels are two text models (the first also reads images), an image
+// editing model (logo case) and a text-to-image model.
 func DefaultModels() []ai.Model {
 	text := ai.Architecture{InputModalities: []string{"text"}, OutputModalities: []string{"text"}}
 	return []ai.Model{
-		{ID: "google/gemini-3.1-flash-lite", Name: "Google: Gemini 3.1 Flash Lite", ContextLength: 1048576, Architecture: text,
-			Pricing: ai.Pricing{Prompt: "0.0000003", Completion: "0.0000025"}},
+		{ID: "google/gemini-3.1-flash-lite", Name: "Google: Gemini 3.1 Flash Lite", ContextLength: 1048576,
+			Architecture: ai.Architecture{InputModalities: []string{"text", "image"}, OutputModalities: []string{"text"}},
+			Pricing:      ai.Pricing{Prompt: "0.0000003", Completion: "0.0000025"}},
 		{ID: "openai/gpt-4.1-mini", Name: "OpenAI: GPT-4.1 Mini", ContextLength: 1047576, Architecture: text,
 			Pricing: ai.Pricing{Prompt: "0.0000004", Completion: "0.0000016", WebSearch: "0.01"}},
 		{ID: "google/gemini-2.5-flash-image", Name: "Google: Gemini 2.5 Flash Image", Pricing: ai.Pricing{Image: "0.03"},
@@ -285,4 +287,24 @@ func (f *Fake) readBatch(w http.ResponseWriter, r *http.Request) {
 			"response": map[string]any{"status_code": 200, "body": completion(b.Model, a, a.Text, nil, nil)}})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": rows, "has_more": false})
+}
+
+// CaptionReader is a Reply that "reads" subtitle pictures (#104): each picture
+// is answered "Caption N", N its data URL's length, so a test can tell which
+// picture got which text; the lengths in unsure are answered as unsure.
+func CaptionReader(unsure ...int) func(req ai.ChatRequest) Answer {
+	return func(req ai.ChatRequest) Answer {
+		type entry struct {
+			I    int    `json:"i"`
+			Text string `json:"text"`
+			Sure bool   `json:"sure"`
+		}
+		var out []entry
+		for i, u := range req.Messages[0].Images {
+			n := len(u)
+			out = append(out, entry{i, fmt.Sprintf("Caption %d", n), !slices.Contains(unsure, n)})
+		}
+		b, _ := json.Marshal(out)
+		return Answer{Text: "```json\n" + string(b) + "\n```", Cost: 0.001, PromptTokens: 300 * len(out), CompletionTokens: 20 * len(out)}
+	}
 }

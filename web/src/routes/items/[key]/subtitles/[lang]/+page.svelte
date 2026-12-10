@@ -7,6 +7,7 @@
 	import SubFormat from '#lib/components/SubFormat.svelte';
 	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
 	import DriftGraph from '#lib/components/DriftGraph.svelte';
+	import PgsTextCard from '#lib/components/PgsTextCard.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 
 	// Subtitle studio (#105): a target-language subtitle aligned against a
@@ -645,15 +646,19 @@
 					<label for="ref">New subtitle in <b>{langName(lang)}</b>, timed against</label>
 					<select id="ref" bind:value={refChoice} class="rounded border-2 border-line bg-card px-2 py-1">
 						{#each readable as s (s.id)}
-							<option value={s.id}>{s.language || '??'} · {subFormat(s.codec)}{s.timing_only ? ' (timing only)' : ''} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.kind === 'embedded' ? ' · embedded' : ''}{s.reading !== undefined ? ` · reading the file ${s.reading} %` : ''}</option>
+							<option value={s.id}>{s.language || '??'} · {subFormat(s.codec)}{s.timing_only ? ' (timing only)' : s.ai_text ? ' (read by AI)' : ''} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.kind === 'embedded' ? ' · embedded' : ''}{s.reading !== undefined ? ` · reading the file ${s.reading} %` : ''}</option>
 						{/each}
 					</select>
 					<SubFormat codec={refStream?.codec ?? ''} />
 					{#if refStream?.timing_only}<span class="text-xs text-muted">image subtitle: its timing aligns and scores, AI translation needs a text one</span>{/if}
+					{#if refStream?.ai_text}<a class="text-xs underline" href="/items/{key}/subtitles/{lang}/pgs/{refStream.id}">text read by AI: see it</a>{/if}
 					{#if view && refChoice !== view.draft.reference_id}
 						<button type="button" class="btn-sticker px-2 py-0.5" onclick={realign} disabled={busy}>Re-align against this track (replaces edits)</button>
 					{/if}
 				</div>
+				{#if refStream?.timing_only && aiOn}
+					<PgsTextCard {base} {lang} stream={refStream} onready={() => load()} />
+				{/if}
 			{:else}
 				<p class="mt-2 text-sm">
 					No subtitle to time against (a text one, or PGS in the MKV): alignment and AI translation need one. Add an English sidecar subtitle in Plex to unlock them.

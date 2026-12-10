@@ -256,6 +256,18 @@ For each item (and season, for shows):
   `[image subtitle]`. Alignment and scores only use timing, so it is a
   reference; AI translation and the match check need text and refuse it
   (`409`). VobSub, and image tracks outside Matroska, are never usable.
+  **Its text read by AI** (#104, on a click only, never in a scan): each
+  display set is read whole and decoded in Go (palette PDS, run-length
+  objects ODS placed by the PCS) into a grayscale PNG, dark text on white;
+  the pictures go to the image subtitle model (`ai_model_image_text` /
+  `METADATARR_AI_MODEL_IMAGE_TEXT`, default `google/gemini-3.1-flash-lite`,
+  `off` disables it; only models taking images are listed), 20 per request,
+  4 requests at a time, answering each one's text and whether it is sure of
+  every word (an invalid answer is retried once). The lines and pictures are
+  kept per part key and track (`subtitle_image_text`,
+  `subtitle_image_pictures`); from then on the track is a **text** reference
+  (`ai_text`, no longer `timing_only`): picked like a text track, translated
+  and used by the match check. Nothing is written to Plex.
 - **Target language:** the primary subtag of the Plex library's language
   (`fr-FR` → `fr`), overridable per library. Plex ISO 639-2 stream codes
   (`fra`, `fre`) and BCP 47 tags (`fr`, `pt-BR`) are normalised to ISO 639-1.
@@ -1364,6 +1376,23 @@ retried with backoff.
      1,290 tokens at $30 per million); the reference image and prompt add a
      fraction of a cent. The cost OpenRouter reports is shown under each logo.
      `GET /api/items/{key}/ai/logos`, `GET|DELETE /api/items/{key}/ai/logos/{id}`.
+
+- **Reading PGS text** (#104, storyboard 02a–02c): `GET
+  /api/items/{key}/subtitles/pgs/{stream}` answers the track's state (`none`,
+  `reading` with its progress, `ready` with its lines and how many the model
+  wasn't sure of, `failed`) and, before reading, the estimate (captions =
+  the track's timed captions, about 300 prompt and 20 answer tokens each, at
+  the model's listed price; about $0.10 a 1,000-caption film with Gemini 3.1
+  Flash-Lite). `POST` (the user's click, which shows the cost) reads it in
+  the background; `{"again": true}` reads a track again. `GET
+  …/pictures/{n}` serves a caption's picture and `PATCH …/lines/{n}`
+  `{"text"}` fixes a line. The studio shows the offer under the reference
+  picker when the reference is a PGS track and AI is set up; the text page
+  lists the unsure lines first, each next to its picture. The translation
+  estimate of an item whose reference is PGS answers `409` with
+  `pgs: {stream, estimate}`; the plan sheet then offers to read it first
+  and its Start sends `read_images: true`, which reads the text, then starts
+  the translation job.
 
 ## 9. Scanning
 

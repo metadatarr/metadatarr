@@ -107,6 +107,11 @@ func pendingRead(done, size int64) *apiError {
 // readEmbedded returns an embedded text track as SRT.
 func (st *studio) readEmbedded(ctx context.Context, x subtitleStream) ([]byte, *apiError) {
 	store := st.srv.subtitles
+	if isPGS(x) { // its text read by AI (#104), when it was
+		if t, ok, err := store.ImageTextRead(ctx, x.partKey, x.index); err == nil && ok {
+			return subtitles.FormatSRT(t.Cues()), nil
+		}
+	}
 	cues, ok, err := store.Embedded(ctx, x.partKey, x.index)
 	if err != nil {
 		slog.Error("read embedded subtitle cache", "err", err)

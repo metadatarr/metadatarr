@@ -1,6 +1,9 @@
 package server
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/ai/aitest"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
@@ -56,6 +60,16 @@ func TestDevHarness(t *testing.T) {
 	heat.Guids = []plex.GUID{{ID: "tmdb://949"}}
 	e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: 949, Title: "Heat", Year: 1995, Language: "en",
 		Characters: []string{"Lt. Vincent Hanna", "Neil McCauley", "Chris Shiherlis"}})
+	// #104: Metropolis's MKV holds an English PGS track of 12 made-up captions
+	// (testdata/make_harness_pgs.py); the fake model "reads" them back.
+	pgsMKV, err := os.ReadFile("testdata/harness_pgs.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	metropolis := movie("108", "Metropolis", 1927)
+	metropolis.Media[0].Part[0] = plex.Part{ID: 508, Key: "/library/parts/508/1/Metropolis.mkv", Container: "mkv", Size: int64(len(pgsMKV)),
+		Stream: []plex.Stream{{ID: 18, StreamType: 3, Codec: "pgs", LanguageTag: "en", Index: 0}}}
+	e.pms.SetPartData(508, pgsMKV)
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1",
 		alien,
@@ -65,8 +79,8 @@ func TestDevHarness(t *testing.T) {
 		heat, ronin,
 		movie("106", "Inception", 2010, st(16, "en", true), st(26, "fr", true)),
 		eldorado(st(17, "en", true), st(27, "fr", true), st(28, "fr", true)),
-		// #37: no readable reference, only image tracks.
-		movie("108", "Metropolis", 1927, plex.Stream{ID: 18, StreamType: 3, Codec: "pgs", LanguageTag: "en"}),
+		// #37: no text reference, only a PGS track in the MKV; #104: its text can be read with AI.
+		metropolis,
 		// #42: a French "human" track close to what the fake model answers, for the translation lab's chrF.
 		movie("109", "Fargo", 1996, st(19, "en", true), st(29, "fr", true)))
 	ref := track(1, 300, 0, "Hello")
@@ -168,6 +182,15 @@ func TestDevHarness(t *testing.T) {
 	}
 	// AI (#20): a fake OpenRouter that translates ("FR …") and runs match checks.
 	e.ai.Reply = fakeSubtitleModel
+	if caps, err := subtitles.ReadPGSCaptions(t.Context(), bytes.NewReader(pgsMKV), 0); err == nil {
+		read := harnessCaptions(caps)
+		e.ai.Reply = func(req ai.ChatRequest) aitest.Answer {
+			if strings.HasPrefix(req.Messages[0].Content, "Subtitle pictures.") {
+				return read(req)
+			}
+			return fakeSubtitleModel(req)
+		}
+	}
 	// Translation jobs (#40): a model per step, two with an OpenRouter batch
 	// variant; batches are answered on the next poll (every 5 s here).
 	text := ai.Architecture{InputModalities: []string{"text"}, OutputModalities: []string{"text"}}
@@ -212,7 +235,7 @@ func TestDevHarness(t *testing.T) {
 	ui := spaHandler(os.DirFS("../../web/build"))
 	addr := "127.0.0.1:" + os.Getenv("PORT")
 	t.Log("dev harness on http://" + addr)
-	err := http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	err = http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			ui.ServeHTTP(w, r)
 			return
@@ -247,4 +270,31 @@ func eldorado(streams ...plex.Stream) plex.Metadata {
 		plex.Stream{StreamType: 2, LanguageTag: "fr"}, plex.Stream{StreamType: 2, LanguageTag: "en"})
 	return plex.Metadata{RatingKey: "107", Type: "movie", Title: "La Route d'El Dorado", Year: 2000,
 		Media: []plex.Media{{Part: []plex.Part{{ID: 507, File: "/movies/La Route d'El Dorado (2000)/La.Route.d.El.Dorado.2000.1080p.mkv", Stream: streams}}}}}
+}
+
+// harnessCaptions answers the PGS pictures of testdata/harness_pgs.mkv with
+// their text (make_harness_pgs.py's), the 4th one as unsure.
+func harnessCaptions(caps []subtitles.PGSCaption) func(ai.ChatRequest) aitest.Answer {
+	texts := []string{"Nobody leaves the harbour\nbefore the bell.", "Then ring it.", "The tide charts are wrong again.",
+		"Mr. Alcane? The keeper wants you.", "Tell him I'm on my way.", "♪ Over the grey water ♪", "We have until the lamps go out.",
+		"Is that a promise or a warning?", "Both, I'm afraid.", "LIGHTHOUSE KEEPER'S LOG - 1962", "Keep the light burning.\nWhatever happens.", "I will."}
+	byURL := map[string]int{}
+	for i, c := range caps {
+		byURL["data:image/png;base64,"+base64.StdEncoding.EncodeToString(c.PNG)] = i
+	}
+	return func(req ai.ChatRequest) aitest.Answer {
+		type entry struct {
+			I    int    `json:"i"`
+			Text string `json:"text"`
+			Sure bool   `json:"sure"`
+		}
+		var out []entry
+		for i, u := range req.Messages[0].Images {
+			if n, ok := byURL[u]; ok && n < len(texts) {
+				out = append(out, entry{i, texts[n], n != 3})
+			}
+		}
+		b, _ := json.Marshal(out)
+		return aitest.Answer{Text: string(b), Cost: 0.0004 * float64(len(out)), PromptTokens: 300 * len(out), CompletionTokens: 20 * len(out)}
+	}
 }

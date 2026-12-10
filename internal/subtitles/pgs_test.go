@@ -28,20 +28,29 @@ func ebmlUint(id uint32, v uint64) []byte { return ebml(id, binary.BigEndian.App
 // sets show (objects > 0) or clear at the given times (ms), Cues before the
 // Cluster; withRel false leaves CueRelativePosition out (whole-cluster reads).
 func pgsMKV(events []pgsEvent, withRel bool) []byte {
-	var blocks [][]byte
-	for _, e := range events {
+	sets := make([]pgsSet, len(events))
+	for i, e := range events {
 		pcs := []byte{0x16, 0, 11, 0, 16, 0, 16, 0x10, 0, 1, 0x80, 0, 0, 0}
 		if e.show {
 			pcs[13] = 1
 		}
-		blocks = append(blocks, ebml(idSimpleBlock, []byte{0x81, byte(e.at >> 8), byte(e.at), 0x80}, pcs))
+		sets[i] = pgsSet{e.at, pcs}
+	}
+	return pgsSetsMKV(sets, withRel)
+}
+
+// pgsSetsMKV builds a Matroska file with one PGS track holding these display sets.
+func pgsSetsMKV(sets []pgsSet, withRel bool) []byte {
+	var blocks [][]byte
+	for _, e := range sets {
+		blocks = append(blocks, ebml(idSimpleBlock, []byte{0x81, byte(e.at >> 8), byte(e.at), 0x80}, e.payload))
 	}
 	cluster := ebml(idCluster, append([][]byte{ebmlUint(idTimestamp, 0)}, blocks...)...)
 	tracks := ebml(idTracks, ebml(idTrackEntry, ebmlUint(idTrackNumber, 1), ebmlUint(idTrackType, 17), ebml(idCodecID, []byte(pgsCodec))))
 	cues := func(clusterPos uint64) []byte {
 		var points [][]byte
 		rel := uint64(len(ebmlUint(idTimestamp, 0)))
-		for i, e := range events {
+		for i, e := range sets {
 			pos := [][]byte{ebmlUint(idCueTrack, 1), ebmlUint(idCueCluster, clusterPos)}
 			if withRel {
 				pos = append(pos, ebmlUint(idCueRelative, rel))
