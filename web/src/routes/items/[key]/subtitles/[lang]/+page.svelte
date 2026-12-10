@@ -5,8 +5,7 @@
 	import { api, ApiError, episodeCode, usd, type AIJob, type AIJobDetail, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
 	import { flag, langName, subFormat } from '#lib/flags.ts';
 	import SubFormat from '#lib/components/SubFormat.svelte';
-	import SubtitleTimeline from '#lib/components/SubtitleTimeline.svelte';
-	import DriftGraph from '#lib/components/DriftGraph.svelte';
+	import SyncView from '#lib/components/SyncView.svelte';
 	import PgsTextCard from '#lib/components/PgsTextCard.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import PlanSheet from '#lib/components/PlanSheet.svelte';
@@ -206,6 +205,11 @@
 		} finally {
 			busy = false;
 		}
+	}
+	// Back to the file's own timing and text (#123), as one undoable edit.
+	function resetToOriginal() {
+		if (!view?.draft.raw.length) return;
+		commit(view.draft.raw.map((c) => ({ start: c.start, end: c.end, text: c.text })));
 	}
 	async function discard(id: string) {
 		await api('DELETE', `${base}/drafts/${id}`);
@@ -960,12 +964,17 @@
 			{#if hasRef}
 				<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={realign} disabled={busy}>Reset to auto-alignment</button>
 			{/if}
+			{#if view.draft.raw.length && !handMade}
+				<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={resetToOriginal} disabled={busy}
+					title="Back to the file's own timing and text, as downloaded or uploaded. Undo with Ctrl+Z.">Reset to the original file</button>
+			{/if}
 			<span class="text-xs text-muted">{dirty || saving ? 'Saving draft…' : 'Draft saved'}</span>
 			<span class="ml-auto flex gap-2">
 				{#if aiOn && hasRef && !isAIDraft && !streams.find((s) => s.id === view?.draft.reference_id)?.timing_only}
 					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={matchAI} disabled={busy || !!aiBusy}
-						title="Sends 40 sampled line pairs (this subtitle and the reference) to the AI model, which says which ones don't mean the same thing. Costs a fraction of a cent.">
-						✨ {aiBusy === 'match' ? 'Checking…' : view.draft.ai_checked_at ? 'Check the film again' : 'Check it matches the film'}
+						title="Sends 40 sampled line pairs (this subtitle and the reference) to the AI model, which says which ones don't mean the same thing: a wrong {item?.show ? 'episode' : 'film'} or release shows up as many. Costs a fraction of a cent.">
+						✦ {aiBusy === 'match' ? 'Checking…' : `Is it the right ${item?.show ? 'episode' : 'film'}?`}
+						{#if view.draft.ai_checked_at && aiBusy !== 'match'}<span class="text-xs font-normal text-muted">Last check: {view.draft.ai_mismatches.length ? `${view.draft.ai_mismatches.length} sampled line${view.draft.ai_mismatches.length === 1 ? '' : 's'} don't match` : 'every sampled line matches'}</span>{/if}
 					</button>
 				{/if}
 				<a class="btn-sticker bg-card text-ink px-3 py-1" href="{base}/drafts/{view.draft.id}/file" download onclick={download}>Download .srt</a>
@@ -1002,18 +1011,16 @@
 		{/if}
 		{#if saved}<p class="mt-2 text-sm text-ok" role="status">Uploaded to Plex. The item was re-read and its checks updated.</p>{/if}
 		{#if view.draft.raw_stream_id && externals.some((s) => s.id === view!.draft.raw_stream_id)}
-			<p class="mt-2 text-xs text-muted">Plex's raw download of this subtitle (track #{view.draft.raw_stream_id}) stays in Plex next to what you save: delete it with 🗑 on its chip above.</p>
+			<p class="mt-2 text-xs text-muted">Plex's raw download of this subtitle (track #{view.draft.raw_stream_id}) stays in Plex next to what you save: delete it from its tab above.</p>
 		{/if}
 
-		{#if fresh && view.draft.reference.length}
-			<div class="mt-3">
-				<DriftGraph reference={view.draft.reference} {cues} matches={report!.cues.map((c) => c.match)} onselect={selectCue} onshift={shiftRange} />
-			</div>
-		{/if}
+		<!-- One synced view (#123, storyboard 03d): the whole film's sync over the lanes -->
 		<div class="mt-3">
-			<SubtitleTimeline reference={view.draft.reference} {cues} raw={view.draft.raw} fit={view.draft.fit}
-				refMatched={view.analysis.ref_matched} {cueMatched} {cueIssues} {selected} onselect={selectCue}
-				onretime={(i, start, end) => at(i, { start, end })} onwindow={(w) => (win = w)} />
+			<SyncView reference={view.draft.reference} {cues} raw={view.draft.raw} fit={view.draft.fit}
+				matches={fresh && view.draft.reference.length ? report!.cues.map((c) => c.match) : null}
+				refMatched={view.analysis.ref_matched} {cueMatched} {cueIssues} {selected}
+				refLabel={langName(streams.find((s) => s.id === view?.draft.reference_id)?.language ?? '') || 'Reference'} label={langName(lang)}
+				onselect={selectCue} onretime={(i, start, end) => at(i, { start, end })} onshift={shiftRange} onwindow={(w) => (win = w)} />
 		</div>
 
 		{#if selected !== null && cues[selected]}
