@@ -18,7 +18,16 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 		credentials: 'same-origin'
 	});
 	const text = await res.text();
-	const data = text ? JSON.parse(text) : {};
+	let data: ReturnType<typeof JSON.parse> = {};
+	try {
+		data = text ? JSON.parse(text) : {};
+	} catch {
+		// Not JSON: an error page from a proxy in front of Metadatarr, or the server is down (#107).
+		const proxy = /^\s*<(!doctype|html)/i.test(text);
+		throw new ApiError(res.status, proxy
+			? `The server answered HTTP ${res.status} with a web page instead of data (a proxy in front of Metadatarr, or Metadatarr is restarting): try again in a moment`
+			: `The server answered HTTP ${res.status} with something that isn't data: try again in a moment`, {});
+	}
 	if (!res.ok && res.status !== 202) {
 		throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`, data);
 	}
