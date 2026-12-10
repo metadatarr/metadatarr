@@ -364,7 +364,7 @@
 	<section class="mt-6 max-w-2xl card-sticker p-5">
 		<h2 class="text-lg font-semibold">OpenSubtitles.com <span class="text-sm font-normal text-muted">(optional)</span></h2>
 		<p class="mt-1 text-sm text-muted">
-			A subtitle source for the subtitle studio, downloaded by Metadatarr itself (needed by "Fix missing subtitles").
+			A subtitle source for the subtitle studio, downloaded by Metadatarr itself (Auto download uses it when Plex's own search has nothing).
 			Create an API consumer on
 			<a class="text-link underline" href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener">opensubtitles.com</a>.
 			With your username and password, downloads count against your account's daily quota instead of the small
