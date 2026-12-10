@@ -50,6 +50,8 @@ func TestCheckCues(t *testing.T) {
 		{"missing", "Where were you?", "", 2000, IssueMissing},
 		{"untranslated", "Where were you?", "Where were you?", 2000, IssueUntranslated},
 		{"a name stays", "Jonas!", "Jonas!", 1000, ""},
+		{"a full name stays", "Jay Poots.", "Jay Poots.", 1000, ""},
+		{"every word capitalised reads as a name", "Where Were You?", "Where Were You?", 2000, ""},
 		{"long line", "Hi", "Une ligne beaucoup trop longue pour un sous-titre lisible", 9000, IssueLongLine},
 		{"three lines", "Hi", "Un\nDeux\nTrois", 3000, IssueLines},
 		{"tags", "<i>Hi</i>", "<i>Salut", 2000, IssueTags},
