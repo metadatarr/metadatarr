@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -668,10 +669,34 @@ type row struct {
 	Thumb, Art                                               string
 	Genres, GUIDs, Images, AudioLanguages, SubtitleLanguages []string
 	SubtitleEmbedded, SubtitleExternal                       []string                      // full (not forced) tracks by kind
+	Versions                                                 []Version                     // only when Plex holds 2 files or more (#117)
 	ImageURLs                                                map[string]string             // type -> Plex URL
 	ImageSizes                                               map[string]plex.MeasuredImage // poster|background|logo
 	PlexLogos                                                []plex.ArtworkOption          // logos Plex offers (items without one)
 	AddedAt, UpdatedAt                                       int64
+}
+
+// Version is one file of an item that Plex holds more than once (#117).
+type Version struct {
+	Resolution string   `json:"resolution"` // "2160p", "1080p", "720p", "SD", "" when unknown
+	External   []string `json:"external"`   // full external subtitle tracks' languages, once per track
+	Embedded   []string `json:"embedded"`   // full embedded ones, once per language
+}
+
+// resolutionLabel turns Plex's videoResolution into what a person reads.
+func resolutionLabel(v string) string {
+	switch strings.ToLower(v) {
+	case "":
+		return ""
+	case "4k":
+		return "2160p"
+	case "sd":
+		return "SD"
+	}
+	if _, err := strconv.Atoi(v); err == nil {
+		return v + "p"
+	}
+	return v
 }
 
 func uniqueSorted(in []string) []string {
@@ -718,6 +743,8 @@ func toRow(md plex.Metadata, libKey, parentKey string) row {
 		}
 	}
 	for _, media := range md.Media {
+		v := Version{Resolution: resolutionLabel(media.VideoResolution), External: []string{}}
+		var vEmbedded []string
 		for _, part := range media.Part {
 			for _, st := range part.Stream {
 				lang := st.LanguageTag
@@ -733,12 +760,20 @@ func toRow(md plex.Metadata, libKey, parentKey string) row {
 					case st.Forced:
 					case st.Key != "": // sidecar or downloaded
 						external = append(external, lang)
+						v.External = append(v.External, lang)
 					default:
 						embedded = append(embedded, lang)
+						vEmbedded = append(vEmbedded, lang)
 					}
 				}
 			}
 		}
+		sort.Strings(v.External)
+		v.Embedded = uniqueSorted(vEmbedded)
+		r.Versions = append(r.Versions, v)
+	}
+	if len(r.Versions) < 2 {
+		r.Versions = nil
 	}
 	r.Genres, r.GUIDs, r.Images = uniqueSorted(genres), uniqueSorted(guids), uniqueSorted(images)
 	r.AudioLanguages, r.SubtitleLanguages = uniqueSorted(audio), uniqueSorted(subs)
@@ -770,6 +805,14 @@ func optionsJSON(v []plex.ArtworkOption) string {
 	return string(b)
 }
 
+func versionsJSON(v []Version) string {
+	if v == nil {
+		return "[]"
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
 func toJSON(v []string) string {
 	b, _ := json.Marshal(v)
 	return string(b)
@@ -784,8 +827,8 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO items (rating_key, library_key, parent_key, type, guid, title,
 		original_title, sort_title, summary, tagline, year, originally_available, content_rating, studio,
 		season_index, episode_index, thumb, art, genres, guids, images, image_urls, image_sizes, plex_logos, audio_languages, subtitle_languages,
-		subtitle_embedded, subtitle_external, plex_added_at, plex_updated_at, scan_id, scanned_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		subtitle_embedded, subtitle_external, versions, plex_added_at, plex_updated_at, scan_id, scanned_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(rating_key) DO UPDATE SET library_key = excluded.library_key, parent_key = excluded.parent_key,
 			type = excluded.type, guid = excluded.guid, title = excluded.title, original_title = excluded.original_title,
 			sort_title = excluded.sort_title, summary = excluded.summary, tagline = excluded.tagline, year = excluded.year,
@@ -795,7 +838,7 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 			genres = excluded.genres, guids = excluded.guids, images = excluded.images, image_urls = excluded.image_urls,
 			image_sizes = excluded.image_sizes, plex_logos = excluded.plex_logos,
 			audio_languages = excluded.audio_languages, subtitle_languages = excluded.subtitle_languages,
-			subtitle_embedded = excluded.subtitle_embedded, subtitle_external = excluded.subtitle_external,
+			subtitle_embedded = excluded.subtitle_embedded, subtitle_external = excluded.subtitle_external, versions = excluded.versions,
 			plex_added_at = excluded.plex_added_at, plex_updated_at = excluded.plex_updated_at,
 			scan_id = excluded.scan_id, scanned_at = excluded.scanned_at`)
 	if err != nil {
@@ -808,7 +851,7 @@ func (m *Manager) saveRows(ctx context.Context, scanID int64, rows []row) error 
 			r.OriginalTitle, r.SortTitle, r.Summary, r.Tagline, r.Year, r.OriginallyAvailable, r.ContentRating,
 			r.Studio, r.SeasonIndex, r.EpisodeIndex, r.Thumb, r.Art, toJSON(r.Genres), toJSON(r.GUIDs), toJSON(r.Images), toJSONMap(r.ImageURLs), sizesJSON(r.ImageSizes), optionsJSON(r.PlexLogos),
 			toJSON(r.AudioLanguages), toJSON(r.SubtitleLanguages),
-			toJSON(r.SubtitleEmbedded), toJSON(r.SubtitleExternal), r.AddedAt, r.UpdatedAt, scanID, ts); err != nil {
+			toJSON(r.SubtitleEmbedded), toJSON(r.SubtitleExternal), versionsJSON(r.Versions), r.AddedAt, r.UpdatedAt, scanID, ts); err != nil {
 			return fmt.Errorf("save item %s: %w", r.RatingKey, err)
 		}
 	}
