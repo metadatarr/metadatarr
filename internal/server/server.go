@@ -66,9 +66,11 @@ type Server struct {
 	webhooks  *webhook.Store
 	subtitles *subtitles.Store
 	reads     *fullReads
-	batch     batchRunner
-	bulk      bulkRunner
-	recheck   recheckQueue
+	// imageReads are the AI readings of PGS tracks running (#104).
+	imageReads imageReads
+	batch      batchRunner
+	bulk       bulkRunner
+	recheck    recheckQueue
 	// mux serves the API; batch actions replay its write routes.
 	mux      *http.ServeMux
 	opensubs *opensubtitles.Service
@@ -88,7 +90,7 @@ type Server struct {
 // URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
-		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), plexSearchTimeout: cmp.Or(d.PlexSearchTimeout, 20*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(),
+		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), plexSearchTimeout: cmp.Or(d.PlexSearchTimeout, 20*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(), imageReads: imageReads{jobs: map[string]*imageRead{}},
 		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute, settle: 2 * time.Second}}
 	s.resumeBatch()
 	if d.SyncMeasureIdle > 0 {
@@ -184,6 +186,10 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/align", s.requireSession(s.handleAlignSubtitleDraft))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/save", s.requireSession(s.handleSaveSubtitle))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/keep", s.requireSession(s.handleKeepSubtitle))
+	mux.HandleFunc("GET /api/items/{key}/subtitles/pgs/{stream}", s.requireSession(s.handlePGSText))
+	mux.HandleFunc("POST /api/items/{key}/subtitles/pgs/{stream}", s.requireSession(s.handlePGSRead))
+	mux.HandleFunc("GET /api/items/{key}/subtitles/pgs/{stream}/pictures/{n}", s.requireSession(s.handlePGSPicture))
+	mux.HandleFunc("PATCH /api/items/{key}/subtitles/pgs/{stream}/lines/{n}", s.requireSession(s.handlePGSFix))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/drafts/{id}/file", s.requireSession(s.handleSubtitleFile))
 	mux.HandleFunc("POST /api/items/{key}/lab/estimate", s.requireSession(s.handleLabEstimate))
 	mux.HandleFunc("POST /api/items/{key}/lab/runs", s.requireSession(s.handleLabRun))

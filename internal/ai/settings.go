@@ -14,6 +14,7 @@ func SettingsConfig(st *settings.Service) ConfigFunc {
 			CaseTranslate: settings.DefaultAIModelTranslate,
 			CaseWeb:       settings.DefaultAIModelWeb,
 			CaseLogo:      settings.DefaultAIModelLogo,
+			CaseImageText: settings.DefaultAIModelImageText,
 		}}
 		var err error
 		if cfg.APIKey, err = st.GetSecret(ctx, settings.KeyOpenRouterAPIKey); err != nil {
@@ -33,6 +34,7 @@ func SettingsConfig(st *settings.Service) ConfigFunc {
 		cfg.Models[CaseDraft] = get(settings.KeyAIModelDraft)
 		cfg.Models[CaseLogo] = get(settings.KeyAIModelLogo)
 		cfg.Models[CaseSubtitle] = get(settings.KeyAIModelSubtitle)
+		cfg.Models[CaseImageText] = get(settings.KeyAIModelImageText)
 		cfg.Reasoning = map[string]string{}
 		for st, keys := range map[string][2]string{
 			StepPrepare:   {settings.KeyAIModelSubtitlePrepare, settings.KeyAIReasoningSubtitlePrepare},

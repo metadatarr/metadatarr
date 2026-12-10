@@ -1,10 +1,17 @@
 package subtitles
 
 import (
+	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
+	"image/png"
+	"io"
+	"slices"
+	"sync"
 )
 
 // Decoding a PGS display set into a picture (#104), so that a vision model
@@ -178,4 +185,167 @@ func pgsRLE(o *pgsObject, set func(x, y int, c uint8)) {
 		}
 		put(n, c)
 	}
+}
+
+// PGSCaption is one caption of a PGS track: when it shows and its picture
+// (a grayscale PNG, dark text on white).
+type PGSCaption struct {
+	Start, End int // ms
+	PNG        []byte
+}
+
+// pgsSet is a display set read out of the file.
+type pgsSet struct {
+	at      int // ms
+	payload []byte
+}
+
+// ReadPGSCaptions reads every indexed display set of the PGS track at
+// position index of a Matroska file, whole, and decodes the ones that show
+// a caption into pictures (#104). Timing follows ReadMKV's.
+func ReadPGSCaptions(ctx context.Context, r io.ReaderAt, index int) ([]PGSCaption, error) {
+	x, err := indexMKV(r, index)
+	if err != nil {
+		return nil, err
+	}
+	if x.track.codec != pgsCodec {
+		return nil, ErrNotText
+	}
+	var (
+		mu       sync.Mutex
+		firstErr error
+		wg       sync.WaitGroup
+		sem      = make(chan struct{}, 8)
+		clusters = map[int64]bool{}
+		sets     []pgsSet
+	)
+	for _, e := range x.entries {
+		if e.rel < 0 {
+			if clusters[e.cluster] {
+				continue
+			}
+			clusters[e.cluster] = true
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			s, err := pgsSetsAt(r, x, e)
+			mu.Lock()
+			defer mu.Unlock()
+			sets = append(sets, s...)
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}()
+	}
+	wg.Wait()
+	if err := cmpErr(ctx.Err(), firstErr); err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(sets, func(a, b pgsSet) int { return a.at - b.at })
+	ev := make([]pgsEvent, 0, len(sets))
+	images := map[int][]byte{}
+	for _, s := range sets {
+		show, ok := pgsShows(s.payload)
+		if !ok {
+			continue
+		}
+		ev = append(ev, pgsEvent{s.at, show})
+		if !show || images[s.at] != nil {
+			continue
+		}
+		img, err := PGSImage(s.payload)
+		if err != nil {
+			continue // a set that can't be drawn: its caption has no picture
+		}
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err == nil {
+			images[s.at] = b.Bytes()
+		}
+	}
+	var out []PGSCaption
+	for _, c := range pgsCues(ev) {
+		if p := images[c.Start]; p != nil {
+			out = append(out, PGSCaption{c.Start, c.End, p})
+		}
+	}
+	return out, nil
+}
+
+// pgsSetsAt reads the display sets an index entry points at: one block, or
+// every block of the track in a cluster when the entry has no relative position.
+func pgsSetsAt(r io.ReaderAt, x mkvIndex, e cueEntry) ([]pgsSet, error) {
+	t := x.track
+	ms := func(ticks int64) int { return int(ticks * x.timescale / 1e6) }
+	if e.rel < 0 {
+		_, data, err := elementAt(r, x.seg+e.cluster)
+		if err != nil {
+			return nil, err
+		}
+		var (
+			base int64
+			out  []pgsSet
+		)
+		one := func(d []byte) {
+			n, rel, payload, ok := block(d)
+			if !ok || n != t.number {
+				return
+			}
+			if p, err := t.decode(payload); err == nil {
+				out = append(out, pgsSet{ms(base + int64(rel)), p})
+			}
+		}
+		err = children(data, func(id int64, d []byte) error {
+			switch id {
+			case idTimestamp:
+				base = uintOf(d)
+			case idSimpleBlock:
+				one(d)
+			case idBlockGroup:
+				_ = children(d, func(id int64, d []byte) error {
+					if id == idBlock {
+						one(d)
+					}
+					return nil
+				})
+			}
+			return nil
+		})
+		return out, err
+	}
+	cid, _, n, err := headerAt(r, x.seg+e.cluster)
+	if err != nil || cid != idCluster {
+		return nil, cmpErr(err, errors.New("mkv: Cue doesn't point at a Cluster"))
+	}
+	off := x.seg + e.cluster + int64(n) + e.rel
+	id, size, hn, err := headerAt(r, off)
+	if err != nil {
+		return nil, err
+	}
+	off += int64(hn)
+	if id == idBlockGroup {
+		if id, size, hn, err = headerAt(r, off); err != nil {
+			return nil, err
+		}
+		off += int64(hn)
+	}
+	if id != idSimpleBlock && id != idBlock || size <= 0 || size > maxElement {
+		return nil, fmt.Errorf("mkv: Cue points at element %x, not a block", id)
+	}
+	data := make([]byte, size)
+	if _, err := r.ReadAt(data, off); err != nil {
+		return nil, err
+	}
+	_, _, payload, ok := block(data)
+	if !ok {
+		return nil, nil
+	}
+	if payload, err = t.decode(payload); err != nil {
+		return nil, err
+	}
+	return []pgsSet{{ms(e.time), payload}}, nil // CueTime is the block's absolute timestamp
 }

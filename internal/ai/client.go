@@ -311,6 +311,8 @@ const (
 	CaseSubtitleTranslate = "subtitle_" + StepTranslate
 	CaseSubtitleReview    = "subtitle_" + StepReview
 	CaseSubtitleEscalate  = "subtitle_" + StepEscalate
+	// CaseImageText reads the text of image subtitles (PGS, #104): takes images, answers text.
+	CaseImageText = "image_text"
 )
 
 // subtitleCase is a translation step's model case.
@@ -318,7 +320,7 @@ func subtitleCase(step string) string { return CaseSubtitle + "_" + step }
 
 // Cases are the model cases, in Settings order.
 var Cases = []string{CaseTranslate, CaseWeb, CaseDraft, CaseLogo, CaseSubtitle,
-	CaseSubtitlePrepare, CaseSubtitleTranslate, CaseSubtitleReview, CaseSubtitleEscalate}
+	CaseSubtitlePrepare, CaseSubtitleTranslate, CaseSubtitleReview, CaseSubtitleEscalate, CaseImageText}
 
 // Fits reports whether the model can serve a case. A model whose list entry
 // has no modalities is assumed to be a text model.
@@ -328,6 +330,9 @@ func (m Model) Fits(c string) bool {
 		out := m.Architecture.OutputModalities
 		// Image generators that also answer in text stay out of the text lists.
 		return len(out) == 0 || (slices.Contains(out, "text") && !slices.Contains(out, "image"))
+	case CaseImageText: // reads pictures: takes images, answers text
+		out := m.Architecture.OutputModalities
+		return slices.Contains(m.Architecture.InputModalities, "image") && (len(out) == 0 || slices.Contains(out, "text") && !slices.Contains(out, "image"))
 	case CaseLogo: // redraws an image: takes one and returns one
 		return slices.Contains(m.Architecture.InputModalities, "image") && slices.Contains(m.Architecture.OutputModalities, "image")
 	}

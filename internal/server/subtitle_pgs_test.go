@@ -1,0 +1,149 @@
+package server
+
+import (
+	"bytes"
+	"image/png"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/ai/aitest"
+	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/subtitles"
+)
+
+// Reading a PGS track's text with AI (#104): an estimate first, then on a
+// click the pictures are cut out of the MKV and read; the track then serves
+// as a text reference, so it can be translated.
+func TestPGSText(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	mkv, err := os.ReadFile("../subtitles/testdata/pgs.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	movie := func(key string, part int) plex.Metadata {
+		return plex.Metadata{RatingKey: key, Type: "movie", Title: "M" + key, Media: []plex.Media{{Part: []plex.Part{{
+			ID: part, Key: "/library/parts/" + strconv.Itoa(part) + "/1/m.mkv", Container: "mkv", Size: int64(len(mkv)), Stream: []plex.Stream{
+				{ID: part*10 + 1, StreamType: 3, Codec: "pgs", LanguageCode: "eng", Index: 0},
+			}}}}}}
+	}
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1", movie("101", 60), movie("102", 70))
+	e.pms.SetPartData(60, mkv)
+	e.pms.SetPartData(70, mkv)
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
+	if st := e.scanAll(); st.Scan.Status != "completed" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+	unsure := 0 // the second picture's data URL length: answered as unsure
+	e.ai.Reply = func(req ai.ChatRequest) aitest.Answer {
+		if strings.HasPrefix(req.Messages[0].Content, "Subtitle pictures.") {
+			return aitest.CaptionReader(unsure)(req)
+		}
+		return fakeSubtitleModel(req)
+	}
+	type pgsView struct {
+		State    string                 `json:"state"`
+		Estimate *ai.ImageTextEstimate  `json:"estimate"`
+		Text     *subtitles.AIImageText `json:"text"`
+		Unsure   int                    `json:"unsure"`
+		Progress *imageRead             `json:"progress"`
+	}
+	var v pgsView
+	r := e.do(http.MethodGet, "/api/items/101/subtitles/pgs/601", "")
+	r.decode(t, &v)
+	if r.Code != http.StatusOK || v.State != "none" || v.Estimate == nil || v.Estimate.Captions != 3 || v.Estimate.Cost <= 0 {
+		t.Fatalf("before = %d %s", r.Code, r.Body)
+	}
+	if n := len(e.ai.Chats()); n != 0 {
+		t.Fatalf("the estimate asked the model %d times", n)
+	}
+	// The translation estimate says what reading the text would cost.
+	r = e.do(http.MethodGet, "/api/items/101/subtitles/translate?lang=fr", "")
+	if r.Code != http.StatusConflict || !strings.Contains(r.Body, `"pgs":{`) || !strings.Contains(r.Body, `"stream":601`) {
+		t.Fatalf("translate estimate = %d %s", r.Code, r.Body)
+	}
+
+	// The pictures, as the model gets them: the second one is the unsure one.
+	caps, err := subtitles.ReadPGSCaptions(t.Context(), bytes.NewReader(mkv), 0)
+	if err != nil || len(caps) != 3 {
+		t.Fatalf("captions = %d, %v", len(caps), err)
+	}
+	unsure = len("data:image/png;base64,") + (len(caps[1].PNG)+2)/3*4
+
+	wait := func(key, stream string) pgsView {
+		t.Helper()
+		var v pgsView
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			v = pgsView{}
+			e.do(http.MethodGet, "/api/items/"+key+"/subtitles/pgs/"+stream, "").decode(t, &v)
+			if v.State != "reading" {
+				break
+			}
+		}
+		return v
+	}
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/pgs/601", ""); r.Code != http.StatusAccepted {
+		t.Fatalf("read = %d %s", r.Code, r.Body)
+	}
+	v = wait("101", "601")
+	if v.State != "ready" || v.Text == nil || len(v.Text.Lines) != 3 || v.Unsure != 1 || v.Text.Lines[1].Sure ||
+		v.Text.Lines[0].Start != 1000 || v.Text.Lines[0].End != 3000 || !strings.HasPrefix(v.Text.Lines[0].Text, "Caption ") {
+		t.Fatalf("after = %+v %+v", v, v.Text)
+	}
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/pgs/601", ""); r.Code != http.StatusConflict {
+		t.Errorf("read again without again = %d", r.Code)
+	}
+	// Its pictures, and a fix.
+	r = e.do(http.MethodGet, "/api/items/101/subtitles/pgs/601/pictures/1", "")
+	if img, err := png.Decode(strings.NewReader(r.Body)); r.Code != http.StatusOK || err != nil || img.Bounds().Dx() != 60 {
+		t.Errorf("picture = %d %v", r.Code, err)
+	}
+	if r := e.do(http.MethodPatch, "/api/items/101/subtitles/pgs/601/lines/1", `{"text":"Then ring it."}`); r.Code != http.StatusOK ||
+		!strings.Contains(r.Body, `"fixed":true`) {
+		t.Errorf("fix = %d %s", r.Code, r.Body)
+	}
+
+	// The track is now a text reference: picked, readable, translatable.
+	var info struct {
+		ReferenceID int              `json:"reference_id"`
+		Streams     []subtitleStream `json:"streams"`
+	}
+	e.do(http.MethodGet, "/api/items/101/subtitles?lang=fr", "").decode(t, &info)
+	if info.ReferenceID != 601 || !info.Streams[0].AIText || info.Streams[0].TimingOnly {
+		t.Fatalf("streams = %+v", info)
+	}
+	var est estimateResponse
+	r = e.do(http.MethodGet, "/api/items/101/subtitles/translate?lang=fr", "")
+	r.decode(t, &est)
+	if r.Code != http.StatusOK || est.ReferenceID != 601 || est.Estimate.Cues != 3 {
+		t.Errorf("translate estimate after reading = %d %s", r.Code, r.Body)
+	}
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr","mode":"now"}`); r.Code != http.StatusAccepted ||
+		!strings.Contains(r.Body, `"job"`) {
+		t.Fatalf("translate = %d %s", r.Code, r.Body)
+	}
+
+	// The plan's Start on a PGS-only item reads first, then translates.
+	r = e.do(http.MethodPost, "/api/items/102/subtitles/translate", `{"lang":"fr","mode":"now","read_images":true}`)
+	if r.Code != http.StatusAccepted || !strings.Contains(r.Body, `"reading_stream":701`) {
+		t.Fatalf("translate with read_images = %d %s", r.Code, r.Body)
+	}
+	if v := wait("102", "701"); v.State != "ready" {
+		t.Fatalf("read before translating = %+v", v)
+	}
+	var jobs struct {
+		Jobs []ai.Job `json:"jobs"`
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && len(jobs.Jobs) < 2; time.Sleep(20 * time.Millisecond) {
+		e.do(http.MethodGet, "/api/jobs", "").decode(t, &jobs)
+	}
+	if len(jobs.Jobs) != 2 {
+		t.Errorf("jobs = %+v", jobs.Jobs)
+	}
+}

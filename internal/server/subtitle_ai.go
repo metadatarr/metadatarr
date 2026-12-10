@@ -111,7 +111,7 @@ func (src translationSrc) lyricCount() int {
 func (st *studio) translationSource(ctx context.Context, refID int, lang string) (translationSrc, *apiError) {
 	ref, refID, apiErr := st.readReference(ctx, refID, lang)
 	if apiErr == nil && subtitles.TimingOnly(ref) {
-		apiErr = errTimingOnly
+		return translationSrc{refID: refID}, errTimingOnly // refID: the PGS track whose text could be read (#104)
 	}
 	if apiErr != nil {
 		return translationSrc{}, apiErr
@@ -166,6 +166,18 @@ func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.
 		return
 	}
 	src, apiErr := st.translationSource(r.Context(), refID, lang)
+	if apiErr == errTimingOnly { // what reading its text would cost (#104): the plan offers it
+		out := map[string]any{"error": apiErr.msg}
+		if x, xErr := st.pgsStream(r.Context(), strconv.Itoa(src.refID)); xErr == nil {
+			if timing, ok, _ := s.subtitles.Embedded(r.Context(), x.partKey, x.index); ok {
+				if e, err := s.ai.EstimateImageText(r.Context(), len(timing)); err == nil {
+					out["pgs"] = map[string]any{"stream": x.ID, "language": x.Language, "estimate": e}
+				}
+			}
+		}
+		writeJSON(w, apiErr.status, out)
+		return
+	}
 	if apiErr != nil {
 		writeError(w, apiErr.status, apiErr.msg)
 		return
@@ -207,6 +219,9 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		Reference  int    `json:"reference"`
 		Mode       string `json:"mode"`
 		Regenerate bool   `json:"regenerate"`
+		// ReadImages: when the reference is a PGS track (timing only), read
+		// its text with AI first, then start the job (#104; the plan's Start).
+		ReadImages bool `json:"read_images"`
 	}
 	err := json.NewDecoder(r.Body).Decode(&body)
 	body.Mode = cmp.Or(body.Mode, s.translateMode(r.Context()))
@@ -220,18 +235,47 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 	}
 	ctx := r.Context()
 	src, apiErr := st.translationSource(ctx, body.Reference, body.Lang)
+	if apiErr == errTimingOnly && body.ReadImages {
+		x, apiErr := st.pgsStream(ctx, strconv.Itoa(src.refID))
+		if apiErr == nil {
+			apiErr = s.startPGSRead(st, x, false, func(ctx context.Context) {
+				if _, err := s.translateJob(ctx, st, src.refID, body.Lang, body.Mode, body.Regenerate); err != nil {
+					slog.Warn("translate after reading PGS text", "item", st.item.RatingKey, "err", err)
+				}
+			})
+		}
+		if apiErr != nil {
+			writeError(w, apiErr.status, apiErr.msg)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"reading_stream": x.ID})
+		return
+	}
 	if apiErr != nil {
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	j, err := s.ai.CreateJob(ctx, ai.NewJob{Title: jobTitle(st.item), Mode: body.Mode, Regenerate: body.Regenerate,
-		Input:   s.jobInput(ctx, st, src, body.Lang),
-		Payload: jobPayload{Reference: src.ref, Cues: src.cues, Lyrics: src.lyrics, MergedFrom: src.mergedFrom}})
+	j, err := s.createTranslateJob(ctx, st, src, body.Lang, body.Mode, body.Regenerate)
 	if err != nil {
 		aiError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"job": j})
+}
+
+// translateJob starts the translation of the reference refID into lang.
+func (s *Server) translateJob(ctx context.Context, st *studio, refID int, lang, mode string, regenerate bool) (ai.Job, error) {
+	src, apiErr := st.translationSource(ctx, refID, lang)
+	if apiErr != nil {
+		return ai.Job{}, apiErr
+	}
+	return s.createTranslateJob(ctx, st, src, lang, mode, regenerate)
+}
+
+func (s *Server) createTranslateJob(ctx context.Context, st *studio, src translationSrc, lang, mode string, regenerate bool) (ai.Job, error) {
+	return s.ai.CreateJob(ctx, ai.NewJob{Title: jobTitle(st.item), Mode: mode, Regenerate: regenerate,
+		Input:   s.jobInput(ctx, st, src, lang),
+		Payload: jobPayload{Reference: src.ref, Cues: src.cues, Lyrics: src.lyrics, MergedFrom: src.mergedFrom}})
 }
 
 // jobTitle names an item in the jobs list.

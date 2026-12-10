@@ -64,6 +64,7 @@ const (
 	KeyAIModelDraft      = "ai_model_draft"
 	KeyAIModelLogo       = "ai_model_logo"
 	KeyAIModelSubtitle   = "ai_model_subtitle"
+	KeyAIModelImageText  = "ai_model_image_text"
 	// Subtitle translation steps (#40): a model and a reasoning effort each.
 	KeyAIModelSubtitlePrepare       = "ai_model_subtitle_prepare"
 	KeyAIModelSubtitleTranslate     = "ai_model_subtitle_translate"
@@ -102,6 +103,8 @@ const (
 	DefaultAIModelTranslate = "google/gemini-3.1-flash-lite"
 	DefaultAIModelWeb       = "openai/gpt-4.1-mini"
 	DefaultAIModelLogo      = "google/gemini-2.5-flash-image"
+	// DefaultAIModelImageText reads PGS subtitle pictures (#104): cheap, and it takes images.
+	DefaultAIModelImageText = "google/gemini-3.1-flash-lite"
 	// The Saver mix of the subtitle translation steps (#90, as metadatarr-ios#59),
 	// used by a step whose model is empty while ai_subtitle_mix is saver: a
 	// strong model where the output is small (bible, review), a cheap one for
@@ -175,6 +178,13 @@ var Definitions = []Definition{
 		Env:         "METADATARR_AI_MODEL_LOGO",
 		Default:     DefaultAIModelLogo,
 		Description: "Image model for AI logos: redraws a logo larger or in another language, or from the poster (takes and returns an image). off turns AI logos off.",
+		Options:     OptionsAIModels,
+	},
+	{
+		Key:         KeyAIModelImageText,
+		Env:         "METADATARR_AI_MODEL_IMAGE_TEXT",
+		Default:     DefaultAIModelImageText,
+		Description: "Model that reads the text of image subtitles (PGS) from their pictures, on a click (#104); it must take images. off turns it off.",
 		Options:     OptionsAIModels,
 	},
 	{

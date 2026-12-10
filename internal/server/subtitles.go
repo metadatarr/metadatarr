@@ -55,6 +55,8 @@ type subtitleStream struct {
 	Readable bool   `json:"readable"`
 	// TimingOnly: a readable image track (PGS), a reference for timing but not text.
 	TimingOnly bool `json:"timing_only,omitempty"`
+	// AIText: a PGS track whose text was read by AI (#104): a text reference.
+	AIText bool `json:"ai_text,omitempty"`
 	// Reading is the progress (%) of the whole-file read of an embedded track, while it runs.
 	Reading *int `json:"reading,omitempty"`
 
@@ -181,7 +183,17 @@ func (st *studio) streams(ctx context.Context) ([]subtitleStream, error) {
 	if err != nil {
 		return nil, err
 	}
-	return subtitleStreams(m), nil
+	return st.withAIText(ctx, subtitleStreams(m)), nil
+}
+
+// withAIText marks the PGS tracks whose text was read by AI (#104): text references.
+func (st *studio) withAIText(ctx context.Context, streams []subtitleStream) []subtitleStream {
+	for i, s := range streams {
+		if s.TimingOnly && st.srv.subtitles.HasImageText(ctx, s.partKey, s.index) {
+			streams[i].TimingOnly, streams[i].AIText = false, true
+		}
+	}
+	return streams
 }
 
 // apiError is an answer a helper leaves to its handler.
@@ -297,7 +309,7 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "could not read the item from Plex")
 		return
 	}
-	streams := subtitleStreams(m)
+	streams := st.withAIText(r.Context(), subtitleStreams(m))
 	for i, x := range streams {
 		if p := s.reads.percent(x.partKey); x.Kind == "embedded" && p >= 0 {
 			streams[i].Reading = &p

@@ -1,8 +1,12 @@
 package subtitles
 
 import (
+	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
+	"image/png"
+	"os"
 	"testing"
 )
 
@@ -107,5 +111,59 @@ func TestPGSImage(t *testing.T) {
 	// Truncated data fails cleanly.
 	if _, err := PGSImage(pgsDisplaySet(0, 0, rows)[:20]); err == nil {
 		t.Error("truncated set decoded")
+	}
+}
+
+func TestReadPGSCaptions(t *testing.T) {
+	t.Parallel()
+	rows := [][]uint8{{1, 1, 2, 0}, {0, 1, 1, 2}}
+	clear := append(pgsSegment(segPCS, []byte{0x07, 0x80, 0x04, 0x38, 0x10, 0, 2, 0, 0, 0, 0}), pgsSegment(segEND, nil)...)
+	sets := []pgsSet{{1000, pgsDisplaySet(10, 10, rows)}, {2500, clear}, {4000, pgsDisplaySet(20, 900, rows)}, {6000, clear}}
+	for _, withRel := range []bool{true, false} {
+		got, err := ReadPGSCaptions(context.Background(), bytes.NewReader(pgsSetsMKV(sets, withRel)), 0)
+		if err != nil || len(got) != 2 {
+			t.Fatalf("withRel %v: %d captions, %v", withRel, len(got), err)
+		}
+		if got[0].Start != 1000 || got[0].End != 2500 || got[1].Start != 4000 || got[1].End != 6000 {
+			t.Errorf("withRel %v: timing %d-%d, %d-%d", withRel, got[0].Start, got[0].End, got[1].Start, got[1].End)
+		}
+		img, err := png.Decode(bytes.NewReader(got[0].PNG))
+		if err != nil || img.Bounds().Dx() != 4 || img.Bounds().Dy() != 2 {
+			t.Errorf("withRel %v: picture %v %v", withRel, img, err)
+		}
+	}
+	// A text track is refused.
+	if _, err := ReadPGSCaptions(context.Background(), bytes.NewReader([]byte("nope")), 0); err == nil {
+		t.Error("not a Matroska file: no error")
+	}
+}
+
+// testdata/pgs.mkv is a Matroska file with one English PGS track of three
+// captions (made-up pictures of different widths), for the server's tests.
+// UPDATE_TESTDATA=1 writes it again.
+func TestPGSTestdata(t *testing.T) {
+	t.Parallel()
+	rows := func(w int) [][]uint8 {
+		r := make([]uint8, w)
+		for i := range r {
+			r[i] = uint8(1 + (i*i/7+i/3)%3) // irregular, so the PNGs differ in size
+		}
+		return [][]uint8{r, r}
+	}
+	clear := append(pgsSegment(segPCS, []byte{0x07, 0x80, 0x04, 0x38, 0x10, 0, 2, 0, 0, 0, 0}), pgsSegment(segEND, nil)...)
+	sets := []pgsSet{
+		{1000, pgsDisplaySet(100, 900, rows(40))}, {3000, clear},
+		{5000, pgsDisplaySet(100, 900, rows(60))}, {7000, clear},
+		{9000, pgsDisplaySet(100, 900, rows(80))}, {11000, clear},
+	}
+	want := pgsSetsMKV(sets, true)
+	if os.Getenv("UPDATE_TESTDATA") == "1" {
+		if err := os.WriteFile("testdata/pgs.mkv", want, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile("testdata/pgs.mkv")
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("testdata/pgs.mkv is out of date (UPDATE_TESTDATA=1 writes it): %v", err)
 	}
 }

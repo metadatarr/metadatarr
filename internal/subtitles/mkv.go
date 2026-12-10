@@ -487,14 +487,24 @@ func elementAt(r io.ReaderAt, off int64) (id int64, data []byte, err error) {
 // TrackEntry order) of a Matroska file with random access: the Tracks, the
 // Cues, then each indexed block. It returns ErrNotIndexed when the Cues
 // don't list the track, and ErrNotText when it is neither.
-func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
+// mkvIndex locates a track's indexed blocks in a Matroska file.
+type mkvIndex struct {
+	seg       int64 // the Segment's data offset
+	track     mkvTrack
+	timescale int64
+	entries   []cueEntry
+}
+
+// indexMKV reads the Tracks and the Cues of a Matroska file for the track at
+// position index, with random access.
+func indexMKV(r io.ReaderAt, index int) (mkvIndex, error) {
 	id, size, n, err := headerAt(r, 0)
 	if err != nil || id != idEBML {
-		return nil, errors.New("mkv: not a Matroska file")
+		return mkvIndex{}, errors.New("mkv: not a Matroska file")
 	}
 	seg := size + int64(n)
 	if id, _, n, err = headerAt(r, seg); err != nil || id != idSegment {
-		return nil, errors.New("mkv: no Segment")
+		return mkvIndex{}, errors.New("mkv: no Segment")
 	}
 	seg += int64(n) // Seek and Cue positions are relative to the Segment's data
 	pos := map[int64]int64{}
@@ -542,25 +552,25 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 	}
 	p, ok := pos[idTracks]
 	if !ok {
-		return nil, errors.New("mkv: no Tracks element")
+		return mkvIndex{}, errors.New("mkv: no Tracks element")
 	}
 	_, data, err := elementAt(r, seg+p)
 	if err != nil {
-		return nil, err
+		return mkvIndex{}, err
 	}
 	if s.tracks, err = parseTracks(data); err != nil {
-		return nil, err
+		return mkvIndex{}, err
 	}
 	if index < 0 || index >= len(s.tracks) || !readable(s.tracks[index].codec) {
-		return nil, ErrNotText
+		return mkvIndex{}, ErrNotText
 	}
 	t := s.tracks[index]
 	p, ok = pos[idCues]
 	if !ok {
-		return nil, ErrNotIndexed
+		return mkvIndex{}, ErrNotIndexed
 	}
 	if _, data, err = elementAt(r, seg+p); err != nil {
-		return nil, err
+		return mkvIndex{}, err
 	}
 	var entries []cueEntry
 	_ = children(data, func(id int64, d []byte) error {
@@ -596,8 +606,18 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 		})
 	})
 	if len(entries) == 0 {
-		return nil, ErrNotIndexed
+		return mkvIndex{}, ErrNotIndexed
 	}
+	return mkvIndex{seg, t, s.timescale, entries}, nil
+}
+
+func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
+	x, err := indexMKV(r, index)
+	if err != nil {
+		return nil, err
+	}
+	seg, t, entries := x.seg, x.track, x.entries
+	s := mkvScan{timescale: x.timescale}
 	if t.codec == pgsCodec {
 		return readPGS(ctx, r, seg, t, s.timescale, entries)
 	}
