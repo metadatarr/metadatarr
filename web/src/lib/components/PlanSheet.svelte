@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api, usd, type ApiError, type SubtitleAIEstimate, type SubtitleState } from '#lib/api.ts';
+	import { api, usd, type ApiError, type ImageTextEstimate, type SubtitleAIEstimate, type SubtitleState } from '#lib/api.ts';
 	import { langName } from '#lib/flags.ts';
 
 	// The plan (#96, storyboard 01b): how to get subtitles for the rows picked in
@@ -38,12 +38,14 @@
 	let error = $state<string | null>(null);
 
 	// AI translation: each item is estimated first (free, it only reads the reference from Plex).
-	let estimate = $state<{ cost: number; batch: boolean; ok: PlanItem[]; skipped: string[] } | null>(null);
+	// pgs: items whose reference is a PGS track (timing only): their text can be read with AI first (#104, storyboard 02c).
+	let estimate = $state<{ cost: number; batch: boolean; ok: PlanItem[]; skipped: string[]; pgs: PlanItem[]; pgsCost: number } | null>(null);
+	let readPgs = $state(true);
 	$effect(() => {
 		if (mode === 'translate' && !estimate && !busy) estimateAll();
 	});
 	async function estimateAll() {
-		const e = { cost: 0, batch: true, ok: [] as PlanItem[], skipped: [] as string[] };
+		const e = { cost: 0, batch: true, ok: [] as PlanItem[], skipped: [] as string[], pgs: [] as PlanItem[], pgsCost: 0 };
 		for (const [i, r] of translatable.entries()) {
 			busy = `Estimating ${i + 1} / ${translatable.length}…`;
 			try {
@@ -52,14 +54,19 @@
 				e.batch = x.mode !== 'now'; // the ai_subtitle_batch setting (#102)
 				e.cost += e.batch ? x.estimate.batch_cost : x.estimate.cost;
 			} catch (err) {
-				e.skipped.push(`${r.label}: ${(err as Error).message}`);
+				const pgs = (err as ApiError).body?.pgs as { estimate: ImageTextEstimate } | undefined;
+				if (pgs) {
+					e.pgs.push(r);
+					e.pgsCost += Math.max(0, pgs.estimate.cost);
+				} else e.skipped.push(`${r.label}: ${(err as Error).message}`);
 			}
 		}
 		busy = '';
 		estimate = e;
 	}
 
-	const count = $derived(mode === 'translate' ? (estimate?.ok.length ?? translatable.length) : downloadable.length);
+	const toTranslate = $derived(estimate ? [...estimate.ok, ...(readPgs ? estimate.pgs : [])] : []);
+	const count = $derived(mode === 'translate' ? (estimate ? toTranslate.length : translatable.length) : downloadable.length);
 	const unit = $derived(items.every((x) => /S\d+E\d+/.test(x.label)) ? 'episode' : 'item');
 	const lang = $derived(langName(items[0]?.lang ?? ''));
 
@@ -67,10 +74,11 @@
 		error = null;
 		if (mode === 'translate') {
 			const failed: string[] = [];
-			for (const [i, r] of (estimate?.ok ?? []).entries()) {
-				busy = `Starting ${i + 1} / ${estimate!.ok.length}…`;
+			for (const [i, r] of toTranslate.entries()) {
+				busy = `Starting ${i + 1} / ${toTranslate.length}…`;
 				try {
-					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0 });
+					// A PGS item: its text is read first, then the translation starts (#104).
+					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, read_images: estimate!.pgs.includes(r) });
 				} catch (e) {
 					failed.push(`${r.label}: ${(e as Error).message}`);
 				}
@@ -149,8 +157,17 @@
 				<dd>{items.length - downloadable.length} with no reference or already in sync</dd>
 			{/if}
 		{:else}
+			{#if estimate?.pgs.length}
+				<dt class="text-muted">Picture subtitles</dt>
+				<dd class="rounded-xl border-2 border-line bg-card p-3">
+					<b>{estimate.pgs.length === 1 ? '1 item has' : `${estimate.pgs.length} items have`} only picture subtitles (PGS)</b>
+					<span class="block text-xs">Their text is read with AI first, then translated. Items already read are not read again.</span>
+					<label class="mt-1 flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={readPgs} /> Read the text of {estimate.pgs.length === 1 ? 'this one' : `these ${estimate.pgs.length}`} · about {usd(estimate.pgsCost)}</label>
+					{#if !readPgs}<span class="block text-xs text-muted">Unchecked: they are left out of this plan.</span>{/if}
+				</dd>
+			{/if}
 			<dt class="text-muted">Cost</dt>
-			<dd>{#if estimate}about <b>{usd(estimate.cost)}</b> on OpenRouter {estimate.batch ? '(batch mode: usually minutes, up to 24 h)' : '(run at once)'}{:else}{busy || 'Estimating…'}{/if}</dd>
+			<dd>{#if estimate}about <b>{usd(estimate.cost + (readPgs ? estimate.pgsCost : 0))}</b> on OpenRouter {estimate.batch ? '(batch mode: usually minutes, up to 24 h)' : '(run at once)'}{#if readPgs && estimate.pgs.length}<span class="block text-xs text-muted">reading {usd(estimate.pgsCost)}, then their translation (priced once read)</span>{/if}{:else}{busy || 'Estimating…'}{/if}</dd>
 			{#if estimate?.skipped.length}
 				<dt class="text-muted">Left out</dt>
 				<dd><ul class="list-disc pl-4 text-xs text-muted">{#each estimate.skipped as m (m)}<li>{m}</li>{/each}</ul></dd>

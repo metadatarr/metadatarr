@@ -70,7 +70,8 @@ internal/webhook/webhooktest/  recorded-shape Plex payloads (testdata) encoded a
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
 internal/subtitles/ subtitle studio: SRT/VTT/ASS parsing and encoding detection, alignment
                     (FFT offset, frame-rate ratio, split fit), quality score and issues, drafts,
-                    MKV/MP4 text-track demuxers and MKV PGS timing (embedded references),
+                    MKV/MP4 text-track demuxers, MKV PGS timing (embedded references) and PGS
+                    pictures (pgsimage.go, read by AI on a click, #104),
                     candidate ranking
 internal/opensubtitles/  OpenSubtitles.com client (throttle, retries, login, quota), movie hash,
                     search cache (studio candidates, on demand only)

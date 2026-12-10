@@ -79,7 +79,7 @@ export type Setting = {
 };
 
 // AI assist (OpenRouter).
-export type AICase = 'translate' | 'web' | 'draft' | 'logo' | 'subtitle' | 'subtitle_prepare' | 'subtitle_translate' | 'subtitle_review' | 'subtitle_escalate';
+export type AICase = 'translate' | 'web' | 'draft' | 'logo' | 'subtitle' | 'subtitle_prepare' | 'subtitle_translate' | 'subtitle_review' | 'subtitle_escalate' | 'image_text';
 
 // models: each case's effective model (a step under the Saver mix: the mix's model);
 // replaced: a case whose configured model OpenRouter no longer lists -> that model (#81).
@@ -420,6 +420,7 @@ export type SubtitleStream = {
 	kind: 'external' | 'embedded' | 'image'; // embedded: read out of the MKV/MP4 file
 	readable: boolean;
 	timing_only?: boolean; // PGS in an MKV: a reference for its timing, no text (#67)
+	ai_text?: boolean; // PGS whose text was read by AI (#104): a text reference
 	reading?: number; // % of the whole-file read of an embedded track, while it runs
 	can_auto_sync: boolean; // Plex can re-time it from its voice-activity analysis ("Plex sync")
 };
@@ -787,4 +788,17 @@ export type BulkJob = {
 	state: 'preparing' | 'ready' | 'applying' | 'done';
 	cost: number;
 	items: BulkItem[];
+};
+
+// Reading a PGS track's text with AI (#104).
+export type ImageLine = { start: number; end: number; text: string; sure: boolean; fixed: boolean };
+export type ImageTextEstimate = { captions: number; requests: number; model: string; cost: number; batch_cost: number };
+export type PGSText = {
+	stream: SubtitleStream;
+	state: 'none' | 'reading' | 'ready' | 'failed';
+	progress?: { stage: 'pictures' | 'text'; done: number; total: number; cost: number; error?: string };
+	estimate?: ImageTextEstimate;
+	ai_error?: string; // why no estimate (no key, no model)
+	text?: { lang: string; model: string; cost: number; read_at: string; lines: ImageLine[] };
+	unsure?: number;
 };
