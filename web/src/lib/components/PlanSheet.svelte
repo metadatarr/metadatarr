@@ -79,7 +79,7 @@
 				busy = `Starting ${i + 1} / ${toTranslate.length}…`;
 				try {
 					// A PGS item: its text is read first, then the translation starts (#104).
-					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, read_images: estimate!.pgs.includes(r) });
+					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, read_images: estimate!.pgs.includes(r), auto_write: !reviewAll });
 				} catch (e) {
 					failed.push(`${r.label}: ${(e as Error).message}`);
 				}
@@ -116,7 +116,13 @@
 	</div>
 
 	{#if mode === 'translate'}
-		<p class="mt-3 text-sm">From the reference track. Always waits in Review, flagged lines first.</p>
+		<p class="mt-3 text-sm">From the reference track, with your subtitle models, then checked line by line.</p>
+		<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
+			{#if !reviewAll}Goes to Plex on its own when the translation <b>passes the AI checks</b> (85 or more of every 100 lines unflagged).
+				The others wait in Review, flagged lines first.
+			{:else}Every translation waits in Review, flagged lines first.{/if}
+		</p>
+		<label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={reviewAll} /> Send every one to Review instead</label>
 	{:else}
 		<ol class="mt-4 list-decimal space-y-1 pl-5 text-sm">
 			<li>Search Plex's subtitle search, then OpenSubtitles.com if Plex has nothing.</li>
@@ -175,7 +181,9 @@
 	</div>
 	{#if mode !== 'translate' && downloadMode === 'ai_checks'}
 		<p class="mt-3 text-xs text-muted">Start is your confirmation for the {lang} files written without a review. Each one can be kept or deleted later from its {unit}.</p>
-	{:else if mode === 'translate'}
+	{:else if mode === 'translate' && !reviewAll}
+		<p class="mt-3 text-xs text-muted">Start is your confirmation for the {lang} translations written without a review. Each one can be kept or deleted later from its {unit}.</p>
+	{:else}
 		<p class="mt-3 text-xs text-muted">Nothing is written to Plex before you review it.</p>
 	{/if}
 </dialog>

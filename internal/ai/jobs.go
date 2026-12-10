@@ -988,6 +988,18 @@ func (s *Service) apply(ctx context.Context, j *Job, rows []JobRequest) {
 	}
 }
 
+// ChecksScore is a finished translation's AI checks score (#119): the share
+// of its translated lines the checks leave unflagged, 0–100, the checks run
+// again on its texts (a reused translation skipped the checks step).
+func (j Job) ChecksScore() int {
+	src, out, dur := j.unitTexts()
+	if len(out) == 0 {
+		return 0
+	}
+	flagged := min(len(checkCues(src, out, dur, j.Bible)), len(out))
+	return 100 * (len(out) - flagged) / len(out)
+}
+
 // check runs the Go checks on the translation (the "checks" step).
 func (s *Service) check(j *Job) {
 	src, out, dur := j.unitTexts()

@@ -206,12 +206,17 @@ type jobPayload struct {
 	Cues       []subtitles.Cue `json:"cues"`
 	Lyrics     []bool          `json:"lyrics"`
 	MergedFrom int             `json:"merged_from"`
+	// AutoWrite (#119): the finished translation goes to Plex on its own when
+	// it passes the AI checks (ai.Job.ChecksScore at aiChecksMin or more).
+	AutoWrite bool `json:"auto_write,omitempty"`
 }
 
 // handleSubtitleTranslate starts a translation job of the reference into
 // lang (#40). Body: {"lang": "fr", "reference": 11, "mode": "now|batch",
-// "regenerate": false}; no mode = the ai_subtitle_batch setting. The finished
-// job makes a draft; nothing is written to Plex.
+// "regenerate": false, "auto_write": false}; no mode = the ai_subtitle_batch
+// setting. The finished job makes a draft; with auto_write (the list's plan,
+// #119) a draft passing the AI checks is then written to Plex, the plan's Start
+// being the confirmation; otherwise nothing is written to Plex.
 func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	var body struct {
@@ -222,6 +227,7 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		// ReadImages: when the reference is a PGS track (timing only), read
 		// its text with AI first, then start the job (#104; the plan's Start).
 		ReadImages bool `json:"read_images"`
+		AutoWrite  bool `json:"auto_write"`
 	}
 	err := json.NewDecoder(r.Body).Decode(&body)
 	body.Mode = cmp.Or(body.Mode, s.translateMode(r.Context()))
@@ -239,7 +245,7 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		x, apiErr := st.pgsStream(ctx, strconv.Itoa(src.refID))
 		if apiErr == nil {
 			apiErr = s.startPGSRead(st, x, false, func(ctx context.Context) {
-				if _, err := s.translateJob(ctx, st, src.refID, body.Lang, body.Mode, body.Regenerate); err != nil {
+				if _, err := s.translateJob(ctx, st, src.refID, body.Lang, body.Mode, body.Regenerate, body.AutoWrite); err != nil {
 					slog.Warn("translate after reading PGS text", "item", st.item.RatingKey, "err", err)
 				}
 			})
@@ -255,7 +261,7 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	j, err := s.createTranslateJob(ctx, st, src, body.Lang, body.Mode, body.Regenerate)
+	j, err := s.createTranslateJob(ctx, st, src, body.Lang, body.Mode, body.Regenerate, body.AutoWrite)
 	if err != nil {
 		aiError(w, err)
 		return
@@ -264,18 +270,18 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 }
 
 // translateJob starts the translation of the reference refID into lang.
-func (s *Server) translateJob(ctx context.Context, st *studio, refID int, lang, mode string, regenerate bool) (ai.Job, error) {
+func (s *Server) translateJob(ctx context.Context, st *studio, refID int, lang, mode string, regenerate, autoWrite bool) (ai.Job, error) {
 	src, apiErr := st.translationSource(ctx, refID, lang)
 	if apiErr != nil {
 		return ai.Job{}, apiErr
 	}
-	return s.createTranslateJob(ctx, st, src, lang, mode, regenerate)
+	return s.createTranslateJob(ctx, st, src, lang, mode, regenerate, autoWrite)
 }
 
-func (s *Server) createTranslateJob(ctx context.Context, st *studio, src translationSrc, lang, mode string, regenerate bool) (ai.Job, error) {
+func (s *Server) createTranslateJob(ctx context.Context, st *studio, src translationSrc, lang, mode string, regenerate, autoWrite bool) (ai.Job, error) {
 	return s.ai.CreateJob(ctx, ai.NewJob{Title: jobTitle(st.item), Mode: mode, Regenerate: regenerate,
 		Input:   s.jobInput(ctx, st, src, lang),
-		Payload: jobPayload{Reference: src.ref, Cues: src.cues, Lyrics: src.lyrics, MergedFrom: src.mergedFrom}})
+		Payload: jobPayload{Reference: src.ref, Cues: src.cues, Lyrics: src.lyrics, MergedFrom: src.mergedFrom, AutoWrite: autoWrite}})
 }
 
 // jobTitle names an item in the jobs list.
@@ -316,7 +322,43 @@ func (s *Server) jobDraft(ctx context.Context, j ai.Job) (string, error) {
 	if err := s.subtitles.Create(ctx, &d); err != nil {
 		return "", err
 	}
+	if p.AutoWrite {
+		s.autoWriteTranslation(ctx, j, &d)
+	}
 	return d.ID, nil
+}
+
+// autoWriteTranslation uploads the draft of a translation started with
+// auto_write when it passes the AI checks; otherwise, or when Plex refuses,
+// the draft waits in Review as usual.
+func (s *Server) autoWriteTranslation(ctx context.Context, j ai.Job, d *subtitles.Draft) {
+	score, need := j.ChecksScore(), s.aiChecksMin(ctx)
+	if score < need {
+		slog.Info("AI translation left for review", "item", j.RatingKey, "job", j.ID, "score", score, "min", need)
+		return
+	}
+	item, err := s.checks.Detail(ctx, j.RatingKey)
+	if err != nil {
+		slog.Warn("AI translation auto write: read item", "item", j.RatingKey, "err", err)
+		return
+	}
+	st, err := s.newStudio(ctx, item)
+	if err != nil {
+		slog.Warn("AI translation auto write: studio", "item", j.RatingKey, "err", err)
+		return
+	}
+	name := subtitleName(st.fileTitle(), d.Lang, false, false, true)
+	if err := s.uploadDraft(ctx, st.pms, st, d, name, false, subtitles.WrittenByAIChecks, score); err != nil {
+		slog.Warn("AI translation auto write: upload", "item", j.RatingKey, "job", j.ID, "err", err)
+		return
+	}
+	if err := s.scanner.RefreshItem(ctx, j.RatingKey); err != nil {
+		slog.Warn("refresh item after AI translation", "item", j.RatingKey, "err", err)
+	}
+	if err := s.checks.RecomputeItems(ctx, []string{j.RatingKey}); err != nil {
+		slog.Error("recompute item checks", "item", j.RatingKey, "err", err)
+	}
+	slog.Info("AI translation written to Plex", "item", j.RatingKey, "job", j.ID, "score", score)
 }
 
 // matchPairs picks up to ai.MatchSample cues aligned with a reference cue,

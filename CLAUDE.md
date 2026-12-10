@@ -41,7 +41,9 @@ routes (artwork, fields, TMDB link, subtitle save) for the checked rows. Scans a
 background sync measure stay read-only. One batch writes without a review per file (#84, #94,
 spec §8 "AI checks score"): a subtitle batch started with "Download with AI checks"
 (`internal/server/subtitle_batch.go`, `mode: "ai_checks"`) uploads each subtitle scoring 85 or
-more, the plan's Start being the confirmation; the iOS app (`metadatarr/metadatarr-ios`) does the same. Do not add other writes unless an issue asks for it.
+more, the plan's Start being the confirmation; the iOS app (`metadatarr/metadatarr-ios`) does the same. AI translations started from the list's plan with `auto_write` (#119, `internal/server/subtitle_ai.go`
+`autoWriteTranslation`) are uploaded the same way when their AI checks score (share of unflagged lines)
+reaches that minimum. Do not add other writes unless an issue asks for it.
 
 ## Layout
 

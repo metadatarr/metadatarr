@@ -5,10 +5,10 @@
 	import Mascot from '#lib/components/Mascot.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import SubFormat from '#lib/components/SubFormat.svelte';
-	import PlanSheet, { type PlanItem } from '#lib/components/PlanSheet.svelte';
+	import PlanSheet, { type PlanItem, type PlanMode } from '#lib/components/PlanSheet.svelte';
 	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
 	import { flag, langName } from '#lib/flags.ts';
-	import { api, episodeCode, usd, type ApiError, type SubtitleAIEstimate, type SubtitleOverviewRow, type SubtitleState, type SyncCheck } from '#lib/api.ts';
+	import { api, episodeCode, type SubtitleOverviewRow, type SubtitleState, type SyncCheck } from '#lib/api.ts';
 
 	// Subtitle studio overview (#105, #21): every movie and episode (grouped by
 	// show and season), whether it has a subtitle in
@@ -162,10 +162,11 @@
 	}
 
 	// Auto download (#38, #115): Plex's search first, then OpenSubtitles.com; the plan sheet says what is written.
-	let autoPlan = $state<PlanItem[] | null>(null);
-	function autoDownload(keys: string[]) {
+	// ✦ Translate with AI (#119) opens the same plan sheet.
+	let autoPlan = $state<{ items: PlanItem[]; mode: PlanMode } | null>(null);
+	function autoDownload(keys: string[], mode: PlanMode = 'ai_checks') {
 		const set = new Set(keys);
-		autoPlan = rows.filter((r) => set.has(r.rating_key)).map((r) => ({ rating_key: r.rating_key, lang: r.lang, state: r.state, label: nameOf(r) }));
+		autoPlan = { mode, items: rows.filter((r) => set.has(r.rating_key)).map((r) => ({ rating_key: r.rating_key, lang: r.lang, state: r.state, label: nameOf(r) })) };
 	}
 	// Delete external subtitles… (#115).
 	let deleting = $state<string[] | null>(null);
@@ -183,43 +184,6 @@
 	const allIn = (keys: string[]) => keys.length > 0 && keys.every((k) => selected.has(k));
 	const shownKeys = $derived(shown.map((r) => r.rating_key));
 	const groupKeys = (r: SubtitleOverviewRow) => shown.filter((x) => groupOf(x) === groupOf(r)).map((x) => x.rating_key);
-	let progress = $state('');
-	let plan = $state<{ items: SubtitleOverviewRow[]; skipped: string[]; cost: number } | null>(null);
-	async function estimateSelected() {
-		// Without a reference there is nothing to translate.
-		const items = rows.filter((r) => selected.has(r.rating_key) && r.state !== 'missing_no_ref');
-		const p = { items: [] as SubtitleOverviewRow[], skipped: [] as string[], cost: 0 };
-		error = null;
-		for (const [i, r] of items.entries()) { // one at a time: each reads the reference track from Plex (free, no AI call)
-			progress = `Estimating ${i + 1} / ${items.length}…`;
-			try {
-				const e = await api<SubtitleAIEstimate>('GET', `/api/items/${r.rating_key}/subtitles/translate?lang=${r.lang}`);
-				p.items.push(r);
-				p.cost += e.estimate.batch_cost;
-			} catch (e) {
-				p.skipped.push(`${nameOf(r)}: ${(e as Error).message}`);
-			}
-		}
-		progress = '';
-		plan = p;
-	}
-	async function startSelected() {
-		const items = plan!.items;
-		plan = null;
-		const failed: string[] = [];
-		for (const [i, r] of items.entries()) {
-			progress = `Starting ${i + 1} / ${items.length}…`;
-			try {
-				await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, mode: 'batch' });
-				toggle([r.rating_key], false);
-			} catch (e) {
-				failed.push(`${nameOf(r)}: ${(e as Error).message}`);
-			}
-		}
-		progress = '';
-		if (failed.length) error = `Not started: ${failed.join('; ')}`;
-		else goto('/jobs?state=running'); // the jobs just started, whatever filter Jobs remembers
-	}
 
 	// One review for every ready draft (AI translations and the batch fix, #59).
 	const readySelected = $derived(rows.filter((r) => selected.has(r.rating_key) && r.state === 'ready').map((r) => r.rating_key));
@@ -549,13 +513,10 @@
 	{/if}
 {/if}
 
-{#if selected.size || progress || plan}
+{#if selected.size}
 	<div class="sticky bottom-3 z-40 mt-4 card-sticker bg-card p-3 text-sm" role="toolbar" aria-label="Batch actions">
 	<div class="flex flex-wrap items-center gap-2" aria-live="polite">
 		<span class="font-semibold">{selected.size} selected</span>
-		{#if progress}
-			<span class="text-muted">{progress}</span>
-		{:else if !plan}
 			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheckSelected}
 				title="Measures the sync of the selected rows again, in the background (only reads from Plex)">Re-check</button>
 			{#if findable.length}
@@ -564,40 +525,20 @@
 			{/if}
 			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (deleting = [...selected])}
 				title="Counts the external tracks first; asks before deleting them from Plex">Delete external subtitles…</button>
-			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
-				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
+			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => autoDownload([...selected], 'translate')}
+				title="Estimates each one first (free): nothing is sent to the AI before you confirm">✦ Translate with AI…</button>
 			{#if readySelected.length}
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => reviewDrafts(readySelected)}
 					title="Lists the drafts with their sync score; nothing is written to Plex before you apply them">Apply {readySelected.length} draft{readySelected.length === 1 ? '' : 's'}…</button>
 			{/if}
 			<button type="button" class="ml-auto rounded px-2 py-1 text-muted underline" onclick={() => (selected = new Set())}>Clear</button>
-		{/if}
 	</div>
-{#if plan}
-	<div class="mt-3 max-w-2xl" role="dialog" aria-label="Confirm the AI translation">
-		{#if plan.items.length}
-			<p>Translate <b>{plan.items.length}</b> item{plan.items.length > 1 ? 's' : ''} with AI in batch mode (usually minutes, up to 24 h):
-				about <b>{usd(plan.cost)}</b> on OpenRouter. Each one becomes a draft in the studio; nothing is written to Plex.</p>
-		{:else}
-			<p>None of the selected items can be translated.</p>
-		{/if}
-		{#if plan.skipped.length}
-			<p class="mt-2 text-warn">Skipped ({plan.skipped.length}):</p>
-			<ul class="ml-4 list-disc text-xs text-muted">{#each plan.skipped as m (m)}<li>{m}</li>{/each}</ul>
-		{/if}
-		<div class="mt-3 flex gap-2">
-			{#if plan.items.length}
-				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={startSelected}>Start {plan.items.length} batch job{plan.items.length > 1 ? 's' : ''}</button>
-			{/if}
-			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (plan = null)}>Cancel</button>
-		</div>
-	</div>
-{/if}
 	</div>
 {/if}
 
 {#if autoPlan}
-	<PlanSheet title="Auto download · {autoPlan.length} item{autoPlan.length === 1 ? '' : 's'}" subtitle="From All tracks" items={autoPlan}
+	<PlanSheet title="{autoPlan.mode === 'translate' ? '✦ Translate with AI' : 'Auto download'} · {autoPlan.items.length} item{autoPlan.items.length === 1 ? '' : 's'}"
+		subtitle="From All tracks" items={autoPlan.items} mode={autoPlan.mode}
 		onclose={() => (autoPlan = null)} />
 {/if}
 {#if deleting}
