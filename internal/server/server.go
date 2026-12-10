@@ -249,8 +249,19 @@ func spaHandler(ui fs.FS) http.Handler {
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
+	w.WriteHeader(proxySafe(status))
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// proxySafe answers a failure on Plex's (or another service's) side, 502
+// or 504, as 424 Failed Dependency: a reverse proxy such as Cloudflare
+// replaces a 502 or 504 from the origin with its own HTML page, and the
+// error message is lost (#107).
+func proxySafe(status int) int {
+	if status == http.StatusBadGateway || status == http.StatusGatewayTimeout {
+		return http.StatusFailedDependency
+	}
+	return status
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

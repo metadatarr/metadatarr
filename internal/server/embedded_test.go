@@ -108,3 +108,52 @@ func TestEmbeddedSubtitles(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// An item with two versions whose first one's file is gone (#108): the
+// reference is read from the same track of the other version.
+func TestEmbeddedReferenceFromOtherVersion(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	mkv, err := os.ReadFile("../subtitles/testdata/subs.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := func(id int) plex.Media {
+		return plex.Media{Part: []plex.Part{{ID: id, Key: "/library/parts/" + strconv.Itoa(id) + "/1/m.mkv", Container: "mkv",
+			Size: int64(len(mkv)), Stream: []plex.Stream{
+				{ID: id*10 + 1, StreamType: 3, Codec: "srt", LanguageCode: "eng", Index: 1},
+				{ID: id*10 + 2, StreamType: 3, Codec: "ass", LanguageTag: "fr", Index: 2},
+			}}}}
+	}
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "Two versions", Media: []plex.Media{part(80), part(90)}})
+	e.pms.SetPartData(90, mkv) // part 80 has no file any more
+	if st := e.scanAll(); st.Scan.Status != "completed" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+	var info struct {
+		ReferenceID int `json:"reference_id"`
+	}
+	e.do(http.MethodGet, "/api/items/101/subtitles", "").decode(t, &info)
+	if info.ReferenceID != 801 {
+		t.Fatalf("reference = %d, want the old version's track 801", info.ReferenceID)
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("lang", "fr")
+	_ = mw.WriteField("stream", "902")
+	_ = mw.Close()
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/items/101/subtitles/drafts", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := e.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	var d draftResponse
+	_ = json.Unmarshal(body, &d)
+	if resp.StatusCode != http.StatusCreated || d.Analysis.Score < 95 {
+		t.Fatalf("draft with the reference on a missing file = %d %s", resp.StatusCode, body)
+	}
+}
