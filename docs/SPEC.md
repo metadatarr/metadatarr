@@ -856,7 +856,7 @@ the source of an **AI translation** (#20).
     same translation again is ready at once at no cost (unless `regenerate`).
     The draft's source reads "AI translation (models) of track #N, job #J",
     and its file is saved to Plex as "Title (AI).fr.srt".
-- **AI match check** (#20, "✨ Check it matches the film" on a draft not
+- **AI match check** (#20, "✦ Is it the right episode/film?" since #123, on a draft not
   made by AI, `POST /api/items/{key}/subtitles/drafts/{id}/match`): up to 40
   cues aligned with a reference cue, spread over the subtitle, are sent as
   pairs; the model lists the pairs that don't say the same thing. Those
@@ -1107,17 +1107,26 @@ the source of an **AI translation** (#20).
   **written by hand** (`blank=1`): the reference's timing with empty lines to
   fill in, a count of the lines written, and empty lines never saved
   (`FormatSRT` skips them).
-  Then the upload zone; above the timeline, a **drift graph** (#92): one dot per
-  matched line at its start time, its offset from its reference line (±3 s, a
-  green band for ±0.3 s), zoomed with the wheel or a pinch (whole film down to
-  30 s) and moved by dragging, Shift + wheel or an overview strip; a hover shows
-  both lines, a click selects the line. Three or more lines in a row off by more
-  than 0.3 s on the same side are a **slip**: listed with "Go to the slip" and
-  "Shift these lines by x s" (their median offset, those lines only, undoable).
-  Then a timeline with a reference lane, a proposed lane and a
-  faint "Downloaded" lane (the file's own timing) on a shared axis, the
-  fit's offsets and cuts drawn on it, matched / missing / extra lines told
-  apart by colour *and* dashed borders, zoom, pan and a mini-map; a
+  Then the toolbar (Undo, Redo, Reset to auto-alignment, **Reset to the
+  original file** (#123: the file's own timing and text, one undoable edit),
+  the draft's saved state, "✦ Is it the right episode/film?" (the AI match
+  check, with its last result), Download .srt, Save to Plex…) and **one synced
+  view** (#123, storyboard 03d; it replaces the drift graph, #92, and the
+  timeline, which Vincent's review found hard to read and out of step) with one
+  toolbar ("Sync · 21:00 – 21:20", ◀ ＋ － ▶ Whole film): a **whole-film ribbon**
+  (green in sync, red where a matched line is more than 0.3 s off its
+  reference line; three or more lines in a row off on the same side are a
+  **slip**, drawn with "+2.1 s late"), "Whole film · 3 stretches are late, the
+  rest is in sync" and **Fix the N stretches** (each slip shifted by its median
+  offset, those lines only, undoable), the visible window marked on it; then
+  the lanes on that window's time: the reference (named by its language), the
+  subtitle and the original file (the file's own timing), the fit's offsets
+  and cuts drawn on them, matched / missing / extra lines told apart by colour
+  *and* dashed borders. **Zoom by zone**: drag across the ribbon or the lanes to
+  zoom in on that stretch (a click on the ribbon goes there), double-click to
+  zoom out, Ctrl + wheel zooms, Shift + wheel moves. Blocks wide enough show
+  their **text**; a hover shows the whole line and its times; the selected line
+  is named under the lanes. The review queue shows the same view. Then a
   side-by-side line list (time, with the downloaded time and the shift under
   it when they differ, reference text, proposed text, issues). The list
   follows the timeline's window ("142 lines between 12:33 and 22:57"): **5
@@ -1125,9 +1134,9 @@ the source of an **AI translation** (#20).
   changes or on "🔀 Other lines", "Show all N lines", and the filters
   *All* / *⚠ Warnings* (no reference line, AI mismatch) / *✕ Errors* (the
   other issues) with their counts in the window, which list every matching
-  line. A click on a cue in the timeline lists and scrolls to its line.
+  line. A click on a block in the sync view lists and scrolls to its line.
   Editing: text, start/end timecodes, split, merge, add, delete, drag a block
-  (or its edges) on the timeline, arrow keys on a focused block, "shift this
+  (or its edges) in the sync view, arrow keys on a focused block, "shift this
   and every later line", "snap to reference", undo/redo. Edits are saved to
   the draft (SQLite) after a short pause; the score and issues come back
   with each save. "Download .srt" works at any time.

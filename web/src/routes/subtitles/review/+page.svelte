@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
-	import DriftGraph from '#lib/components/DriftGraph.svelte';
+	import SyncView from '#lib/components/SyncView.svelte';
 	import { langName } from '#lib/flags.ts';
 	import { api, episodeCode, usd, type Cue, type SubtitleBatch, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleOverviewRow } from '#lib/api.ts';
 
@@ -212,6 +212,14 @@
 		await flush();
 	}
 
+	// A block dragged in the sync view (#123): its new timing.
+	async function retime(i: number, start: number, end: number) {
+		if (!view) return;
+		edited = view.draft.cues.map((c, j) => (j === i ? { ...c, start, end } : c));
+		view.draft.cues = edited;
+		await flush();
+	}
+
 	const batchItem = $derived(view ? batchItems.get(view.draft.id) : undefined);
 	const clock = (ms: number) => {
 		const s = Math.floor(ms / 1000);
@@ -306,8 +314,11 @@
 			</div>
 			{#if view.draft.reference.length && view.analysis.cues.length === view.draft.cues.length}
 				<div class="mt-3">
-					<DriftGraph reference={view.draft.reference} cues={view.draft.cues} matches={view.analysis.cues.map((c) => c.match)}
-						onselect={select} onshift={shiftRange} />
+					<SyncView reference={view.draft.reference} cues={view.draft.cues} raw={view.draft.raw} fit={view.draft.fit}
+						matches={view.analysis.cues.map((c) => c.match)} refMatched={view.analysis.ref_matched}
+						cueMatched={view.analysis.cues.map((c) => c.match >= 0)} cueIssues={view.analysis.cues.map((c) => c.issues.filter((x) => x !== 'unmatched').length)}
+						{selected} label={langName(view.draft.lang)} onselect={select} onshift={shiftRange}
+						onretime={retime} />
 				</div>
 			{/if}
 		{/if}
