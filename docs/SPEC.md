@@ -613,13 +613,26 @@ the source of an **AI translation** (#20).
   last batch's line ("✦ Getting N · W written to Plex · R for you", to
   `/subtitles/batch`); "N need your eyes" when drafts wait for review; **To do**:
   one row per show (its episodes to fix) or movie, most to fix first, with a
-  badge and one action, **Get N** (the plan) or **Open** (no reference). Ticked
-  rows (Shift-click for a range) share a bar: "Get N…", "✦ Translate with AI…".
-  **The plan** sheet offers ✦ Download with AI checks (recommended; disabled
-  until AI is set up for subtitles), Download with manual check (batch `mode`
-  `manual`) and ✦ Translate with AI (estimated first, batch-mode jobs), the
-  source (OpenSubtitles.com or Plex search) and the downloads; its Start is the
-  confirmation for the files written without a review. **All tracks** opens the
+  badge and one action, **Auto download** (the plan) or **Open** (no reference).
+  A show's row opens in place on its episodes to fix (#115: code, title, external
+  tracks, state; each opens the studio). Ticked rows (Shift-click for a range)
+  share a bar: "Auto download (N)…", "✦ Translate with AI…", "Delete external
+  subtitles…" (below) and "Re-check". **The plan** sheet for Auto download (#115,
+  storyboard 03b) lists its steps (Plex's subtitle search, then OpenSubtitles.com
+  when Plex has nothing; files named for another episode skipped; the best one
+  re-timed; ✦ the AI check) and says that a file scoring 85 or more goes to Plex
+  on its own (batch `source` `plex`, `mode` `ai_checks`), or, with "Send every
+  one to Review instead" or AI not set up, that every file waits in Review
+  (`mode` `manual`); its Start is the confirmation for the files written without
+  a review. The Translate plan is estimated first (batch-mode jobs).
+  **Delete external subtitles…** (#115) counts first (`POST
+  /api/subtitles/delete-external` `{"keys", "lang", "dry_run": true}`, read-only),
+  offers the library language only or every language with their track counts,
+  and deletes after its red button: each external track of the items
+  (`DELETE /library/streams/{id}`, a 404 counts as gone; never an embedded
+  track), then the item is refreshed, its checks recomputed and its sync
+  measured again. The answer counts `tracks`, `items`, `deleted` and lists the
+  items Plex refused (`failed`, e.g. "Allow media deletion" off). **All tracks** opens the
   table below. "Review" opens the **review queue** (#98, `/subtitles/review`,
   "Review · 1 of N": the ready drafts, downloads first). A download shows its
   file, sync score and fit, its AI check (the batch's verdict and AI checks
@@ -651,7 +664,7 @@ the source of an **AI translation** (#20).
   reference, but the checked track was validated, automatically by Plex sync
   and the character names, or by hand, see "Plex sync"; shown in the *In sync*
   tab, out of *No reference*). *No subtitle* keeps only
-  the rows with a reference, which Find on OpenSubtitles and AI translation
+  the rows with a reference, which Auto download and AI translation
   can fix; those two bar actions leave the others out, *Forced only* or *Measure failed*, plus two tabs for
   the work in flight (#57): *In progress* (an AI translation is running, shown
   as its step and requests done, e.g. "AI translate 3/10", or the batch fix
@@ -696,8 +709,8 @@ the source of an **AI translation** (#20).
   (opens the studio) instead of "Re-check" (#37). The overview is as wide as
   the library page; each row shows the poster (an episode its **show's**
   poster); below `md` the rows are cards (poster, title, sync badge and its
-  explanation, the flags on one line, "After auto-alignment" only when set, a
-  full-width action) and the tabs a `<select>`.
+  explanation, the flags on one line, a
+  full-width action; the score after auto-alignment is not shown, #115) and the tabs a `<select>`.
 - **Reference:** the item's text tracks, external ones read live from Plex,
   embedded ones out of the file (§7, cached), and Matroska PGS tracks for
   their timing (#67), only when no text track is readable. The picker and a
@@ -882,11 +895,11 @@ the source of an **AI translation** (#20).
   sent together: the worker groups the pending requests of every batch job
   by model into one OpenRouter batch per step. Each job ends as a studio
   draft, applied from the studio as usual; nothing is written to Plex.
-- **Fix missing subtitles** (#38, `/subtitles/batch`): "Fix missing
-  subtitles…" on the *No subtitle* tab sends the rows the filters show
-  (library, search) to `POST /api/subtitles/batch` `{"keys": [...]}`, and
-  "Find on OpenSubtitles (N)…" in the studio's selection bar sends the
-  selected rows (#59). Rows with no subtitle, *Out of sync* or *Measure
+- **Auto download** (#38, #115, `/subtitles/batch`): "Auto download… (N)" on
+  the *No subtitle* tab of All tracks opens the plan for the rows the filters
+  show (library, search), and "Auto download (N)…" in its selection bar for the
+  selected rows (#59); the plan starts `POST /api/subtitles/batch` `{"keys":
+  [...], "source": "plex", "mode": …}` (the API still takes `"opensubtitles"`). Rows with no subtitle, *Out of sync* or *Measure
   failed* are taken (the page is titled "Find subtitles"); the others are
   left out, and an item with an embedded subtitle in the language is skipped.
   `"mode"` (#94): `"manual"` (default, every file waits for review) or
@@ -921,9 +934,8 @@ the source of an **AI translation** (#20).
   background and each row shows *Applying…*, *✓ Applied* or *Failed* and why. One job at a time, in the
   background, one item at a time, **read-only for Plex** from OpenSubtitles.com:
   - needs OpenSubtitles.com (`409` otherwise), unless started with Plex search;
-  - **with Plex search** (#65): "With Plex search… (N)" next to "Fix missing
-    subtitles…" and "Find with Plex search (N)…" in the selection bar, after an
-    in-page confirmation, send `"source": "plex"` (no OpenSubtitles.com key or
+  - **with Plex search** (#65; the plan's Auto download since #115)
+    sends `"source": "plex"` (no OpenSubtitles.com key or
     quota needed, never paused). Plex only hands over a result's file by
     attaching it to the item, so this source **writes to Plex in the
     background**: per item, up to 3 of Plex's search results (ranked as in the
@@ -948,7 +960,8 @@ the source of an **AI translation** (#20).
   - Plex's subtitle search and its download request are given up after
     **20 s** (with its subtitle quota used up, Plex can hang for minutes); a
     Plex-search batch then goes on with OpenSubtitles.com for that item when
-    it is configured (the skip reason starts with Plex's failure otherwise);
+    it is configured (the skip reason starts with Plex's failure otherwise), and
+    so it does when Plex's search answers with no result (#115);
   - per item: the reference track (as in the studio; a whole-file read of an
     embedded one is waited for, up to 30 min), the OpenSubtitles search,
     ranked as in the studio, then up to **3** downloads, best first, each

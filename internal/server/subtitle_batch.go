@@ -182,6 +182,9 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			}
 			// Go on with OpenSubtitles.com (#88): Plex's search fails or hangs once its quota is used up.
 			source, plexFailed = subtitles.BatchFromOpenSubtitles, plexSearchError(err)
+		} else if len(cands) == 0 && s.openSubtitlesConfigured(ctx) {
+			// Auto download (#115): Plex first, OpenSubtitles.com when Plex has nothing.
+			source, plexFailed = subtitles.BatchFromOpenSubtitles, "no result in Plex's subtitle search"
 		}
 	}
 	if source == subtitles.BatchFromPlex {

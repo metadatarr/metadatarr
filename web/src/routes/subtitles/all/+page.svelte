@@ -5,6 +5,8 @@
 	import Mascot from '#lib/components/Mascot.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import SubFormat from '#lib/components/SubFormat.svelte';
+	import PlanSheet, { type PlanItem } from '#lib/components/PlanSheet.svelte';
+	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
 	import { flag, langName } from '#lib/flags.ts';
 	import { api, episodeCode, usd, type ApiError, type SubtitleAIEstimate, type SubtitleOverviewRow, type SubtitleState, type SyncCheck } from '#lib/api.ts';
 
@@ -78,7 +80,7 @@
 		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, or the measure failed. Rows with no reference are in their own tab.' },
 		{ value: 'in_progress', label: 'In progress', hint: 'An AI translation or a batch-fix search is running for it. The list refreshes on its own.' },
 		{ value: 'ready', label: 'Ready to apply', hint: 'A draft (AI translation or batch fix) waits for your review: open it in the studio and apply it.' },
-		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: find one on OpenSubtitles, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
+		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: auto download one, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
 		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
 		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was not measured yet. Metadatarr measures it in the background after each scan (it only reads from Plex); a file whose index does not list its subtitles needs a Re-check click (it reads the whole file).' },
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more, or it has no reference but was validated: Plex sync moved it by 0.5 s at most and it names the film's characters (TMDB), or you marked it in the studio. A new file is no longer validated.` },
@@ -159,28 +161,14 @@
 		}
 	}
 
-	// Batch fix (#38): the No subtitle rows the filters show; drafts only, applied from the review list.
-	async function fixMissing() {
-		await startBatch(shown.map((r) => r.rating_key));
+	// Auto download (#38, #115): Plex's search first, then OpenSubtitles.com; the plan sheet says what is written.
+	let autoPlan = $state<PlanItem[] | null>(null);
+	function autoDownload(keys: string[]) {
+		const set = new Set(keys);
+		autoPlan = rows.filter((r) => set.has(r.rating_key)).map((r) => ({ rating_key: r.rating_key, lang: r.lang, state: r.state, label: nameOf(r) }));
 	}
-	// Plex search (#65) writes to Plex in the background: confirmed in the page first.
-	let plexDialog = $state<HTMLDialogElement>();
-	let plexKeys = $state<string[]>([]);
-	function confirmPlex(keys: string[]) {
-		plexKeys = keys;
-		plexDialog?.showModal();
-	}
-	async function startBatch(keys: string[], source = 'opensubtitles') {
-		plexDialog?.close();
-		error = null;
-		try {
-			await api('POST', '/api/subtitles/batch', { keys, source });
-			goto('/subtitles/batch');
-		} catch (e) {
-			if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/subtitles/batch');
-			else error = (e as Error).message;
-		}
-	}
+	// Delete external subtitles… (#115).
+	let deleting = $state<string[] | null>(null);
 	const isMissing = (s: State) => s === 'missing' || s === 'missing_audio' || s === 'missing_no_ref';
 	const noRef = (r: SubtitleOverviewRow) => r.check?.status === 'missing' && r.check.fit === 'no_reference';
 
@@ -236,10 +224,9 @@
 	// One review for every ready draft (AI translations and the batch fix, #59).
 	const readySelected = $derived(rows.filter((r) => selected.has(r.rating_key) && r.state === 'ready').map((r) => r.rating_key));
 	// Find a subtitle for the selected rows without one, out of sync or not measurable: the batch
-	// fix downloads the best OpenSubtitles.com candidates and measures their sync (drafts only).
+	// Auto download searches Plex, then OpenSubtitles.com (#115).
 	const findable = $derived(rows.filter((r) => selected.has(r.rating_key) &&
 		['missing', 'missing_audio', 'desync', 'error'].includes(r.state)).map((r) => r.rating_key));
-	const findSelected = () => startBatch(findable);
 
 	// Re-check of the selected rows: queued on the server, measured in the background.
 	let measuring = $state<string[]>([]);
@@ -355,12 +342,6 @@
 	{#if r.source === 'external' && c?.stream_title}<span class="block max-w-48 truncate text-xs text-muted" title={c.stream_title}>{c.stream_title}</span>{/if}
 {/snippet}
 
-{#snippet aligned(r: SubtitleOverviewRow)}
-	{@const c = r.check}
-	<span class={c!.aligned_score >= threshold ? 'text-ok' : 'text-danger'}>{c!.aligned_score} %</span>
-	<!-- A split fit lists every cut: one line, the whole of it on hover. -->
-	<span class="block max-w-48 truncate text-xs text-muted" title={c!.fit}>{c!.fit}</span>
-{/snippet}
 
 <!-- Cards only (the table acts through the selection bar). No subtitle: nothing to re-check, find one in the studio. -->
 {#snippet action(r: SubtitleOverviewRow, s: State, cls: string)}
@@ -452,13 +433,8 @@
 {/if}
 {#if tab === 'missing'}
 	<p class="mt-2 text-sm">
-		<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={!shown.length} onclick={fixMissing}
-			title="Prepares a draft for each item shown from OpenSubtitles.com, in the background; nothing is written to Plex until you apply them">
-			Fix missing subtitles… ({shown.length})
-		</button>
-		<button type="button" class="btn-sticker ml-2 bg-card px-3 py-1 text-ink" disabled={!shown.length} onclick={() => confirmPlex(shownKeys)}
-			title="Uses Plex's own subtitle search (no OpenSubtitles.com quota): writes to Plex, asks first">
-			With Plex search… ({shown.length})
+		<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={!shown.length} onclick={() => autoDownload(shownKeys)}>
+			Auto download… ({shown.length})
 		</button>
 		<a href="/subtitles/batch" class="ml-2 text-muted underline">Review the last batch</a>
 	</p>
@@ -494,7 +470,6 @@
 							Sync quality {sort === 'score' ? '↑' : sort === 'best' ? '↓' : ''}
 						</button>
 					</th>
-					<th class="p-2">After auto-alignment</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -505,7 +480,7 @@
 						<tr class="border-t-2 border-line/15 bg-line/5">
 							<th class="p-2"><input type="checkbox" aria-label="Select {r.show_title} season {r.season_index}" checked={allIn(keys)}
 								onchange={(e) => toggle(keys, e.currentTarget.checked)} /></th>
-							<th colspan="6" class="p-2 text-left font-semibold">{@render group(r)}</th>
+							<th colspan="5" class="p-2 text-left font-semibold">{@render group(r)}</th>
 						</tr>
 					{/if}
 					{#if !collapsed.has(groupOf(r))}
@@ -521,9 +496,6 @@
 						</td>
 						{#each kinds as k (k.kind)}<td class="max-w-36 p-2">{@render flags(r, k.kind)}</td>{/each}
 						<td class="p-2">{@render sync(r, s)}</td>
-						<td class="p-2">
-							{#if r.source !== 'embedded' && r.check?.status === 'checked'}{@render aligned(r)}{:else}<span class="text-muted">—</span>{/if}
-						</td>
 					</tr>
 					{/if}
 				{/each}
@@ -552,9 +524,6 @@
 								{#if r[k.kind].length}<span class="flex items-center gap-1">{k.label.replace(' subs', '')} {@render flags(r, k.kind)}</span>{/if}
 							{/each}
 						</div>
-						{#if r.source !== 'embedded' && r.check?.status === 'checked'}
-							<p class="text-xs"><span class="text-muted">After auto-alignment:</span> {@render aligned(r)}</p>
-						{/if}
 						{@render action(r, s, 'w-full py-1.5')}
 					</div>
 				</div>
@@ -579,11 +548,11 @@
 			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheckSelected}
 				title="Measures the sync of the selected rows again, in the background (only reads from Plex)">Re-check</button>
 			{#if findable.length}
-				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={findSelected}
-					title="Downloads the best OpenSubtitles.com candidates (up to 3 each, uses your download quota), aligns them and measures their sync: you review the drafts before anything is written to Plex">Find on OpenSubtitles ({findable.length})…</button>
-				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => confirmPlex(findable)}
-					title="Uses Plex's own subtitle search (no OpenSubtitles.com quota): writes to Plex, asks first">Find with Plex search ({findable.length})…</button>
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => autoDownload(findable)}
+					title="Plex's subtitle search first, then OpenSubtitles.com; re-timed to the reference and checked: the plan says what goes to Plex">Auto download ({findable.length})…</button>
 			{/if}
+			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (deleting = [...selected])}
+				title="Counts the external tracks first; asks before deleting them from Plex">Delete external subtitles…</button>
 			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={estimateSelected}
 				title="Estimates each one first (free): nothing is sent to the AI before you confirm">Translate with AI…</button>
 			{#if readySelected.length}
@@ -616,16 +585,11 @@
 	</div>
 {/if}
 
-<dialog bind:this={plexDialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="plex-title">
-	<h2 id="plex-title" class="text-lg font-semibold">Find {plexKeys.length === 1 ? 'a subtitle' : `${plexKeys.length} subtitles`} with Plex search?</h2>
-	<p class="mt-2 text-sm">
-		Plex downloads its best results (up to 3 per item, no OpenSubtitles.com quota used) onto the item. One already in sync
-		(score at or above the threshold) stays in Plex as a new subtitle track. Any other is deleted from Plex again, and its
-		aligned version is kept as a draft for you to apply. Deleting needs "Allow media deletion" on in Plex. It runs in the
-		background: you can leave the page.
-	</p>
-	<div class="mt-4 flex justify-end gap-2">
-		<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => plexDialog?.close()}>Cancel</button>
-		<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => startBatch(plexKeys, 'plex')}>Start</button>
-	</div>
-</dialog>
+{#if autoPlan}
+	<PlanSheet title="Auto download · {autoPlan.length} item{autoPlan.length === 1 ? '' : 's'}" subtitle="From All tracks" items={autoPlan}
+		onclose={() => (autoPlan = null)} />
+{/if}
+{#if deleting}
+	<DeleteExternalDialog keys={deleting} lang={rows.find((r) => r.rating_key === deleting![0])?.lang ?? 'fr'}
+		ondone={() => { selected = new Set(); load(); }} onclose={() => (deleting = null)} />
+{/if}

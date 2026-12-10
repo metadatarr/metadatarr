@@ -3,8 +3,8 @@
 	import { api, usd, type ApiError, type ImageTextEstimate, type SubtitleAIEstimate, type SubtitleState } from '#lib/api.ts';
 	import { langName } from '#lib/flags.ts';
 
-	// The plan (#96, storyboard 01b): how to get subtitles for the rows picked in
-	// the list. Download with AI checks writes the files scoring 85 or more to
+	// The plan (#96, storyboard 01b; 03b, #115): how to get subtitles for the rows picked in
+	// the list. Auto download with AI checks writes the files scoring 85 or more to
 	// Plex with no review (#94): Start is that confirmation, and says so.
 	export type PlanItem = { rating_key: string; lang: string; state: SubtitleState; label: string };
 	export type PlanMode = 'ai_checks' | 'manual' | 'translate';
@@ -28,12 +28,13 @@
 	api<{ configured: boolean; models?: Record<string, string> }>('GET', '/api/ai/status')
 		.then((s) => (aiReady = s.configured && !!s.models?.subtitle))
 		.catch(() => (aiReady = false));
+	// One plan per button of the list's bar: Auto download (ai_checks, or manual: every file to Review) or Translate.
 	// svelte-ignore state_referenced_locally
-	let mode = $state<PlanMode>(initial);
-	$effect(() => {
-		if (aiReady === false && mode === 'ai_checks') mode = 'manual';
-	});
-	let source = $state<'opensubtitles' | 'plex'>('opensubtitles');
+	const mode = initial;
+	// Auto download (#115): Plex's subtitle search first, OpenSubtitles.com when Plex has nothing.
+	const source = 'plex';
+	let reviewAll = $state(false);
+	const downloadMode = $derived(aiReady === false || reviewAll ? 'manual' : 'ai_checks');
 	let busy = $state('');
 	let error = $state<string | null>(null);
 
@@ -90,7 +91,7 @@
 		}
 		busy = 'Starting…';
 		try {
-			await api('POST', '/api/subtitles/batch', { keys: downloadable.map((x) => x.rating_key), source, mode });
+			await api('POST', '/api/subtitles/batch', { keys: downloadable.map((x) => x.rating_key), source, mode: downloadMode });
 			goto('/subtitles/batch');
 		} catch (e) {
 			if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/subtitles/batch');
@@ -114,41 +115,29 @@
 		<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-ink" aria-label="Close" onclick={close}>×</button>
 	</div>
 
-	<div role="radiogroup" aria-label="How" class="mt-4 flex flex-col gap-2">
-		<label class="flex cursor-pointer gap-3 rounded-xl border-2 border-line p-3 {mode === 'ai_checks' ? 'bg-sun/30' : 'bg-card'} {aiReady === false ? 'opacity-60' : ''}">
-			<input type="radio" name="plan-mode" value="ai_checks" bind:group={mode} disabled={aiReady === false} class="mt-1" />
-			<span>
-				<b>✦ Download with AI checks</b> <span class="ml-1 rounded-full border border-line px-2 text-xs">Recommended</span>
-				<span class="block text-sm">Best file per {unit}, timed against the reference track, then checked by AI. A file scoring
-					<b>85 or more is written to Plex without a review</b>; the rest waits in Review.</span>
-				{#if aiReady === false}<span class="block text-xs text-warn">AI is not set up for subtitles: add an OpenRouter key and a subtitle model in <a href="/settings" class="underline">Settings</a>.</span>{/if}
-			</span>
-		</label>
-		<label class="flex cursor-pointer gap-3 rounded-xl border-2 border-line p-3 {mode === 'manual' ? 'bg-sun/30' : 'bg-card'}">
-			<input type="radio" name="plan-mode" value="manual" bind:group={mode} class="mt-1" />
-			<span><b>Download with manual check</b>
-				<span class="block text-sm">Same search and timing, no AI. Every file waits in Review.</span></span>
-		</label>
-		<label class="flex cursor-pointer gap-3 rounded-xl border-2 border-line p-3 {mode === 'translate' ? 'bg-sun/30' : 'bg-card'} {aiReady === false ? 'opacity-60' : ''}">
-			<input type="radio" name="plan-mode" value="translate" bind:group={mode} disabled={aiReady === false} class="mt-1" />
-			<span><b>✦ Translate with AI</b>
-				<span class="block text-sm">From the reference track. Always waits in Review, flagged lines first.</span></span>
-		</label>
-	</div>
+	{#if mode === 'translate'}
+		<p class="mt-3 text-sm">From the reference track. Always waits in Review, flagged lines first.</p>
+	{:else}
+		<ol class="mt-4 list-decimal space-y-1 pl-5 text-sm">
+			<li>Search Plex's subtitle search, then OpenSubtitles.com if Plex has nothing.</li>
+			<li>Skip any file whose name is for another {unit === 'episode' ? 'episode' : 'film'}.</li>
+			<li>Download the best one and re-time it to the reference track.</li>
+			{#if downloadMode === 'ai_checks'}<li>✦ AI checks it's the right {unit === 'episode' ? 'episode' : 'film'}.</li>{/if}
+		</ol>
+		<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
+			{#if downloadMode === 'ai_checks'}Goes to Plex on its own when the <b>AI checks score is 85 or more</b>. Anything lower waits in Review.
+			{:else}Every file waits in Review.{/if}
+			{#if aiReady === false}<span class="block text-xs text-warn">AI is not set up for subtitles: add an OpenRouter key and a subtitle model in <a href="/settings" class="underline">Settings</a> for the AI checks.</span>{/if}
+		</p>
+		{#if aiReady}<label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={reviewAll} /> Send every one to Review instead</label>{/if}
+	{/if}
 
 	<dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 rounded-xl border-2 border-line bg-paper p-3 text-sm">
 		{#if mode !== 'translate'}
-			<dt class="text-muted">Source</dt>
-			<dd>
-				<select bind:value={source} class="rounded border-2 border-line bg-card px-1" aria-label="Source">
-					<option value="opensubtitles">OpenSubtitles.com</option>
-					<option value="plex">Plex search</option>
-				</select>
-				{#if source === 'plex'}<span class="block text-xs text-muted">Plex downloads each result onto the item; one not kept is deleted again (needs "Allow media deletion" in Plex).</span>{/if}
-			</dd>
 			<dt class="text-muted">Downloads</dt>
-			<dd>up to {downloadable.length * 3} (3 tries each){source === 'opensubtitles' ? ', from your OpenSubtitles.com quota' : ''}</dd>
-			{#if mode === 'ai_checks'}
+			<dd>up to {downloadable.length * 3} (3 tries each); Plex's search first, then your OpenSubtitles.com quota
+				<span class="block text-xs text-muted">Plex downloads each result onto the item; one not kept is deleted again (needs "Allow media deletion" in Plex).</span></dd>
+			{#if downloadMode === 'ai_checks'}
 				<dt class="text-muted">AI checks</dt>
 				<dd>one short check per file (about 30 lines) with your subtitle model</dd>
 			{/if}
@@ -184,9 +173,9 @@
 		<button type="button" class="btn-sticker px-4 py-1.5 font-semibold" disabled={!!busy || count === 0 || (mode === 'translate' && !estimate)}
 			onclick={start}>Start · {count} {unit}{count === 1 ? '' : 's'}</button>
 	</div>
-	{#if mode === 'ai_checks'}
+	{#if mode !== 'translate' && downloadMode === 'ai_checks'}
 		<p class="mt-3 text-xs text-muted">Start is your confirmation for the {lang} files written without a review. Each one can be kept or deleted later from its {unit}.</p>
-	{:else}
+	{:else if mode === 'translate'}
 		<p class="mt-3 text-xs text-muted">Nothing is written to Plex before you review it.</p>
 	{/if}
 </dialog>

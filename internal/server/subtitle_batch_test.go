@@ -384,8 +384,8 @@ func TestSubtitleBatchReleaseNamesAndPlexFallback(t *testing.T) {
 				Stream: []plex.Stream{{ID: n, StreamType: 3, Codec: "srt", LanguageCode: "eng", Key: "/library/streams/" + key}}}}}}}
 	}
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
-	e.pms.SetItems("1", movie("301"), movie("302"))
-	for _, n := range []int{301, 302} {
+	e.pms.SetItems("1", movie("301"), movie("302"), movie("303"))
+	for _, n := range []int{301, 302, 303} {
 		e.pms.SetSubtitleText(n, ref)
 	}
 	e.opensubs.Add(
@@ -394,6 +394,7 @@ func TestSubtitleBatchReleaseNamesAndPlexFallback(t *testing.T) {
 		opensubtitlestest.Sub{FileID: 2, FileName: "fr.srt", Release: "Movie.301.2000.DVDRip", Language: "fr", IMDbID: "301", Text: good},
 		opensubtitlestest.Sub{FileID: 3, FileName: "Movie.302.1984.srt", Release: "Movie.302.1984", Language: "fr", IMDbID: "302", Text: good},
 		opensubtitlestest.Sub{FileID: 4, FileName: "Movie.302.S01E02.srt", Release: "Movie.302.S01E02", Language: "fr", IMDbID: "302", Text: good},
+		opensubtitlestest.Sub{FileID: 5, FileName: "Movie.303.2000.srt", Release: "Movie.303.2000.WEB", Language: "fr", IMDbID: "303", Text: good},
 	)
 	e.scanAll()
 	e.pms.SearchHangs = true
@@ -432,5 +433,14 @@ func TestSubtitleBatchReleaseNamesAndPlexFallback(t *testing.T) {
 	if len(c.Candidates) != 2 || c.Candidates[0].ID != "2" || c.Candidates[0].NameCheck != subtitles.NameSame ||
 		c.Candidates[1].NameCheck != subtitles.NameOther || c.Candidates[1].NameSays != "1984" || c.Errors["plex"] == "" {
 		t.Errorf("candidates = %+v", c)
+	}
+
+	// Auto download (#115): Plex answering with no result also gives way to OpenSubtitles.com.
+	e.pms.SearchHangs = false
+	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["303"],"source":"plex"}`); r.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", r.Code, r.Body)
+	}
+	if it := batchItem(t, e.waitBatch(), "303"); it.Status != subtitles.BatchReady || it.Release != "Movie.303.2000.WEB" {
+		t.Errorf("303 with no Plex result = %+v", it)
 	}
 }

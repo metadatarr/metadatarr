@@ -3,6 +3,7 @@
 	import { onDestroy } from 'svelte';
 	import { listParams } from '#lib/nav.svelte.ts';
 	import PlanSheet, { type PlanItem, type PlanMode } from '#lib/components/PlanSheet.svelte';
+	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
 	import { langName } from '#lib/flags.ts';
 	import { api, episodeCode, type SubtitleBatch, type SubtitleOverviewRow, type SubtitleState } from '#lib/api.ts';
 
@@ -130,14 +131,43 @@
 	});
 	function openPlan(gs: Group[], mode: PlanMode = 'ai_checks') {
 		const items = gs.flatMap((g) => g.fix);
-		const lang = langName(items[0]?.lang ?? '');
 		const shows = gs.every((g) => g.show);
 		plan = {
-			title: `Get ${items.length === 1 ? `a ${lang} subtitle` : `${items.length} ${lang} subtitles`}`,
+			title: mode === 'translate' ? `✦ Translate with AI · ${unit(items.length, shows)}` : `Auto download · ${unit(items.length, shows)}`,
 			subtitle: gs.length === 1 ? (gs[0].show ? `${gs[0].title} · ${detail(gs[0]).split(' · ')[1]}` : gs[0].title) : `${gs.length} ${shows ? 'shows' : 'titles'} · ${unit(items.length, shows)}`,
 			items: items.map(asPlan),
 			mode
 		};
+	}
+
+	// A show's row opens in place on its episodes to fix (#115, storyboard 03a).
+	let open = $state(new Set<string>());
+	function toggleOpen(key: string) {
+		const next = new Set(open);
+		if (!next.delete(key)) next.add(key);
+		open = next;
+	}
+	function epState(r: SubtitleOverviewRow): { text: string; cls: string } {
+		switch (r.state) {
+			case 'desync': return { text: `Out of sync · ${r.check?.score ?? 0} %`, cls: 'bg-sun' };
+			case 'error': return { text: "Couldn't measure its sync", cls: 'bg-paper' };
+			case 'missing_audio': return { text: `No subtitle (${langName(r.lang)} audio)`, cls: 'bg-sun' };
+			default: return { text: 'No subtitle', cls: 'bg-cherry' };
+		}
+	}
+
+	// Delete external subtitles… (#115): counts first, deletes after the red button.
+	let deleting = $state<{ keys: string[]; lang: string; unit: string } | null>(null);
+	// Re-check: queued on the server, measured in the background.
+	let measuring = $state(0);
+	async function recheck() {
+		error = null;
+		try {
+			measuring = ((await api<{ measuring: string[] }>('POST', '/api/subtitles/recheck', { keys: pickedItems.map((r) => r.rating_key) })).measuring ?? []).length;
+			selected = new Set();
+		} catch (e) {
+			error = (e as Error).message;
+		}
 	}
 </script>
 
@@ -209,40 +239,67 @@
 			<div class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b-2 border-line bg-sun/40 px-4 py-2 text-sm" role="toolbar" aria-label="Selected">
 				<b>{picked.length} selected · {unit(pickedItems.length, picked.every((g) => g.show))}</b>
 				<span class="flex-1"></span>
-				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan(picked)}>Get {pickedItems.length}…</button>
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan(picked)}>Auto download ({pickedItems.length})…</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => openPlan(picked, 'translate')}>✦ Translate with AI…</button>
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (deleting = { keys: pickedItems.map((r) => r.rating_key), lang: pickedItems[0].lang, unit: picked.every((g) => g.show) ? 'episode' : 'item' })}>Delete external subtitles…</button>
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheck}>Re-check</button>
 				<button type="button" class="px-2 underline" onclick={() => (selected = new Set())}>Clear</button>
 			</div>
 		{/if}
 		<ul>
 			{#each groups as g, i (g.key)}
 				{@const b = badge(g)}
-				<li class="flex items-center gap-3 border-b border-line/20 px-4 py-2.5 last:border-b-0 {selected.has(g.key) ? 'bg-sun/15' : ''}">
-					<input type="checkbox" aria-label="Select {g.title}" checked={selected.has(g.key)} disabled={!g.fix.length}
-						onclick={(e) => pick(i, e)} />
-					<img src="/api/items/{g.show ? g.rows[0].show_key : g.rows[0].rating_key}/image/poster?w=80" alt="" loading="lazy" width="32" height="48"
-						class="h-12 w-8 rounded border-2 border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
-					<div class="min-w-0 flex-1">
+				{@const opened = g.show && open.has(g.key)}
+				<li class="border-b border-line/20 last:border-b-0 {selected.has(g.key) ? 'bg-sun/15' : ''}">
+					<div class="flex items-center gap-3 px-4 py-2.5">
+						<input type="checkbox" aria-label="Select {g.title}" checked={selected.has(g.key)} disabled={!g.fix.length}
+							onclick={(e) => pick(i, e)} />
 						{#if g.show}
-							<a href="/subtitles/all?q={encodeURIComponent(g.title)}&tab=attention" class="font-semibold hover:underline">{g.title}</a>
+							<button type="button" class="w-4 text-muted" aria-expanded={opened} aria-label="{opened ? 'Close' : 'Open'} {g.title}"
+								onclick={() => toggleOpen(g.key)}>{opened ? '▾' : '▸'}</button>
+						{:else}<span class="w-4"></span>{/if}
+						<img src="/api/items/{g.show ? g.rows[0].show_key : g.rows[0].rating_key}/image/poster?w=80" alt="" loading="lazy" width="32" height="48"
+							class="h-12 w-8 rounded border-2 border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
+						<div class="min-w-0 flex-1">
+							{#if g.show}
+								<button type="button" class="text-left font-semibold hover:underline" onclick={() => toggleOpen(g.key)}>{g.title}</button>
+							{:else}
+								<a href={studio(g.rows[0])} class="font-semibold hover:underline">{g.title}</a>
+							{/if}
+							<span class="block truncate text-sm text-muted">{detail(g)}</span>
+						</div>
+						<span class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</span>
+						{#if g.fix.length}
+							<button type="button" class="btn-sticker whitespace-nowrap px-3 py-1 font-semibold" onclick={() => openPlan([g])}>Auto download{g.fix.length > 1 ? ` ${g.fix.length}` : ''}</button>
 						{:else}
-							<a href={studio(g.rows[0])} class="font-semibold hover:underline">{g.title}</a>
+							<button type="button" class="btn-sticker w-24 bg-card px-3 py-1 text-ink" onclick={() => goto(studio(g.rows[0]))}>Open</button>
 						{/if}
-						<span class="block truncate text-sm text-muted">{detail(g)}</span>
 					</div>
-					<span class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</span>
-					{#if g.fix.length}
-						<button type="button" class="btn-sticker w-24 px-3 py-1 font-semibold" onclick={() => openPlan([g])}>Get{g.fix.length > 1 ? ` ${g.fix.length}` : ''}</button>
-					{:else}
-						<button type="button" class="btn-sticker w-24 bg-card px-3 py-1 text-ink" onclick={() => goto(studio(g.rows[0]))}>Open</button>
+					{#if opened}
+						<ul class="border-t border-line/20 bg-paper/50 pb-1" aria-label="Episodes of {g.title} to fix">
+							{#each g.fix.toSorted((a, b) => (a.season_index ?? 0) - (b.season_index ?? 0) || (a.episode_index ?? 0) - (b.episode_index ?? 0)) as r (r.rating_key)}
+								{@const st = epState(r)}
+								<li class="flex items-center gap-3 py-1.5 pr-4 pl-[5.75rem] text-sm">
+									<span class="w-16 shrink-0 font-mono text-xs text-muted">{episodeCode(r)}</span>
+									<a href={studio(r)} class="min-w-0 flex-1 truncate hover:underline">{r.title}</a>
+									<span class="hidden w-40 truncate text-xs text-muted sm:block">{r.external.length ? `External: ${r.external.map(langName).join(', ')}` : 'No external subtitle'}</span>
+									<a href={studio(r)} class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {st.cls}">{st.text}</a>
+								</li>
+							{/each}
+						</ul>
 					{/if}
 				</li>
 			{/each}
 		</ul>
 	</div>
-	<p class="mt-2 text-sm text-muted">Most to fix first. Tick rows (Shift-click for a range) and the bar above acts on all of them; a row's own Get opens the plan for that show or movie.</p>
+	<p class="mt-2 text-sm text-muted">Most to fix first. A show opens on its episodes. Tick rows (Shift-click for a range) and the bar above acts on all of them; a row's own Auto download opens the plan for that show or movie.</p>
+	{#if measuring}<p class="mt-1 text-sm text-muted" role="status">{measuring} queued for a re-check: measured in the background.</p>{/if}
 {/if}
 
 {#if plan}
 	<PlanSheet title={plan.title} subtitle={plan.subtitle} items={plan.items} mode={plan.mode} onclose={() => (plan = null)} />
+{/if}
+{#if deleting}
+	<DeleteExternalDialog keys={deleting.keys} lang={deleting.lang} unit={deleting.unit}
+		ondone={() => { selected = new Set(); load(); }} onclose={() => (deleting = null)} />
 {/if}
