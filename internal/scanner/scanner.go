@@ -683,8 +683,8 @@ type Version struct {
 	Embedded   []string `json:"embedded"`   // full embedded ones, once per language
 }
 
-// resolutionLabel turns Plex's videoResolution into what a person reads.
-func resolutionLabel(v string) string {
+// ResolutionLabel turns Plex's videoResolution into what a person reads.
+func ResolutionLabel(v string) string {
 	switch strings.ToLower(v) {
 	case "":
 		return ""
@@ -743,7 +743,7 @@ func toRow(md plex.Metadata, libKey, parentKey string) row {
 		}
 	}
 	for _, media := range md.Media {
-		v := Version{Resolution: resolutionLabel(media.VideoResolution), External: []string{}}
+		v := Version{Resolution: ResolutionLabel(media.VideoResolution), External: []string{}}
 		var vEmbedded []string
 		for _, part := range media.Part {
 			for _, st := range part.Stream {

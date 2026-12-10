@@ -9,6 +9,7 @@
 	import DriftGraph from '#lib/components/DriftGraph.svelte';
 	import PgsTextCard from '#lib/components/PgsTextCard.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
+	import PlanSheet from '#lib/components/PlanSheet.svelte';
 
 	// Subtitle studio (#105): a target-language subtitle aligned against a
 	// reference track already in Plex, checked and edited line by line, then
@@ -490,31 +491,31 @@
 			busy = false;
 		}
 	}
-	// Plex sync needs Plex's voice-activity analysis: started on a confirmed click
-	// (a write; Plex runs it in the background), then the info is re-read until it is done.
-	let voiceDialog: HTMLDialogElement;
-	let voiceAsked = $state(false);
-	let voiceError = $state<string | null>(null);
-	let voiceTimer: ReturnType<typeof setTimeout> | undefined;
-	onDestroy(() => clearTimeout(voiceTimer));
-	async function analyseVoice() {
-		busy = true;
-		voiceError = null;
-		try {
-			await api('POST', `${base}/voice-activity`);
-			voiceDialog.close();
-			voiceAsked = true;
-			const poll = async () => {
-				info = await api<SubtitleInfo>('GET', `${base}?lang=${lang}`).catch(() => info);
-				if (!info?.voice_activity) voiceTimer = setTimeout(poll, 15_000);
-			};
-			voiceTimer = setTimeout(poll, 15_000);
-		} catch (e) {
-			voiceError = (e as Error).message;
-		} finally {
-			busy = false;
-		}
+	// Two versions (#121, storyboard 03c): the tabs show the chosen file's tracks.
+	const versions = $derived(info?.versions ?? []);
+	let versionPick = $state(-1);
+	const version = $derived.by(() => {
+		if (versions.length < 2) return -1;
+		if (versionPick >= 0) return versionPick;
+		const ref = streams.find((s) => s.id === (info?.reference_id ?? 0));
+		return Math.max(0, versions.findIndex((v) => ref && v.part_ids.includes(ref.part_id)));
+	});
+	const inVersion = (s: SubtitleStream) => version < 0 || versions[version].part_ids.includes(s.part_id);
+	const tabTracks = $derived(externals.filter(inVersion));
+	// Where a tab's track came from, in a few words.
+	function originShort(s: SubtitleStream): string {
+		const d = draftOf(s);
+		if (!d) return s.title || 'not from Metadatarr';
+		if (d.written_by === 'ai_checks') return `✦ AI checks ${d.ai_score}${d.checked_at ? ' · checked' : ''}`;
+		return d.source.startsWith('AI translation') ? '✦ AI translation' : 'downloaded';
 	}
+	const openTrack = $derived(tabTracks.find((s) => s.id === chosen) ?? null);
+	const openDraft = $derived(looseDrafts.find((d) => d.id === view?.draft.id) ?? null);
+
+	// Auto download for this item (#121): the list's plan sheet, for one item.
+	let autoPlan = $state(false);
+	const planLabel = $derived(item ? (item.show ? `${item.show.title} ${episodeCode(item)}` : item.title) : '');
+
 	let copied = $state('');
 	const copy = (name: string) => navigator.clipboard.writeText(name).then(() => (copied = name)).catch(() => {});
 
@@ -622,7 +623,32 @@
 				{#if item.show}{item.show.title} <span class="font-normal text-muted">{episodeCode(item)}</span> {item.title}
 				{:else}{item.title} <span class="font-normal text-muted">{item.year || ''}</span>{/if}
 			</h1>
-			{#each info.files as f (f)}
+			<!-- The actions, on top (#121, storyboard 03c); each source opens in a dialog -->
+			<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" role="toolbar" aria-label="Get a subtitle">
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={() => (autoPlan = true)}
+					title="Plex's subtitle search, then OpenSubtitles.com; re-timed and checked: the plan says what goes to Plex">Auto download</button>
+				<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => (findDialog?.showModal(), found || search())}>Find a subtitle…</button>
+				{#if aiOn && textRef}
+					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
+						✦ {job?.state === 'running' ? `Translating… (job #${job.id})` : 'Translate…'}
+					</button>
+				{/if}
+				<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => uploadDialog?.showModal()}>Upload a file</button>
+				{#if hasRef}
+					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => upload(undefined, false, true)}
+						title="The reference's timing with empty lines: type the translation next to each one. Empty lines are never saved.">Write by hand</button>
+				{/if}
+			</div>
+			{#if versions.length > 1}
+				<div class="mt-1 flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Versions">
+					<span class="text-muted">{versions.length} versions:</span>
+					{#each versions as v, k (k)}
+						<button type="button" class="max-w-96 truncate rounded-full border-2 border-line px-2 py-0.5 {version === k ? 'bg-sun text-on-fill' : 'bg-card'}"
+							aria-pressed={version === k} title={v.file} onclick={() => (versionPick = k)}>{v.resolution || `Version ${k + 1}`} · {v.file}</button>
+					{/each}
+				</div>
+			{/if}
+			{#each versions.length > 1 ? [] : info.files as f (f)}
 				<p class="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted">
 					<span class="truncate font-mono" title={f}>{f}</span>
 					<button type="button" class="shrink-0 rounded border border-line/40 px-1 hover:text-ink" onclick={() => copy(f)}
@@ -664,53 +690,10 @@
 					No subtitle to time against (a text one, or PGS in the MKV): alignment and AI translation need one. Add an English sidecar subtitle in Plex to unlock them.
 				</p>
 			{/if}
-			{#if info && !info.voice_activity}
-				<p class="mt-2 text-sm">
-					{#if voiceAsked}Plex is analysing the voice in the background (checked every 15 s): “Plex sync” appears on external tracks once it is done.
-					{:else}Plex hasn't analysed this item's voice yet, so it can't re-time subtitles (“Plex sync”).
-						<button type="button" class="btn-sticker bg-card text-ink ml-1 px-2 py-0.5 text-xs" disabled={busy}
-							onclick={() => ((voiceError = null), voiceDialog.showModal())}>Ask Plex to analyse the voice</button>{/if}
-				</p>
-			{/if}
 			<p class="mt-2 text-xs text-muted">
 				{#if onPlex}On Plex now: <span class="text-ink">{chipName(onPlex)}</span>{onPlex.kind === 'external' ? ` (${chipScore(onPlex)})` : ', in the file'}
 				{:else}On Plex now: no {langName(lang)} subtitle selected{/if}
 			</p>
-			{#if externals.length || looseDrafts.length}
-				<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="External subtitles in {langName(lang)}">
-					{#each externals as s (s.id)}
-						<span class="inline-flex overflow-hidden rounded-full border-2 border-line {chosen === s.id ? 'bg-sun text-on-fill' : 'bg-card'}">
-							<button type="button" class="px-2 py-0.5 disabled:opacity-60" aria-pressed={chosen === s.id} disabled={busy}
-								title="{s.title || s.codec}{s.selected ? ' · selected in Plex' : ''}: {chosen === s.id ? 'close it' : 'open it in the timeline'}" onclick={() => pick(s)}>
-								{#if s.selected}<span class="mr-0.5 rounded-full bg-ink px-1.5 text-xs font-semibold text-card" title="Selected in Plex">▶ Plex</span>{/if}
-								{chipName(s)}
-								<span class={chosen === s.id ? 'font-semibold' : s.id in scores ? (scores[s.id] < (info?.threshold ?? 80) ? 'text-danger' : 'text-ok') : 'opacity-70'}>({chipScore(s)})</span>
-							</button>
-							<button type="button" class="border-l-2 border-line px-1.5 hover:bg-cherry/30" disabled={busy}
-								aria-label="Delete {chipName(s)} ({chipScore(s)}) from Plex" title="Delete from Plex" onclick={() => askDelete(s)}>🗑</button>
-						</span>
-					{/each}
-					{#each looseDrafts as d (d.id)}
-						<span class="inline-flex overflow-hidden rounded-full border-2 border-dashed border-line {view?.draft.id === d.id ? 'bg-sun text-on-fill' : 'bg-card'}">
-							<button type="button" class="max-w-72 truncate px-2 py-0.5 disabled:opacity-60" aria-pressed={view?.draft.id === d.id} disabled={busy}
-								title="Draft, not in Plex yet: {d.source}" onclick={() => (view?.draft.id === d.id ? flush().then(() => (view = null)) : open(d.id))}>
-								✎ {d.source}
-							</button>
-							<button type="button" class="border-l-2 border-dashed border-line px-1.5 hover:bg-cherry/30" disabled={busy}
-								aria-label="Discard the draft {d.source}" title="Discard this draft (nothing in Plex changes)" onclick={() => discard(d.id)}>✕</button>
-						</span>
-					{/each}
-					{#if chosen && streams.find((s) => s.id === chosen)?.can_auto_sync}
-						<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => upload(chosen, true)}
-							title="Plex re-times the track from its voice-activity analysis of the audio">Plex sync</button>
-					{/if}
-					{#if chosen && !hasRef && externals.some((s) => s.id === chosen)}
-						{#if info?.validated === chosen}<span class="badge-sticker rounded-full bg-grass px-2 py-0.5 text-xs font-semibold">✓ Validated</span>
-						{:else}<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => validate(chosen)}
-							title="You checked this track by hand: the list counts it as in sync (until its file changes). Nothing in Plex changes.">Mark as validated</button>{/if}
-					{/if}
-				</div>
-			{/if}
 		</div>
 		{#if view && report}
 			<div class="text-right" aria-live="polite">
@@ -744,6 +727,61 @@
 		{/if}
 	</header>
 
+	<!-- The tracks as tabs (#121, storyboard 03c): the open tab is the subtitle the editor below shows -->
+	<section class="mt-4" aria-label="{langName(lang)} subtitles">
+		<div role="tablist" aria-label="{langName(lang)} subtitle tracks" class="flex flex-wrap items-end gap-1 border-b-2 border-line">
+			{#each tabTracks as s (s.id)}
+				<button type="button" role="tab" aria-selected={chosen === s.id} disabled={busy}
+					class="-mb-0.5 rounded-t-xl border-2 border-line px-3 py-1.5 text-left text-sm {chosen === s.id ? 'border-b-card bg-card' : 'bg-paper hover:bg-sun/20'}"
+					title="{s.title || s.codec}{s.selected ? ' · selected in Plex' : ''}" onclick={() => pick(s)}>
+					<b>{s.selected ? '▶ ' : ''}{chipName(s)} ·
+						<span class={s.id in scores ? (scores[s.id] < (info?.threshold ?? 80) ? 'text-danger' : 'text-ok') : 'opacity-70'}>{chipScore(s)}</span></b>
+					<span class="block max-w-56 truncate text-xs text-muted">in Plex · {originShort(s)}</span>
+				</button>
+			{/each}
+			{#each looseDrafts as d (d.id)}
+				<button type="button" role="tab" aria-selected={view?.draft.id === d.id} disabled={busy}
+					class="-mb-0.5 rounded-t-xl border-2 border-dashed border-line px-3 py-1.5 text-left text-sm {view?.draft.id === d.id ? 'border-b-card bg-card' : 'bg-paper hover:bg-sun/20'}"
+					title="Draft, not in Plex yet: {d.source}" onclick={() => (view?.draft.id === d.id ? flush().then(() => (view = null)) : open(d.id))}>
+					<b>{d.source.startsWith('AI translation') ? '✦ ' : '✎ '}{langName(lang)} · draft</b>
+					<span class="block max-w-56 truncate text-xs text-muted">{d.source}</span>
+				</button>
+			{/each}
+			{#if !tabTracks.length && !looseDrafts.length}
+				<p class="px-1 pb-2 text-sm text-muted">No {langName(lang)} subtitle{versions.length > 1 ? ' in this version' : ''} yet: get one with the actions above.</p>
+			{/if}
+		</div>
+		{#if openTrack || openDraft}
+			<div role="tabpanel" class="flex flex-wrap items-center gap-2 rounded-b-xl border-2 border-t-0 border-line bg-card px-3 py-2 text-sm">
+				{#if openTrack}
+					<span>Sync <b>{chipScore(openTrack)}</b> · {openTrack.selected ? 'in Plex, selected' : 'in Plex'} · {origin(openTrack).label}</span>
+					<span class="flex-1"></span>
+					{#if openTrack.can_auto_sync}
+						<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => upload(openTrack!.id, true)}
+							title="Plex re-times the track from its voice-activity analysis of the audio">Plex sync</button>
+					{/if}
+					{#if !hasRef}
+						{#if info?.validated === openTrack.id}<span class="badge-sticker rounded-full bg-grass px-2 py-0.5 text-xs font-semibold">✓ Validated</span>
+						{:else}<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => validate(openTrack!.id)}
+							title="You checked this track by hand: the list counts it as in sync (until its file changes). Nothing in Plex changes.">Mark as validated</button>{/if}
+					{/if}
+					<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => askDelete(openTrack!)}>Delete from Plex…</button>
+				{:else if openDraft}
+					<span>Draft, not in Plex yet · {openDraft.source}</span>
+					<span class="flex-1"></span>
+					<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => discard(openDraft!.id)}
+						title="Nothing in Plex changes">Discard the draft</button>
+				{/if}
+			</div>
+		{/if}
+		{#if next}
+			<p class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-sun/30 p-2 text-sm" role="status">
+				{view?.length ? 'Its length doesn\'t match the film.' : 'Poor sync with this one.'}
+				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" disabled={busy} onclick={() => tryCandidate(tried + 1)}>Try the next one: {next.release || next.id}</button>
+			</p>
+		{/if}
+	</section>
+
 	{#each unchecked as { s, d } (s.id)}
 		<section class="mt-4 card-sticker bg-sky/20 p-4" aria-label="Written by AI checks">
 			<div class="flex flex-wrap items-center gap-3">
@@ -776,26 +814,6 @@
 		</details>
 	{/if}
 
-	<!-- Sources: each opens in a dialog -->
-	<section class="mt-4 flex flex-wrap items-center gap-2 text-sm">
-		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => uploadDialog?.showModal()}>⬆ Upload a file</button>
-		{#if hasRef}
-			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => upload(undefined, false, true)}
-				title="The reference's timing with empty lines: type the translation next to each one. Empty lines are never saved.">✍ Write it by hand</button>
-		{/if}
-		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => (findDialog?.showModal(), found || search())}>🔎 Find a subtitle</button>
-		{#if aiOn && textRef}
-			<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
-				✨ {job?.state === 'running' ? `Translating… (job #${job.id})` : 'Translate with AI'}
-			</button>
-		{/if}
-		{#if next}
-			<p class="flex flex-wrap items-center gap-2 rounded-lg bg-sun/30 p-2" role="status">
-				{view?.length ? 'Its length doesn\'t match the film.' : 'Poor sync with this one.'}
-				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" disabled={busy} onclick={() => tryCandidate(tried + 1)}>Try the next one: {next.release || next.id}</button>
-			</p>
-		{/if}
-	</section>
 
 	<dialog bind:this={uploadDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-label="Upload your own file">
 		<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => uploadDialog?.close()}>✕</button>
@@ -1131,16 +1149,7 @@
 	{/if}
 </dialog>
 
-<dialog bind:this={voiceDialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="voice-title">
-	<h2 id="voice-title" class="text-lg font-semibold">Ask Plex to analyse the voice?</h2>
-	<p class="mt-2 text-sm">
-		Plex reads the audio in the background to find where people speak (it can take a few minutes). Then “Plex sync” can re-time this item's
-		external subtitles. Nothing else changes in Plex.
-	</p>
-	<p class="mt-2 text-xs text-muted">Plex's re-timing fixes small offsets; without a reference track its result can't be verified.</p>
-	{#if voiceError}<p class="mt-2 text-sm text-danger" role="alert">{voiceError}</p>{/if}
-	<div class="mt-4 flex justify-end gap-2">
-		<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => voiceDialog.close()}>Cancel</button>
-		<button type="button" class="btn-sticker bg-sun px-3 py-1 font-semibold" onclick={analyseVoice} disabled={busy}>{busy ? 'Asking…' : 'Analyse the voice'}</button>
-	</div>
-</dialog>
+{#if autoPlan && item}
+	<PlanSheet title="Auto download · 1 {item.show ? 'episode' : 'item'}" subtitle={planLabel} mode="ai_checks"
+		items={[{ rating_key: key, lang, state: externals.length ? 'desync' : 'missing', label: planLabel }]} onclose={() => (autoPlan = false)} />
+{/if}

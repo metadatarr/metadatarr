@@ -172,7 +172,6 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/subtitles/delete-external", s.requireSession(s.handleDeleteExternalSubtitles))
 	mux.HandleFunc("GET /api/items/{key}/subtitles", s.requireSession(s.handleSubtitles))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/candidates", s.requireSession(s.handleSubtitleCandidates))
-	mux.HandleFunc("POST /api/items/{key}/subtitles/voice-activity", s.requireSession(s.handleAnalyseVoice))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/validated", s.requireSession(s.handleValidateSubtitle))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/scores", s.requireSession(s.handleSubtitleScores))
 	mux.HandleFunc("DELETE /api/items/{key}/subtitles/streams/{id}", s.requireSession(s.handleDeleteSubtitleStream))
