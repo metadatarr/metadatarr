@@ -390,3 +390,33 @@ func TestSubtitleDraftReview(t *testing.T) {
 		t.Errorf("upload's review = %d %s", r.Code, r.Body)
 	}
 }
+
+// #119: a translation started with auto_write goes to Plex on its own when it
+// passes the AI checks; without it, or below the minimum, it waits for review.
+func TestSubtitleTranslateAutoWrite(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	seedSubtitles(e)
+	var cues []subtitles.Cue
+	for k := range 20 {
+		at := 1000 + k*4000
+		cues = append(cues, subtitles.Cue{Start: at, End: at + 2000, Text: fmt.Sprintf("Where is number %d going?", k)})
+	}
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
+	e.scanAll()
+	e.ai.Reply = fakeSubtitleModel
+
+	_, tr := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
+	if tr.Draft.SavedAt != "" || len(e.pms.Writes()) != 0 {
+		t.Fatalf("without auto_write: saved %q, writes %v", tr.Draft.SavedAt, e.pms.Writes())
+	}
+
+	_, tr = e.translate(`{"lang":"fr","reference":11,"mode":"now","regenerate":true,"auto_write":true}`)
+	if tr.Draft.SavedAt == "" || tr.Draft.WrittenBy != subtitles.WrittenByAIChecks || tr.Draft.AIScore < 85 {
+		t.Errorf("auto_write: %+v", tr.Draft)
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "POST /library/metadata/101/subtitles") {
+		t.Errorf("writes = %s", w)
+	}
+}

@@ -37,7 +37,8 @@ subtitle studio). Scans never write. One exception, in the iOS app (#84) and on 
 (#94): a batch the user starts with **Download with AI checks** uploads each
 subtitle whose AI checks score is 85 or more (on the server, the setting
 `subtitle_ai_checks_min`, #102) without a review (the plan's Start is the
-confirmation; see "AI checks score" in §8).
+confirmation; see "AI checks score" in §8). On the server, AI translations
+started from the list's plan do the same when they pass the AI checks (#119).
 
 **Subtitles go through the Plex API, with no media mount** (#105): Plex
 accepts uploads, serves sidecar subtitles as SRT, and answers `Range`
@@ -889,17 +890,25 @@ the source of an **AI translation** (#20).
     name (word overlap, in tenths), then frame rate (same as the video stream,
     unknown, different), then downloads (Plex: score).
   - After a poor sync, "Try the next one" takes the next candidate in one click.
-- **Translate a selection with AI** (#46): the table has a checkbox per row,
-  per season (its group row) and for every row shown. "Translate with AI…"
-  first estimates each selected item, one at a time (`GET
-  /api/items/{key}/subtitles/translate`, its default reference; free, no AI
-  call), then shows the total batch cost and the items skipped (e.g. no
-  reference) in the page. On "Start N batch jobs", each item gets a
-  batch-mode job (`POST …/subtitles/translate` `{"lang", "reference": 0,
-  "mode": "batch"}`), and the page opens Jobs. Jobs started together are
+- **Translate a selection with AI** (#46, #119): the table has a checkbox per row,
+  per season (its group row) and for every row shown. "✦ Translate with AI…"
+  opens the plan sheet (as the list's), which first estimates each selected
+  item, one at a time (`GET /api/items/{key}/subtitles/translate`, its default
+  reference; free, no AI call), then shows the total cost and the items
+  skipped (e.g. no reference). On Start, each item gets a job (`POST
+  …/subtitles/translate` `{"lang", "reference": 0, "read_images", "auto_write":
+  true}`; the `ai_subtitle_batch` setting picks the mode), and the page opens
+  Jobs. **Written without a review** (#119): with `auto_write`, a finished
+  translation whose AI checks score (the share of its translated lines the
+  pipeline's Go checks leave unflagged, run again on its texts, so a reused
+  translation is checked too; its timing is the reference's own) reaches
+  `subtitle_ai_checks_min` is uploaded like a download with AI checks
+  ("Written by AI checks", with that score); the others, and every one with
+  "Send every one to Review instead" (no `auto_write`), wait in Review. The
+  studio's own Translate never writes. Jobs started together are
   sent together: the worker groups the pending requests of every batch job
   by model into one OpenRouter batch per step. Each job ends as a studio
-  draft, applied from the studio as usual; nothing is written to Plex.
+  draft, applied from the studio as usual, unless written as above.
 - **Auto download** (#38, #115, `/subtitles/batch`): "Auto download… (N)" on
   the *No subtitle* tab of All tracks opens the plan for the rows the filters
   show (library, search), and "Auto download (N)…" in its selection bar for the
