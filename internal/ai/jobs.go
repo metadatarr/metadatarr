@@ -838,6 +838,21 @@ func (s *Service) advance(ctx context.Context, j *Job) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if len(latest) == 0 && j.Step == StepPrepare && j.Kind != JobKindLab {
+		// One bible per show and season (#90): a job created before its siblings'
+		// bible existed reuses it now, or waits for the first of them to make it.
+		if b, err := s.bibleFor(ctx, j.Input, j.Steps[StepPrepare].Model); err != nil {
+			return false, err
+		} else if b != "" {
+			j.Bible, j.Step = b, StepTranslate
+			j.logf(s.now(), "prepare: reused the bible made for %s", bibleLabel(j.Input.BibleKey))
+			j.uncapitalize(s.now())
+			return true, s.saveJob(ctx, j)
+		}
+		if wait, err := s.waitsForBible(ctx, j); err != nil || wait {
+			return false, err
+		}
+	}
 	if len(latest) == 0 {
 		specs := s.buildStep(*j)
 		if len(specs) == 0 {
@@ -914,6 +929,18 @@ func reasoningNote(r string) string {
 	return ", reasoning " + r
 }
 
+// waitsForBible says whether another running job with a lower id is still to
+// make the bible this job needs (same key, language and prepare model): the
+// lowest one prepares, the others wait for its bible. If it fails or is
+// stopped it no longer runs and the next one takes over.
+func (s *Service) waitsForBible(ctx context.Context, j *Job) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_jobs WHERE state = ? AND step = ? AND kind != ? AND id < ? AND lang = ?
+		AND json_extract(input, '$.bible_key') = ? AND json_extract(steps, '$.prepare.model') = ?`,
+		JobRunning, StepPrepare, JobKindLab, j.ID, j.Lang, j.Input.BibleKey, j.Steps[StepPrepare].Model).Scan(&n)
+	return n > 0, err
+}
+
 // nextStep moves past the current step to the next one with a model.
 func (s *Service) nextStep(j *Job) {
 	order := []string{StepPrepare, StepTranslate, StepReview, StepEscalate, StepReady}
@@ -935,9 +962,11 @@ func (s *Service) apply(ctx context.Context, j *Job, rows []JobRequest) {
 		j.Bible, _ = parseBible(rows[0].Answer)
 		if j.Kind == JobKindLab { // a test's bible (often of a sample) stays in the test
 		} else if _, err := s.db.ExecContext(ctx, `INSERT INTO ai_bibles (key, lang, model, bible, job_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(key, lang, model) DO UPDATE SET bible = excluded.bible, job_id = excluded.job_id, created_at = excluded.created_at`,
+			ON CONFLICT(key, lang, model) DO NOTHING`, // the first bible stays: every episode of a season uses the same
 			j.Input.BibleKey, j.Lang, j.Steps[StepPrepare].Model, j.Bible, j.ID, s.now().UTC().Format(time.RFC3339)); err != nil {
 			slog.Warn("save translation bible", "job", j.ID, "err", err) // the job goes on: the next episode makes its own
+		} else if b, err := s.bibleFor(ctx, j.Input, j.Steps[StepPrepare].Model); err == nil && b != "" {
+			j.Bible = b
 		}
 		var b Bible
 		_ = json.Unmarshal([]byte(j.Bible), &b)
