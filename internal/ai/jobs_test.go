@@ -384,3 +384,59 @@ func TestSaverMix(t *testing.T) {
 		t.Errorf("after the list: prepare %q, replaced %v", cfg.Model(ai.CaseSubtitlePrepare), cfg.Replaced)
 	}
 }
+
+// Eight episodes of a season started together make the season's bible once:
+// the first prepares, the others wait and reuse it (and the same for batches).
+func TestJobBibleOncePerSeason(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{ai.ModeNow, ai.ModeBatch} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			e := jobEnv(t)
+			ctx := context.Background()
+			tr := &aitest.Translator{Cost: 0.001}
+			e.f.Reply = tr.Reply
+			e.svc.OnJobReady = func(context.Context, ai.Job) (string, error) { return "d", nil }
+			var ids []int64
+			for i := range 8 {
+				in := film()
+				in.BibleKey = "show:900:season:1"
+				in.Work.ReferenceID = 20 + i
+				in.Texts = slices.Clone(in.Texts)
+				in.Texts[0] = fmt.Sprintf("Episode %d.", i) // not the cached translation of another
+				j, err := e.svc.CreateJob(ctx, ai.NewJob{Mode: mode, Input: in})
+				if err != nil || j.Step != ai.StepPrepare {
+					t.Fatalf("job %d: step %q, %v", i, j.Step, err)
+				}
+				ids = append(ids, j.ID)
+			}
+			for range 30 {
+				tick(t, e, 1)
+			}
+			prepares := 0
+			for _, c := range e.f.Chats() {
+				for _, m := range c.Messages {
+					if strings.Contains(m.Content, "Read the whole script") {
+						prepares++
+						break
+					}
+				}
+			}
+			if prepares != 1 {
+				t.Errorf("%d prepare requests for one season, want 1", prepares)
+			}
+			var first string
+			for i, id := range ids {
+				j, err := e.svc.GetJob(ctx, id)
+				if err != nil || j.State != ai.JobReady || j.Bible == "" {
+					t.Fatalf("job %d: %s %q %v", id, j.State, j.Bible, err)
+				}
+				if i == 0 {
+					first = j.Bible
+				} else if j.Bible != first {
+					t.Errorf("job %d has another bible", id)
+				}
+			}
+		})
+	}
+}
