@@ -242,9 +242,9 @@
 {:else if !groups.length}
 	<p class="mt-4 card-sticker p-4">{query ? 'Nothing matches.' : 'Nothing to fix: every subtitle is there and in sync. 🎉'}</p>
 {:else}
-	<div class="mt-3 card-sticker overflow-hidden p-0">
+	<div class="mt-3 card-sticker p-0">
 		{#if selected.size}
-			<div class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b-2 border-line bg-sun/40 px-4 py-2 text-sm" role="toolbar" aria-label="Selected">
+			<div class="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-t-[inherit] border-b-2 border-line px-4 py-2 text-sm" style="background: color-mix(in srgb, var(--color-sun) 40%, var(--color-card))" role="toolbar" aria-label="Selected">
 				<b>{picked.length} selected · {unit(pickedItems.length, picked.every((g) => g.show))}</b>
 				<span class="flex-1"></span>
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan(picked)}>Auto download ({pickedItems.length})…</button>
