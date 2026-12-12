@@ -82,6 +82,9 @@ internal/releasenotes/  GitHub release notes embedded at release time (releases.
 web/                SvelteKit 3 + Svelte 5 + Tailwind 4 SPA (adapter-static)
 web/embed.go        go:embed of web/build into the binary
 docs/SPEC.md        product specification
+specs/<issue>-<slug>/  Spec Kit feature folders (spec, plan, tasks, storyboard)
+.specify/           Spec Kit: constitution (memory/), templates, scripts
+.claude/skills/speckit-*/  Spec Kit slash commands for Claude Code
 ```
 
 ## Commands
@@ -118,6 +121,31 @@ Automated tests keep using the fakes (see Engineering conventions). On top of
    database: say so.
 4. Say in the PR's "How it was tested" which server was used, and why when it
    was the fallback.
+
+## Spec-driven development (mandatory for features)
+
+The project uses [GitHub Spec Kit](https://github.com/github/spec-kit) (v1.5.0).
+Its constitution, [`.specify/memory/constitution.md`](.specify/memory/constitution.md),
+holds the project's principles; read it before planning a feature. Use the flow
+for `feat` work and any change to Plex writes, checks or scoring, or the UI;
+small fixes, docs and chores may go straight from issue to code.
+
+1. Issue first (see Workflow rules), then the branch `<type>/<issue>-<slug>`.
+2. `/speckit-specify SPECIFY_FEATURE_DIRECTORY=specs/<issue>-<slug> <what and why>`
+   (the folder is numbered after the issue, not the default `001`).
+3. `/speckit-clarify` when anything is unclear.
+4. **UI change: storyboard first.** Every change a user can see in `web/` is
+   shown to the maintainer as mockups or screenshots of each screen and state,
+   and approved, before any UI code is written. Tasks list the storyboard and
+   its approval first; `/speckit-implement` stops before UI tasks without it.
+5. `/speckit-plan` (fill in the Constitution Check), `/speckit-tasks`,
+   `/speckit-analyze`, then `/speckit-implement`.
+6. Fold every settled decision into `docs/SPEC.md` in the same PR: it stays
+   the product's single source of truth, and the feature folder ships with the code.
+
+Upgrade Spec Kit with `specify integration upgrade claude` (pin the version:
+`uv tool install specify-cli --from git+https://github.com/github/spec-kit.git@vX.Y.Z`),
+then check that the constitution and this section still agree.
 
 ## Workflow rules (mandatory)
 

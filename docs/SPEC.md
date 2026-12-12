@@ -1547,6 +1547,12 @@ retried with backoff.
 ## 11. Engineering process
 
 - **Every change starts from a GitHub issue.** See `CLAUDE.md`.
+- **Spec-driven development (#132).** Features go through GitHub Spec Kit
+  (`/speckit-specify`, `/speckit-plan`, `/speckit-tasks`, `/speckit-implement`)
+  under the constitution in `.specify/memory/constitution.md`. Each feature has a
+  folder `specs/<issue>-<slug>/`; its decisions are folded into this spec before
+  merging. A change to the UI is approved as a storyboard (mockups or screens)
+  by the maintainer before it is implemented.
 - **Conventional Commits** (the PR title is linted), squash-merge into `main`.
 - **Semantic versioning** with **semantic-release**: each merge to `main` that
   contains `feat`/`fix`/breaking changes cuts a release (`vX.Y.Z`), publishes
