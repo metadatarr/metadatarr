@@ -11,7 +11,6 @@
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let unchecked = $state(new Set<string>());
-	let seen = 0; // the job whose doubtful rows were unchecked
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	async function load() {
@@ -23,10 +22,6 @@
 			error = (e as Error).message;
 		}
 		loaded = true;
-		if (job && job.id !== seen && job.state === 'ready') {
-			seen = job.id;
-			unchecked = new Set(job.items.filter((it) => it.doubtful).map((it) => it.rating_key));
-		}
 		if (job?.state === 'preparing' || job?.state === 'applying') timer = setTimeout(load, 1000);
 	}
 	load();
@@ -37,8 +32,7 @@
 		logo: 'Apply the best logo',
 		poster: 'Apply the best poster',
 		background: 'Apply the best backdrop',
-		ai_text: 'AI text',
-		subtitles: 'Apply subtitle drafts'
+		ai_text: 'AI text'
 	};
 	const title = $derived(job ? (job.action === 'ai_text' ? `AI ${job.field}` : titles[job.action]) : 'Batch action');
 	const items = $derived(job?.items ?? []);
@@ -97,8 +91,8 @@
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !job}
 	<p class="mt-6 card-sticker p-6 text-center">
-		No batch action: select rows in a <a href="/" class="underline">library</a> or in the
-		<a href="/subtitles/all?tab=ready" class="underline">subtitle studio</a>, then pick an action.
+		No batch action: select rows in a <a href="/" class="underline">library</a>, then pick an action.
+		Subtitle drafts are checked in <a href="/subtitles/review" class="underline">Review</a>.
 	</p>
 {:else}
 	<div class="sticky top-0 z-20 mt-6 flex flex-wrap items-center gap-2 border-b-2 border-line/15 bg-paper py-2 text-sm">
@@ -147,7 +141,6 @@
 							class="h-16 max-w-28 rounded border-2 border-line bg-night object-contain" />{/if}
 					</div>
 				{/if}
-				{#if it.doubtful && it.status === 'ready'}<span class="text-xs text-warn" title="Check it before applying">below the sync threshold</span>{/if}
 				<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[it.status][0]}">
 					{job.state === 'done' && it.status === 'ready' ? 'Not applied' : badge[it.status][1]}
 				</span>
@@ -159,8 +152,7 @@
 <dialog bind:this={dialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="apply-title">
 	<h2 id="apply-title" class="text-lg font-semibold">Write {toApply.length} change{toApply.length === 1 ? '' : 's'} to Plex?</h2>
 	<p class="mt-2 text-sm">
-		{#if job?.action === 'subtitles'}Each draft is uploaded as a new subtitle track; the subtitle Plex plays stays the one selected now.
-		{:else if job?.action === 'match'}Each item is linked to the TMDB entry shown; its checks are recomputed.
+		{#if job?.action === 'match'}Each item is linked to the TMDB entry shown; its checks are recomputed.
 		{:else}Each change is written and locked in Plex, so a Plex metadata refresh keeps it.{/if}
 		It runs in the background, one item at a time.
 	</p>

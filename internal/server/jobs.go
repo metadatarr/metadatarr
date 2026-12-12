@@ -79,7 +79,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 	s.bulk.mu.Lock()
 	if job := s.bulk.job; job != nil {
 		name := map[string]string{bulkMatch: "Confirm TMDB matches", bulkLogo: "Best logo", bulkPoster: "Best poster",
-			bulkBackground: "Best backdrop", bulkAIText: "AI " + job.Field, bulkSubtitles: "Apply subtitle drafts"}[job.Action]
+			bulkBackground: "Best backdrop", bulkAIText: "AI " + job.Field}[job.Action]
 		j := otherJob{Kind: "bulk", Title: fmt.Sprintf("%s · %d item%s", name, len(job.Items), plural(len(job.Items))),
 			State: ai.JobRunning, Href: "/bulk", UpdatedAt: job.UpdatedAt}
 		count := map[string]int{}

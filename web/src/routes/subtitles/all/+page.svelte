@@ -78,9 +78,9 @@
 	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
 	const tabs = $derived<{ value: Tab; label: string; hint: string }[]>([
 		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, or the measure failed. Rows with no reference are in their own tab.' },
-		{ value: 'in_progress', label: 'In progress', hint: 'An AI translation or a batch-fix search is running for it. The list refreshes on its own.' },
-		{ value: 'ready', label: 'Ready to apply', hint: 'A draft (AI translation or batch fix) waits for your review: open it in the studio and apply it.' },
-		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: auto download one, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
+		{ value: 'in_progress', label: 'In progress', hint: 'An AI translation or a Find subtitles search is running for it. The list refreshes on its own.' },
+		{ value: 'ready', label: 'Ready to apply', hint: 'A draft (AI translation or Find subtitles) waits for you in Review.' },
+		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: find one with Find subtitles, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
 		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
 		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was not measured yet. Metadatarr measures it in the background after each scan (it only reads from Plex); a file whose index does not list its subtitles needs a Re-check click (it reads the whole file).' },
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more, or it has no reference but was validated: Plex sync moved it by 0.5 s at most and it names the film's characters (TMDB), or you marked it in the studio. A new file is no longer validated.` },
@@ -161,7 +161,7 @@
 		}
 	}
 
-	// Auto download (#38, #115): Plex's search first, then OpenSubtitles.com; the plan sheet says what is written.
+	// Find subtitles (#38, #115, #136): Plex's search first, then OpenSubtitles.com; the plan sheet says what is written.
 	// ✦ Translate with AI (#119) opens the same plan sheet.
 	let autoPlan = $state<{ items: PlanItem[]; mode: PlanMode } | null>(null);
 	function autoDownload(keys: string[], mode: PlanMode = 'ai_checks') {
@@ -185,10 +185,10 @@
 	const shownKeys = $derived(shown.map((r) => r.rating_key));
 	const groupKeys = (r: SubtitleOverviewRow) => shown.filter((x) => groupOf(x) === groupOf(r)).map((x) => x.rating_key);
 
-	// One review for every ready draft (AI translations and the batch fix, #59).
+	// Drafts are checked in one place, the review queue (#136).
 	const readySelected = $derived(rows.filter((r) => selected.has(r.rating_key) && r.state === 'ready').map((r) => r.rating_key));
 	// Find a subtitle for the selected rows without one, out of sync or not measurable: the batch
-	// Auto download searches Plex, then OpenSubtitles.com (#115).
+	// Find subtitles searches Plex, then OpenSubtitles.com (#115).
 	const findable = $derived(rows.filter((r) => selected.has(r.rating_key) &&
 		['missing', 'missing_audio', 'desync', 'error'].includes(r.state)).map((r) => r.rating_key));
 
@@ -199,15 +199,6 @@
 		try {
 			measuring = (await api<{ measuring: string[] }>('POST', '/api/subtitles/recheck', { keys: [...selected] })).measuring ?? [];
 			selected = new Set();
-		} catch (e) {
-			error = (e as Error).message;
-		}
-	}
-	async function reviewDrafts(keys: string[]) {
-		error = null;
-		try {
-			await api('POST', '/api/bulk', { action: 'subtitles', keys });
-			goto('/bulk');
 		} catch (e) {
 			error = (e as Error).message;
 		}
@@ -312,7 +303,7 @@
 	{:else if r.source === 'external'}<span class="block text-xs text-muted">
 		external {flag(r.lang)} vs {c!.reference_lang ? `${c!.reference_kind} ${flag(c!.reference_lang)}` : 'reference (re-check to see which)'}
 		<SubFormat codec={c!.reference_codec} /></span>{/if}
-	{#if r.work?.state === 'skipped'}<span class="block max-w-48 text-xs text-muted">batch fix: {r.work.reason}</span>{/if}
+	{#if r.work?.state === 'skipped'}<span class="block max-w-48 text-xs text-muted">Find subtitles: {r.work.reason}</span>{/if}
 	{#if r.applied_at && s !== 'ready'}<span class="block text-xs text-muted">applied {new Date(r.applied_at).toLocaleDateString()}</span>{/if}
 	{#if r.source === 'external' && c?.stream_title}<span class="block max-w-48 truncate text-xs text-muted" title={c.stream_title}>{c.stream_title}</span>{/if}
 {/snippet}
@@ -401,18 +392,12 @@
 {/if}
 {#if tab === 'ready' && shown.length}
 	<p class="mt-2 text-sm">
-		<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => reviewDrafts(shownKeys)}>
-			Review and apply the {shown.length} draft{shown.length === 1 ? '' : 's'} shown…
-		</button>
+		<a href="/subtitles/review" class="btn-sticker inline-block px-3 py-1 font-semibold">Review the drafts</a>
+		<span class="ml-2 text-muted">Every draft is checked and written to Plex from Review.</span>
 	</p>
 {/if}
 {#if tab === 'missing'}
-	<p class="mt-2 text-sm">
-		<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={!shown.length} onclick={() => autoDownload(shownKeys)}>
-			Auto download… ({shown.length})
-		</button>
-		<a href="/subtitles/batch" class="ml-2 text-muted underline">Review the last batch</a>
-	</p>
+	<p class="mt-2 text-sm text-muted">Tick rows, then <b>Find subtitles</b> in the bar. <a href="/subtitles/batch" class="underline">The last Find subtitles run</a></p>
 {/if}
 
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
@@ -521,15 +506,15 @@
 				title="Measures the sync of the selected rows again, in the background (only reads from Plex)">Re-check</button>
 			{#if findable.length}
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => autoDownload(findable)}
-					title="Plex's subtitle search first, then OpenSubtitles.com; re-timed to the reference and checked: the plan says what goes to Plex">Auto download ({findable.length})…</button>
+					title="Plex's subtitle search first, then OpenSubtitles.com; re-timed to the reference and checked: the plan says what goes to Plex">Find subtitles ({findable.length})…</button>
 			{/if}
 			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (deleting = [...selected])}
 				title="Counts the external tracks first; asks before deleting them from Plex">Delete external subtitles…</button>
 			<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => autoDownload([...selected], 'translate')}
 				title="Estimates each one first (free): nothing is sent to the AI before you confirm">✦ Translate with AI…</button>
 			{#if readySelected.length}
-				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => reviewDrafts(readySelected)}
-					title="Lists the drafts with their sync score; nothing is written to Plex before you apply them">Apply {readySelected.length} draft{readySelected.length === 1 ? '' : 's'}…</button>
+				<a href="/subtitles/review" class="btn-sticker bg-card px-3 py-1 text-ink"
+					title="Drafts are checked and written to Plex from Review">Review the drafts</a>
 			{/if}
 			<button type="button" class="ml-auto rounded px-2 py-1 text-muted underline" onclick={() => (selected = new Set())}>Clear</button>
 	</div>
@@ -537,7 +522,7 @@
 {/if}
 
 {#if autoPlan}
-	<PlanSheet title="{autoPlan.mode === 'translate' ? '✦ Translate with AI' : 'Auto download'} · {autoPlan.items.length} item{autoPlan.items.length === 1 ? '' : 's'}"
+	<PlanSheet title="{autoPlan.mode === 'translate' ? '✦ Translate with AI' : 'Find subtitles'} · {autoPlan.items.length} item{autoPlan.items.length === 1 ? '' : 's'}"
 		subtitle="From All tracks" items={autoPlan.items} mode={autoPlan.mode}
 		onclose={() => (autoPlan = null)} />
 {/if}

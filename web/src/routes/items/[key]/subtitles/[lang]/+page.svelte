@@ -132,6 +132,11 @@
 		tried = i;
 		await upload(`${c.source}:${c.id}`);
 	}
+	// Pick another file (#136, storyboard 04f): the same search, on a downloaded or uploaded draft.
+	function pickFile() {
+		findDialog?.showModal();
+		if (!found) search();
+	}
 	const next = $derived(found && view?.poor && tried >= 0 && tried + 1 < found.candidates.length ? found.candidates[tried + 1] : null);
 
 	// --- AI (#20): translate the reference (cost shown first), check a draft matches the film ---
@@ -372,6 +377,8 @@
 	const cueMatched = $derived(cues.map((_, i) => (fresh ? report!.cues[i].match >= 0 : true)));
 	// In a draft written by hand, an empty line is still to write, not an issue.
 	const handMade = $derived(view?.draft.source === 'Written by hand');
+	// A draft from a file (a download or an upload), not from an AI translation, a Plex track or the keyboard.
+	const fileDraft = $derived(!!view && !isAIDraft && !handMade && !/^Plex (?:sync of )?track #/.test(view.draft.source));
 	const realIssues = (l: string[]) => (handMade ? l.filter((x) => x !== 'empty') : l);
 	const cueIssues = $derived(cues.map((_, i) => (fresh ? realIssues(report!.cues[i].issues).filter((x) => x !== 'unmatched').length : 0)));
 	const quality = $derived(
@@ -520,7 +527,7 @@
 	// ▶ Watch this moment (#125): the clip dialog, at that time (ms).
 	let watchAt = $state<number | null>(null);
 
-	// Auto download for this item (#121): the list's plan sheet, for one item.
+	// Find subtitles for this item (#121, #136): the list's plan sheet, for one item.
 	let autoPlan = $state(false);
 	const planLabel = $derived(item ? (item.show ? `${item.show.title} ${episodeCode(item)}` : item.title) : '');
 
@@ -633,9 +640,16 @@
 			</h1>
 			<!-- The actions, on top (#121, storyboard 03c); each source opens in a dialog -->
 			<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" role="toolbar" aria-label="Get a subtitle">
-				<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={() => (autoPlan = true)}
-					title="Plex's subtitle search, then OpenSubtitles.com; re-timed and checked: the plan says what goes to Plex">Auto download</button>
-				<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => (findDialog?.showModal(), found || search())}>Find a subtitle…</button>
+				<!-- One way to get a file on top (#136, storyboard 04f): Find subtitles. Picking a search result by hand
+				     lives on a downloaded draft; without a readable reference Find subtitles can't time a file, so the
+				     manual pick takes its place. -->
+				{#if hasRef}
+					<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={() => (autoPlan = true)}
+						title="Plex's subtitle search, then OpenSubtitles.com; re-timed and checked: the plan says what goes to Plex">Find subtitles…</button>
+				{:else}
+					<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={pickFile}
+						title="No readable reference: pick a search result yourself, judged on the film's length">Find a subtitle…</button>
+				{/if}
 				{#if aiOn && textRef}
 					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
 						✦ {job?.state === 'running' ? `Translating… (job #${job.id})` : 'Translate…'}
@@ -777,6 +791,10 @@
 				{:else if openDraft}
 					<span>Draft, not in Plex yet · {openDraft.source}</span>
 					<span class="flex-1"></span>
+					{#if fileDraft}
+						<button type="button" class="btn-sticker px-2 py-0.5 text-xs font-semibold" disabled={busy} onclick={pickFile}
+							title="Wrong release or cut? Pick another file from the same search">Pick another file…</button>
+					{/if}
 					<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => discard(openDraft!.id)}
 						title="Nothing in Plex changes">Discard the draft</button>
 				{/if}
@@ -801,7 +819,7 @@
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={() => askDelete(s)}>Reject…</button>
 			</div>
 			<p class="mt-2 text-sm">{d.source} · sync {chipScore(s)}</p>
-			<p class="text-xs text-muted">Written to Plex on {when(d.saved_at)} by a “Download with AI checks” batch, without a review.</p>
+			<p class="text-xs text-muted">Written to Plex on {when(d.saved_at)} by Find subtitles, without a review (AI checks score at the minimum).</p>
 		</section>
 	{/each}
 
@@ -841,7 +859,7 @@
 	<dialog bind:this={findDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-labelledby="find-title">
 		<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => findDialog?.close()}>✕</button>
 			<div class="flex flex-wrap items-center gap-2">
-				<h2 id="find-title" class="font-semibold">Find a subtitle</h2>
+				<h2 id="find-title" class="font-semibold">{view && fileDraft ? 'Pick another file' : 'Find a subtitle'}</h2>
 				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" onclick={search} disabled={searching || busy}>
 					{searching ? 'Searching…' : found ? 'Search again' : 'Search for subtitles'}
 				</button>
@@ -1162,7 +1180,7 @@
 </dialog>
 
 {#if autoPlan && item}
-	<PlanSheet title="Auto download · 1 {item.show ? 'episode' : 'item'}" subtitle={planLabel} mode="ai_checks"
+	<PlanSheet title="Find subtitles · 1 {item.show ? 'episode' : 'item'}" subtitle={planLabel} mode="ai_checks"
 		items={[{ rating_key: key, lang, state: externals.length ? 'desync' : 'missing', label: planLabel }]} onclose={() => (autoPlan = false)} />
 {/if}
 {#if watchAt !== null && view}

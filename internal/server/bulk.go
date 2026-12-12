@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/checks"
-	"github.com/metadatarr/metadatarr/internal/subtitles"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
@@ -23,7 +21,7 @@ import (
 // a background job prepares each change (only reads, except the AI text
 // actions, which ask the model) for the review page; on the user's "Apply"
 // click it replays, in the background, the item's own write route for each
-// checked row (artwork, fields, TMDB link, subtitle save), so every write
+// checked row (artwork, fields, TMDB link), so every write
 // goes through the same validation as a click on the item page.
 
 // Bulk actions.
@@ -33,7 +31,6 @@ const (
 	bulkPoster     = "poster"     // apply the best poster
 	bulkBackground = "background" // apply the best background
 	bulkAIText     = "ai_text"    // an AI draft of a text field (Field)
-	bulkSubtitles  = "subtitles"  // apply the subtitle drafts ready to apply
 )
 
 // Bulk job and item states.
@@ -58,8 +55,6 @@ type bulkItem struct {
 	Before string `json:"before,omitempty"`
 	After  string `json:"after,omitempty"`
 	Image  bool   `json:"image,omitempty"`
-	// Doubtful rows start unchecked in the review (a subtitle below the sync threshold, or unscored).
-	Doubtful bool `json:"doubtful,omitempty"`
 	// The write route replayed on Apply.
 	method, path string
 	body         any
@@ -100,10 +95,10 @@ func (s *Server) handleStartBulk(w http.ResponseWriter, r *http.Request) {
 		Field  string   `json:"field"`
 		Keys   []string `json:"keys"`
 	}
-	valid := []string{bulkMatch, bulkLogo, bulkPoster, bulkBackground, bulkAIText, bulkSubtitles}
+	valid := []string{bulkMatch, bulkLogo, bulkPoster, bulkBackground, bulkAIText}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !slices.Contains(valid, body.Action) ||
 		len(body.Keys) == 0 || len(body.Keys) > 1000 || (body.Action == bulkAIText) != ai.IsField(body.Field) {
-		writeError(w, http.StatusBadRequest, `body must be {"action": "match|logo|poster|background|ai_text|subtitles", "field": "summary|tagline|title" (ai_text only), "keys": ["…"] (1 to 1000)}`)
+		writeError(w, http.StatusBadRequest, `body must be {"action": "match|logo|poster|background|ai_text", "field": "summary|tagline|title" (ai_text only), "keys": ["…"] (1 to 1000)}`)
 		return
 	}
 	if body.Action == bulkAIText && s.ai == nil {
@@ -188,20 +183,6 @@ func (s *Server) handleApplyBulk(w http.ResponseWriter, r *http.Request) {
 
 // prepareBulk works out each row's change (one at a time; AI text asks the model).
 func (s *Server) prepareBulk(ctx context.Context, job *bulkJob) {
-	var work map[string]subtitles.OverviewRow
-	threshold := 0
-	if job.Action == bulkSubtitles {
-		var rows []subtitles.OverviewRow
-		var err error
-		rows, threshold, err = s.subtitleOverview(ctx)
-		if err != nil {
-			slog.Error("bulk: subtitle overview", "err", err)
-		}
-		work = map[string]subtitles.OverviewRow{}
-		for _, r := range rows {
-			work[r.RatingKey] = r
-		}
-	}
 	for i := range job.Items {
 		if ctx.Err() != nil {
 			return
@@ -209,7 +190,7 @@ func (s *Server) prepareBulk(ctx context.Context, job *bulkJob) {
 		s.bulk.mu.Lock()
 		it := job.Items[i]
 		s.bulk.mu.Unlock()
-		cost := s.prepareBulkItem(ctx, job, &it, work, threshold)
+		cost := s.prepareBulkItem(ctx, job, &it)
 		s.bulk.mu.Lock()
 		job.Items[i] = it
 		job.Cost += cost
@@ -228,35 +209,7 @@ func bulkSkip(it *bulkItem, reason string) {
 }
 
 // prepareBulkItem fills one row's change; it returns what an AI draft cost.
-func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem, work map[string]subtitles.OverviewRow, threshold int) float64 {
-	if job.Action == bulkSubtitles {
-		r, ok := work[it.Key]
-		if !ok {
-			bulkSkip(it, "not in the subtitle studio")
-			return 0
-		}
-		it.Title = r.Title
-		if r.ShowTitle != "" {
-			it.Title = fmt.Sprintf("%s S%02dE%02d · %s", r.ShowTitle, r.SeasonIndex, r.EpisodeIndex, r.Title)
-		}
-		if r.Work == nil || r.Work.State != subtitles.WorkReady || r.Work.DraftID == "" {
-			bulkSkip(it, "no draft ready to apply")
-			return 0
-		}
-		it.Status, it.After = bulkReady, map[string]string{subtitles.WorkAI: "AI translation", subtitles.WorkBatch: "OpenSubtitles.com (batch fix)"}[r.Work.Kind]
-		if r.Work.Score >= 0 {
-			it.After += fmt.Sprintf(", %d %% in sync", r.Work.Score)
-		}
-		it.Doubtful = r.Work.Score < threshold
-		if r.HasLang {
-			it.After += ", replaces the subtitle Plex plays"
-		}
-		it.method, it.path, it.body = http.MethodPost, "/api/items/"+it.Key+"/subtitles/drafts/"+r.Work.DraftID+"/save",
-			// The review shows the score: Apply confirms a draft below the threshold. A draft
-			// replacing an out-of-sync subtitle becomes the one Plex plays.
-			map[string]any{"override": true, "select": r.HasLang}
-		return 0
-	}
+func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem) float64 {
 	d, err := s.checks.Detail(ctx, it.Key)
 	if err != nil {
 		bulkSkip(it, "not found (removed from Plex since the last scan?)")

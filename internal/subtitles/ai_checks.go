@@ -2,7 +2,7 @@ package subtitles
 
 import "math"
 
-// AutoWriteScore is the AI checks score at which "Download with AI checks"
+// AutoWriteScore is the AI checks score at which Find subtitles (writing good matches)
 // writes a file to Plex with no review (spec §8 "AI checks score", #84).
 const AutoWriteScore = 85
 
