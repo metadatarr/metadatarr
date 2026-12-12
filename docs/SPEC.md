@@ -1269,6 +1269,12 @@ checks.
   applying; *ready* while waiting for a review or done), each opening its own
   page (`/subtitles/batch`, `/bulk`); a *ready* one is listed under In review. The badge and `"running"` count them
   too; they need no AI key.
+  **Retry several** (#150, storyboard 07): a failed job has a checkbox (no
+  other row does), the header box selects every failed job listed, and a bar
+  at the bottom shows how many are selected, the OpenRouter balance, Clear and
+  "Retry N jobs" (`POST /api/jobs/retry` `{"ids"}`, 1 to 500 →
+  `{"retried", "skipped"}`). Each is retried as on its page; one no longer
+  failed is skipped, and the banner after it names the skipped ones.
 - **Detail** (`/jobs/{id}`, `GET /api/jobs/{id}` → `{"job", "requests",
   "batches", "prefix"}`): the steps as a timeline (prepare reused, checks'
   flag count, escalate "nothing to do"), ending, for a translation, on **in

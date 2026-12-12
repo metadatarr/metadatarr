@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -228,6 +229,29 @@ func TestDevHarness(t *testing.T) {
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key",`+
 		`"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion"}`)
 	e.scanAll()
+	// #150: three batch translations refused for a too-low balance, to retry
+	// together from the Jobs list once the "credits" are back.
+	e.ai.RefuseBatches = true
+	var refused []int64
+	for key, ref := range map[string]int{"102": 12, "104": 14, "106": 16} {
+		var got struct {
+			Job ai.Job `json:"job"`
+		}
+		e.do(http.MethodPost, "/api/items/"+key+"/subtitles/translate", fmt.Sprintf(`{"lang":"fr","reference":%d,"mode":"batch"}`, ref)).decode(t, &got)
+		refused = append(refused, got.Job.ID)
+	}
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		n := 0
+		for _, id := range refused {
+			if j, _ := e.deps.AI.GetJob(context.Background(), id); j.State == ai.JobFailed {
+				n++
+			}
+		}
+		if n == len(refused) {
+			break
+		}
+	}
+	e.ai.RefuseBatches = false
 	// Background sync measure (#57): a server that measures the rows never measured.
 	bg := e.deps
 	bg.SyncMeasureIdle = 30 * time.Second

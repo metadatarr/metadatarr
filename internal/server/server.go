@@ -204,6 +204,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/jobs/{id}", s.requireSession(s.handleJob))
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.requireSession(s.handleCancelJob))
 	mux.HandleFunc("POST /api/jobs/{id}/retry", s.requireSession(s.handleRetryJob))
+	mux.HandleFunc("POST /api/jobs/retry", s.requireSession(s.handleRetryJobs))
 	mux.HandleFunc("GET /api/webhooks/plex", s.requireSession(s.handleWebhookInfo))
 	mux.HandleFunc("POST /api/webhooks/plex/rotate", s.requireSession(s.handleRotateWebhook))
 	mux.HandleFunc("GET /api/release-notes", s.requireSession(handleReleaseNotes))
