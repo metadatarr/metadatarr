@@ -4,3 +4,6 @@
 web/build
 web/.svelte-kit
 bin
+.claude
+.specify
+specs
