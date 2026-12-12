@@ -525,10 +525,20 @@ export type AIJob = {
 	est_cost: number; // the same requests at the listed prices
 	error: string;
 	draft_id: string;
+	// A finished translation (#138): where its subtitle is, read from its draft.
+	outcome?: 'uploaded' | 'in_review' | 'discarded';
+	written_by?: 'you' | 'ai_checks';
+	ai_score?: number; // the AI checks score it was written with
 	created_at: string;
 	updated_at: string;
 	step_done: number;
 	step_total: number;
+	// Detail only: started to be written to Plex on its own, its AI checks
+	// score and the minimum, and why it waits in review.
+	auto_write?: boolean;
+	checks_score?: number;
+	checks_min?: number;
+	held?: string;
 	bible?: string;
 	flags: { n: number; issues: string[] }[] | null;
 	corrections: { n: number; step: AIStep; before: string; after: string; why: string }[] | null;

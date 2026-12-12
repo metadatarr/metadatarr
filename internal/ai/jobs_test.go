@@ -62,7 +62,7 @@ func TestJobNow(t *testing.T) {
 	tr := &aitest.Translator{Drop: []int{7}, Cost: 0.001}
 	e.f.Reply = tr.Reply
 	var ready ai.Job
-	e.svc.OnJobReady = func(_ context.Context, j ai.Job) (string, error) { ready = j; return "d1", nil }
+	e.svc.OnJobReady = func(_ context.Context, j ai.Job) (string, string, error) { ready = j; return "d1", "", nil }
 
 	est, err := e.svc.EstimateJob(ctx, film())
 	if err != nil || est.Sent != 349 || len(est.Steps) != 4 || est.Cached {
@@ -174,7 +174,7 @@ func TestJobStructured(t *testing.T) {
 	tr := &aitest.Translator{Drop: []int{7}}
 	e.f.Reply = tr.Reply
 	var ready ai.Job
-	e.svc.OnJobReady = func(_ context.Context, j ai.Job) (string, error) { ready = j; return "d1", nil }
+	e.svc.OnJobReady = func(_ context.Context, j ai.Job) (string, string, error) { ready = j; return "d1", "", nil }
 	j, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeNow, Input: film()})
 	tick(t, e, 1)
 	if j, _ = e.svc.GetJob(ctx, j.ID); j.State != ai.JobReady {
@@ -327,7 +327,7 @@ func TestJobReviewScope(t *testing.T) {
 		ctx := context.Background()
 		tr := &aitest.Translator{Cost: 0.001}
 		e.f.Reply = tr.Reply
-		e.svc.OnJobReady = func(context.Context, ai.Job) (string, error) { return "d1", nil }
+		e.svc.OnJobReady = func(context.Context, ai.Job) (string, string, error) { return "d1", "", nil }
 		j, err := e.svc.CreateJob(ctx, ai.NewJob{Title: "Matrix (1999)", Mode: ai.ModeNow, Input: film()})
 		if err != nil {
 			t.Fatal(err)
@@ -396,7 +396,7 @@ func TestJobBibleOncePerSeason(t *testing.T) {
 			ctx := context.Background()
 			tr := &aitest.Translator{Cost: 0.001}
 			e.f.Reply = tr.Reply
-			e.svc.OnJobReady = func(context.Context, ai.Job) (string, error) { return "d", nil }
+			e.svc.OnJobReady = func(context.Context, ai.Job) (string, string, error) { return "d", "", nil }
 			var ids []int64
 			for i := range 8 {
 				in := film()

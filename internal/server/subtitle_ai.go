@@ -297,10 +297,10 @@ func jobTitle(d checks.ItemDetail) string {
 
 // jobDraft makes the studio draft of a finished translation job: its texts
 // on the reference's timing, lyrics kept as they are (ai.Service.OnJobReady).
-func (s *Server) jobDraft(ctx context.Context, j ai.Job) (string, error) {
+func (s *Server) jobDraft(ctx context.Context, j ai.Job) (string, string, error) {
 	var p jobPayload
 	if err := json.Unmarshal(j.Payload, &p); err != nil || len(p.Lyrics) != len(p.Cues) {
-		return "", fmt.Errorf("job %d has no source cues", j.ID)
+		return "", "", fmt.Errorf("job %d has no source cues", j.ID)
 	}
 	cues := slices.Clone(p.Cues)
 	next := j.Texts
@@ -320,37 +320,39 @@ func (s *Server) jobDraft(ctx context.Context, j ai.Job) (string, error) {
 		Source: fmt.Sprintf("%s (%s) of track #%d, job #%d", aiSourcePrefix, strings.Join(models, ", "), j.ReferenceID, j.ID),
 		Raw:    cues, Cues: slices.Clone(cues), Fit: subtitles.Fit{Ratio: 1, Segments: []subtitles.Segment{}}}
 	if err := s.subtitles.Create(ctx, &d); err != nil {
-		return "", err
+		return "", "", err
 	}
+	note := ""
 	if p.AutoWrite {
-		s.autoWriteTranslation(ctx, j, &d)
+		note = s.autoWriteTranslation(ctx, j, &d)
 	}
-	return d.ID, nil
+	return d.ID, note, nil
 }
 
 // autoWriteTranslation uploads the draft of a translation started with
 // auto_write when it passes the AI checks; otherwise, or when Plex refuses,
-// the draft waits in Review as usual.
-func (s *Server) autoWriteTranslation(ctx context.Context, j ai.Job, d *subtitles.Draft) {
+// the draft waits in Review as usual. It answers the job log's line on it.
+func (s *Server) autoWriteTranslation(ctx context.Context, j ai.Job, d *subtitles.Draft) string {
 	score, need := j.ChecksScore(), s.aiChecksMin(ctx)
 	if score < need {
 		slog.Info("AI translation left for review", "item", j.RatingKey, "job", j.ID, "score", score, "min", need)
-		return
+		return fmt.Sprintf("left for review: AI checks %d < %d", score, need)
 	}
+	const notWritten = "not written to Plex (%s): it waits in review"
 	item, err := s.checks.Detail(ctx, j.RatingKey)
 	if err != nil {
 		slog.Warn("AI translation auto write: read item", "item", j.RatingKey, "err", err)
-		return
+		return fmt.Sprintf(notWritten, "could not read the item")
 	}
 	st, err := s.newStudio(ctx, item)
 	if err != nil {
 		slog.Warn("AI translation auto write: studio", "item", j.RatingKey, "err", err)
-		return
+		return fmt.Sprintf(notWritten, "could not read the item's subtitles")
 	}
 	name := subtitleName(st.fileTitle(), d.Lang, false, false, true)
 	if err := s.uploadDraft(ctx, st.pms, st, d, name, false, subtitles.WrittenByAIChecks, score); err != nil {
 		slog.Warn("AI translation auto write: upload", "item", j.RatingKey, "job", j.ID, "err", err)
-		return
+		return fmt.Sprintf(notWritten, "Plex refused the upload")
 	}
 	if err := s.scanner.RefreshItem(ctx, j.RatingKey); err != nil {
 		slog.Warn("refresh item after AI translation", "item", j.RatingKey, "err", err)
@@ -359,6 +361,7 @@ func (s *Server) autoWriteTranslation(ctx context.Context, j ai.Job, d *subtitle
 		slog.Error("recompute item checks", "item", j.RatingKey, "err", err)
 	}
 	slog.Info("AI translation written to Plex", "item", j.RatingKey, "job", j.ID, "score", score)
+	return fmt.Sprintf("written to Plex: AI checks %d ≥ %d", score, need)
 }
 
 // matchPairs picks up to ai.MatchSample cues aligned with a reference cue,

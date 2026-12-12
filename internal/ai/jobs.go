@@ -1064,17 +1064,21 @@ func (s *Service) finish(ctx context.Context, j *Job) error {
 		j.logf(s.now(), "ready: %s spent", usd(j.Cost))
 		return s.saveJob(ctx, j)
 	}
+	note := ""
 	if s.OnJobReady != nil {
-		id, err := s.OnJobReady(ctx, *j)
+		id, n, err := s.OnJobReady(ctx, *j)
 		if err != nil {
 			j.State, j.Error = JobFailed, "could not make the draft: "+err.Error()
 			j.logf(s.now(), "failed: %s", j.Error)
 			return s.saveJob(ctx, j)
 		}
-		j.DraftID = id
+		j.DraftID, note = id, n
 	}
 	j.State = JobReady
 	j.logf(s.now(), "ready: %s spent", usd(j.Cost))
+	if note != "" {
+		j.logf(s.now(), "%s", note)
+	}
 	if err := s.saveTranslation(ctx, j.Input.Work, modelsKey(j.Steps), j.Texts, j.Cost); err != nil {
 		return err
 	}

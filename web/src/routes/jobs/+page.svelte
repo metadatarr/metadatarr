@@ -9,7 +9,9 @@
 	let data = $state<AIJobList | null>(null);
 	let error = $state<string | null>(null);
 	const params = listParams('jobs');
-	let filter = $state<'' | AIJob['state']>(params.get('state') as '' | AIJob['state']);
+	type Filter = '' | 'running' | 'in_review' | 'uploaded' | 'failed' | 'cancelled';
+	const saved = params.get('state');
+	let filter = $state<Filter>((saved === 'ready' ? 'in_review' : saved) as Filter);
 	const restoreScroll = keepScroll('jobs-scroll');
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -30,18 +32,23 @@
 	onDestroy(() => clearTimeout(timer));
 
 
-	const filters: { key: '' | AIJob['state']; label: string }[] = [
+	// A finished translation is in review or uploaded (#138, storyboard 05c).
+	const filters: { key: Filter; label: string }[] = [
 		{ key: '', label: 'All' },
 		{ key: 'running', label: 'Running' },
-		{ key: 'ready', label: 'Ready' },
+		{ key: 'in_review', label: 'In review' },
+		{ key: 'uploaded', label: 'Uploaded' },
 		{ key: 'failed', label: 'Failed' },
 		{ key: 'cancelled', label: 'Cancelled' }
 	];
-	const badge: Record<AIJob['state'], string> = {
+	const badge: Record<string, string> = {
 		running: 'bg-sky',
 		ready: 'bg-grass',
 		failed: 'bg-cherry',
-		cancelled: 'bg-paper text-ink'
+		cancelled: 'bg-paper text-ink',
+		uploaded: 'bg-grass',
+		in_review: 'bg-sun',
+		discarded: 'bg-paper text-ink'
 	};
 	const ago = (at: string) => {
 		const m = Math.round((Date.now() - new Date(at).getTime()) / 60000);
@@ -54,7 +61,10 @@
 		else goto(href);
 	}
 	function stepLabel(j: AIJob) {
-		if (j.state === 'ready') return '✅ ready';
+		if (j.outcome === 'uploaded') return `● uploaded · ${j.written_by === 'ai_checks' ? `AI checks ${j.ai_score}` : 'by you'}`;
+		if (j.outcome === 'in_review') return '◐ in review';
+		if (j.outcome === 'discarded') return '— draft discarded';
+		if (j.state === 'ready') return j.kind === 'subtitle_lab' ? '✅ sample translated' : '✅ ready';
 		if (j.state === 'failed') return `❌ ${j.step}`;
 		if (j.state === 'cancelled') return `cancelled at ${j.step}`;
 		if (j.step === 'ready') return j.kind === 'subtitle_lab' ? '◐ finishing' : '◐ making the draft';
@@ -78,7 +88,8 @@
 	Background work: AI subtitle translations, the Find subtitles batch and batch actions from the lists. Click one for its
 	details. AI translations start from the subtitle studio. A background job goes through OpenRouter's Batch API at
 	about half the price (results within 24 h, usually minutes). Open one to see each step, request, token and cost.
-	A finished job makes a studio draft: nothing is written to Plex until you save it there.
+	A finished translation waits for you in review, unless it was started to write good matches to Plex and passed
+	the AI checks: then it is uploaded.
 </p>
 <div class="mt-4 flex flex-wrap gap-1 text-sm" role="group" aria-label="Filter by state">
 	{#each filters as f (f.key)}
@@ -95,7 +106,7 @@
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !data.jobs.length && !data.others.length}
 	<p class="mt-6 card-sticker p-6 text-center">
-		No {filter || ''} job yet: start a translation from an item's subtitle studio (✨ Translate with AI).
+		No {filters.find((f) => f.key === filter)?.label.toLowerCase().replace('all', '') ?? ''} job yet: start a translation from an item's subtitle studio (✨ Translate with AI).
 	</p>
 {:else}
 	<div class="mt-4 overflow-x-auto card-sticker">
@@ -128,14 +139,16 @@
 						<td class="font-mono">{j.lang}</td>
 						<td>{j.mode}</td>
 						<td>
-							<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[j.state]}">{stepLabel(j)}</span>
+							<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[j.outcome ?? j.state]}">{stepLabel(j)}</span>
 							{#if j.error}<span class="block max-w-[20rem] truncate text-xs text-danger" title={j.error}>{j.error}</span>{/if}
 						</td>
 						<td class="text-right font-mono" title="estimate {usd(j.estimate)}">{usd(j.cost)}</td>
 						<td class="whitespace-nowrap text-xs text-muted">{ago(j.updated_at)}</td>
 						<td class="p-2 text-right">
-							{#if j.draft_id}
-								<a href="/items/{j.rating_key}/subtitles/{j.lang}?draft={j.draft_id}" class="whitespace-nowrap text-xs underline">Open draft</a>
+							{#if j.outcome === 'in_review'}
+								<a href="/jobs/{j.id}" class="whitespace-nowrap text-xs underline">Review</a>
+							{:else if j.outcome === 'uploaded'}
+								<a href="/items/{j.rating_key}/subtitles/{j.lang}" class="whitespace-nowrap text-xs underline">Open in studio</a>
 							{/if}
 						</td>
 					</tr>

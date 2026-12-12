@@ -420,3 +420,105 @@ func TestSubtitleTranslateAutoWrite(t *testing.T) {
 		t.Errorf("writes = %s", w)
 	}
 }
+
+// #138: a finished translation says where its subtitle is: uploaded (by the
+// AI checks or by you), in review (with why, when auto_write held it back) or
+// discarded; the Jobs list filters on it.
+func TestJobOutcome(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	seedSubtitles(e)
+	var cues []subtitles.Cue
+	for k := range 20 {
+		at := 1000 + k*4000
+		cues = append(cues, subtitles.Cue{Start: at, End: at + 2000, Text: fmt.Sprintf("Where is number %d going?", k)})
+	}
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
+	e.scanAll()
+	e.ai.Reply = fakeSubtitleModel
+
+	type view struct {
+		ID          int64        `json:"id"`
+		Outcome     string       `json:"outcome"`
+		WrittenBy   string       `json:"written_by"`
+		AIScore     int          `json:"ai_score"`
+		AutoWrite   bool         `json:"auto_write"`
+		ChecksScore *int         `json:"checks_score"`
+		ChecksMin   int          `json:"checks_min"`
+		Held        string       `json:"held"`
+		Log         []ai.LogLine `json:"log"`
+	}
+	detail := func(id int64) view {
+		var got struct {
+			Job view `json:"job"`
+		}
+		e.do(http.MethodGet, fmt.Sprintf("/api/jobs/%d", id), "").decode(t, &got)
+		return got.Job
+	}
+	list := func(state string) map[int64]string {
+		var got struct {
+			Jobs []view `json:"jobs"`
+		}
+		r := e.do(http.MethodGet, "/api/jobs?state="+state, "")
+		if r.Code != http.StatusOK {
+			t.Fatalf("jobs?state=%s = %d %s", state, r.Code, r.Body)
+		}
+		r.decode(t, &got)
+		out := map[int64]string{}
+		for _, j := range got.Jobs {
+			out[j.ID] = j.Outcome
+		}
+		return out
+	}
+
+	manual, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`)
+	if v := detail(manual.ID); v.Outcome != "in_review" || v.AutoWrite || v.Held != "" || v.ChecksScore == nil {
+		t.Errorf("without auto_write: %+v", v)
+	}
+
+	auto, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now","regenerate":true,"auto_write":true}`)
+	v := detail(auto.ID)
+	if v.Outcome != "uploaded" || v.WrittenBy != subtitles.WrittenByAIChecks || v.AIScore < 85 || !v.AutoWrite {
+		t.Errorf("auto_write: %+v", v)
+	}
+	if last := v.Log[len(v.Log)-1].Msg; !strings.HasPrefix(last, "written to Plex: AI checks ") {
+		t.Errorf("last log line = %q", last)
+	}
+	if got := list("uploaded"); got[auto.ID] != "uploaded" || len(got) != 1 {
+		t.Errorf("uploaded filter = %v", got)
+	}
+	if got := list("in_review"); got[manual.ID] != "in_review" || len(got) != 1 {
+		t.Errorf("in_review filter = %v", got)
+	}
+
+	// Held back: lines too long to read score under the minimum.
+	long := slices.Clone(cues)
+	for k := range long {
+		long[k].Text = fmt.Sprintf("Where is number %d going with all these people running around?", k)
+	}
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(long)))
+	e.do(http.MethodPut, "/api/settings", `{"ai_model_subtitle_escalate":"off"}`)
+	held, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now","regenerate":true,"auto_write":true}`)
+	if hv := detail(held.ID); hv.Outcome != "in_review" || !strings.HasPrefix(hv.Held, "left for review: AI checks ") ||
+		hv.ChecksScore == nil || *hv.ChecksScore >= hv.ChecksMin {
+		t.Errorf("held: %+v", hv)
+	}
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
+
+	// Written by you from Review, then a rejected draft.
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+manual.DraftID+"/save", `{"select":true}`); r.Code != http.StatusOK {
+		t.Fatalf("save = %d %s", r.Code, r.Body)
+	}
+	if v := detail(manual.ID); v.Outcome != "uploaded" || v.WrittenBy != subtitles.WrittenByYou || v.AIScore != 0 {
+		t.Errorf("written by you: %+v", v)
+	}
+	other, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now","regenerate":true}`)
+	e.do(http.MethodDelete, "/api/items/101/subtitles/drafts/"+other.DraftID, "")
+	if v := detail(other.ID); v.Outcome != "discarded" {
+		t.Errorf("rejected: %+v", v)
+	}
+	if r := e.do(http.MethodGet, "/api/jobs?state=done", ""); r.Code != http.StatusBadRequest {
+		t.Errorf("unknown state = %d", r.Code)
+	}
+}
