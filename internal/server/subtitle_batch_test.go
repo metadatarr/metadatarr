@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -230,23 +229,20 @@ func TestSubtitleBatch(t *testing.T) {
 		t.Errorf("105 overview after apply = %s %+v %q", s, w, at)
 	}
 
-	// The ready drafts, applied in one batch action (#59).
-	e.do(http.MethodPost, "/api/bulk", `{"action":"subtitles","keys":["101","102","104"]}`)
-	bk := e.waitBulk(bulkReady)
-	if st, _, after := bk.item(t, "101"); st != bulkReady || !strings.Contains(after, "OpenSubtitles") {
-		t.Errorf("bulk 101 = %s %s", st, after)
+	// The other ready drafts are applied from the review queue, through the same save route
+	// (#136): the batch action no longer takes subtitle drafts.
+	if r := e.do(http.MethodPost, "/api/bulk", `{"action":"subtitles","keys":["101"]}`); r.Code != http.StatusBadRequest {
+		t.Errorf("bulk subtitles = %d, want 400", r.Code)
 	}
-	if st, _, _ := bk.item(t, "102"); st != bulkSkipped {
-		t.Errorf("bulk 102 = %s", st)
-	}
-	e.do(http.MethodPost, "/api/bulk/apply", fmt.Sprintf(`{"id":%d,"keys":["101","104"]}`, bk.Job.ID))
-	bk = e.waitBulk(bulkDone)
-	if st, reason, _ := bk.item(t, "104"); st != bulkApplied {
-		t.Errorf("bulk 104 = %s %s", st, reason)
+	for _, key := range []string{"101", "104"} {
+		it := batchItem(t, b, key)
+		if r := e.do(http.MethodPost, "/api/items/"+key+"/subtitles/drafts/"+it.DraftID+"/save", `{"override":true}`); r.Code != http.StatusOK {
+			t.Fatalf("apply %s = %d %s", key, r.Code, r.Body)
+		}
 	}
 	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "POST /library/metadata/101/subtitles") ||
 		!strings.Contains(w, "POST /library/metadata/104/subtitles") {
-		t.Errorf("bulk subtitle writes = %s", w)
+		t.Errorf("review subtitle writes = %s", w)
 	}
 
 	if r := e.do(http.MethodDelete, "/api/subtitles/batch", ""); r.Code != http.StatusNoContent {
@@ -267,14 +263,9 @@ func TestSubtitleBatch(t *testing.T) {
 	if it := batchItem(t, b, "106"); it.Status != subtitles.BatchReady || it.Score < 80 {
 		t.Fatalf("106 replacement = %+v", it)
 	}
-	e.do(http.MethodPost, "/api/bulk", `{"action":"subtitles","keys":["106"]}`)
-	bk = e.waitBulk(bulkReady)
-	if st, _, after := bk.item(t, "106"); st != bulkReady || !strings.Contains(after, "replaces") {
-		t.Errorf("bulk 106 = %s %s", st, after)
-	}
-	e.do(http.MethodPost, "/api/bulk/apply", fmt.Sprintf(`{"id":%d,"keys":["106"]}`, bk.Job.ID))
-	if st, reason, _ := e.waitBulk(bulkDone).item(t, "106"); st != bulkApplied {
-		t.Errorf("bulk 106 applied = %s %s", st, reason)
+	// Validated in Review: it replaces the out-of-sync track and becomes the one Plex plays.
+	if r := e.do(http.MethodPost, "/api/items/106/subtitles/drafts/"+batchItem(t, b, "106").DraftID+"/save", `{"select":true,"override":true}`); r.Code != http.StatusOK {
+		t.Fatalf("apply 106 = %d %s", r.Code, r.Body)
 	}
 	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "POST /library/metadata/106/subtitles") {
 		t.Errorf("106 not uploaded: %s", w)

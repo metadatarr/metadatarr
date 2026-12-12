@@ -562,7 +562,7 @@ export type AIJobRequest = {
 export type AIJobBatch = { id: string; model: string; state: string; provider: string; requests: number; cost: number; submitted_at: string; finished_at: string };
 export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJobBatch[]; prefix: string };
 export type AIJobList = { jobs: AIJob[]; others: OtherJob[]; running: number; spent_month: number; balance: number | null };
-// Background work listed beside the AI translations (#59): the Find subtitles batch and the batch action.
+// Background work listed beside the AI translations (#59): the Find subtitles run and the batch action.
 export type OtherJob = {
 	kind: 'find_subtitles' | 'bulk';
 	title: string;
@@ -749,8 +749,8 @@ export type SubtitleWork = {
 	total?: number;
 	draft_id?: string; // a ready draft, and its sync score (-1: unknown)
 	score: number;
-	reason?: string; // why the batch fix skipped it
-	until?: string; // a batch fix paused on the download quota resumes then
+	reason?: string; // why Find subtitles skipped it
+	until?: string; // a Find subtitles run paused on the download quota resumes then
 };
 
 // Batch fix of missing subtitles (#38): drafts prepared in the background,
@@ -758,14 +758,14 @@ export type SubtitleWork = {
 export type SubtitleBatchItem = {
 	rating_key: string;
 	lang: string;
-	// kept: Plex's download, in sync, left on the item (#65); written: Download with AI checks uploaded it (#94)
+	// kept: Plex's download, in sync, left on the item (#65); written: Find subtitles' AI checks uploaded it (#94)
 	status: 'pending' | 'ready' | 'poor' | 'skipped' | 'kept' | 'written';
 	reason: string;
 	draft_id: string;
 	release: string;
 	score: number;
 	tried: number;
-	ai_score: number; // Download with AI checks (#94): -1 not checked
+	ai_score: number; // Find subtitles' AI checks (#94): -1 not checked
 	ai_verdict: '' | 'match' | 'partial' | 'wrong_file';
 	ai_reason: string;
 	saved_at: string; // the draft was uploaded to Plex ('' = not yet)
@@ -783,7 +783,7 @@ export type SubtitleBatch = {
 
 // A batch action from a list (#59): prepared in the background, reviewed, then
 // applied (only then written to Plex) on the user's click.
-export type BulkAction = 'match' | 'logo' | 'poster' | 'background' | 'ai_text' | 'subtitles';
+export type BulkAction = 'match' | 'logo' | 'poster' | 'background' | 'ai_text';
 export type BulkItem = {
 	rating_key: string;
 	title: string;
@@ -792,7 +792,6 @@ export type BulkItem = {
 	before?: string; // text, or an image URL when image
 	after?: string;
 	image?: boolean;
-	doubtful?: boolean; // starts unchecked in the review
 };
 export type BulkJob = {
 	id: number;

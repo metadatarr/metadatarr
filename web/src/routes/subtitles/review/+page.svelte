@@ -321,7 +321,7 @@
 				</div>
 				<div class="card-sticker p-3"><span class="text-xs text-muted">AI checks score</span>
 					<b class="block text-3xl">{batchItem && batchItem.ai_score >= 0 ? batchItem.ai_score : '–'}</b>
-					<span class="text-xs text-muted">{batchItem && batchItem.ai_score >= 0 ? (batchItem.ai_score >= 85 ? '85 or more' : 'under 85: waits for you') : 'only for Download with AI checks'}</span></div>
+					<span class="text-xs text-muted">{batchItem && batchItem.ai_score >= 0 ? (batchItem.ai_score >= 85 ? '85 or more' : 'under 85: waits for you') : 'only when Find subtitles writes good matches'}</span></div>
 			</div>
 			{#if view.draft.reference.length && view.analysis.cues.length === view.draft.cues.length}
 				<div class="mt-3">

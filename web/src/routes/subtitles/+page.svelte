@@ -133,7 +133,7 @@
 		const items = gs.flatMap((g) => g.fix);
 		const shows = gs.every((g) => g.show);
 		plan = {
-			title: mode === 'translate' ? `✦ Translate with AI · ${unit(items.length, shows)}` : `Auto download · ${unit(items.length, shows)}`,
+			title: mode === 'translate' ? `✦ Translate with AI · ${unit(items.length, shows)}` : `Find subtitles · ${unit(items.length, shows)}`,
 			subtitle: gs.length === 1 ? (gs[0].show ? `${gs[0].title} · ${detail(gs[0]).split(' · ')[1]}` : gs[0].title) : `${gs.length} ${shows ? 'shows' : 'titles'} · ${unit(items.length, shows)}`,
 			items: items.map(asPlan),
 			mode
@@ -247,7 +247,7 @@
 			<div class="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-t-[inherit] border-b-2 border-line px-4 py-2 text-sm" style="background: color-mix(in srgb, var(--color-sun) 40%, var(--color-card))" role="toolbar" aria-label="Selected">
 				<b>{picked.length} selected · {unit(pickedItems.length, picked.every((g) => g.show))}</b>
 				<span class="flex-1"></span>
-				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan(picked)}>Auto download ({pickedItems.length})…</button>
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan(picked)}>Find subtitles ({pickedItems.length})…</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => openPlan(picked, 'translate')}>✦ Translate with AI…</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (deleting = { keys: pickedItems.map((r) => r.rating_key), lang: pickedItems[0].lang, unit: picked.every((g) => g.show) ? 'episode' : 'item' })}>Delete external subtitles…</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheck}>Re-check</button>
@@ -280,7 +280,7 @@
 						</div>
 						<span class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</span>
 						{#if g.fix.length}
-							<button type="button" class="btn-sticker whitespace-nowrap px-3 py-1 font-semibold" onclick={() => openPlan([g])}>Auto download{g.fix.length > 1 ? ` ${g.fix.length}` : ''}</button>
+							<button type="button" class="btn-sticker whitespace-nowrap px-3 py-1 font-semibold" onclick={() => openPlan([g])}>Find subtitles{g.fix.length > 1 ? ` (${g.fix.length})` : ''}…</button>
 						{:else}
 							<button type="button" class="btn-sticker w-24 bg-card px-3 py-1 text-ink" onclick={() => goto(studio(g.rows[0]))}>Open</button>
 						{/if}
@@ -312,7 +312,7 @@
 			{/each}
 		</ul>
 	</div>
-	<p class="mt-2 text-sm text-muted">Most to fix first. A show opens on its episodes. Tick rows (Shift-click for a range) and the bar above acts on all of them; a row's own Auto download opens the plan for that show or movie.</p>
+	<p class="mt-2 text-sm text-muted">Most to fix first. A show opens on its episodes. Tick rows (Shift-click for a range) and the bar above acts on all of them; a row's own Find subtitles opens the plan for that show or movie.</p>
 	{#if measuring}<p class="mt-1 text-sm text-muted" role="status">{measuring} queued for a re-check: measured in the background.</p>{/if}
 {/if}
 

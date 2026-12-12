@@ -4,7 +4,7 @@
 	import { langName } from '#lib/flags.ts';
 
 	// The plan (#96, storyboard 01b; 03b, #115): how to get subtitles for the rows picked in
-	// the list. Auto download with AI checks writes the files scoring 85 or more to
+	// the list. Find subtitles (#136: one name) writes the files scoring 85 or more to
 	// Plex with no review (#94): Start is that confirmation, and says so.
 	export type PlanItem = { rating_key: string; lang: string; state: SubtitleState; label: string };
 	export type PlanMode = 'ai_checks' | 'manual' | 'translate';
@@ -28,10 +28,10 @@
 	api<{ configured: boolean; models?: Record<string, string> }>('GET', '/api/ai/status')
 		.then((s) => (aiReady = s.configured && !!s.models?.subtitle))
 		.catch(() => (aiReady = false));
-	// One plan per button of the list's bar: Auto download (ai_checks, or manual: every file to Review) or Translate.
+	// One plan per button of the list's bar: Find subtitles (ai_checks, or manual: every file to Review) or Translate.
 	// svelte-ignore state_referenced_locally
 	const mode = initial;
-	// Auto download (#115): Plex's subtitle search first, OpenSubtitles.com when Plex has nothing.
+	// Find subtitles (#115): Plex's subtitle search first, OpenSubtitles.com when Plex has nothing.
 	const source = 'plex';
 	let reviewAll = $state(false);
 	const downloadMode = $derived(aiReady === false || reviewAll ? 'manual' : 'ai_checks');
@@ -135,7 +135,15 @@
 			{:else}Every file waits in Review.{/if}
 			{#if aiReady === false}<span class="block text-xs text-warn">AI is not set up for subtitles: add an OpenRouter key and a subtitle model in <a href="/settings" class="underline">Settings</a> for the AI checks.</span>{/if}
 		</p>
-		{#if aiReady}<label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={reviewAll} /> Send every one to Review instead</label>{/if}
+		{#if aiReady}
+			<fieldset class="mt-3 space-y-2 rounded-xl border-2 border-line p-3 text-sm">
+				<legend class="px-1 font-semibold">Then</legend>
+				<label class="flex items-start gap-2"><input type="radio" name="plan-then" class="mt-1" value={false} bind:group={reviewAll} />
+					<span><b>Write good matches to Plex</b><span class="block text-xs text-muted">A file scoring 85 or more on the AI checks goes to Plex on its own; the others wait in Review.</span></span></label>
+				<label class="flex items-start gap-2"><input type="radio" name="plan-then" class="mt-1" value={true} bind:group={reviewAll} />
+					<span><b>Send every file to Review</b><span class="block text-xs text-muted">Nothing is written until you validate it.</span></span></label>
+			</fieldset>
+		{/if}
 	{/if}
 
 	<dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 rounded-xl border-2 border-line bg-paper p-3 text-sm">
@@ -169,7 +177,7 @@
 			{/if}
 		{/if}
 		<dt class="text-muted">Runs in the background</dt>
-		<dd>you can close this page; {mode === 'translate' ? 'Jobs' : 'the batch page'} shows it</dd>
+		<dd>you can close this page; {mode === 'translate' ? 'Jobs' : 'the Find subtitles page'} shows it; drafts wait in Review</dd>
 	</dl>
 
 	{#if error}<p class="mt-3 text-sm text-danger" role="alert">{error}</p>{/if}

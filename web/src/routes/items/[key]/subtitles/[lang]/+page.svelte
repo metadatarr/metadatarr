@@ -520,7 +520,7 @@
 	// ▶ Watch this moment (#125): the clip dialog, at that time (ms).
 	let watchAt = $state<number | null>(null);
 
-	// Auto download for this item (#121): the list's plan sheet, for one item.
+	// Find subtitles for this item (#121, #136): the list's plan sheet, for one item.
 	let autoPlan = $state(false);
 	const planLabel = $derived(item ? (item.show ? `${item.show.title} ${episodeCode(item)}` : item.title) : '');
 
@@ -634,7 +634,7 @@
 			<!-- The actions, on top (#121, storyboard 03c); each source opens in a dialog -->
 			<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" role="toolbar" aria-label="Get a subtitle">
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={() => (autoPlan = true)}
-					title="Plex's subtitle search, then OpenSubtitles.com; re-timed and checked: the plan says what goes to Plex">Auto download</button>
+					title="Plex's subtitle search, then OpenSubtitles.com; re-timed and checked: the plan says what goes to Plex">Find subtitles…</button>
 				<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => (findDialog?.showModal(), found || search())}>Find a subtitle…</button>
 				{#if aiOn && textRef}
 					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
@@ -801,7 +801,7 @@
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={() => askDelete(s)}>Reject…</button>
 			</div>
 			<p class="mt-2 text-sm">{d.source} · sync {chipScore(s)}</p>
-			<p class="text-xs text-muted">Written to Plex on {when(d.saved_at)} by a “Download with AI checks” batch, without a review.</p>
+			<p class="text-xs text-muted">Written to Plex on {when(d.saved_at)} by Find subtitles, without a review (AI checks score at the minimum).</p>
 		</section>
 	{/each}
 
@@ -1162,7 +1162,7 @@
 </dialog>
 
 {#if autoPlan && item}
-	<PlanSheet title="Auto download · 1 {item.show ? 'episode' : 'item'}" subtitle={planLabel} mode="ai_checks"
+	<PlanSheet title="Find subtitles · 1 {item.show ? 'episode' : 'item'}" subtitle={planLabel} mode="ai_checks"
 		items={[{ rating_key: key, lang, state: externals.length ? 'desync' : 'missing', label: planLabel }]} onclose={() => (autoPlan = false)} />
 {/if}
 {#if watchAt !== null && view}

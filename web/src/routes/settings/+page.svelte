@@ -40,7 +40,7 @@
 		clientKey = '';
 	}
 
-	// OpenSubtitles.com (subtitle studio and batch fix).
+	// OpenSubtitles.com (subtitle studio and Find subtitles).
 	let osValues = $state<Record<string, string>>({});
 	async function saveOS(changes: Record<string, string | null>, label: string) {
 		await save(changes, label);
@@ -364,7 +364,7 @@
 	<section class="mt-6 max-w-2xl card-sticker p-5">
 		<h2 class="text-lg font-semibold">OpenSubtitles.com <span class="text-sm font-normal text-muted">(optional)</span></h2>
 		<p class="mt-1 text-sm text-muted">
-			A subtitle source for the subtitle studio, downloaded by Metadatarr itself (Auto download uses it when Plex's own search has nothing).
+			A subtitle source for the subtitle studio, downloaded by Metadatarr itself (Find subtitles uses it when Plex's own search has nothing).
 			Create an API consumer on
 			<a class="text-link underline" href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener">opensubtitles.com</a>.
 			With your username and password, downloads count against your account's daily quota instead of the small
@@ -574,7 +574,7 @@
 			{/if}
 
 			{#if checksMinSetting}
-				<h3 class="mt-6 font-semibold">Download with AI checks</h3>
+				<h3 class="mt-6 font-semibold">Find subtitles: AI checks score</h3>
 				<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
 					<label for="checks-min">Write to Plex without a review from a score of</label>
 					<input id="checks-min" type="number" min="70" max="100" bind:value={checksMin} disabled={checksMinSetting.read_only}
