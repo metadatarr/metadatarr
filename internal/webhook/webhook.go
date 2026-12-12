@@ -218,6 +218,13 @@ func NewLimiter(rate float64, burst int) *Limiter {
 	return &Limiter{rate: rate, burst: float64(burst), tokens: float64(burst), now: time.Now}
 }
 
+// NewLimiterWithClock is NewLimiter reading time from now, so tests can freeze it.
+func NewLimiterWithClock(rate float64, burst int, now func() time.Time) *Limiter {
+	l := NewLimiter(rate, burst)
+	l.now = now
+	return l
+}
+
 // Allow takes one token, if there is one.
 func (l *Limiter) Allow() bool {
 	l.mu.Lock()
