@@ -966,7 +966,7 @@ the source of an **AI translation** (#20).
   in-page confirmation): the server's batch-action job uploads them in the
   background and each row shows *Applying…*, *✓ Applied* or *Failed* and why. One job at a time, in the
   background, one item at a time. With OpenSubtitles.com as the source it reads
-Plex only, except the uploads of `ai_checks` mode above:
+  Plex only, except the uploads of `ai_checks` mode above:
   - needs OpenSubtitles.com (`409` otherwise), unless started with Plex search;
   - **with Plex search** (#65; the plan's Auto download since #115)
     sends `"source": "plex"` (no OpenSubtitles.com key or
