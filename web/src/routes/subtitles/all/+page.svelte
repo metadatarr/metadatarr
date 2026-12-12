@@ -78,9 +78,9 @@
 	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
 	const tabs = $derived<{ value: Tab; label: string; hint: string }[]>([
 		{ value: 'attention', label: 'Needs attention', hint: 'No subtitle, out of sync, sync not measured yet, or the measure failed. Rows with no reference are in their own tab.' },
-		{ value: 'in_progress', label: 'In progress', hint: 'An AI translation or a batch-fix search is running for it. The list refreshes on its own.' },
+		{ value: 'in_progress', label: 'In progress', hint: 'An AI translation or a Find subtitles search is running for it. The list refreshes on its own.' },
 		{ value: 'ready', label: 'Ready to apply', hint: 'A draft (AI translation or Find subtitles) waits for you in Review.' },
-		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: auto download one, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
+		{ value: 'missing', label: 'No subtitle', hint: 'No subtitle in the library language, but a readable reference to time one against: find one with Find subtitles, translate with AI, or add one in the studio. Only a warning (yellow) when the audio is already in the library language.' },
 		{ value: 'desync', label: 'Out of sync', hint: `The external subtitle scores below ${threshold} % against the reference: re-time it in the studio.` },
 		{ value: 'unchecked', label: 'Not measured yet', hint: 'Has an external subtitle whose sync was not measured yet. Metadatarr measures it in the background after each scan (it only reads from Plex); a file whose index does not list its subtitles needs a Re-check click (it reads the whole file).' },
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more, or it has no reference but was validated: Plex sync moved it by 0.5 s at most and it names the film's characters (TMDB), or you marked it in the studio. A new file is no longer validated.` },
@@ -514,7 +514,7 @@
 				title="Estimates each one first (free): nothing is sent to the AI before you confirm">✦ Translate with AI…</button>
 			{#if readySelected.length}
 				<a href="/subtitles/review" class="btn-sticker bg-card px-3 py-1 text-ink"
-					title="Drafts are checked and written to Plex from Review">Review {readySelected.length} draft{readySelected.length === 1 ? '' : 's'}</a>
+					title="Drafts are checked and written to Plex from Review">Review the drafts</a>
 			{/if}
 			<button type="button" class="ml-auto rounded px-2 py-1 text-muted underline" onclick={() => (selected = new Set())}>Clear</button>
 	</div>

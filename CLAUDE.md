@@ -31,12 +31,13 @@ click): Plex downloads results onto the item, a file already in sync stays (uplo
 track when Plex's copy is transient), any other is dropped by Plex or deleted
 again (`DELETE /library/streams/{id}`) and only its aligned draft is kept; its review list applies them through that same save
 route, after the user's "Apply" click. Batch actions from the lists
-(`internal/server/bulk.go`: library table selection, subtitle drafts ready to apply)
+(`internal/server/bulk.go`: library table selection)
 prepare their changes in the background without writing (AI text actions ask the model),
 then, after the review page's "Write to Plex" confirmation, replay those same item
-routes (artwork, fields, TMDB link, subtitle save) for the checked rows. Scans and the
+routes (artwork, fields, TMDB link) for the checked rows; subtitle drafts are applied from the
+review queue through the save route (#136). Scans and the
 background sync measure stay read-only. One batch writes without a review per file (#84, #94,
-spec §8 "AI checks score"): a subtitle batch started with "Download with AI checks"
+spec §8 "AI checks score"): a Find subtitles run set to "Write good matches to Plex"
 (`internal/server/subtitle_batch.go`, `mode: "ai_checks"`) uploads each subtitle scoring 85 or
 more, the plan's Start being the confirmation; the iOS app (`metadatarr/metadatarr-ios`) does the same. AI translations started from the list's plan with `auto_write` (#119, `internal/server/subtitle_ai.go`
 `autoWriteTranslation`) are uploaded the same way when their AI checks score (share of unflagged lines)

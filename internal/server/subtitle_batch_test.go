@@ -236,7 +236,7 @@ func TestSubtitleBatch(t *testing.T) {
 	}
 	for _, key := range []string{"101", "104"} {
 		it := batchItem(t, b, key)
-		if r := e.do(http.MethodPost, "/api/items/"+key+"/subtitles/drafts/"+it.DraftID+"/save", `{"override":true}`); r.Code != http.StatusOK {
+		if r := e.do(http.MethodPost, "/api/items/"+key+"/subtitles/drafts/"+it.DraftID+"/save", `{"select":true,"override":true}`); r.Code != http.StatusOK {
 			t.Fatalf("apply %s = %d %s", key, r.Code, r.Body)
 		}
 	}

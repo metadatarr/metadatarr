@@ -601,7 +601,7 @@ buckets, and it is the default tab.
     (unverified; the confirmation says so).
   - **Batch actions** (#59, below): after the review page's in-page
     confirmation, the server replays the routes above (artwork, fields, TMDB
-    link, subtitle save) once per checked row, in the background, with the
+    link) once per checked row, in the background, with the
     session of the user who clicked. Preparing never writes to Plex.
   - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
     metadata refresh keeps it. The item is then re-read from Plex, its checks

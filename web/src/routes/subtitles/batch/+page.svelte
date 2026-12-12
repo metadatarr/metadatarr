@@ -2,13 +2,15 @@
 	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api, episodeCode, type SubtitleBatch, type SubtitleBatchItem } from '#lib/api.ts';
+	import { api, episodeCode, type SubtitleBatch, type SubtitleBatchItem, type SubtitleOverviewRow } from '#lib/api.ts';
 
 	// The Find subtitles run (#38, #136): progress only. The job prepares drafts in the
 	// background (from OpenSubtitles.com it only reads from Plex; from Plex search, #65,
 	// Plex keeps the files in sync; with AI checks, #94, good matches are written); every
 	// other draft is checked and applied in the review queue, never here.
 	let data = $state<SubtitleBatch | null>(null);
+	// The drafts the review queue lists (rows Ready to apply, from this batch): the same count as Review.
+	let inReview = $state(new Set<string>());
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -16,7 +18,12 @@
 	async function load() {
 		clearTimeout(timer);
 		try {
-			data = await api<SubtitleBatch>('GET', '/api/subtitles/batch');
+			const [b, o] = await Promise.all([
+				api<SubtitleBatch>('GET', '/api/subtitles/batch'),
+				api<{ items: SubtitleOverviewRow[] }>('GET', '/api/subtitles')
+			]);
+			data = b;
+			inReview = new Set(o.items.filter((r) => r.state === 'ready' && r.work?.kind === 'batch' && r.work.draft_id).map((r) => r.work!.draft_id!));
 			error = null;
 		} catch (e) {
 			error = (e as Error).message;
@@ -30,8 +37,8 @@
 	const items = $derived(data?.batch.items ?? []);
 	const fromPlex = $derived(data?.batch.source === 'plex');
 	const doneCount = $derived(items.filter((it) => it.status !== 'pending').length);
-	// A draft not written yet waits in Review.
-	const waits = (it: SubtitleBatchItem) => (it.status === 'ready' || it.status === 'poor') && !!it.draft_id && !it.saved_at;
+	// A draft not written yet, and still the row's draft (not replaced by a later subtitle or AI translation), waits in Review.
+	const waits = (it: SubtitleBatchItem) => !!it.draft_id && !it.saved_at && inReview.has(it.draft_id);
 	const waiting = $derived(items.filter(waits).length);
 	const written = $derived(items.filter((it) => it.status === 'written' || it.status === 'kept' || it.saved_at).length);
 	const resetAt = $derived(
