@@ -113,7 +113,10 @@ func newEnv(t *testing.T) *testEnv {
 		}
 		return nil, errors.New("HTTP 404")
 	}
-	e.deps = Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
+	// Frozen clock: the webhook buckets never refill during a test, so the
+	// rate-limit tests don't depend on how fast the machine runs.
+	frozen := func() time.Time { return time.Unix(1_700_000_000, 0) }
+	e.deps = Deps{WebhookLimit: webhook.NewLimiterWithClock(10, 100, frozen), BadWebhookLimit: webhook.NewLimiterWithClock(1, 10, frozen), Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
 		Checks: engine, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db),
 		OpenSubtitles: osSvc, PlexDownloadWait: time.Second, PlexSearchTimeout: 300 * time.Millisecond}
 	e.srv = httptest.NewServer(New(testUI(), e.deps))
