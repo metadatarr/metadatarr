@@ -129,6 +129,7 @@ type OverviewRow struct {
 // Row states. StateInProgress and StateReady come from Work.
 const (
 	StateMissing      = "missing"
+	StateSkippedAudio = "skipped_audio"  // the audio is in the library language and the user skips such videos (#145)
 	StateMissingAudio = "missing_audio"  // no subtitle, but the audio is in the language: a warning
 	StateMissingNoRef = "missing_no_ref" // no subtitle, and no readable text track to time one against
 	StateDesync       = "desync"
@@ -208,6 +209,20 @@ func (r *OverviewRow) SetState(threshold int) {
 		r.State = StateNoReference
 	default:
 		r.State = StateForcedOnly
+	}
+}
+
+// SkipAudio marks the row skipped when its audio is in the library language
+// and it would otherwise be on the To do list (no subtitle, out of sync, not
+// measured, or measure failed). A subtitle already in sync, validated or
+// forced-only keeps its state, and so does a row with work in flight or a
+// draft waiting (#145).
+func (r *OverviewRow) SkipAudio() {
+	switch r.State {
+	case StateMissing, StateMissingAudio, StateMissingNoRef, StateDesync, StateUnchecked, StateError:
+		if slices.Contains(r.Audio, r.Lang) {
+			r.State = StateSkippedAudio
+		}
 	}
 }
 

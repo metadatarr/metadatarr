@@ -45,6 +45,7 @@
 	const synced = (s: SubtitleState) => s === 'synced' || s === 'validated';
 	const inLibrary = $derived(rows.filter((r) => !library || r.library_key === library));
 	const libraries = $derived([...new Map(rows.map((r) => [r.library_key, r.library_title])).entries()]);
+	const skipped = $derived(inLibrary.filter((r) => r.state === 'skipped_audio').length);
 	const toFix = $derived(inLibrary.filter((r) => fixable.includes(r.state)).length);
 	const inSync = $derived(inLibrary.filter((r) => synced(r.state)).length);
 	const langs = $derived([...new Set(inLibrary.map((r) => r.lang))]);
@@ -201,6 +202,12 @@
 				{batch?.mode === 'ai_checks' ? '✦ ' : ''}{batch?.state === 'paused' ? 'Paused' : counts.getting ? `Getting ${counts.getting}` : 'Done'}
 				· {counts.written} written to Plex · {counts.forYou} for you{counts.skipped ? ` · ${counts.skipped} not found` : ''}
 			</a>
+		{/if}
+		{#if skipped}
+			<span class="rounded-full border-2 border-line bg-sky/30 px-3 py-1" data-testid="skipped-pill">
+				{skipped} video{skipped === 1 ? '' : 's'} skipped: audio in the library language ·
+				<a href="/subtitles/all" class="font-semibold underline">See them</a> · <a href="/settings" class="font-semibold underline">Settings</a>
+			</span>
 		{/if}
 		<a href="/subtitles/all" class="btn-sticker bg-card px-3 py-1 text-ink">All tracks</a>
 	</div>

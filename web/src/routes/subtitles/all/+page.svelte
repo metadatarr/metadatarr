@@ -86,6 +86,7 @@
 		{ value: 'synced', label: 'In sync', hint: `The subtitle is embedded in the file (in sync by design), or the external one scores ${threshold} % or more, or it has no reference but was validated: Plex sync moved it by 0.5 s at most and it names the film's characters (TMDB), or you marked it in the studio. A new file is no longer validated.` },
 		{ value: 'no_reference', label: 'No reference', hint: 'No usable subtitle in another language (a text one, or PGS in an MKV for its timing; VobSub cannot be read): a new subtitle cannot be timed or checked, nor the existing one measured, and AI cannot translate. Add one in Plex, e.g. an English .srt, then re-check.' },
 		{ value: 'forced_only', label: 'Forced only', hint: 'The only subtitle in the library language is forced (a few lines, for foreign dialogue): there is no full subtitle to measure.' },
+		{ value: 'skipped_audio', label: 'Skipped', hint: 'The audio is in the library language and the setting Skip videos whose audio is already in the library language is on: these videos leave the To do list and Find subtitles.' },
 		{ value: 'all', label: 'All', hint: 'Every movie and episode.' }
 	]);
 	// The No subtitle tab also lists the warnings.
@@ -208,6 +209,7 @@
 		missing: { icon: '✗', label: 'No subtitle', cls: 'bg-cherry' },
 		missing_audio: { icon: '!', label: 'No subtitle', cls: 'bg-sun text-on-fill' },
 		missing_no_ref: { icon: '✗', label: 'No subtitle, no reference', cls: 'bg-cherry' },
+		skipped_audio: { icon: '–', label: 'Skipped · audio in library language', cls: 'bg-paper text-ink' },
 		desync: { icon: '⚠', label: 'Out of sync', cls: 'bg-cherry' },
 		unchecked: { icon: '?', label: 'Not measured', cls: 'bg-paper text-ink' },
 		synced: { icon: '✓', label: 'In sync', cls: 'bg-grass' },
@@ -444,7 +446,7 @@
 						</tr>
 					{/if}
 					{#if !collapsed.has(groupOf(r))}
-					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5"
+					<tr class="cursor-pointer border-t-2 border-line/15 align-middle hover:bg-line/5 {s === 'skipped_audio' ? 'opacity-60' : ''}"
 						onclick={(e) => !(e.target as Element).closest('a, button, .select-cell') && goto(rowHref(r))}>
 						<td class="select-cell p-2"><input type="checkbox" aria-label="Select {nameOf(r)}" checked={selected.has(r.rating_key)}
 							onchange={(e) => toggle([r.rating_key], e.currentTarget.checked)} /></td>
@@ -472,7 +474,7 @@
 			{/if}
 			{#if !collapsed.has(groupOf(r))}
 			<li>
-				<div role="button" tabindex="0" aria-label="{nameOf(r)}: open in the studio" class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20"
+				<div role="button" tabindex="0" aria-label="{nameOf(r)}: open in the studio" class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20 {s === 'skipped_audio' ? 'opacity-60' : ''}"
 					onclick={(e) => !(e.target as Element).closest('a, button') && goto(rowHref(r))}
 					onkeydown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), goto(rowHref(r)))}>
 					{@render poster(r, 'h-24 w-16')}

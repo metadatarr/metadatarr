@@ -83,6 +83,7 @@ const (
 	KeySubtitleReferenceLangs = "subtitle_reference_langs"
 	KeySubtitleSyncThreshold  = "subtitle_sync_threshold"
 	KeySubtitleAIChecksMin    = "subtitle_ai_checks_min"
+	KeySubtitleSkipAudio      = "subtitle_skip_audio"
 
 	KeyOpenSubtitlesAPIKey   = "opensubtitles_api_key"
 	KeyOpenSubtitlesUsername = "opensubtitles_username"
@@ -300,6 +301,13 @@ var Definitions = []Definition{
 		Default:     "85",
 		Description: "AI checks: the score from which a subtitle is written to Plex without a review (70–100): a download from Find subtitles (sync and the AI's confidence that the lines are the same), or an AI translation started from the list (the share of its lines the checks leave unflagged). Below it, the file waits for review.",
 		Validate:    intBetween(70, 100),
+	},
+	{
+		Key:         KeySubtitleSkipAudio,
+		Env:         "METADATARR_SUBTITLE_SKIP_AUDIO",
+		Default:     "off",
+		Description: "Subtitle studio: on = a video with an audio track in its library's language is skipped (no need for subtitles): it leaves the To do list, its counts and Find subtitles, and stays in All tracks marked as skipped.",
+		Validate:    oneOf("on", "off"),
 	},
 	{
 		Key:         KeyOpenSubtitlesAPIKey,

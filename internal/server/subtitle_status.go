@@ -33,6 +33,10 @@ func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow,
 	if v, err := s.settings.Get(ctx, settings.KeySubtitleSyncThreshold); err == nil {
 		threshold, _ = strconv.Atoi(v)
 	}
+	skipAudio := false
+	if v, err := s.settings.Get(ctx, settings.KeySubtitleSkipAudio); err == nil {
+		skipAudio = v == "on"
+	}
 	work, err := s.rowWork(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -44,6 +48,9 @@ func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow,
 		}
 		rows[i].Work = w
 		rows[i].SetState(threshold)
+		if skipAudio {
+			rows[i].SkipAudio()
+		}
 	}
 	return rows, threshold, nil
 }

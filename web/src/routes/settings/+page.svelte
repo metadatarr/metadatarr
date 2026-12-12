@@ -120,6 +120,7 @@
 	const batchSetting = $derived(find('ai_subtitle_batch'));
 	const scopeSetting = $derived(find('ai_subtitle_review_scope'));
 	const checksMinSetting = $derived(find('subtitle_ai_checks_min'));
+	const skipAudioSetting = $derived(find('subtitle_skip_audio'));
 	const saver = $derived((mixSetting?.value || 'saver') === 'saver');
 	const batchOn = $derived((batchSetting?.value || 'on') === 'on');
 	let checksMin = $state('85');
@@ -619,6 +620,19 @@
 			</details>
 		{/if}
 	</section>
+
+	{#if skipAudioSetting}
+		<section class="mt-6 max-w-2xl card-sticker p-5">
+			<h2 class="text-lg font-semibold">Subtitle studio</h2>
+			<label class="mt-3 flex gap-2 text-sm">
+				<input type="checkbox" checked={skipAudioSetting.value === 'on'} disabled={skipAudioSetting.read_only}
+					onchange={(e) => save({ subtitle_skip_audio: e.currentTarget.checked ? 'on' : 'off' }, 'Setting saved')} />
+				<span><b>Skip videos whose audio is already in the library language</b>
+					<span class="block text-xs text-muted">No need to look for subtitles when you can already hear the language. These videos leave the To do list, its counts and Find subtitles. They stay in All tracks, marked skipped. Only videos that would be on the To do list are skipped; a subtitle already in sync stays as it is. A video with several audio tracks counts if one of them is in that language.</span>
+					{#if skipAudioSetting.read_only}<span class="block text-xs text-muted">Set by {skipAudioSetting.env}.</span>{/if}</span>
+			</label>
+		</section>
+	{/if}
 
 	<section class="mt-6 max-w-2xl card-sticker p-5">
 		<h2 class="text-lg font-semibold">Artwork languages</h2>
