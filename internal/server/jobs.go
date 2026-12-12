@@ -343,3 +343,44 @@ func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"job": j})
 }
+
+// maxRetryJobs caps one "retry several" call (#150).
+const maxRetryJobs = 500
+
+// handleRetryJobs retries several failed jobs at once (#150, storyboard 07),
+// each as the job page's Retry does. A job that is not failed (or unknown)
+// is skipped and named in "skipped".
+func (s *Server) handleRetryJobs(w http.ResponseWriter, r *http.Request) {
+	if !s.jobsAvailable(w) {
+		return
+	}
+	var body struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.IDs) == 0 || len(body.IDs) > maxRetryJobs {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("ids must list 1 to %d jobs", maxRetryJobs))
+		return
+	}
+	ctx := r.Context()
+	retried, skipped := []int64{}, []int64{}
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(body.IDs))) {
+		j, err := s.ai.GetJob(ctx, id)
+		if errors.Is(err, ai.ErrJobNotFound) || (err == nil && j.State != ai.JobFailed) {
+			skipped = append(skipped, id)
+			continue
+		}
+		if err == nil {
+			j, err = s.ai.RetryJob(ctx, id)
+		}
+		if err != nil {
+			jobError(w, err)
+			return
+		}
+		if j.State == ai.JobRunning {
+			retried = append(retried, id)
+		} else {
+			skipped = append(skipped, id)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"retried": retried, "skipped": skipped})
+}
