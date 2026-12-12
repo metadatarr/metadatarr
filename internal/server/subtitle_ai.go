@@ -170,7 +170,7 @@ func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.
 		out := map[string]any{"error": apiErr.msg}
 		if x, xErr := st.pgsStream(r.Context(), strconv.Itoa(src.refID)); xErr == nil {
 			if timing, ok, _ := s.subtitles.Embedded(r.Context(), x.partKey, x.index); ok {
-				if e, err := s.ai.EstimateImageText(r.Context(), len(timing)); err == nil {
+				if e, err := s.estimateImageText(r.Context(), len(timing)); err == nil {
 					out["pgs"] = map[string]any{"stream": x.ID, "language": x.Language, "estimate": e}
 				}
 			}

@@ -1482,9 +1482,13 @@ retried with backoff.
   /api/items/{key}/subtitles/pgs/{stream}` answers the track's state (`none`,
   `reading` with its progress, `ready` with its lines and how many the model
   wasn't sure of, `failed`) and, before reading, the estimate (captions =
-  the track's timed captions, about 300 prompt and 20 answer tokens each, at
-  the model's listed price; about $0.10 a 1,000-caption film with Gemini 3.1
-  Flash-Lite). `POST` (the user's click, which shows the cost) reads it in
+  the track's timed captions, each picture 1,120 prompt tokens (Gemini 3's
+  default image resolution, whatever the picture's size; about 200 for
+  Claude, the Gemini count for other models) and 20 answer tokens, plus the
+  prompt of each request, at the model's listed price; about $0.31 a
+  1,000-caption film with Gemini 3.1 Flash-Lite. Once the model has read a
+  track, the estimate is instead the real cost per caption of its latest 5
+  reads (`calibrated`: how many), #106). `POST` (the user's click, which shows the cost) reads it in
   the background; `{"again": true}` reads a track again. `GET
   …/pictures/{n}` serves a caption's picture and `PATCH …/lines/{n}`
   `{"text"}` fixes a line. The studio shows the offer under the reference

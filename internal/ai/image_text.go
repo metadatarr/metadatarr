@@ -15,11 +15,24 @@ import (
 // answers each one's text, marking the ones it can't read for sure.
 
 const (
-	imageTextChunk    = 20  // captions per request
-	imageTextParallel = 4   // requests at a time
-	imageTokens       = 300 // prompt tokens per caption picture (a wide, short image)
-	imageTextOut      = 20  // answer tokens per caption
+	imageTextChunk    = 20 // captions per request
+	imageTextParallel = 4  // requests at a time
+	imageTextOut      = 20 // answer tokens per caption (the JSON entry of a line or two)
 )
+
+// pictureTokens is how many prompt tokens a caption picture (a wide, short
+// crop of a line or two of text) counts for with model (#106). Gemini 3 bills
+// every image at its default media resolution, 1,120 tokens whatever its size,
+// and older Gemini tiles such a picture into about as many; Claude counts
+// width × height / 750, about 200 for a 1,100 × 130 caption. Other models get
+// the Gemini count, the higher one, so the estimate errs on the side of more;
+// a past read with the model then calibrates it (ImageTextEstimate.Calibrate).
+func pictureTokens(model string) int {
+	if strings.HasPrefix(model, "anthropic/") {
+		return 200
+	}
+	return 1120
+}
 
 // CaptionText is a caption's text as read by the model.
 type CaptionText struct {
@@ -34,6 +47,25 @@ type ImageTextEstimate struct {
 	Model     string  `json:"model"`
 	Cost      float64 `json:"cost"`       // -1: no price in the model list
 	BatchCost float64 `json:"batch_cost"` // the Batch API's price when the model has one
+	// Calibrated is how many past reads with the model set the cost per
+	// caption (0: counted from the model's tokens and price).
+	Calibrated int `json:"calibrated"`
+}
+
+// Calibrate sets the cost from the real cost per caption of past reads with
+// the same model (#106): what OpenRouter billed, which no token count
+// guesses better. The batch price keeps its ratio to the regular one.
+func (e *ImageTextEstimate) Calibrate(perCaption float64, reads int) {
+	if reads == 0 || perCaption <= 0 || e.Cost < 0 {
+		return
+	}
+	cost := perCaption * float64(e.Captions)
+	if e.Cost > 0 {
+		e.BatchCost *= cost / e.Cost
+	} else {
+		e.BatchCost = cost
+	}
+	e.Cost, e.Calibrated = cost, reads
 }
 
 // imageTextModel is the model reading image subtitles.
@@ -60,7 +92,7 @@ func (s *Service) EstimateImageText(ctx context.Context, n int) (ImageTextEstima
 	if err != nil {
 		return e, nil // no list: no price
 	}
-	u := Usage{PromptTokens: n*imageTokens + e.Requests*tokens(imageTextPrompt("en", imageTextChunk)), CompletionTokens: n * imageTextOut}
+	u := Usage{PromptTokens: n*pictureTokens(model) + e.Requests*tokens(imageTextPrompt("en", imageTextChunk)), CompletionTokens: n * imageTextOut}
 	for _, m := range models {
 		if m.ID == model {
 			per := u.PromptTokens / max(1, e.Requests)

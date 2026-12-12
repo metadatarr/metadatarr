@@ -814,7 +814,7 @@ export type BulkJob = {
 
 // Reading a PGS track's text with AI (#104).
 export type ImageLine = { start: number; end: number; text: string; sure: boolean; fixed: boolean };
-export type ImageTextEstimate = { captions: number; requests: number; model: string; cost: number; batch_cost: number };
+export type ImageTextEstimate = { captions: number; requests: number; model: string; cost: number; batch_cost: number; calibrated: number };
 export type PGSText = {
 	stream: SubtitleStream;
 	state: 'none' | 'reading' | 'ready' | 'failed';

@@ -50,6 +50,28 @@ func (s *Store) ImageTextRead(ctx context.Context, partKey string, index int) (A
 	return t, true, json.Unmarshal([]byte(lines), &t.Lines)
 }
 
+// imageTextCostReads is how many of a model's latest reads calibrate the
+// estimate of the next one.
+const imageTextCostReads = 5
+
+// ImageTextCost is the real cost per caption of the latest reads with model
+// that reported a cost, and how many reads that is (0: none yet), #106.
+func (s *Store) ImageTextCost(ctx context.Context, model string) (float64, int, error) {
+	var (
+		cost     float64
+		captions int
+		reads    int
+	)
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(n), 0), COUNT(*) FROM (
+		SELECT cost, json_array_length(lines) AS n FROM subtitle_image_text
+		WHERE model = ? AND cost > 0 AND json_array_length(lines) > 0 ORDER BY read_at DESC LIMIT ?)`,
+		model, imageTextCostReads).Scan(&cost, &captions, &reads)
+	if err != nil || captions == 0 {
+		return 0, 0, err
+	}
+	return cost / float64(captions), reads, nil
+}
+
 // HasImageText reports whether a part's image track was read.
 func (s *Store) HasImageText(ctx context.Context, partKey string, index int) bool {
 	var n int
