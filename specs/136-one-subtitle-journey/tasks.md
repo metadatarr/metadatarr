@@ -10,3 +10,6 @@
 - [x] T008 [US3] Tests: batch drafts applied through the save route; `subtitles` action refused
 - [x] T009 Spec §8 updated
 - [x] T010 `make test`, `npm run check`
+- [x] T011 Storyboard 04f "Pick another file, on the draft" made and approved (2026-12-12)
+- [x] T012 [US1] Studio top bar: Find subtitles only; "Find a subtitle…" only without a readable reference
+- [x] T013 [US1] Draft from a file: "Pick another file…" opens the same search ("Try the next one" unchanged)

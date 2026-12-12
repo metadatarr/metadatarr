@@ -890,7 +890,10 @@ the source of an **AI translation** (#20).
 - **Upload:** `.srt`, `.ass`/`.ssa`, `.vtt`, at most 2 MB; UTF-8, UTF-16 (BOM)
   or Windows-1252/ISO-8859-1, converted to UTF-8. ASS italics/bold become
   `<i>`/`<b>`; other overrides are dropped.
-- **Candidates** (#108, "Find a subtitle", on a click; listing only reads):
+- **Candidates** (#108, on a click; listing only reads): since #136 (storyboard
+  04f) "Pick another file…" on a draft made from a file (a download or an
+  upload), and "Find a subtitle…" on top only for an item without a readable
+  reference, which Find subtitles can't time:
   - **Plex's own search** (no key): Plex asks OpenSubtitles through its
     servers. Its `score` is shown; it can't tell a hash match. "Try this one"
     makes Plex download the file onto the item (a Plex write, see "Editing in
@@ -1105,7 +1108,7 @@ the source of an **AI translation** (#20).
   characters per second, no reference line at that time.
 - **Screen** (as wide as the library page, #37; storyboard 03c, #121): header
   (poster, title, then **the actions on top**: Find subtitles… (the list's plan
-  for this item), Find a subtitle…, ✦ Translate…, Upload a file, Write by hand;
+  for this item; "Find a subtitle…" in its place without a readable reference), ✦ Translate…, Upload a file, Write by hand;
   the media file name with a copy button, or for an item Plex holds more than
   once a **version switch** (`versions` in `GET …/subtitles`: each file's
   resolution, name and part ids) whose chosen file's tracks the tabs show, the audio / embedded / external flags as in

@@ -44,6 +44,14 @@ is left in the UI.
 2. **Given** All tracks' *Ready to apply* tab, **When** drafts are shown, **Then** its action opens Review, not `/bulk`.
 3. **Given** the API, **When** `POST /api/bulk` is sent with `"action": "subtitles"`, **Then** it answers `400`.
 
+### User Story 4 - Pick another file on the draft (Priority: P2)
+
+Storyboard 04f, approved 2026-12-12.
+
+1. **Given** an item with a readable reference, **When** its studio opens, **Then** the top bar offers Find subtitles and no "Find a subtitle…".
+2. **Given** a draft made from a downloaded or uploaded file, **When** it is open, **Then** "Pick another file…" opens the same search results.
+3. **Given** an item without a readable reference, **When** its studio opens, **Then** "Find a subtitle…" takes Find subtitles' place (Find subtitles can't time a file without one).
+
 ### Edge Cases
 
 - A run still searching: the page keeps polling; the Review link counts only ready drafts.
