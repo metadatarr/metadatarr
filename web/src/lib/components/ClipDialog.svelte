@@ -25,7 +25,7 @@
 		cues: Cue[];
 		refLabel: string;
 		label: string;
-		onnudge: (from: number, to: number, ms: number) => void;
+		onnudge?: (from: number, to: number, ms: number) => void; // none: an AI translation keeps the reference's timing
 		onclose: () => void;
 	} = $props();
 
@@ -120,12 +120,12 @@
 		<span class="font-mono">{clock(film)}</span>
 		<label class="flex items-center gap-1"><input type="checkbox" bind:checked={showRef} /> {refLabel} on top</label>
 		<span class="flex-1"></span>
-		{#if stretch}
-			<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-ink" onclick={() => onnudge(stretch![0], stretch![1], -500)}
+		{#if stretch && onnudge}
+			<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-ink" onclick={() => onnudge!(stretch![0], stretch![1], -500)}
 				title="Moves the {label} lines of these 30 seconds half a second earlier (undo with Ctrl+Z)">{label} −0.5 s</button>
-			<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-ink" onclick={() => onnudge(stretch![0], stretch![1], 500)}
+			<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-ink" onclick={() => onnudge!(stretch![0], stretch![1], 500)}
 				title="Moves the {label} lines of these 30 seconds half a second later (undo with Ctrl+Z)">{label} +0.5 s</button>
 		{/if}
 	</div>
-	<p class="mt-2 text-xs text-muted">{refLabel} in blue at the top, the draft's {label} at the bottom. Nudging moves this stretch in the draft; nothing goes to Plex from here.</p>
+	<p class="mt-2 text-xs text-muted">{refLabel} in blue at the top, the draft's {label} at the bottom.{onnudge ? ' Nudging moves this stretch in the draft; nothing' : ' Nothing'} goes to Plex from here.</p>
 </dialog>

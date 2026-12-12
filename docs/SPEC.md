@@ -1173,7 +1173,7 @@ the source of an **AI translation** (#20).
   segments, only for a session this server started for that item; playlist
   URIs are rewritten to those routes without the token, which never reaches the
   browser. Read-only for the library. The browser plays it natively or with
-  hls.js (loaded only for the dialog). The review queue shows the same view. Then a
+  hls.js (loaded only for the dialog). The review queue and an AI job's page show the same view, with the same button (#147, storyboard 06a–06d), the clip on the version that holds the draft's reference track; an AI translation, which has no Sync view (its timing is the reference's), offers it in the selected line's card, and its dialog has no nudge buttons. Then a
   side-by-side line list (time, with the downloaded time and the shift under
   it when they differ, reference text, proposed text, issues). The list
   follows the timeline's window ("142 lines between 12:33 and 22:57"): **5
