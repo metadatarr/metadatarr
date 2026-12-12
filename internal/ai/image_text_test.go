@@ -26,6 +26,21 @@ func TestReadImageText(t *testing.T) {
 	if err != nil || est.Requests != 3 || est.Cost <= 0 || est.Model != "google/gemini-3.1-flash-lite" {
 		t.Fatalf("estimate = %+v, %v", est, err)
 	}
+	// 1,120 prompt tokens a picture (Gemini 3's default image resolution) and
+	// 20 answer tokens a caption, plus the prompt of each request (#106).
+	if lo, hi := 45*(1120*0.0000003+20*0.0000025), 45*(1120*0.0000003+20*0.0000025)+3*300*0.0000003; est.Cost < lo || est.Cost > hi || est.Calibrated != 0 {
+		t.Errorf("estimate cost = %v, want %v..%v", est.Cost, lo, hi)
+	}
+	// Past reads with the model set the cost per caption; the batch price keeps its ratio.
+	cal := ai.ImageTextEstimate{Captions: 100, Cost: 0.04, BatchCost: 0.02}
+	cal.Calibrate(0.0003, 2)
+	if cal.Cost != 0.03 || cal.BatchCost != 0.015 || cal.Calibrated != 2 {
+		t.Errorf("calibrated = %+v", cal)
+	}
+	noPrice := ai.ImageTextEstimate{Captions: 100, Cost: -1, BatchCost: -1}
+	if noPrice.Calibrate(0.0003, 2); noPrice.Cost != -1 {
+		t.Errorf("calibrated without a price = %+v", noPrice)
+	}
 	var progress []int
 	texts, cost, err := e.svc.ReadImageText(ctx, "en", pngs, func(n int) { progress = append(progress, n) })
 	if err != nil || len(texts) != 45 || cost <= 0.002 {

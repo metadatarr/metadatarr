@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"image/png"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -96,6 +97,7 @@ func TestPGSText(t *testing.T) {
 		v.Text.Lines[0].Start != 1000 || v.Text.Lines[0].End != 3000 || !strings.HasPrefix(v.Text.Lines[0].Text, "Caption ") {
 		t.Fatalf("after = %+v %+v", v, v.Text)
 	}
+	readCost := v.Text.Cost
 	if r := e.do(http.MethodPost, "/api/items/101/subtitles/pgs/601", ""); r.Code != http.StatusConflict {
 		t.Errorf("read again without again = %d", r.Code)
 	}
@@ -127,6 +129,17 @@ func TestPGSText(t *testing.T) {
 	if r := e.do(http.MethodPost, "/api/items/101/subtitles/translate", `{"lang":"fr","mode":"now"}`); r.Code != http.StatusAccepted ||
 		!strings.Contains(r.Body, `"job"`) {
 		t.Fatalf("translate = %d %s", r.Code, r.Body)
+	}
+
+	// The next estimate is the real cost per caption of that read (#106).
+	r = e.do(http.MethodGet, "/api/items/102/subtitles/pgs/701", "")
+	v = pgsView{}
+	r.decode(t, &v)
+	if v.State != "none" || v.Estimate == nil || v.Estimate.Calibrated != 1 {
+		t.Fatalf("calibrated estimate = %d %s", r.Code, r.Body)
+	}
+	if readCost <= 0 || math.Abs(v.Estimate.Cost-readCost) > 1e-9 { // the same 3 captions
+		t.Errorf("calibrated cost = %v, the read cost %v", v.Estimate.Cost, readCost)
 	}
 
 	// The plan's Start on a PGS-only item reads first, then translates.

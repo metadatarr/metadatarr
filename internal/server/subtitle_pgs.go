@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
@@ -122,7 +123,7 @@ func (s *Server) handlePGSText(w http.ResponseWriter, r *http.Request) {
 			}
 			timing, _, _ = s.subtitles.Embedded(ctx, x.partKey, x.index)
 		}
-		if e, err := s.ai.EstimateImageText(ctx, len(timing)); err != nil {
+		if e, err := s.estimateImageText(ctx, len(timing)); err != nil {
 			_, msg := aiErrorMessage(err)
 			out["ai_error"] = msg
 		} else {
@@ -221,6 +222,21 @@ func (s *Server) readPGSText(st *studio, x subtitleStream, key string, then func
 	if then != nil {
 		then(ctx)
 	}
+}
+
+// estimateImageText is what reading n captions would cost, calibrated by the
+// real cost of past reads with the same model when there are any (#106).
+func (s *Server) estimateImageText(ctx context.Context, n int) (ai.ImageTextEstimate, error) {
+	e, err := s.ai.EstimateImageText(ctx, n)
+	if err != nil {
+		return e, err
+	}
+	if per, reads, err := s.subtitles.ImageTextCost(ctx, e.Model); err != nil {
+		slog.Warn("calibrate the PGS reading estimate", "err", err) // the raw estimate still works
+	} else {
+		e.Calibrate(per, reads)
+	}
+	return e, nil
 }
 
 func (s *Server) imageTextModel(ctx context.Context) string {
