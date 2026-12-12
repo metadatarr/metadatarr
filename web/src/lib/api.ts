@@ -738,6 +738,7 @@ export type SubtitleOverviewRow = {
 export type SubtitleState =
 	| 'missing'
 	| 'missing_audio'
+	| 'skipped_audio' // the audio is in the library language and the setting skips such videos (#145)
 	| 'missing_no_ref' // no subtitle, and no readable text track to time one against
 	| 'desync'
 	| 'unchecked'

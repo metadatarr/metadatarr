@@ -47,6 +47,12 @@ the background sync measure never write. The writes (all listed under
   onto the item and deletes the ones that don't fit; AI translations started
   from the list's plan are uploaded when they pass the AI checks (#119).
 
+**Skipping videos by audio** (#145): the setting `subtitle_skip_audio`
+(`METADATARR_SUBTITLE_SKIP_AUDIO`, off by default) skips a video with an audio
+track in its library's language: its row state is `skipped_audio`, outside the
+To do list, its counts and Find subtitles, and not sync-measured; All tracks
+shows it dimmed with a "Skipped" tab. Work in flight or a draft waiting wins.
+
 **Subtitles go through the Plex API, with no media mount** (#105): Plex
 accepts uploads, serves sidecar subtitles as SRT, and answers `Range`
 requests on media parts (§7). The mount + path-mapping fallback the issue
