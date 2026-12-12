@@ -113,7 +113,7 @@ func TestWebhookRateLimited(t *testing.T) {
 	for range 120 {
 		codes[e.postWebhook(path, "admin_database_backup").Code]++
 	}
-	if codes[http.StatusOK] < 100 || codes[http.StatusTooManyRequests] == 0 {
+	if codes[http.StatusOK] != 100 || codes[http.StatusTooManyRequests] != 20 {
 		t.Errorf("status codes = %v, want a burst of 100 then 429", codes)
 	}
 	// Wrong secrets have their own, stricter bucket: they don't block Plex.
