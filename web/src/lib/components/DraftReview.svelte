@@ -3,7 +3,7 @@
 	import SyncView from '#lib/components/SyncView.svelte';
 	import ClipDialog from '#lib/components/ClipDialog.svelte';
 	import { langName } from '#lib/flags.ts';
-	import { api, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView } from '#lib/api.ts';
+	import { api, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleInfo } from '#lib/api.ts';
 
 	// One draft under review (#98, storyboard 01c and 01d), shared by the review
 	// queue and an AI job's page while it waits in review (#138, storyboard 05b).
@@ -161,8 +161,22 @@
 	let find = $state('');
 	const found = $derived(find ? shownLines.filter((l) => (l.ref + ' ' + l.sub).toLowerCase().includes(find.toLowerCase())) : shownLines);
 	let selected = $state<number | null>(null);
-	// ▶ Watch this moment (#147): the editor's clip dialog, at that time (ms).
+	// ▶ Watch this moment (#147, storyboard 06a–06d): the editor's clip dialog, at
+	// that time (ms), on the version (media index) that holds the reference track.
 	let watchAt = $state<number | null>(null);
+	let clip = $state({ version: 0, refLabel: 'Reference' });
+	async function watch(t: number) {
+		if (!view) return;
+		const refID = view.draft.reference_id;
+		const info = await api<SubtitleInfo>('GET', `${base}?lang=${code}`).catch(() => null);
+		const ref = info?.streams.find((s) => s.id === refID);
+		const versions = info?.versions ?? [];
+		clip = {
+			version: ref && versions.length > 1 ? Math.max(0, versions.findIndex((v) => v.part_ids.includes(ref.part_id))) : 0,
+			refLabel: langName(ref?.language ?? '') || 'Reference'
+		};
+		watchAt = t;
+	}
 	async function select(i: number) {
 		selected = i;
 		if (tab !== 'all' && !shownLines.some((l) => l.cue === i)) tab = 'all';
@@ -283,7 +297,7 @@
 					matches={view.analysis.cues.map((c) => c.match)} refMatched={view.analysis.ref_matched}
 					cueMatched={view.analysis.cues.map((c) => c.match >= 0)} cueIssues={view.analysis.cues.map((c) => c.issues.filter((x) => x !== 'unmatched').length)}
 					{selected} label={langName(view.draft.lang)} onselect={select} onshift={shiftRange}
-					onretime={retime} onwatch={(t) => (watchAt = t)} />
+					onretime={retime} onwatch={watch} />
 			</div>
 		{/if}
 	{/if}
@@ -350,7 +364,7 @@
 					<section class="card-sticker p-3 text-sm">
 						<b class="block whitespace-pre-line">{view.draft.cues[selected].text}</b>
 						<span class="text-xs text-muted">{clock(view.draft.cues[selected].start)} · the selected line</span>
-						<button type="button" class="btn-sticker mt-2 block px-2 py-0.5 text-xs font-semibold" onclick={() => (watchAt = view!.draft.cues[selected!].start)}>▶ Watch this moment</button>
+						<button type="button" class="btn-sticker mt-2 block px-2 py-0.5 text-xs font-semibold" onclick={() => watch(view!.draft.cues[selected!].start)}>▶ Watch this moment</button>
 					</section>
 				{/if}
 				{#if bible}
@@ -382,8 +396,8 @@
 {/if}
 
 {#if watchAt !== null && view}
-	<ClipDialog itemKey={ratingKey} at={watchAt} reference={view.draft.reference} cues={view.draft.cues}
-		refLabel="Reference" label={langName(view.draft.lang)} onnudge={isAI ? undefined : shiftRange} onclose={() => (watchAt = null)} />
+	<ClipDialog itemKey={ratingKey} version={clip.version} at={watchAt} reference={view.draft.reference} cues={view.draft.cues}
+		refLabel={clip.refLabel} label={langName(view.draft.lang)} onnudge={isAI ? undefined : shiftRange} onclose={() => (watchAt = null)} />
 {/if}
 
 {#if confirmReject && view}
