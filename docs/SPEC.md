@@ -28,17 +28,24 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
 | Subtitle studio: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes, #20 AI translation and match check, #40 translation in steps as jobs, OpenRouter Batch API, #42 translation lab) | |
-| Bulk apply (e.g. every fixable missing logo) | ❌ | planned |
+| Batch actions from the lists (e.g. every fixable missing logo), after a review | ✅ (#59) | |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
-Metadatarr writes to Plex **only** when the user applies a change on an item
-(artwork or text, see "Editing in Plex" in §8, or a subtitle from the
-subtitle studio). Scans never write. One exception, in the iOS app (#84) and on the server
-(#94): a batch the user starts with **Download with AI checks** uploads each
-subtitle whose AI checks score is 85 or more (on the server, the setting
-`subtitle_ai_checks_min`, #102) without a review (the plan's Start is the
-confirmation; see "AI checks score" in §8). On the server, AI translations
-started from the list's plan do the same when they pass the AI checks (#119).
+Metadatarr writes to Plex **only** after an explicit user action; scans and
+the background sync measure never write. The writes (all listed under
+"Editing in Plex" in §8):
+
+- one item at a time: artwork, text, TMDB link, a subtitle saved from the
+  subtitle studio, a Plex search result tried there ("Try this one"), an
+  external subtitle deleted after a confirmation;
+- batch actions from the lists (#59), after the review page's confirmation,
+  and the batch delete of external subtitles (#115), after its red button;
+- **without a review per file**, the plan's Start being the confirmation:
+  a Find subtitles batch (§8) writes each file whose AI checks score reaches
+  `subtitle_ai_checks_min` (default 85, #84, #94, #102; the iOS app does the
+  same), and, with Plex search as its source (#65), lets Plex download results
+  onto the item and deletes the ones that don't fit; AI translations started
+  from the list's plan are uploaded when they pass the AI checks (#119).
 
 **Subtitles go through the Plex API, with no media mount** (#105): Plex
 accepts uploads, serves sidecar subtitles as SRT, and answers `Range`
@@ -71,9 +78,21 @@ considered is not needed.
 - UI sessions: a random 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie
   (`Secure` behind HTTPS or with `X-Forwarded-Proto: https`). Only its SHA-256
   is stored in SQLite. Sessions last 30 days.
-- Every `/api/*` route requires a session except `health`, `version` and `auth/*`.
+- Every `/api/*` route requires a session except `health`, `version`, `auth/*`
+  and the Plex webhook (`POST /api/webhooks/plex/{secret}`, §9).
 - Plex tokens (account and server) are stored in SQLite, never logged and never
   returned by the API.
+
+### First run
+
+1. The page shows **Sign in with Plex** (setup mode, above).
+2. Once signed in, the user picks one of the servers the account owns; the
+   account becomes the admin.
+3. The home page then says "No library scanned yet" with **Scan all**
+   (§9); nothing is scanned before that click.
+4. Without a TMDB token (Settings, below) the scan still reads Plex, skips
+   linking and says why; fanart.tv, OpenRouter and OpenSubtitles.com are
+   optional and only add features once their key is set.
 
 ### TMDB
 - The user supplies a **TMDB API Read Access Token (v4 bearer)** in settings
@@ -446,8 +465,8 @@ buckets, and it is the default tab.
   light (many logos are white) and the choice is remembered in the browser.
 - Clicking a candidate opens a preview dialog (large logo on the chosen
   background, language, size, full-size link) with **Apply to Plex**; the item
-  then leaves the list. Logos can also be applied from the item detail. Bulk
-  apply is not done yet.
+  then leaves the list. Logos can also be applied from the item detail, or to
+  many items at once with *Best logo* (Batch actions, above).
 
 ### Library overview and item detail
 - **Dashboard (home):** for each library, its average health, item counts, last
@@ -525,7 +544,7 @@ buckets, and it is the default tab.
   - **text:** title, original title, summary, tagline and year as Plex has
     them (empty ones marked). "Edit" opens a dialog with one input per field next to TMDB's text in the
     target language, each with "← Use TMDB";
-  - **audio and subtitles** (movies): the target language and TMDB's original
+  - **audio and subtitles** (movies and episodes): the target language and TMDB's original
     language are marked;
   - **every enabled check** with its result (✓ / ✗ / n/a) and weight;
   - **link:** status, a TMDB link, and the match panel to confirm or change it;
@@ -946,7 +965,8 @@ the source of an **AI translation** (#20).
   rows again. The page applies the checked drafts itself ("Apply (N)", an
   in-page confirmation): the server's batch-action job uploads them in the
   background and each row shows *Applying…*, *✓ Applied* or *Failed* and why. One job at a time, in the
-  background, one item at a time, **read-only for Plex** from OpenSubtitles.com:
+  background, one item at a time. With OpenSubtitles.com as the source it reads
+  Plex only, except the uploads of `ai_checks` mode above:
   - needs OpenSubtitles.com (`409` otherwise), unless started with Plex search;
   - **with Plex search** (#65; the plan's Auto download since #115)
     sends `"source": "plex"` (no OpenSubtitles.com key or
@@ -1006,12 +1026,12 @@ the source of an **AI translation** (#20).
   no reference track: Plex's timing then can't be scored, so the draft is
   judged on the film's length like any draft without a reference, plus the
   right-film check below.
-  **What Plex's answer means** (#73, measured on PMS 1.43.5, *Mademoiselle*,
-  analysed): Plex applies **one constant shift** to the whole file, in 0.5 s
+  **What Plex's answer means** (#73, measured on PMS 1.43.5, on an analysed
+  film): Plex applies **one constant shift** to the whole file, in 0.5 s
   steps, never per line (so it can't fix drift). Its own French subtitle came
   back shifted −0.5 s; the same shifted +3 s came back −3.5 s (the same
-  −0.5 s in the end); the French subtitle of *The Beauty Inside* (another
-  film) came back **unchanged**, with no error, still unchanged a minute later.
+  −0.5 s in the end); the French subtitle of another
+  film came back **unchanged**, with no error, still unchanged a minute later.
   So a track Plex leaves unchanged is shown as a **warning** ("Plex found no
   match: this may be the wrong film"), never as a pass. Without a reference a
   shift of at most 0.5 s counts as in sync only when the right-film check says
@@ -1026,15 +1046,14 @@ the source of an **AI translation** (#20).
   cached in `tmdb_entities.characters`; entities cached before that column
   existed are refetched by the next scan, migration 0029) are lowercased,
   accents folded, split into words; hyphenated names match with a hyphen, a
-  space or neither ("Woo-jin" = "woo jin" = "woojin"); words under 3 letters,
+  space or neither ("Jean-Luc" = "jean luc" = "jeanluc"); words under 3 letters,
   numbers and generic words (Lady, Uncle, Aunt, Maid, Young, Mother, Count,
   Ms, Narrator, Himself, …) are dropped. Whole-word mentions in the subtitle
   are counted: **right film** at 10 mentions or more, **wrong film** at 2 or
   fewer with at least 2 usable names, else **can't tell** (no usable names:
-  documentaries, concerts; or 3 to 9 mentions). Prototype on the real data:
-  *Mademoiselle*'s subtitle names 7 of its 11 names (62 mentions) and none of
-  *The Beauty Inside*'s; *The Beauty Inside*'s names 1 of its 2 (Woo-jin, 39
-  mentions) and none of *Mademoiselle*'s. Not measured on episodes, where the
+  documentaries, concerts; or 3 to 9 mentions). Prototype on two real films: each subtitle named most of
+  its own film's characters (one 7 of 11, 62 mentions; the other 1 of 2, 39
+  mentions) and none of the other's. Not measured on episodes, where the
   cast names are often thinner.
   The analysis runs as Plex's scheduled task ("Generate voice activity data"
   on). The studio no longer asks Plex to run it (#121: "Ask Plex to analyse
@@ -1112,7 +1131,7 @@ the source of an **AI translation** (#20).
   the draft's saved state, "✦ Is it the right episode/film?" (the AI match
   check, with its last result), Download .srt, Save to Plex…) and **one synced
   view** (#123, storyboard 03d; it replaces the drift graph, #92, and the
-  timeline, which Vincent's review found hard to read and out of step) with one
+  timeline, which a review found hard to read and out of step) with one
   toolbar ("Sync · 21:00 – 21:20", ◀ ＋ － ▶ Whole film): a **whole-film ribbon**
   (green in sync, red where a matched line is more than 0.3 s off its
   reference line; three or more lines in a row off on the same side are a
@@ -1155,8 +1174,8 @@ the source of an **AI translation** (#20).
   the draft (SQLite) after a short pause; the score and issues come back
   with each save. "Download .srt" works at any time.
 - **API** (all behind the session):
-  - `GET /api/subtitles`: the overview rows (movies, target language, whether the scan saw it, last check) and the threshold.
-  - `POST /api/items/{key}/subtitles/sync`: check one movie (read only), store and return the result.
+  - `GET /api/subtitles`: the overview rows (movies and episodes, target language, whether the scan saw it, last check) and the threshold.
+  - `POST /api/items/{key}/subtitles/sync`: check one movie or episode (read only), store and return the result.
   - `GET /api/items/{key}/subtitles?lang=`: tracks, the media files' names (`files`, no path), default reference, whether the language exists, drafts; each track says whether Plex can re-time it (`can_auto_sync`), and `voice_activity`: Plex has analysed the voice of a version.
   - `GET /api/items/{key}/subtitles/scores?lang=&reference=`: each external track in `lang` scored as is against the reference (`{"reference_id", "scores": {"<id>": n}}`, read only; `409` without a readable reference).
   - `POST /api/items/{key}/subtitles/validated` `{"lang", "stream"}`: mark a track as validated by hand, without a reference (see "Plex sync"; local only). `GET …/subtitles` returns `validated`, the track validated in `lang` (0: none), and each overview row `validated` (`auto` or `manual`) with the state `validated`.
@@ -1173,8 +1192,10 @@ the source of an **AI translation** (#20).
 
 A page in the nav bar, **Jobs** (`/jobs`), with a badge counting the
 running jobs (`GET /api/jobs/active` → `{"running"}`, polled every 15 s).
-A job is an AI subtitle translation (above); nothing a job does writes to
-Plex: a finished job makes a studio draft, saved by the user as any other.
+A job is an AI subtitle translation (above). A finished job makes a studio
+draft, saved by the user as any other, except a translation started from the
+list's plan with `auto_write` (#119), which is uploaded when it passes the AI
+checks.
 
 - **Modes.** *now*: requests go to `/chat/completions` at once, 4 at a time,
   at the normal price. *batch*: the worker groups the pending requests of
@@ -1513,7 +1534,7 @@ retried with backoff.
     a restart loses it.
   - **Incremental rescan:** one item at a time, never during a full scan
     (queued items wait for it to end, and a full scan waits for a running item
-    rescan). The item and a show's seasons are read and measured like in a
+    rescan). The item and a show's seasons and episodes are read and measured like in a
     full scan and saved under the library's last completed scan, then linked
     to TMDB, looked up on fanart.tv (errors are logged, not fatal) and their
     checks recomputed. A library that was never scanned is skipped.
@@ -1530,12 +1551,14 @@ retried with backoff.
 │   ├─ HTTP API  /api/...                          │
 │   ├─ Embedded SvelteKit SPA (static, go:embed)   │
 │   ├─ Scanner (Plex, TMDB, fanart.tv clients)     │
+│   ├─ AI jobs, subtitle batch (background)        │
 │   └─ SQLite (/config/metadatarr.db)              │
 └──────────────────────────────────────────────────┘
         │                       │
    Plex Media Server        api.themoviedb.org
-   (+ plex.tv auth)         webservice.fanart.tv (optional)
-                            openrouter.ai (optional, on click)
+   (+ plex.tv auth;         webservice.fanart.tv (optional)
+    webhooks in, optional)  openrouter.ai (optional, on click)
+                            api.opensubtitles.com (optional, on click)
 ```
 
 - Backend: **Go** (stdlib `net/http`, no heavy framework).
