@@ -27,8 +27,10 @@ skipped, linking to All tracks and Settings.
 
 - FR-001: Setting `subtitle_skip_audio` (`on`/`off`, default `off`, env
   `METADATARR_SUBTITLE_SKIP_AUDIO`).
-- FR-002: With it on, a row whose audio includes its language gets the state
-  `skipped_audio`, unless an AI job runs or a draft waits for review.
+- FR-002: With it on, a row whose audio includes its language and that would
+  be on the To do list (no subtitle, out of sync, not measured, measure failed)
+  gets the state `skipped_audio`. In sync, validated and forced-only rows,
+  running AI jobs and waiting drafts keep their state.
 - FR-003: `skipped_audio` rows are not fixable: the To do counts and the Find
   subtitles batch leave them out; the background sync measure does not read
   them.

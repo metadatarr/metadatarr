@@ -212,11 +212,17 @@ func (r *OverviewRow) SetState(threshold int) {
 	}
 }
 
-// SkipAudio marks the row skipped when its audio is in the library language,
-// unless Metadatarr is working on it or has a draft waiting (#145).
+// SkipAudio marks the row skipped when its audio is in the library language
+// and it would otherwise be on the To do list (no subtitle, out of sync, not
+// measured, or measure failed). A subtitle already in sync, validated or
+// forced-only keeps its state, and so does a row with work in flight or a
+// draft waiting (#145).
 func (r *OverviewRow) SkipAudio() {
-	if r.State != StateInProgress && r.State != StateReady && slices.Contains(r.Audio, r.Lang) {
-		r.State = StateSkippedAudio
+	switch r.State {
+	case StateMissing, StateMissingAudio, StateMissingNoRef, StateDesync, StateUnchecked, StateError:
+		if slices.Contains(r.Audio, r.Lang) {
+			r.State = StateSkippedAudio
+		}
 	}
 }
 

@@ -51,7 +51,9 @@ the background sync measure never write. The writes (all listed under
 (`METADATARR_SUBTITLE_SKIP_AUDIO`, off by default) skips a video with an audio
 track in its library's language: its row state is `skipped_audio`, outside the
 To do list, its counts and Find subtitles, and not sync-measured; All tracks
-shows it dimmed with a "Skipped" tab. Work in flight or a draft waiting wins.
+shows it dimmed with a "Skipped" tab. Only rows that would be on the To do
+list are skipped: a subtitle in sync or validated, forced-only, work in flight
+and a waiting draft keep their state.
 
 **Subtitles go through the Plex API, with no media mount** (#105): Plex
 accepts uploads, serves sidecar subtitles as SRT, and answers `Range`
