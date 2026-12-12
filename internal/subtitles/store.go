@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -203,4 +204,44 @@ func (s *Store) SaveEmbedded(ctx context.Context, partKey string, index int, cue
 		ON CONFLICT (part_key, track_index) DO UPDATE SET cues = excluded.cues, read_at = excluded.read_at`,
 		partKey, index, mustJSON(cues), s.stamp())
 	return err
+}
+
+// DraftState is what became of a draft: written to Plex (SavedAt set, by
+// WrittenBy with AIScore) or still waiting for a review.
+type DraftState struct {
+	SavedAt   string
+	WrittenBy string
+	AIScore   int
+}
+
+// DraftStates answers the state of each draft among ids that still exists
+// (a missing id was discarded).
+func (s *Store) DraftStates(ctx context.Context, ids []string) (map[string]DraftState, error) {
+	out := map[string]DraftState{}
+	for len(ids) > 0 {
+		n := min(len(ids), 500)
+		args := make([]any, n)
+		for i, id := range ids[:n] {
+			args[i] = id
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT id, saved_at, written_by, ai_score FROM subtitle_drafts WHERE id IN (?`+
+			strings.Repeat(", ?", n-1)+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var st DraftState
+			if err := rows.Scan(&id, &st.SavedAt, &st.WrittenBy, &st.AIScore); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out[id] = st
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+		ids = ids[n:]
+	}
+	return out, nil
 }

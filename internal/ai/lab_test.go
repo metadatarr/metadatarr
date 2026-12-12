@@ -65,7 +65,7 @@ func TestLabRun(t *testing.T) {
 	ctx := context.Background()
 	e.f.Reply = (&aitest.Translator{Cost: 0.001}).Reply
 	drafts := 0
-	e.svc.OnJobReady = func(context.Context, ai.Job) (string, error) { drafts++; return "d", nil }
+	e.svc.OnJobReady = func(context.Context, ai.Job) (string, string, error) { drafts++; return "d", "", nil }
 	in := film()
 	in.Texts, in.Durations = in.Texts[:40], in.Durations[:40]
 	human := make([]string, 40)

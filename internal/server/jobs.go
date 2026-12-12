@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
@@ -44,7 +46,7 @@ type otherJob struct {
 
 // otherJobs lists them, with state (if set) as a filter.
 func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
-	var out []otherJob
+	out := []otherJob{}
 	if b, err := s.subtitles.GetBatch(ctx); err == nil && b.State != "" {
 		j := otherJob{Kind: "find_subtitles", Title: fmt.Sprintf("Find subtitles · %d item%s", len(b.Items), plural(len(b.Items))),
 			State: ai.JobRunning, Href: "/subtitles/batch", UpdatedAt: b.StartedAt}
@@ -102,6 +104,94 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 	return slices.DeleteFunc(out, func(j otherJob) bool { return state != "" && j.State != state })
 }
 
+// Outcomes of a finished AI translation (#138): where its subtitle is now,
+// read from its draft (nothing more is stored).
+const (
+	outcomeUploaded  = "uploaded"  // written to Plex, by the AI checks or by you
+	outcomeInReview  = "in_review" // the draft waits in review
+	outcomeDiscarded = "discarded" // the draft was rejected: nothing written
+)
+
+// jobView is a job with what became of its draft.
+type jobView struct {
+	ai.Job
+	Outcome   string `json:"outcome,omitempty"`
+	WrittenBy string `json:"written_by,omitempty"` // subtitles.WrittenByYou or WrittenByAIChecks
+	AIScore   int    `json:"ai_score,omitempty"`   // the AI checks score it was written with
+	// Detail only: started to be written to Plex on its own, its AI checks
+	// score and the minimum, and why it waits in review ("" = no reason).
+	AutoWrite   bool   `json:"auto_write,omitempty"`
+	ChecksScore *int   `json:"checks_score,omitempty"`
+	ChecksMin   int    `json:"checks_min,omitempty"`
+	Held        string `json:"held,omitempty"`
+}
+
+// jobViews adds the outcome of each finished translation.
+func (s *Server) jobViews(ctx context.Context, jobs []ai.Job) ([]jobView, error) {
+	var ids []string
+	for _, j := range jobs {
+		if j.Kind != ai.JobKindLab && j.State == ai.JobReady && j.DraftID != "" {
+			ids = append(ids, j.DraftID)
+		}
+	}
+	states, err := s.subtitles.DraftStates(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]jobView, len(jobs))
+	for i, j := range jobs {
+		v := jobView{Job: j}
+		if j.Kind != ai.JobKindLab && j.State == ai.JobReady && j.DraftID != "" {
+			switch st, ok := states[j.DraftID]; {
+			case !ok:
+				v.Outcome = outcomeDiscarded
+			case st.SavedAt != "":
+				v.Outcome, v.WrittenBy = outcomeUploaded, st.WrittenBy
+				if st.WrittenBy == subtitles.WrittenByAIChecks {
+					v.AIScore = st.AIScore
+				}
+			default:
+				v.Outcome = outcomeInReview
+			}
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+// heldNotes start the log lines of a translation written to Plex on its own
+// that stayed in review (autoWriteTranslation).
+var heldNotes = []string{"left for review:", "not written to Plex"}
+
+// jobDetailView adds the detail page's AI checks fields.
+func (s *Server) jobDetailView(ctx context.Context, j ai.Job) (jobView, error) {
+	vs, err := s.jobViews(ctx, []ai.Job{j})
+	if err != nil {
+		return jobView{}, err
+	}
+	v := vs[0]
+	var p jobPayload
+	_ = json.Unmarshal(j.Payload, &p)
+	v.AutoWrite = p.AutoWrite
+	if j.Kind == ai.JobKindLab || j.State != ai.JobReady {
+		return v, nil
+	}
+	score := j.ChecksScore()
+	v.ChecksScore, v.ChecksMin = &score, s.aiChecksMin(ctx)
+	if v.AutoWrite && v.Outcome == outcomeInReview {
+		for _, l := range slices.Backward(j.Log) {
+			if slices.ContainsFunc(heldNotes, func(p string) bool { return strings.HasPrefix(l.Msg, p) }) {
+				v.Held = l.Msg
+				break
+			}
+		}
+		if v.Held == "" && score < v.ChecksMin {
+			v.Held = fmt.Sprintf("left for review: AI checks %d < %d", score, v.ChecksMin)
+		}
+	}
+	return v, nil
+}
+
 func plural(n int) string {
 	if n == 1 {
 		return ""
@@ -119,29 +209,45 @@ func runningOthers(others []otherJob) int {
 	return n
 }
 
-// handleJobs lists the jobs (?state=running|ready|failed|cancelled), with
-// what jobs spent this month and the OpenRouter balance (null if unknown).
-// "others" are the Find subtitles batch and the batch action, which need no AI.
+// handleJobs lists the jobs (?state=running|ready|failed|cancelled, or a
+// finished translation's outcome: in_review|uploaded), with what jobs spent
+// this month and the OpenRouter balance (null if unknown). "others" are the
+// Find subtitles batch and the batch action, which need no AI; a finished one
+// is listed under in_review.
 func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	state := r.URL.Query().Get("state")
+	state, outcome := r.URL.Query().Get("state"), ""
 	switch state {
 	case "", ai.JobRunning, ai.JobReady, ai.JobFailed, ai.JobCancelled:
+	case outcomeInReview, outcomeUploaded:
+		state, outcome = ai.JobReady, state
 	default:
-		writeError(w, http.StatusBadRequest, "state must be running, ready, failed or cancelled")
+		writeError(w, http.StatusBadRequest, "state must be running, ready, in_review, uploaded, failed or cancelled")
 		return
 	}
-	others := s.otherJobs(ctx, state)
+	others := []otherJob{}
+	if outcome != outcomeUploaded {
+		others = s.otherJobs(ctx, state)
+	}
 	if s.ai == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"jobs": []ai.Job{}, "others": others, "running": runningOthers(s.otherJobs(ctx, "")),
+		writeJSON(w, http.StatusOK, map[string]any{"jobs": []jobView{}, "others": others, "running": runningOthers(s.otherJobs(ctx, "")),
 			"spent_month": 0, "balance": nil})
 		return
 	}
-	jobs, err := s.ai.Jobs(ctx, state, 500)
+	list, err := s.ai.Jobs(ctx, state, 500)
 	if err != nil {
 		slog.Error("list ai jobs", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not read the jobs")
 		return
+	}
+	jobs, err := s.jobViews(ctx, list)
+	if err != nil {
+		slog.Error("read job drafts", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the jobs")
+		return
+	}
+	if outcome != "" {
+		jobs = slices.DeleteFunc(jobs, func(j jobView) bool { return j.Outcome != outcome })
 	}
 	running, spent, err := s.ai.JobCounts(ctx, monthStart(time.Now()))
 	if err != nil {
@@ -204,7 +310,12 @@ func (s *Server) handleJob(w http.ResponseWriter, r *http.Request) {
 		jobError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"job": j, "requests": reqs, "batches": batches, "prefix": prefix})
+	v, err := s.jobDetailView(r.Context(), j)
+	if err != nil {
+		jobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": v, "requests": reqs, "batches": batches, "prefix": prefix})
 }
 
 func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {

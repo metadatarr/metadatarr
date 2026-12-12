@@ -90,8 +90,10 @@ type Service struct {
 	// ModelsMaxAge is how long the model list stays cached.
 	ModelsMaxAge time.Duration
 	now          func() time.Time
-	// OnJobReady makes a draft of a finished translation job and returns its id.
-	OnJobReady func(ctx context.Context, j Job) (string, error)
+	// OnJobReady makes a draft of a finished translation job and returns its
+	// id, with a note for the job's log ("" for none), such as what became of
+	// a translation started to be written to Plex on its own (#138).
+	OnJobReady func(ctx context.Context, j Job) (id, note string, err error)
 	// PollInterval is how often the job worker polls OpenRouter batches.
 	PollInterval time.Duration
 	jobs         jobWorker

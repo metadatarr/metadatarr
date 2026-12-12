@@ -1203,6 +1203,17 @@ draft, saved by the user as any other, except a translation started from the
 list's plan with `auto_write` (#119), which is uploaded when it passes the AI
 checks.
 
+- **Outcome (#138).** A finished translation does not say "ready": it says
+  where its subtitle is, read from its draft (nothing more is stored).
+  *uploaded*: the draft was written to Plex, by the AI checks (with the score
+  it was written with) or by you from the review; *in review*: the draft waits
+  for you; *draft discarded*: it was rejected, nothing written. The API adds
+  `"outcome": "uploaded|in_review|discarded"`, `"written_by"` and `"ai_score"`
+  to each job (lab runs have none). An `auto_write` translation logs what
+  became of it: "written to Plex: AI checks 98 ≥ 85", "left for review: AI
+  checks 71 < 85" or "not written to Plex (Plex refused the upload): it waits
+  in review".
+
 - **Modes.** *now*: requests go to `/chat/completions` at once, 4 at a time,
   at the normal price. *batch*: the worker groups the pending requests of
   every batch job by model into one **OpenRouter batch**
@@ -1235,22 +1246,34 @@ checks.
 - **Cancel** stops a running job: answers still due are recorded, not used
   (OpenRouter batches can't be cancelled). **Retry** restarts a failed job at
   the step it failed.
-- **List** (`GET /api/jobs?state=running|ready|failed|cancelled` →
+- **List** (`GET /api/jobs?state=running|ready|in_review|uploaded|failed|cancelled` →
   `{"jobs", "running", "spent_month", "balance"}`, the balance from
   OpenRouter's `GET /credits`, `null` when unknown): number, item, language,
-  mode, step (and its requests done), cost, last update, "Open draft"
-  (`/items/{key}/subtitles/{lang}?draft=<id>`). A click on a row opens its
+  mode, step (and its requests done) or outcome ("● uploaded · AI checks 96",
+  "● uploaded · by you", "◐ in review", "— draft discarded"), cost, last
+  update, "Review" (in review) or "Open in studio" (uploaded). Filters: All,
+  Running, In review, Uploaded, Failed, Cancelled. A click on a row opens its
   details (Ctrl/⌘ or Shift: a new tab). `"others"` (#59) lists the other
   background work as rows of the same table, filtered by the same states:
   the Find subtitles batch (*running* while searching or paused on the
   download quota, with when it resumes; *ready* when done, with its drafts to
   apply and skips) and the batch action (*running* while preparing or
   applying; *ready* while waiting for a review or done), each opening its own
-  page (`/subtitles/batch`, `/bulk`). The badge and `"running"` count them
+  page (`/subtitles/batch`, `/bulk`); a *ready* one is listed under In review. The badge and `"running"` count them
   too; they need no AI key.
 - **Detail** (`/jobs/{id}`, `GET /api/jobs/{id}` → `{"job", "requests",
   "batches", "prefix"}`): the steps as a timeline (prepare reused, checks'
-  flag count, escalate "nothing to do"), the cost (estimate, spent, at the
+  flag count, escalate "nothing to do"), ending, for a translation, on **in
+  review** then **uploaded** (storyboard 05a/05b): written by the AI checks it
+  skips in review ("skipped: AI checks 98 ≥ 85"); otherwise in review waits for
+  you (with the AI checks score against the minimum when `auto_write` held it
+  back) and turns "checked by you" once you validate it. The job adds
+  `"auto_write"`, `"checks_score"`, `"checks_min"` and `"held"` (the log line
+  saying why it waits). While in review, the **review screen of its draft is
+  shown in the page** (the same component as `/subtitles/review`: Validate,
+  Reject, edit lines) and the cost, steps and log fold under it; once uploaded
+  the page links to the studio. A lab run ends on "ready" (sample translated).
+  Then the cost (estimate, spent, at the
   listed prices, share of input tokens served from the cache, reasoning
   tokens), then per step its model and reasoning and every request (cues,
   try, state, batch and provider, tokens, listed and actual cost, prompt and
