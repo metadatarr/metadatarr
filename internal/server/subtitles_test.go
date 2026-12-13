@@ -48,6 +48,11 @@ func seedSubtitles(e *testEnv) {
 
 func (e *testEnv) uploadDraft(file []byte, fields map[string]string) response {
 	e.t.Helper()
+	return e.uploadDraftTo("101", file, fields)
+}
+
+func (e *testEnv) uploadDraftTo(key string, file []byte, fields map[string]string) response {
+	e.t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	for k, v := range fields {
@@ -56,7 +61,7 @@ func (e *testEnv) uploadDraft(file []byte, fields map[string]string) response {
 	fw, _ := mw.CreateFormFile("file", "matrix.fr.srt")
 	_, _ = fw.Write(file)
 	_ = mw.Close()
-	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/items/101/subtitles/drafts", &buf)
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/items/"+key+"/subtitles/drafts", &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := e.c.Do(req)
 	if err != nil {

@@ -294,7 +294,7 @@ func twinTracks(streams []subtitleStream, x subtitleStream) []subtitleStream {
 func (st *studio) view(d subtitles.Draft) map[string]any {
 	rep := subtitles.Analyze(d.Reference, d.Cues)
 	flagMismatches(d, &rep)
-	v := map[string]any{"draft": d, "analysis": rep, "fit_label": d.Fit.Label(),
+	v := map[string]any{"draft": d, "analysis": rep, "rows": reviewRows(d, rep), "fit_label": d.Fit.Label(),
 		"threshold": st.threshold, "poor": rep.Score < st.threshold}
 	if d.ReferenceID == 0 { // nothing to time against: judged on the film's length
 		lc := subtitles.CheckLength(d.Cues, d.FilmMS)

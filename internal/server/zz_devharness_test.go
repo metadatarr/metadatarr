@@ -83,7 +83,9 @@ func TestDevHarness(t *testing.T) {
 		// #37: no text reference, only a PGS track in the MKV; #104: its text can be read with AI.
 		metropolis,
 		// #42: a French "human" track close to what the fake model answers, for the translation lab's chrF.
-		movie("109", "Fargo", 1996, st(19, "en", true), st(29, "fr", true)))
+		movie("109", "Fargo", 1996, st(19, "en", true), st(29, "fr", true)),
+		// #155: a download with split and merged lines, for the AI fix of its doubtful lines.
+		movie("111", "Northern Lights", 2024, st(31, "en", true)))
 	ref := track(1, 300, 0, "Hello")
 	e.pms.SetSubtitleText(27, string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour"))))
 	e.pms.SetSubtitleText(28, string(subtitles.FormatSRT(track(7, 300, 0, "Salut"))))
@@ -185,13 +187,18 @@ func TestDevHarness(t *testing.T) {
 		}
 		e.pms.SetSubtitleText(30000+k, string(subtitles.FormatSRT(track(1, 300, off, "Bonjour"))))
 	}
-	// AI (#20): a fake OpenRouter that translates ("FR …") and runs match checks.
+	fixRef, fixFR := fixTrack(300)
+	e.pms.SetSubtitleText(31, string(subtitles.FormatSRT(fixRef)))
+	// AI (#20): a fake OpenRouter that translates ("FR …") and runs match checks; #155: the AI fix.
 	e.ai.Reply = fakeSubtitleModel
 	if caps, err := subtitles.ReadPGSCaptions(t.Context(), bytes.NewReader(pgsMKV), 0); err == nil {
 		read := harnessCaptions(caps)
 		e.ai.Reply = func(req ai.ChatRequest) aitest.Answer {
 			if strings.HasPrefix(req.Messages[0].Content, "Subtitle pictures.") {
 				return read(req)
+			}
+			if strings.HasPrefix(req.Messages[0].Content, "Subtitle fix.") {
+				return fakeFixModel(req)
 			}
 			return fakeSubtitleModel(req)
 		}
@@ -252,6 +259,16 @@ func TestDevHarness(t *testing.T) {
 		}
 	}
 	e.ai.RefuseBatches = false
+	// #155: Northern Lights' download waits in Review, as if Find subtitles had found it.
+	var fixDraft draftResponse
+	e.uploadDraftTo("111", subtitles.FormatSRT(fixFR), map[string]string{"lang": "fr", "reference_id": "31"}).decode(t, &fixDraft)
+	ctx := context.Background()
+	if err := e.deps.Subtitles.StartBatch(ctx, []subtitles.BatchItem{{RatingKey: "111", Lang: "fr"}}, subtitles.BatchFromPlex, subtitles.BatchManual, false); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.deps.Subtitles.UpdateBatchItem(ctx, subtitles.BatchItem{RatingKey: "111", Lang: "fr", Status: subtitles.BatchReady, DraftID: fixDraft.Draft.ID,
+		Release: "Northern.Lights.2024.WEB", Score: fixDraft.Analysis.Score, Tried: 1, AIScore: -1})
+	_ = e.deps.Subtitles.SetBatchState(ctx, subtitles.BatchDone, "")
 	// Background sync measure (#57): a server that measures the rows never measured.
 	bg := e.deps
 	bg.SyncMeasureIdle = 30 * time.Second

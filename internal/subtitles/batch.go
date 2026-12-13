@@ -61,6 +61,7 @@ type Batch struct {
 	State       string      `json:"state"`
 	Source      string      `json:"source"`
 	Mode        string      `json:"mode"`
+	AIFix       bool        `json:"ai_fix"` // fix each draft's doubtful lines with AI (#155)
 	PausedUntil string      `json:"paused_until"`
 	StartedAt   string      `json:"started_at"`
 	Items       []BatchItem `json:"items"`
@@ -68,7 +69,7 @@ type Batch struct {
 
 // StartBatch replaces the batch with items (RatingKey and Lang), all pending,
 // searched on source (BatchFromOpenSubtitles or BatchFromPlex).
-func (s *Store) StartBatch(ctx context.Context, items []BatchItem, source, mode string) error {
+func (s *Store) StartBatch(ctx context.Context, items []BatchItem, source, mode string, aiFix bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -83,10 +84,10 @@ func (s *Store) StartBatch(ctx context.Context, items []BatchItem, source, mode 
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO subtitle_batch (id, state, source, mode, started_at) VALUES (1, ?, ?, ?, ?)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO subtitle_batch (id, state, source, mode, ai_fix, started_at) VALUES (1, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET state = excluded.state, source = excluded.source, mode = excluded.mode,
-			paused_until = '', started_at = excluded.started_at`,
-		BatchRunning, source, cmp.Or(mode, BatchManual), s.stamp()); err != nil {
+			ai_fix = excluded.ai_fix, paused_until = '', started_at = excluded.started_at`,
+		BatchRunning, source, cmp.Or(mode, BatchManual), aiFix, s.stamp()); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -95,8 +96,8 @@ func (s *Store) StartBatch(ctx context.Context, items []BatchItem, source, mode 
 // GetBatch returns the job and its items in order.
 func (s *Store) GetBatch(ctx context.Context) (Batch, error) {
 	b := Batch{Items: []BatchItem{}}
-	err := s.db.QueryRowContext(ctx, `SELECT state, source, mode, paused_until, started_at FROM subtitle_batch WHERE id = 1`).
-		Scan(&b.State, &b.Source, &b.Mode, &b.PausedUntil, &b.StartedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT state, source, mode, ai_fix, paused_until, started_at FROM subtitle_batch WHERE id = 1`).
+		Scan(&b.State, &b.Source, &b.Mode, &b.AIFix, &b.PausedUntil, &b.StartedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, nil
 	} else if err != nil {

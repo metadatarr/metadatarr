@@ -53,7 +53,7 @@ func TestSubtitleBatchAIChecks(t *testing.T) {
 	)
 	e.do(http.MethodPut, "/api/settings", `{"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion"}`)
 	e.scanAll()
-	keys := `{"keys":["201","202","203","204"],"mode":"ai_checks"}`
+	keys := `{"keys":["201","202","203","204"],"mode":"ai_checks","ai_fix":true}`
 
 	if r := e.do(http.MethodPost, "/api/subtitles/batch", `{"keys":["201"],"mode":"auto"}`); r.Code != http.StatusBadRequest {
 		t.Errorf("unknown mode = %d %s", r.Code, r.Body)
@@ -67,7 +67,7 @@ func TestSubtitleBatchAIChecks(t *testing.T) {
 		t.Fatalf("start = %d %s", r.Code, r.Body)
 	}
 	b := e.waitBatch()
-	if b.Batch.State != subtitles.BatchDone || b.Batch.Mode != subtitles.BatchAIChecks {
+	if b.Batch.State != subtitles.BatchDone || b.Batch.Mode != subtitles.BatchAIChecks || !b.Batch.AIFix {
 		t.Fatalf("batch = %+v", b.Batch)
 	}
 	// 201: in sync and a match at 0.9: written to Plex with no review.
