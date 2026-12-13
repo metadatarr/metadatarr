@@ -408,7 +408,7 @@ func TestSubtitleBatchReleaseNamesAndPlexFallback(t *testing.T) {
 	if it := batchItem(t, b, "301"); it.Status != subtitles.BatchReady || it.Tried != 1 || it.Release != "Movie.301.2000.DVDRip" {
 		t.Errorf("301 = %+v", it)
 	}
-	if it := batchItem(t, b, "302"); it.Status != subtitles.BatchSkipped || it.Reason != "every result names another episode or film (1984, S01E02)" {
+	if it := batchItem(t, b, "302"); it.Status != subtitles.BatchSkipped || !strings.HasSuffix(it.Reason, "every result names another episode, show or film (1984, S01E02)") {
 		t.Errorf("302 = %+v", it)
 	}
 	if w := e.pms.Writes(); len(w) != 0 {

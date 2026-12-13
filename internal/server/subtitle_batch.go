@@ -187,6 +187,53 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			source, plexFailed = subtitles.BatchFromOpenSubtitles, "no result in Plex's subtitle search"
 		}
 	}
+	var c *opensubtitles.Client
+	useOpenSubtitles := func() bool { // false: the item is skipped
+		var err error
+		if c, err = s.opensubs.Client(ctx); err != nil {
+			skip(it, "OpenSubtitles.com is not configured")
+			return false
+		}
+		if cands, err = s.searchOpenSubtitles(ctx, st, c, m, file, it.Lang); err != nil {
+			slog.Warn("subtitle batch: opensubtitles search", "item", it.RatingKey, "err", err)
+			skip(it, withPlexFailure(plexFailed, openSubtitlesError(err)))
+			return false
+		}
+		return true
+	}
+	if source != subtitles.BatchFromPlex {
+		if !useOpenSubtitles() {
+			return time.Time{}
+		}
+	}
+	// A result whose name says another episode, show or film is not downloaded (#88, #172),
+	// unless it matches the file's hash.
+	work := s.releaseWork(ctx, st, m)
+	var found int
+	var others []string
+	keepSame := func() {
+		subtitles.CheckReleaseNames(cands, work)
+		found = len(cands)
+		cands = slices.DeleteFunc(cands, func(c subtitles.Candidate) bool {
+			if c.NameCheck == subtitles.NameOther && !c.HashMatch {
+				if !slices.Contains(others, c.NameSays) {
+					others = append(others, c.NameSays)
+				}
+				return true
+			}
+			return false
+		})
+	}
+	keepSame()
+	if source == subtitles.BatchFromPlex && found > 0 && len(cands) == 0 && s.openSubtitlesConfigured(ctx) {
+		// Every Plex result names something else (#172): go on with OpenSubtitles.com, as when Plex finds nothing.
+		source, plexFailed = subtitles.BatchFromOpenSubtitles, "every Plex result names another episode, show or film"
+		if !useOpenSubtitles() {
+			return time.Time{}
+		}
+		others = nil
+		keepSame()
+	}
 	if source == subtitles.BatchFromPlex {
 		fetch = func(cand subtitles.Candidate) ([]byte, string, int, time.Time, error) {
 			inSync := func(data []byte) bool { // kept in Plex, below
@@ -200,14 +247,6 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			return data, name, streamID, time.Time{}, nil
 		}
 	} else {
-		c, err := s.opensubs.Client(ctx)
-		if err != nil {
-			return skip(it, "OpenSubtitles.com is not configured")
-		}
-		if cands, err = s.searchOpenSubtitles(ctx, st, c, m, file, it.Lang); err != nil {
-			slog.Warn("subtitle batch: opensubtitles search", "item", it.RatingKey, "err", err)
-			return skip(it, withPlexFailure(plexFailed, openSubtitlesError(err)))
-		}
 		fetch = func(cand subtitles.Candidate) ([]byte, string, int, time.Time, error) {
 			fileID, _ := strconv.ParseInt(cand.ID, 10, 64)
 			data, name, _, err := c.Download(ctx, fileID)
@@ -217,20 +256,6 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			return data, "OpenSubtitles: " + name, 0, time.Time{}, err
 		}
 	}
-	// A result whose name says another episode or film is not downloaded (#88),
-	// unless it matches the file's hash.
-	subtitles.CheckReleaseNames(cands, releaseWork(m))
-	found := len(cands)
-	var others []string
-	cands = slices.DeleteFunc(cands, func(c subtitles.Candidate) bool {
-		if c.NameCheck == subtitles.NameOther && !c.HashMatch {
-			if !slices.Contains(others, c.NameSays) {
-				others = append(others, c.NameSays)
-			}
-			return true
-		}
-		return false
-	})
 	subtitles.Rank(cands, file.release, file.fps)
 	if len(cands) == 0 {
 		switch {
@@ -238,7 +263,7 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			if len(others) > 3 {
 				others = append(others[:3], "…")
 			}
-			return skip(it, "every result names another episode or film ("+strings.Join(others, ", ")+")")
+			return skip(it, withPlexFailure(plexFailed, "every result names another episode, show or film ("+strings.Join(others, ", ")+")"))
 		case source == subtitles.BatchFromPlex:
 			return skip(it, "no result in Plex's subtitle search")
 		}

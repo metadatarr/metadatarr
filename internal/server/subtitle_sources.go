@@ -90,10 +90,18 @@ func (s *Server) searchPlexSubtitles(ctx context.Context, st *studio, lang strin
 	return cands, nil
 }
 
-// releaseWork is what the release-name check compares candidates with.
-func releaseWork(m plex.Metadata) subtitles.ReleaseWork {
+// releaseWork is what the release-name check compares candidates with:
+// for an episode, its numbers and its show's titles.
+func (s *Server) releaseWork(ctx context.Context, st *studio, m plex.Metadata) subtitles.ReleaseWork {
 	if m.Type == "episode" {
-		return subtitles.ReleaseWork{Episode: true, Season: m.ParentIndex, Number: m.Index, Title: m.Title}
+		w := subtitles.ReleaseWork{Episode: true, Season: m.ParentIndex, Number: m.Index, Title: m.Title}
+		if st.item.Show != nil {
+			w.ShowTitles = append(w.ShowTitles, st.item.Show.Title)
+			if show, err := s.checks.Detail(ctx, st.item.Show.RatingKey); err == nil {
+				w.ShowTitles = append(w.ShowTitles, show.Title, show.OriginalTitle, show.SortTitle)
+			}
+		}
+		return w
 	}
 	return subtitles.ReleaseWork{Title: m.Title, OriginalTitle: m.OriginalTitle, Year: m.Year}
 }
@@ -149,7 +157,7 @@ func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request
 			cands = append(cands, found...)
 		}
 	}
-	subtitles.CheckReleaseNames(cands, releaseWork(m))
+	subtitles.CheckReleaseNames(cands, s.releaseWork(ctx, st, m))
 	subtitles.Rank(cands, file.release, file.fps)
 	writeJSON(w, http.StatusOK, map[string]any{"candidates": cands, "errors": errs, "release": file.release, "fps": file.fps,
 		"opensubtitles": configured, "quota": quota})
@@ -169,27 +177,52 @@ func (s *Server) searchOpenSubtitles(ctx context.Context, st *studio, c *opensub
 			q.MovieHash = opensubtitles.Hash(file.size, head, tail)
 		}
 	}
-	subs, err := s.opensubs.Search(ctx, c, q)
-	if err != nil {
-		return nil, err
-	}
-	// Nothing under the episode's own ids: try its show's, with the season and episode numbers.
-	if len(subs) == 0 && st.item.Type == "episode" && st.item.Show != nil {
+	// An episode by its show's ids, with the season and episode numbers:
+	// OpenSubtitles files many episodes under the show.
+	var pq opensubtitles.Query
+	if st.item.Type == "episode" && st.item.Show != nil {
 		if show, err := s.checks.Detail(ctx, st.item.Show.RatingKey); err == nil {
-			pq := opensubtitles.Query{ParentIMDbID: guidIn(show.GUIDs, "imdb"), ParentTMDBID: guidIn(show.GUIDs, "tmdb"),
+			pq = opensubtitles.Query{ParentIMDbID: guidIn(show.GUIDs, "imdb"), ParentTMDBID: guidIn(show.GUIDs, "tmdb"),
 				Season: st.item.SeasonIndex, Episode: st.item.EpisodeIndex, Language: lang, MovieHash: q.MovieHash}
-			if pq.ParentIMDbID != "" || pq.ParentTMDBID != "" {
-				if subs, err = s.opensubs.Search(ctx, c, pq); err != nil {
-					return nil, err
-				}
+		}
+	}
+	byParent := pq.ParentIMDbID != "" || pq.ParentTMDBID != ""
+	byID := q.IMDbID != "" || q.TMDBID != ""
+	var subs []opensubtitles.Subtitle
+	var err error
+	switch {
+	case byID:
+		if subs, err = s.opensubs.Search(ctx, c, q); err != nil {
+			return nil, err
+		}
+		if len(subs) == 0 && byParent { // nothing under the episode's own ids
+			if subs, err = s.opensubs.Search(ctx, c, pq); err != nil {
+				return nil, err
 			}
+		}
+	case byParent:
+		// An episode without ids of its own (#172): a free-text query on its file
+		// name finds the same episode number of any show, so the show's ids come first.
+		byID = true
+		if subs, err = s.opensubs.Search(ctx, c, pq); err != nil {
+			return nil, err
+		}
+		if len(subs) == 0 {
+			byID = false
+			if subs, err = s.opensubs.Search(ctx, c, q); err != nil {
+				return nil, err
+			}
+		}
+	default:
+		if subs, err = s.opensubs.Search(ctx, c, q); err != nil {
+			return nil, err
 		}
 	}
 	out := make([]subtitles.Candidate, 0, len(subs))
 	for _, x := range subs {
 		out = append(out, subtitles.Candidate{Source: subtitles.SourceOpenSubtitles, ID: strconv.FormatInt(x.FileID, 10),
 			Release: cmp.Or(x.Release, x.FileName), FileName: x.FileName, HashMatch: x.HashMatch, FPS: x.FPS, Downloads: x.Downloads,
-			HearingImpaired: x.HearingImpaired, MachineMade: x.MachineMade})
+			HearingImpaired: x.HearingImpaired, MachineMade: x.MachineMade, ByID: byID || x.HashMatch})
 	}
 	return out, nil
 }

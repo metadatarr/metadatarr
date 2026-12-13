@@ -552,4 +552,11 @@ func TestSubtitleStudioEpisodes(t *testing.T) {
 	if r := e.do(http.MethodGet, "/api/items/20112/subtitles/candidates?lang=fr", ""); !strings.Contains(r.Body, "Dark.S01E02.WEB") {
 		t.Errorf("episode candidates by the show's id = %d %s", r.Code, r.Body)
 	}
+	// Without ids of its own, the episode is searched by its show's ids first, never
+	// by a free-text query on its file name, which finds any show's S01E02 (#172).
+	for _, q := range e.opensubs.RequestsSoFar() {
+		if strings.HasPrefix(q, "GET /subtitles?") && strings.Contains(q, "query=") {
+			t.Errorf("free-text search before the show's ids: %s", q)
+		}
+	}
 }

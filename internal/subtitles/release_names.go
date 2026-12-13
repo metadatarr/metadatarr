@@ -28,6 +28,10 @@ type ReleaseWork struct {
 	Title         string
 	OriginalTitle string
 	Year          int // a film's year (0: unknown)
+	// ShowTitles are an episode's show titles (Plex's title, original title):
+	// a name whose words before "S01E02" share none of them names another show.
+	// Empty: the show is not checked.
+	ShowTitles []string
 }
 
 var (
@@ -36,7 +40,64 @@ var (
 	nameSForm       = regexp.MustCompile(`^s(\d{1,2})((?:e\d{1,3})*)$`)     // s03, s03e02, s03e01e02
 	nameEForm       = regexp.MustCompile(`^(?:e\d{1,3})+$`)                 // e02 after "s03."
 	nameYear        = regexp.MustCompile(`^(19|20)\d\d$`)
+	nameBrackets    = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)`) // "[Judas]", "(2025)"
+	// nameEpisodeAt finds where a name's episode number starts.
+	nameEpisodeAt = regexp.MustCompile(`(?i)(^|[^0-9a-z])(s\d{1,2}[ .]?e\d{1,3}|\d{1,2}x\d{2,3}|season \d|saison \d|ep\.? ?\d|episode \d|épisode \d)`)
 )
+
+// showFiller are words that tell no show from another.
+var showFiller = map[string]bool{"the": true, "a": true, "an": true, "and": true, "of": true, "le": true, "la": true,
+	"les": true, "l": true, "de": true, "des": true, "du": true, "et": true, "un": true, "une": true}
+
+func showWords(s string) []string {
+	var out []string
+	for _, w := range releaseWords(nameBrackets.ReplaceAllString(s, " ")) {
+		if !showFiller[w] && !nameYear.MatchString(w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// otherShow returns the show a name gives before its episode number when it
+// shares no word with the show's titles ("The Pitt"), or "".
+func otherShow(name string, titles []string) string {
+	loc := nameEpisodeAt.FindStringSubmatchIndex(name)
+	if loc == nil {
+		return ""
+	}
+	before := name[:loc[4]]
+	words := showWords(before)
+	if len(words) == 0 {
+		return ""
+	}
+	known := map[string]bool{}
+	joined := map[string]bool{} // "Seocho-Dong" as "seochodong"
+	for _, t := range titles {
+		w := showWords(t)
+		for _, x := range w {
+			known[x] = true
+		}
+		if len(w) > 0 {
+			joined[strings.Join(w, "")] = true
+		}
+	}
+	if len(known) == 0 {
+		return ""
+	}
+	for _, x := range words {
+		if known[x] {
+			return ""
+		}
+	}
+	if joined[strings.Join(words, "")] {
+		return ""
+	}
+	show := strings.Join(strings.FieldsFunc(nameBrackets.ReplaceAllString(before, " "), func(r rune) bool {
+		return r == '.' || r == '_' || r == ' ' || r == '-'
+	}), " ")
+	return strings.TrimSpace(show)
+}
 
 func releaseWords(s string) []string {
 	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
@@ -129,6 +190,11 @@ func CheckReleaseName(names []string, w ReleaseWork) (verdict, what string) {
 				return NameOther, fmt.Sprintf("season %d", n.season)
 			}
 			if w.Number >= n.first && w.Number <= n.last {
+				for _, name := range names {
+					if show := otherShow(name, w.ShowTitles); show != "" {
+						return NameOther, show
+					}
+				}
 				return NameSame, episodeCode(w.Season, w.Number, w.Number)
 			}
 			return NameOther, episodeCode(n.season, n.first, n.last)
@@ -170,6 +236,10 @@ func CheckReleaseName(names []string, w ReleaseWork) (verdict, what string) {
 func CheckReleaseNames(cands []Candidate, w ReleaseWork) {
 	for i := range cands {
 		c := &cands[i]
-		c.NameCheck, c.NameSays = CheckReleaseName([]string{c.FileName, c.Release}, w)
+		cw := w
+		if c.ByID { // found under the item's or its show's ids: the show is right whatever the name says
+			cw.ShowTitles = nil
+		}
+		c.NameCheck, c.NameSays = CheckReleaseName([]string{c.FileName, c.Release}, cw)
 	}
 }
