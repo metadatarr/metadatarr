@@ -1,6 +1,6 @@
 # Feature: Find subtitles search results, and search by hand (#174)
 
-**Status**: storyboard drawn (canvas page 13, boards 13a–13c), waiting for the maintainer's approval. No UI code before it.
+**Status**: storyboard approved by the maintainer (canvas page 13, boards 13a–13c), 2026-12-13.
 
 ## Why
 
@@ -24,7 +24,7 @@ was dropped, or search with other words.
   Results are ranked as usual; names of another show/episode stay listed, last.
   Searching is free; trying one uses one download.
 
-## How (planned)
+## How
 
 - `subtitle_batch_items.results` (new migration): JSON list of `{source, id, release,
   outcome, why, score}` written as the item is prepared; `step` for the live line.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -147,7 +148,9 @@ func (f *Fake) login(w http.ResponseWriter, r *http.Request) {
 
 func (f *Fake) search(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if raw := r.URL.RawQuery; raw != q.Encode() || raw != strings.ToLower(raw) {
+	// Sorted keys and lower-case values, as the real API wants; percent-escapes may be either case.
+	raw, _ := url.QueryUnescape(r.URL.RawQuery)
+	if want, _ := url.QueryUnescape(q.Encode()); raw != want || raw != strings.ToLower(raw) {
 		http.Redirect(w, r, r.URL.Path+"?"+strings.ToLower(q.Encode()), http.StatusMovedPermanently)
 		return
 	}

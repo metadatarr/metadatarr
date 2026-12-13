@@ -674,6 +674,8 @@ export type SubtitleCandidate = {
 	hearing_impaired: boolean;
 	machine_made: boolean;
 	similarity: number;
+	name_check?: 'same' | 'other'; // what the release name says about the item (#88), with name_says
+	name_says?: string;
 };
 export type SubtitleCandidates = {
 	candidates: SubtitleCandidate[];
@@ -682,6 +684,7 @@ export type SubtitleCandidates = {
 	fps: number;
 	opensubtitles: boolean;
 	quota: { allowed: number; remaining: number; reset_time?: string } | null;
+	query?: string; // a search by hand (#174): the words searched
 };
 export type SubtitleInfo = {
 	lang: string;
@@ -822,12 +825,24 @@ export type SubtitleBatchItem = {
 	ai_verdict: '' | 'match' | 'partial' | 'wrong_file';
 	ai_reason: string;
 	saved_at: string; // the draft was uploaded to Plex ('' = not yet)
+	step: string; // what the job is doing on it now (#174), '' when not running on it
+	searched: string; // where and how it was searched, with the counts
+	result_count: number; // its search results: GET /api/subtitles/batch/items/{key}/results
 	type: 'movie' | 'episode';
 	title: string;
 	year: number;
 	show_title?: string;
 	season_index?: number;
 	episode_index?: number;
+};
+// One search result of a Find subtitles row and what happened to it (#174, storyboard 13b).
+export type SubtitleBatchResult = {
+	source: 'plex' | 'opensubtitles';
+	id: string;
+	release: string;
+	outcome: 'not_tried' | 'failed' | 'tried' | 'rejected' | 'best' | 'kept' | 'written';
+	why?: string;
+	score: number;
 };
 export type SubtitleBatch = {
 	batch: { state: '' | 'running' | 'paused' | 'done'; source: 'opensubtitles' | 'plex'; mode: '' | 'manual' | 'ai_checks'; paused_until: string; started_at: string; items: SubtitleBatchItem[] };
@@ -869,5 +884,6 @@ export type PGSText = {
 };
 
 // A movie's or episode's subtitles: the item page's Subtitles tab (#157), a draft opened when given.
-export const subtitlesHref = (key: string, lang: string, draft?: string) =>
-	`/items/${key}?tab=subtitles&lang=${encodeURIComponent(lang)}${draft ? `&draft=${encodeURIComponent(draft)}` : ''}`;
+export const subtitlesHref = (key: string, lang: string, draft?: string, extra?: Record<string, string>) =>
+	`/items/${key}?tab=subtitles&lang=${encodeURIComponent(lang)}${draft ? `&draft=${encodeURIComponent(draft)}` : ''}${
+		extra ? Object.entries(extra).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('') : ''}`;

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
 	import { api, ApiError, episodeCode, usd, type AIJob, type AIJobDetail, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
 	import { flag, langName, subFormat } from '#lib/flags.ts';
 	import SubFormat from '#lib/components/SubFormat.svelte';
@@ -44,6 +45,7 @@
 			const wanted = info.drafts.find((d) => d.id === page.url.searchParams.get('draft'));
 			// No draft: nothing is opened (not even one to write by hand); the sources below start one.
 			if (info.drafts.length && !view) await open((wanted ?? info.drafts[0]).id);
+			fromLink();
 		} catch (e) {
 			error = (e as Error).message;
 		}
@@ -129,15 +131,70 @@
 		}
 	}
 	async function tryCandidate(i: number) {
-		const c = found?.candidates[i];
+		const c = list?.candidates[i];
 		if (!c) return;
 		tried = i;
 		await upload(`${c.source}:${c.id}`);
 	}
+	// Search by hand (#174, storyboard 13c): words the user types (filled with the title),
+	// season and episode, searched on OpenSubtitles.com only (Plex's search takes no words).
+	let findMode = $state<'auto' | 'hand'>('auto');
+	let handQ = $state('');
+	let handSeason = $state('');
+	let handEpisode = $state('');
+	let handFound = $state<SubtitleCandidates | null>(null);
+	const list = $derived(findMode === 'hand' ? handFound : found);
+	function prefillHand() {
+		if (handQ || !item) return;
+		handQ = item.type === 'episode' ? (item.show?.title ?? item.title) : item.title;
+		if (item.type === 'episode') {
+			handSeason = item.season_index ? String(item.season_index) : '';
+			handEpisode = item.episode_index ? String(item.episode_index) : '';
+		}
+	}
+	async function searchByHand(e?: SubmitEvent) {
+		e?.preventDefault();
+		if (!handQ.trim()) return;
+		searching = true;
+		error = null;
+		try {
+			const p = new URLSearchParams({ lang, q: handQ.trim() });
+			if (handSeason) p.set('season', handSeason);
+			if (handEpisode) p.set('episode', handEpisode);
+			handFound = await api<SubtitleCandidates>('GET', `${base}/candidates?${p}`);
+			tried = -1;
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			searching = false;
+		}
+	}
+	function openFind(mode: 'auto' | 'hand') {
+		findMode = mode;
+		tried = -1;
+		findDialog?.showModal();
+		if (mode === 'hand') prefillHand();
+		else if (!found) search();
+	}
+	// A Find subtitles row links here (#174): ?find=hand opens the search by hand,
+	// ?try=source:id downloads that result into a draft (the user's click on the row). Once.
+	let linkDone = '';
+	function fromLink() {
+		const p = page.url.searchParams;
+		const find = p.get('find');
+		const t = p.get('try');
+		if ((!find && !t) || linkDone === key) return;
+		linkDone = key;
+		const u = new URL(page.url.href);
+		u.searchParams.delete('find');
+		u.searchParams.delete('try');
+		replaceState(u, page.state);
+		if (t) upload(t);
+		else if (find === 'hand') tick().then(() => openFind('hand'));
+	}
 	// Pick another file (#136, storyboard 04f): the same search, on a downloaded or uploaded draft.
 	function pickFile() {
-		findDialog?.showModal();
-		if (!found) search();
+		openFind('auto');
 	}
 	const next = $derived(found && view?.poor && tried >= 0 && tried + 1 < found.candidates.length ? found.candidates[tried + 1] : null);
 
@@ -676,6 +733,8 @@
 				{#if hasRef}
 					<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={() => (autoPlan = true)}
 						title="Plex's subtitle search, then OpenSubtitles.com; re-timed and checked: the plan says what goes to Plex">Find subtitles…</button>
+					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => openFind('hand')}
+						title="Type the words to search on OpenSubtitles.com (another title, a release name) and pick a result yourself">Search by hand…</button>
 				{:else}
 					<button type="button" class="btn-sticker px-3 py-1 font-semibold" disabled={busy} onclick={pickFile}
 						title="No readable reference: pick a search result yourself, judged on the film's length">Find a subtitle…</button>
@@ -901,27 +960,50 @@
 
 	<dialog bind:this={findDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-labelledby="find-title">
 		<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => findDialog?.close()}>✕</button>
-			<div class="flex flex-wrap items-center gap-2">
-				<h2 id="find-title" class="font-semibold">{view && fileDraft ? 'Pick another file' : 'Find a subtitle'}</h2>
-				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" onclick={search} disabled={searching || busy}>
-					{searching ? 'Searching…' : found ? 'Search again' : 'Search for subtitles'}
-				</button>
-				{#if found?.quota}
-					<span class="ml-auto text-xs text-muted">OpenSubtitles.com: {found.quota.remaining} of {found.quota.allowed} downloads left today</span>
+			<div class="flex flex-wrap items-center gap-2 pr-6">
+				<h2 id="find-title" class="font-semibold">{view && fileDraft ? 'Pick another file' : 'Find a subtitle'} · {langName(lang)}</h2>
+				{#if list?.quota}
+					<span class="ml-auto text-xs text-muted">OpenSubtitles.com: {list.quota.remaining} of {list.quota.allowed} downloads left today</span>
 				{/if}
 			</div>
-			{#if found}
-				{#each Object.entries(found.errors) as [src, msg] (src)}<p class="mt-1 text-danger">{src === 'plex' ? 'Plex' : 'OpenSubtitles.com'}: {msg}</p>{/each}
-				{#if !found.opensubtitles}<p class="mt-1 text-xs text-muted">Add an OpenSubtitles.com API key in Settings to search it too, by file hash.</p>{/if}
-				{#if found.candidates.length}
-					<p class="mt-1 text-xs text-muted">Ranked by file hash match, then how close the release name is to <span class="font-mono">{found.release || 'the file'}</span>{found.fps ? `, frame rate (${found.fps} fps)` : ''}, then downloads{hasRef ? '' : ' (no sync score can be measured without a reference)'}. Trying one downloads it.</p>
-					<table class="mt-2 w-full text-left text-xs">
-						<thead class="text-muted"><tr><th class="py-1">Release</th><th>Source</th><th>Hash</th><th>fps</th><th>Downloads / score</th><th></th></tr></thead>
+			<div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="How to search">
+				<button type="button" class="badge-sticker rounded-full px-3 py-0.5 {findMode === 'auto' ? 'bg-sun font-semibold text-on-fill' : 'bg-card'}" aria-pressed={findMode === 'auto'}
+					onclick={() => openFind('auto')}>Automatic search{found ? ` (${found.candidates.length})` : ''}</button>
+				<button type="button" class="badge-sticker rounded-full px-3 py-0.5 {findMode === 'hand' ? 'bg-sun font-semibold text-on-fill' : 'bg-card'}" aria-pressed={findMode === 'hand'}
+					onclick={() => openFind('hand')}>Search by hand</button>
+				{#if findMode === 'auto'}
+					<button type="button" class="btn-sticker px-2 py-0.5 text-xs" onclick={search} disabled={searching || busy}>
+						{searching ? 'Searching…' : found ? 'Search again' : 'Search for subtitles'}
+					</button>
+				{/if}
+			</div>
+			{#if findMode === 'hand'}
+				<form class="mt-2 grid grid-cols-2 gap-2 rounded-xl border-2 border-line bg-paper p-3 sm:grid-cols-[1fr_5rem_5rem_auto] sm:items-end" onsubmit={searchByHand}>
+					<label class="col-span-2 flex flex-col gap-1 text-xs sm:col-span-1">Words to search (title, release name…)
+						<input class="input-sticker px-2 py-1 text-base" bind:value={handQ} maxlength="200" required /></label>
+					{#if item?.type === 'episode'}
+						<label class="flex flex-col gap-1 text-xs">Season<input class="input-sticker w-full px-2 py-1 text-base" inputmode="numeric" pattern="[0-9]*" bind:value={handSeason} /></label>
+						<label class="flex flex-col gap-1 text-xs">Episode<input class="input-sticker w-full px-2 py-1 text-base" inputmode="numeric" pattern="[0-9]*" bind:value={handEpisode} /></label>
+					{:else}<span class="hidden sm:block"></span><span class="hidden sm:block"></span>{/if}
+					<button type="submit" class="col-span-2 btn-sticker px-3 py-1 font-semibold sm:col-span-1" disabled={searching || busy || !handQ.trim()}>{searching ? 'Searching…' : 'Search OpenSubtitles.com'}</button>
+					<p class="col-span-2 text-xs text-muted sm:col-span-4">Filled in with the {item?.type === 'episode' ? "show's" : "film's"} title; try its original title, another spelling or a release name.
+						Plex's search can't take words, so this searches OpenSubtitles.com only. Searching is free; trying a result uses one download.</p>
+				</form>
+			{/if}
+			{#if list}
+				{#each Object.entries(list.errors) as [src, msg] (src)}<p class="mt-1 text-danger">{src === 'plex' ? 'Plex' : 'OpenSubtitles.com'}: {msg}</p>{/each}
+				{#if !list.opensubtitles}<p class="mt-1 text-xs text-muted">Add an OpenSubtitles.com API key in Settings to search it{findMode === 'hand' ? '' : ' too, by file hash'}.</p>{/if}
+				{#if list.candidates.length}
+					<p class="mt-1 text-xs text-muted">{list.query ? `${list.candidates.length} result${list.candidates.length === 1 ? '' : 's'} for "${list.query}". ` : ''}Ranked by file hash match, then how close the release name is to <span class="font-mono">{list.release || 'the file'}</span>{list.fps ? `, frame rate (${list.fps} fps)` : ''}, then downloads; a name that says another show, episode or film comes last{hasRef ? '' : ' (no sync score can be measured without a reference)'}. Trying one downloads it.</p>
+					<div class="mt-2 max-h-[50vh] overflow-auto">
+					<table class="w-full text-left text-xs">
+						<thead class="text-muted"><tr><th class="py-1">Release</th><th>Source</th><th>Name says</th><th>Hash</th><th>fps</th><th>Downloads / score</th><th></th></tr></thead>
 						<tbody>
-							{#each found.candidates as c, i (c.source + c.id)}
-								<tr class="border-t border-line/20 {tried === i ? 'bg-sun/15 font-semibold' : ''}">
+							{#each list.candidates as c, i (c.source + c.id)}
+								<tr class="border-t border-line/20 {tried === i ? 'bg-sun/15 font-semibold' : ''} {c.name_check === 'other' && !c.hash_match ? 'text-muted' : ''}">
 									<td class="max-w-[20rem] truncate py-1 font-mono" title={c.release}>{c.release || '—'}{c.hearing_impaired ? ' · SDH' : ''}{c.machine_made ? ' · machine translated' : ''}</td>
 									<td>{c.source === 'plex' ? `Plex${c.provider ? ` (${c.provider})` : ''}` : 'OpenSubtitles.com'}</td>
+									<td class="whitespace-nowrap {c.name_check === 'other' ? 'text-danger' : c.name_check === 'same' ? 'text-ok' : ''}">{c.name_check === 'same' ? `✓ ${c.name_says}` : c.name_check === 'other' ? `✗ ${c.name_says}` : '—'}</td>
 									<td>{c.hash_match ? '✓' : ''}</td>
 									<td class={c.fps_match < 0 ? 'text-danger' : ''}>{c.fps ? c.fps : '—'}</td>
 									<td>{c.source === 'plex' ? `score ${c.downloads}` : c.downloads}</td>
@@ -934,8 +1016,9 @@
 							{/each}
 						</tbody>
 					</table>
-					<p class="mt-1 text-xs text-muted">A Plex result is downloaded by Plex onto the item and stays there as its own track: once you have saved yours, delete it with 🗑 on its chip.</p>
-				{:else}<p class="mt-1 text-muted">No subtitle found in {lang}.</p>{/if}
+					</div>
+					{#if findMode === 'auto'}<p class="mt-1 text-xs text-muted">A Plex result is downloaded by Plex onto the item and stays there as its own track: once you have saved yours, delete it with 🗑 on its chip.</p>{/if}
+				{:else}<p class="mt-1 text-muted">No subtitle found in {langName(lang)}{list.query ? ` for "${list.query}"` : ''}.</p>{/if}
 			{/if}
 	</dialog>
 

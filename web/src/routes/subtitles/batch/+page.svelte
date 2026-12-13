@@ -3,6 +3,7 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
+	import BatchResults from '#lib/components/BatchResults.svelte';
 	import { api, episodeCode, subtitlesHref, type SubtitleBatch, type SubtitleBatchItem, type SubtitleOverviewRow } from '#lib/api.ts';
 
 	// The Find subtitles run (#38, #136): progress only. The job prepares drafts in the
@@ -84,6 +85,15 @@
 		if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(studioOf(it), '_blank', 'noopener');
 		else goto(studioOf(it));
 	}
+	// Each row's search results, opened under it (#174, storyboard 13b).
+	let opened = $state(new Set<string>());
+	function toggle(key: string) {
+		const o = new Set(opened);
+		if (!o.delete(key)) o.add(key);
+		opened = o;
+	}
+	// Search by hand (storyboard 13c): the item's Subtitles tab with the search box open.
+	const byHand = (it: SubtitleBatchItem) => subtitlesHref(it.rating_key, it.lang, undefined, { find: 'hand' });
 	const label = (it: SubtitleBatchItem) =>
 		it.type === 'episode' ? `${it.show_title} ${episodeCode(it)} ${it.title}` : `${it.title}${it.year ? ` (${it.year})` : ''}`;
 	const badge: Record<SubtitleBatchItem['status'], string> = {
@@ -154,24 +164,41 @@
 	<ul class="mt-4 space-y-2">
 		{#each items as it (it.rating_key)}
 			<!-- The title link is the keyboard way in; the row click only widens it for the mouse. -->
-			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-			<li class="flex cursor-pointer items-center gap-3 card-sticker p-2 text-sm hover:bg-sun/20" onclick={(e) => openStudio(e, it)}>
+			<li class="card-sticker p-2 text-sm">
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<div class="flex cursor-pointer flex-wrap items-center gap-3 hover:bg-sun/20 sm:flex-nowrap" onclick={(e) => openStudio(e, it)}>
 				<img src="/api/items/{it.rating_key}/image/poster?w=80" alt="" loading="lazy" width="40" height="60"
 					class="h-15 w-10 rounded border-2 border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
 				<div class="min-w-0 flex-1">
 					<a href={studioOf(it)} class="font-semibold hover:underline">{label(it)}</a>
+					{#if it.step}<span class="block text-xs text-muted" aria-live="polite">Now: {it.step}…</span>{/if}
 					{#if it.release}<span class="block truncate text-xs text-muted" title={it.release}>{it.release}{fromPlex ? '' : ' · OpenSubtitles.com'}</span>{/if}
 					{#if it.reason}<span class="block text-xs text-muted">{it.reason}</span>{/if}
 					{#if it.ai_score >= 0 && it.status !== 'written'}<span class="block text-xs text-muted">AI checks {it.ai_score} (below 85, waits for you){it.ai_reason ? `: ${it.ai_reason}` : ''}</span>
 					{:else if it.ai_reason && it.status !== 'written'}<span class="block text-xs text-muted">{it.ai_reason}</span>{/if}
+					{#if it.result_count || it.searched}
+						<span class="mt-0.5 flex flex-wrap gap-x-3 text-xs">
+							{#if it.result_count}
+								<button type="button" class="text-link underline" aria-expanded={opened.has(it.rating_key)} onclick={() => toggle(it.rating_key)}>
+									Search results ({it.result_count}) · {it.tried} tried {opened.has(it.rating_key) ? '▾' : '▸'}
+								</button>
+							{/if}
+							{#if it.searched}<span class="text-muted">{it.searched}</span>{/if}
+						</span>
+					{/if}
 				</div>
+				{#if it.status === 'skipped' || it.status === 'poor'}
+					<a href={byHand(it)} class="btn-sticker whitespace-nowrap px-2 py-0.5 text-xs font-semibold" title="Opens the item's Subtitles tab with a search box: type the words to search on OpenSubtitles.com">Search by hand…</a>
+				{/if}
 				<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {it.saved_at ? 'bg-grass' : badge[it.status]}">
 					{#if it.status === 'written'}✓ Written by AI checks · {it.ai_score}
 					{:else if it.saved_at}✓ Written to Plex
 					{:else if it.status === 'kept'}✓ Kept in Plex · {it.score} %
 					{:else if waits(it)}Waiting in Review · {it.score} %
-					{:else}{it.status === 'pending' ? 'Searching…' : it.status === 'skipped' ? 'Skipped' : `${it.score} %`}{/if}
+					{:else}{it.status === 'pending' ? (it.step ? 'Working…' : 'Waiting') : it.status === 'skipped' ? 'Skipped' : `${it.score} %`}{/if}
 				</span>
+				</div>
+				{#if opened.has(it.rating_key)}<BatchResults item={it} />{/if}
 			</li>
 		{/each}
 	</ul>

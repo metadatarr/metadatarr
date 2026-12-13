@@ -415,6 +415,36 @@ func TestSubtitleBatchReleaseNamesAndPlexFallback(t *testing.T) {
 		t.Errorf("writes to Plex = %v", w)
 	}
 
+	// Each row keeps its search results and what happened to each (#174).
+	if it := batchItem(t, b, "301"); it.ResultCount != 2 || !strings.Contains(it.Searched, "OpenSubtitles.com: 2, by ids") ||
+		!strings.Contains(it.Searched, "Plex: ") || it.Step != "" {
+		t.Errorf("301 search = %+v", it)
+	}
+	var res struct {
+		Searched string                  `json:"searched"`
+		Results  []subtitles.BatchResult `json:"results"`
+	}
+	e.do(http.MethodGet, "/api/subtitles/batch/items/301/results", "").decode(t, &res)
+	want := map[string]string{"2": subtitles.ResultBest, "1": subtitles.ResultNotTried}
+	for _, r := range res.Results {
+		if want[r.ID] != r.Outcome {
+			t.Errorf("301 result %s = %+v", r.ID, r)
+		}
+		if r.ID == "1" && r.Why != "names another year (1984)" {
+			t.Errorf("301 result 1 why = %q", r.Why)
+		}
+		if r.ID == "2" && (r.Score < 80 || !strings.Contains(r.Why, "% in sync")) {
+			t.Errorf("301 best = %+v", r)
+		}
+	}
+	e.do(http.MethodGet, "/api/subtitles/batch/items/302/results", "").decode(t, &res)
+	if len(res.Results) != 2 || res.Results[0].Outcome != subtitles.ResultNotTried || res.Results[1].Why == "" {
+		t.Errorf("302 results = %+v", res)
+	}
+	if r := e.do(http.MethodGet, "/api/subtitles/batch/items/999/results", ""); r.Code != http.StatusNotFound {
+		t.Errorf("results of an item not in the job = %d", r.Code)
+	}
+
 	// The studio's list keeps them, last, saying what their name says.
 	var c struct {
 		Candidates []subtitles.Candidate `json:"candidates"`
@@ -424,6 +454,15 @@ func TestSubtitleBatchReleaseNamesAndPlexFallback(t *testing.T) {
 	if len(c.Candidates) != 2 || c.Candidates[0].ID != "2" || c.Candidates[0].NameCheck != subtitles.NameSame ||
 		c.Candidates[1].NameCheck != subtitles.NameOther || c.Candidates[1].NameSays != "1984" || c.Errors["plex"] == "" {
 		t.Errorf("candidates = %+v", c)
+	}
+	// Search by hand (#174): the words typed, on OpenSubtitles.com only.
+	c.Candidates, c.Errors = nil, nil
+	e.do(http.MethodGet, "/api/items/301/subtitles/candidates?lang=fr&q=movie.302", "").decode(t, &c)
+	if len(c.Candidates) != 2 || c.Candidates[0].Source != subtitles.SourceOpenSubtitles || c.Candidates[0].ByID || len(c.Errors) != 0 {
+		t.Errorf("search by hand = %+v", c)
+	}
+	if r := e.do(http.MethodGet, "/api/items/301/subtitles/candidates?lang=fr&q=x&season=-1", ""); r.Code != http.StatusBadRequest {
+		t.Errorf("bad season = %d", r.Code)
 	}
 
 	// Auto download (#115): Plex answering with no result also gives way to OpenSubtitles.com.

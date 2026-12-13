@@ -231,7 +231,10 @@ func TestDevHarness(t *testing.T) {
 		opensubtitlestest.Sub{FileID: 3, FileName: "Blade.Runner.2049.2017.fr.srt", Release: "Blade Runner 2049 2017 Final Cut", Language: "fr",
 			Downloads: 5000, Text: string(subtitles.FormatSRT(track(1, 300, 0, "Autre film")))},
 		opensubtitlestest.Sub{FileID: 2, FileName: "dark.s01e02.fr.srt", Release: "Dark Épisode 2 WEB", Language: "fr",
-			Text: string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour")))})
+			Text: string(subtitles.FormatSRT(track(1, 300, 0, "Bonjour")))},
+		// #174: other shows' S01E02 that a search on the words finds too, never downloaded.
+		opensubtitlestest.Sub{FileID: 4, FileName: "The.Pitt.S01E02.fr.srt", Release: "The.Pitt.S01E02 Épisode 2", Language: "fr", Downloads: 900},
+		opensubtitlestest.Sub{FileID: 5, FileName: "This.City.Is.Ours.S01E02.srt", Release: "This.City.Is.Ours.S01E02 Épisode 2", Language: "fr", Downloads: 300})
 	e.opensubs.SetQuota(1, "2099-01-01T06:30:00.000Z")
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key",`+
 		`"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion"}`)
