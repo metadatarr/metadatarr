@@ -60,7 +60,7 @@ func showWords(s string) []string {
 }
 
 // otherShow returns the show a name gives before its episode number when it
-// shares no word with the show's titles ("The Pitt"), or "".
+// lacks a word of each of the show's titles ("The Pitt"), or "": one shared word is not enough.
 func otherShow(name string, titles []string) string {
 	loc := nameEpisodeAt.FindStringSubmatchIndex(name)
 	if loc == nil {
@@ -71,26 +71,29 @@ func otherShow(name string, titles []string) string {
 	if len(words) == 0 {
 		return ""
 	}
-	known := map[string]bool{}
-	joined := map[string]bool{} // "Seocho-Dong" as "seochodong"
-	for _, t := range titles {
-		w := showWords(t)
-		for _, x := range w {
-			known[x] = true
-		}
-		if len(w) > 0 {
-			joined[strings.Join(w, "")] = true
-		}
-	}
-	if len(known) == 0 {
-		return ""
-	}
+	have := map[string]bool{}
 	for _, x := range words {
-		if known[x] {
+		have[x] = true
+	}
+	checked := false
+	for _, t := range titles {
+		tw := showWords(t)
+		if len(tw) == 0 {
+			continue
+		}
+		checked = true
+		if strings.Join(tw, "") == strings.Join(words, "") { // "Seocho-Dong" as "Seochodong"
+			return ""
+		}
+		all := true // every word of this title is in the name: one shared word ("city") is not enough
+		for _, x := range tw {
+			all = all && have[x]
+		}
+		if all {
 			return ""
 		}
 	}
-	if joined[strings.Join(words, "")] {
+	if !checked {
 		return ""
 	}
 	show := strings.Join(strings.FieldsFunc(nameBrackets.ReplaceAllString(before, " "), func(r rune) bool {

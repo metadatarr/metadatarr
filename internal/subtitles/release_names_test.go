@@ -100,6 +100,8 @@ func TestCheckReleaseNameOtherShow(t *testing.T) {
 		{"서초동.S01E06.1080p", NameSame, "S01E06"},
 		{"S01E06.1080p.WEB", NameSame, "S01E06"},
 		{"The.Pitt.S01E06", NameOther, "The Pitt"},
+		{"This.city.is.ours.S01E06.WEB-DL", NameOther, "This city is ours"},
+		{"Law.and.Order.S01E06", NameOther, "Law and Order"},
 		{"The.Sisters.Grimm.s01e06.1080p.web", NameOther, "The Sisters Grimm"},
 		{"[Judas] Mizu Zokusei - S01E06", NameOther, "Mizu Zokusei"},
 		{"Flower and Asura (Hanashura) S01E06 VOSTFR", NameOther, "Flower and Asura"},
