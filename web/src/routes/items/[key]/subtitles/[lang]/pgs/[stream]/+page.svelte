@@ -1,7 +1,7 @@
 <script lang="ts">
 	import BackLink from '#lib/components/BackLink.svelte';
 	import { page } from '$app/state';
-	import { api, usd, type ImageLine, type PGSText } from '#lib/api.ts';
+	import { api, usd, type ImageLine, type PGSText, subtitlesHref } from '#lib/api.ts';
 	import { langName } from '#lib/flags.ts';
 
 	// Storyboard 02b (#104): the text AI read from a PGS track, each line next
@@ -74,12 +74,12 @@
 
 <svelte:head><title>{title ? `${title} · ` : ''}PGS text · Metadatarr</title></svelte:head>
 
-<BackLink href="/items/{key}/subtitles/{lang}" label="Subtitles" />
+<BackLink href={subtitlesHref(key, lang)} label="Subtitles" />
 
 {#if error}<p class="mt-4 text-sm text-danger">{error}</p>{/if}
 
 {#if pgs && pgs.state !== 'ready'}
-	<p class="mt-6 text-sm">This track's text hasn't been read yet. <a class="underline" href="/items/{key}/subtitles/{lang}">Read it from the subtitle page</a>.</p>
+	<p class="mt-6 text-sm">This track's text hasn't been read yet. <a class="underline" href={subtitlesHref(key, lang)}>Read it from the subtitle page</a>.</p>
 {:else if pgs?.text}
 	<div class="mt-4 flex flex-wrap items-end justify-between gap-3">
 		<div>
@@ -90,7 +90,7 @@
 		</div>
 		<div class="flex flex-wrap gap-2">
 			<button type="button" class="btn-sticker bg-card px-3 py-1.5 text-sm text-ink" onclick={download}>Download .srt</button>
-			<a class="btn-sticker px-3 py-1.5 text-sm" href="/items/{key}/subtitles/{lang}">✦ Translate into {langName(lang)}</a>
+			<a class="btn-sticker px-3 py-1.5 text-sm" href={subtitlesHref(key, lang)}>✦ Translate into {langName(lang)}</a>
 		</div>
 	</div>
 

@@ -17,12 +17,48 @@
 	import MatchPanel from '#lib/components/MatchPanel.svelte';
 	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
+	import SubtitleStudio from '#lib/components/SubtitleStudio.svelte';
+	import { replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 
 	// The item's Plex metadata, TMDB counterpart and checks (item page).
 	// onchanged runs after a match or an edit in Plex, so the parent reloads.
 	let { item, onchanged }: { item: ItemDetail; onchanged: (updated?: ItemView) => void } = $props();
 
 	let matching = $state(false);
+
+	// A movie or an episode has one page (#157, storyboard 10b): its sections in tabs, the
+	// subtitle studio in the Subtitles tab (?tab=subtitles&lang=fr&draft=…).
+	type Tab = 'overview' | 'art' | 'subtitles' | 'checks';
+	const tabbed = $derived(item.type === 'movie' || item.type === 'episode');
+	const subLang = $derived(page.url.searchParams.get('lang') || item.target_language || '');
+	const tabs = $derived<{ value: Tab; label: string }[]>([
+		{ value: 'overview', label: 'Overview' },
+		{ value: 'art', label: 'Artwork & text' },
+		...(subLang ? [{ value: 'subtitles' as Tab, label: `Subtitles · ${langLabel(subLang)}` }] : []),
+		{ value: 'checks', label: 'Checks' }
+	]);
+	const tab = $derived.by<Tab>(() => {
+		const t = page.url.searchParams.get('tab') as Tab;
+		return tabs.some((x) => x.value === t) ? t : 'overview';
+	});
+	const shown = (t: Tab) => !tabbed || tab === t;
+	function setTab(t: Tab) {
+		const u = new URL(page.url.href);
+		u.searchParams.set('tab', t);
+		if (t !== 'subtitles') {
+			u.searchParams.delete('lang');
+			u.searchParams.delete('draft');
+		}
+		replaceState(u, page.state);
+	}
+	function langLabel(code: string) {
+		try {
+			return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
+		} catch {
+			return code;
+		}
+	}
 	let busy = $state(false);
 
 	// In-page confirmation: the browser can silence window.confirm() until a reload (#75).
@@ -199,7 +235,22 @@
 	</span>
 </div>
 
+{#if tabbed}
+	<div class="mt-6 flex flex-wrap gap-1.5 border-b-[3px] border-line pl-1.5" role="tablist" aria-label="Item sections">
+		{#each tabs as t (t.value)}
+			<button type="button" role="tab" aria-selected={tab === t.value}
+				class="-mb-[3px] rounded-t-xl border-[3px] border-b-0 border-line px-4 py-1.5 font-semibold {tab === t.value ? 'bg-card' : 'bg-paper text-muted hover:text-ink'}"
+				onclick={() => setTab(t.value)}>{t.label}</button>
+		{/each}
+	</div>
+{/if}
+
+{#if tabbed && tab === 'subtitles'}
+	{#key subLang}<SubtitleStudio itemKey={item.rating_key} lang={subLang} />{/key}
+{/if}
+
 <!-- TMDB link -->
+{#if shown('overview')}
 <section class="mt-6 flex flex-wrap items-center gap-3 card-sticker p-4 text-sm">
 	<span class="text-muted">TMDB:</span>
 	{#if item.link.status === 'linked'}
@@ -227,7 +278,10 @@
 	{/if}
 </section>
 
+{/if}
+
 <!-- Artwork: Plex only; a click opens the candidates in a dialog -->
+{#if shown('art')}
 <section class="mt-6">
 	<h2 class="text-lg font-semibold">Artwork</h2>
 	<p class="mt-1 text-xs text-muted">Click an image to compare it with TMDB{item.fanart ? ', fanart.tv' : ''}{item.plex_logos?.length ? ', Plex' : ''}{aiStatus?.configured ? ' and AI' : ''} artwork.</p>
@@ -296,6 +350,7 @@
 		{/each}
 	</dl>
 </section>
+{/if}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <dialog bind:this={editDialog} aria-labelledby="edit-title"
@@ -384,7 +439,7 @@
 </dialog>
 
 <!-- Languages -->
-{#if item.type === 'movie' || item.type === 'episode'}
+{#if tabbed && shown('overview')}
 	<section class="mt-6">
 		<h2 class="text-lg font-semibold">Audio & subtitles</h2>
 		<dl class="mt-3 grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
@@ -403,11 +458,11 @@
 				{:else}<span class="text-muted">none</span>{/each}
 			</dd>
 			{#if item.target_language}
-				<dt class="text-muted">Subtitle studio</dt>
+				<dt class="text-muted">Subtitles tab</dt>
 				<dd>
-					<a href="/items/{item.rating_key}/subtitles/{item.target_language}" class="text-link hover:underline">
+					<button type="button" class="text-link hover:underline" onclick={() => setTab('subtitles')}>
 						{item.subtitle_languages.includes(item.target_language) ? 'Make another' : 'Add'} “{item.target_language}” subtitle →
-					</a>
+					</button>
 				</dd>
 			{/if}
 			{#if item.tmdb?.original_language}
@@ -419,6 +474,7 @@
 {/if}
 
 <!-- Checks -->
+{#if shown('checks')}
 <section class="mt-6">
 	<h2 class="text-lg font-semibold">Checks</h2>
 	<ul class="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
@@ -433,6 +489,7 @@
 	</ul>
 	<p class="mt-2 text-xs text-muted">⚠ = warning (the image may look pixelated), – = does not apply to this item. Configure checks in <a href="/settings" class="underline">Settings</a>.</p>
 </section>
+{/if}
 
 <!-- Seasons -->
 {#if item.seasons}
@@ -505,6 +562,7 @@
 {/if}
 
 <!-- Details -->
+{#if shown('overview')}
 <section class="mt-6">
 	<h2 class="text-lg font-semibold">Details</h2>
 	<dl class="mt-3 grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
@@ -526,6 +584,7 @@
 		{#if item.tmdb}<dt class="text-muted">TMDB data from</dt><dd>{new Date(item.tmdb.fetched_at).toLocaleString()}</dd>{/if}
 	</dl>
 </section>
+{/if}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <dialog bind:this={askDialog} aria-labelledby="ask-title" onclose={() => answer(false)}

@@ -3,7 +3,7 @@
 	import SyncView from '#lib/components/SyncView.svelte';
 	import ClipDialog from '#lib/components/ClipDialog.svelte';
 	import { langName } from '#lib/flags.ts';
-	import { api, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFix, type SubtitleFixEstimate, type SubtitleInfo } from '#lib/api.ts';
+	import { api, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFix, type SubtitleFixEstimate, type SubtitleInfo, subtitlesHref } from '#lib/api.ts';
 
 	// One draft under review (#98, storyboard 01c and 01d), shared by the review
 	// queue and an AI job's page while it waits in review (#138, storyboard 05b).
@@ -442,7 +442,7 @@
 		<aside class="flex flex-col gap-3">
 			{#if !isAI}
 				{#if poor}
-					<a href="/items/{ratingKey}/subtitles/{code}" class="btn-sticker px-4 py-2 text-center font-semibold">Fix the timing in the studio</a>
+					<a href={subtitlesHref(ratingKey, code)} class="btn-sticker px-4 py-2 text-center font-semibold">Fix the timing in the studio</a>
 					<span class="text-xs text-muted">Under {view.threshold} %: the timing drifts. Use the drift graph's “Shift these lines”, or the studio.</span>
 				{:else}
 					<button type="button" class="btn-sticker px-4 py-2 font-semibold" disabled={!!busy} onclick={() => validate()}>Validate · write to Plex</button>
@@ -494,7 +494,7 @@
 				{/if}
 				<section class="card-sticker flex flex-col gap-1 p-3 text-sm">
 					<b>Not happy with it?</b>
-					<a href="/items/{ratingKey}/subtitles/{code}" class="underline">Translate again or find a file in the studio</a>
+					<a href={subtitlesHref(ratingKey, code)} class="underline">Translate again or find a file in the studio</a>
 					{#if ai && jobLink}<a href="/jobs/{ai.job_id}" class="underline">Job log and cost per step</a>{/if}
 				</section>
 			{/if}
@@ -503,7 +503,7 @@
 				<div class="mt-2 flex flex-col gap-1 pl-3">
 					{#if onskip}<button type="button" class="text-left underline" onclick={onskip}>Skip for now</button>{/if}
 					<a href="{base}/drafts/{view.draft.id}/file" class="underline">Download .srt</a>
-					<a href="/items/{ratingKey}/subtitles/{code}" class="underline">Open in the studio</a>
+					<a href={subtitlesHref(ratingKey, code)} class="underline">Open in the studio</a>
 				</div>
 			</details>
 			{#if busy}<span class="text-sm text-muted" role="status">{busy}</span>{/if}

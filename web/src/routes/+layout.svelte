@@ -90,7 +90,7 @@
 		</div>
 	</header>
 	<!-- The library matrix and the subtitle studio get the full width so their columns fit. -->
-	<main class="mx-auto {['/libraries/[key]', '/subtitles', '/subtitles/review', '/items/[key]/subtitles/[lang]'].includes(page.route.id ?? '') ? 'max-w-screen-2xl' : 'max-w-5xl'} px-4 py-8 sm:px-6 sm:py-10">
+	<main class="mx-auto {['/libraries/[key]', '/subtitles', '/subtitles/review'].includes(page.route.id ?? '') || (page.route.id === '/items/[key]' && page.url.searchParams.get('tab') === 'subtitles') ? 'max-w-screen-2xl' : 'max-w-5xl'} px-4 py-8 sm:px-6 sm:py-10">
 		{#if session.error}
 			<p class="text-danger">Backend unreachable: {session.error}</p>
 		{:else if session.me === null}

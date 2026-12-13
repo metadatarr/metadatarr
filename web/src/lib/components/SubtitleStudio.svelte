@@ -1,5 +1,4 @@
 <script lang="ts">
-	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { api, ApiError, episodeCode, usd, type AIJob, type AIJobDetail, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
@@ -14,8 +13,10 @@
 	// Subtitle studio (#105): a target-language subtitle aligned against a
 	// reference track already in Plex, checked and edited line by line, then
 	// uploaded to Plex on an explicit click.
-	const key = $derived(page.params.key ?? '');
-	const lang = $derived(page.params.lang ?? '');
+	// It lives in the item page's Subtitles tab (#157, storyboard 10b): the item page is
+	// the one gateway of a movie or episode. ?draft= in the URL opens that draft.
+	let { itemKey, lang }: { itemKey: string; lang: string } = $props();
+	const key = $derived(itemKey);
 	const base = $derived(`/api/items/${key}/subtitles`);
 
 	let item = $state<ItemDetail | null>(null);
@@ -607,39 +608,15 @@
 
 <svelte:window onkeydown={keys} onbeforeunload={(e) => (dirty ? (flush(), e.preventDefault()) : undefined)} />
 
-<svelte:head><title>Subtitle studio{item ? ` · ${item.show ? `${item.show.title} ${episodeCode(item)}` : item.title}` : ''}</title></svelte:head>
-
-<nav class="flex flex-wrap items-center gap-x-3 text-sm text-muted" aria-label="Breadcrumb">
-	<BackLink href="/subtitles" label="Subtitle studio" />
-	<span>
-		{#if item?.show && item.parent}
-			<a href="/items/{item.show.rating_key}" class="hover:text-ink">{item.show.title}</a>
-			<span class="mx-1">/</span>
-			<a href="/items/{item.parent.rating_key}" class="hover:text-ink">{item.parent.title}</a>
-			<span class="mx-1">/</span>
-			<a href="/items/{key}" class="hover:text-ink">{episodeCode(item)}</a>
-			<span class="mx-1">/</span>
-		{:else if item}
-			<a href="/items/{key}" class="hover:text-ink">{item.title}</a>
-			<span class="mx-1">/</span>
-		{/if}
-		Subtitle studio
-	</span>
-</nav>
 
 {#if error}<p class="mt-3 text-danger" role="alert">{error}</p>{/if}
 
 {#if item && info}
 	<!-- Header -->
 	<header class="mt-4 flex flex-wrap items-start gap-4 card-sticker p-4">
-		<img src="/api/items/{key}/image/poster?w=160&v={encodeURIComponent(item.scanned_at)}" alt="" class="hidden w-20 rounded border-2 border-line sm:block" />
 		<div class="min-w-0 flex-1">
-			<h1 class="text-xl font-bold">
-				{#if item.show}{item.show.title} <span class="font-normal text-muted">{episodeCode(item)}</span> {item.title}
-				{:else}{item.title} <span class="font-normal text-muted">{item.year || ''}</span>{/if}
-			</h1>
 			<!-- The actions, on top (#121, storyboard 03c); each source opens in a dialog -->
-			<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" role="toolbar" aria-label="Get a subtitle">
+			<div class="flex flex-wrap items-center gap-2 text-sm" role="toolbar" aria-label="Get a subtitle">
 				<!-- One way to get a file on top (#136, storyboard 04f): Find subtitles. Picking a search result by hand
 				     lives on a downloaded draft; without a readable reference Find subtitles can't time a file, so the
 				     manual pick takes its place. -->

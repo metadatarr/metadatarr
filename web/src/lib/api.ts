@@ -837,3 +837,7 @@ export type PGSText = {
 	text?: { lang: string; model: string; cost: number; read_at: string; lines: ImageLine[] };
 	unsure?: number;
 };
+
+// A movie's or episode's subtitles: the item page's Subtitles tab (#157), a draft opened when given.
+export const subtitlesHref = (key: string, lang: string, draft?: string) =>
+	`/items/${key}?tab=subtitles&lang=${encodeURIComponent(lang)}${draft ? `&draft=${encodeURIComponent(draft)}` : ''}`;
