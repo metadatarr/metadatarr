@@ -88,3 +88,31 @@ func TestRankPutsOtherNamesLast(t *testing.T) {
 		t.Errorf("a = %q %q", cands[2].NameCheck, cands[2].NameSays)
 	}
 }
+
+func TestCheckReleaseNameOtherShow(t *testing.T) {
+	t.Parallel()
+	w := ReleaseWork{Episode: true, Season: 1, Number: 6, Title: "A Few Words",
+		ShowTitles: []string{"Law and the City", "서초동", "Law and the City"}}
+	for _, c := range []struct{ name, verdict, what string }{
+		{"Law.and.the.City.S01E06.1080p.WEB", NameSame, "S01E06"},
+		{"Law and the City (2025) - S01E06 - A Few Words of Kindness", NameSame, "S01E06"},
+		{"[Group] Law and the City - S01E06", NameSame, "S01E06"},
+		{"서초동.S01E06.1080p", NameSame, "S01E06"},
+		{"S01E06.1080p.WEB", NameSame, "S01E06"},
+		{"The.Pitt.S01E06", NameOther, "The Pitt"},
+		{"The.Sisters.Grimm.s01e06.1080p.web", NameOther, "The Sisters Grimm"},
+		{"[Judas] Mizu Zokusei - S01E06", NameOther, "Mizu Zokusei"},
+		{"Flower and Asura (Hanashura) S01E06 VOSTFR", NameOther, "Flower and Asura"},
+		{"The.Pitt.S01E07", NameOther, "S01E07"}, // the number first
+	} {
+		if v, what := CheckReleaseName([]string{c.name}, w); v != c.verdict || what != c.what {
+			t.Errorf("%q = %q %q, want %q %q", c.name, v, what, c.verdict, c.what)
+		}
+	}
+	// Found under the show's ids: the name is not checked for the show.
+	cands := []Candidate{{ID: "a", Release: "Seochodong.S01E06", ByID: true}, {ID: "b", Release: "Seochodong.S01E06"}}
+	CheckReleaseNames(cands, w)
+	if cands[0].NameCheck != NameSame || cands[1].NameCheck != NameOther {
+		t.Errorf("by id = %q, by text = %q", cands[0].NameCheck, cands[1].NameCheck)
+	}
+}
