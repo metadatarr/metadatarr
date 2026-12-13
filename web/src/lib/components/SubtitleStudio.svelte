@@ -5,7 +5,7 @@
 	import { flag, langName, subFormat } from '#lib/flags.ts';
 	import SubFormat from '#lib/components/SubFormat.svelte';
 	import SyncView from '#lib/components/SyncView.svelte';
-	import ClipDialog from '#lib/components/ClipDialog.svelte';
+	import ClipDialog, { type Moment } from '#lib/components/ClipDialog.svelte';
 	import PgsTextCard from '#lib/components/PgsTextCard.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import PlanSheet from '#lib/components/PlanSheet.svelte';
@@ -527,6 +527,49 @@
 
 	// ▶ Watch this moment (#125): the clip dialog, at that time (ms).
 	let watchAt = $state<number | null>(null);
+	// ▶ Check on video… (#168, storyboard 11a–11c): the same dialog over a few
+	// moments in film order: the start, up to 3 doubtful lines spread over the
+	// film (AI meaning first, then no reference line, then the rest), the middle, the end.
+	let checkVideo = $state(false);
+	const moments = $derived.by((): Moment[] => {
+		if (!cues.length) return [];
+		const lineNote = (i: number) => {
+			const is = issuesOf(i);
+			return is.length ? `Line ${i + 1}: ${is.map((x) => issueText[x] ?? x).join(', ')}` : `Line ${i + 1}`;
+		};
+		const ranked = [
+			cues.flatMap((_, i) => (issuesOf(i).includes('meaning') ? [i] : [])),
+			cues.flatMap((_, i) => (issuesOf(i).includes('unmatched') && !issuesOf(i).includes('meaning') ? [i] : [])),
+			cues.flatMap((_, i) => (issuesOf(i).length && !issuesOf(i).some(isWarning) ? [i] : []))
+		];
+		const doubtful: number[] = [];
+		for (const group of ranked) {
+			const want = 3 - doubtful.length;
+			if (want <= 0) break;
+			const step = group.length / want;
+			for (let k = 0; k < Math.min(want, group.length); k++) doubtful.push(group[Math.floor(k * step + step / 2)]);
+		}
+		const mid = Math.floor(cues.length / 2);
+		const all: Moment[] = [
+			{ at: cues[0].start, label: 'Start', note: lineNote(0) },
+			...doubtful.map((i) => ({ at: cues[i].start, label: `Doubtful · line ${i + 1}`, note: lineNote(i) })),
+			{ at: cues[mid].start, label: 'Middle', note: lineNote(mid) },
+			{ at: cues.at(-1)!.start, label: 'End', note: lineNote(cues.length - 1) }
+		].sort((a, b) => a.at - b.at);
+		// Two moments in the same 30 seconds are one clip: the first one stays.
+		const kept: Moment[] = [];
+		for (const m of all) if (!kept.some((x) => Math.abs(x.at - m.at) < 30_000)) kept.push(m);
+		return kept;
+	});
+	// What the summary can mark: an AI checks upload not checked yet, or a track without a reference.
+	const checkMark = $derived.by(() => {
+		if (!openTrack) return null;
+		const d = draftOf(openTrack);
+		const track = openTrack;
+		if (d && d.written_by === 'ai_checks' && !d.checked_at) return { label: 'Keep this track · checked by me', run: () => keep(d) };
+		if (!hasRef && info?.validated !== track.id) return { label: 'Mark this track as validated (checked by you)', run: () => validate(track.id) };
+		return null;
+	});
 
 	// Find subtitles for this item (#121, #136): the list's plan sheet, for one item.
 	let autoPlan = $state(false);
@@ -767,6 +810,10 @@
 				{#if openTrack}
 					<span>Sync <b>{chipScore(openTrack)}</b> · {openTrack.selected ? 'in Plex, selected' : 'in Plex'} · {origin(openTrack).label}</span>
 					<span class="flex-1"></span>
+					{#if view && moments.length}
+						<button type="button" class="btn-sticker px-2 py-0.5 text-xs font-semibold" disabled={busy} onclick={() => (checkVideo = true)}
+							title="A final check on the real video: the start, the doubtful lines, the middle and the end. Nothing goes to Plex.">▶ Check on video…</button>
+					{/if}
 					{#if openTrack.can_auto_sync}
 						<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5 text-xs" disabled={busy} onclick={() => upload(openTrack!.id, true)}
 							title="Plex re-times the track from its voice-activity analysis of the audio">Plex sync</button>
@@ -988,6 +1035,10 @@
 						{#if view.draft.ai_checked_at && aiBusy !== 'match'}<span class="text-xs font-normal text-muted">Last check: {view.draft.ai_mismatches.length ? `${view.draft.ai_mismatches.length} sampled line${view.draft.ai_mismatches.length === 1 ? '' : 's'} don't match` : 'every sampled line matches'}</span>{/if}
 					</button>
 				{/if}
+				{#if moments.length}
+					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => (checkVideo = true)} disabled={busy}
+						title="A final check on the real video before or after saving: the start, the doubtful lines, the middle and the end. Nothing goes to Plex.">▶ Check on video…</button>
+				{/if}
 				<a class="btn-sticker bg-card text-ink px-3 py-1" href="{base}/drafts/{view.draft.id}/file" download onclick={download}>Download .srt</a>
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={openSave} disabled={busy}>Save to Plex…</button>
 			</span>
@@ -1175,6 +1226,11 @@
 {#if checkPlan && item}
 	<PlanSheet title="✦ Check with AI · 1 {item.show ? 'episode' : 'item'}" subtitle={planLabel} mode="check"
 		items={[{ rating_key: key, lang, state: 'synced', label: planLabel }]} onclose={() => (checkPlan = false)} />
+{/if}
+{#if checkVideo && view && moments.length}
+	<ClipDialog itemKey={key} version={Math.max(0, version)} {moments} reference={view.draft.reference} {cues}
+		refLabel={langName(streams.find((s) => s.id === view?.draft.reference_id)?.language ?? '') || 'Reference'} label={langName(lang)}
+		onnudge={isAIDraft ? undefined : shiftRange} validateLabel={checkMark?.label} onvalidate={checkMark?.run} onclose={() => (checkVideo = false)} />
 {/if}
 {#if watchAt !== null && view}
 	<ClipDialog itemKey={key} version={Math.max(0, version)} at={watchAt} reference={view.draft.reference} {cues}

@@ -349,8 +349,10 @@
 	{#if selected !== null && cues[selected]}
 		<p class="mt-2 flex flex-wrap items-center gap-2 text-sm"><span><b>Selected: line {selected + 1}</b> · {plain(cues[selected].text)} · {precise(cues[selected].start)} → {precise(cues[selected].end)}</span>
 			{#if onwatch}<button type="button" class="btn-sticker px-2 py-0.5 text-xs font-semibold" onclick={() => onwatch(cues[selected!].start)}>▶ Watch this moment</button>{/if}</p>
-	{:else if onwatch && span !== 0}
-		<p class="mt-2 text-sm"><button type="button" class="btn-sticker px-2 py-0.5 text-xs font-semibold" onclick={() => onwatch(start + 5_000)}>▶ Watch this moment</button></p>
+	{:else if onwatch}
+		<!-- #168: also in the whole-film view, where it plays the window's first line -->
+		<p class="mt-2 text-sm"><button type="button" class="btn-sticker px-2 py-0.5 text-xs font-semibold"
+			onclick={() => onwatch(span !== 0 ? start + 5_000 : (cues.find((c) => c.start >= start)?.start ?? start + 5_000))}>▶ Watch this moment</button></p>
 	{/if}
 	<p class="mt-2 text-xs text-muted">
 		Hover any block for its whole line · drag a {label} block to move it, its edges to re-time it (or focus it and use ← →, Shift: 1 s) ·

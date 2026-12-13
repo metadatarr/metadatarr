@@ -202,8 +202,15 @@ type PMS struct {
 	// ItemRequests counts /library/metadata/{key} requests.
 	ItemRequests int
 	// Clips lists the offsets of the clip streams started (#125).
-	Clips  []string
-	writes []string
+	Clips []string
+	// ClipStops lists the clip sessions stopped (#148).
+	ClipStops []string
+	// liveClips are the clip sessions started and not stopped: like a real
+	// Plex (#148), a start while one is alive answers HTTP 400 until a
+	// decision call is made for the new session.
+	liveClips map[string]bool
+	decided   map[string]bool
+	writes    []string
 }
 
 // Upload is an image uploaded to the server.
@@ -276,8 +283,44 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 			http.NotFound(w, r)
 			return
 		}
+		p.mu.Lock()
+		busy := len(p.liveClips) > 0 && !p.decided[q.Get("session")]
+		if !busy {
+			if p.liveClips == nil {
+				p.liveClips = map[string]bool{}
+			}
+			p.liveClips[q.Get("session")] = true
+		}
+		p.mu.Unlock()
+		if busy {
+			http.Error(w, "Bad Request", http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nsession/%s/base/index.m3u8\n", q.Get("session"))
+	}))
+	mux.HandleFunc("GET /video/:/transcode/universal/decision", p.auth(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		if p.decided == nil {
+			p.decided = map[string]bool{}
+		}
+		p.decided[r.URL.Query().Get("session")] = true
+		p.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"MediaContainer":{"generalDecisionCode":1000}}`))
+	}))
+	mux.HandleFunc("GET /video/:/transcode/universal/stop", p.auth(func(w http.ResponseWriter, r *http.Request) {
+		session := r.URL.Query().Get("session")
+		p.mu.Lock()
+		live := p.liveClips[session]
+		delete(p.liveClips, session)
+		if live {
+			p.ClipStops = append(p.ClipStops, session)
+		}
+		p.mu.Unlock()
+		if !live {
+			http.NotFound(w, r)
+		}
 	}))
 	mux.HandleFunc("GET /video/:/transcode/universal/session/{session}/base/{file}", p.auth(func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("file") {
@@ -337,6 +380,31 @@ func (p *PMS) ClipsSoFar() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.Clips)
+}
+
+// ClipStopsSoFar returns ClipStops, safe to call while the server runs.
+func (p *PMS) ClipStopsSoFar() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.ClipStops)
+}
+
+// AddLiveClip adds a clip session Metadatarr did not start (one from before
+// its restart), which makes the next start answer HTTP 400 (#148).
+func (p *PMS) AddLiveClip(session string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.liveClips == nil {
+		p.liveClips = map[string]bool{}
+	}
+	p.liveClips[session] = true
+}
+
+// LiveClips counts the clip sessions started and not stopped.
+func (p *PMS) LiveClips() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.liveClips)
 }
 
 // ItemRequestsSoFar returns ItemRequests, safe to call while the server runs.

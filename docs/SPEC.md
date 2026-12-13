@@ -1211,7 +1211,8 @@ the source of an **AI translation** (#20).
   zoom out, Ctrl + wheel zooms, Shift + wheel moves. Blocks wide enough show
   their **text**; a hover shows the whole line and its times; the selected line
   is named under the lanes, with **▶ Watch this moment** (#125, storyboard
-  03e, as the iOS app's clip; also under a zoomed view with no line selected):
+  03e, as the iOS app's clip; also under a zoomed view with no line selected,
+  and in the whole-film view, where it plays the first line, #168):
   a dialog plays 30 s of the real video from 5 s before the line, the reference
   line on top (blue, can be hidden) and the draft's line at the bottom, drawn
   over the picture from the film's time, with "−0.5 s / +0.5 s" moving the
@@ -1224,7 +1225,24 @@ the source of an **AI translation** (#20).
   segments, only for a session this server started for that item; playlist
   URIs are rewritten to those routes without the token, which never reaches the
   browser. Read-only for the library. The browser plays it natively or with
-  hls.js (loaded only for the dialog). The review queue and an AI job's page show the same view, with the same button (#147, storyboard 06a–06d), the clip on the version that holds the draft's reference track; an AI translation, which has no Sync view (its timing is the reference's), offers it in the selected line's card, and its dialog has no nudge buttons. Then a
+  hls.js (loaded only for the dialog). **One clip at a time** (#148): starting
+  a clip first stops the sessions still alive (`GET
+  /video/:/transcode/universal/stop?session=`), closing the dialog stops its
+  item's (`DELETE /api/items/{key}/clip`), and a start Plex still refuses with
+  HTTP 400 is retried once after Plex's `/video/:/transcode/universal/decision`
+  (as Plex Web does). **▶ Check on video…** (#168, storyboard 11a–11c), the
+  final check on the real video: on the item page's Subtitles tab, next to
+  "Save to Plex…" and on the open Plex track's row (a track already in Plex
+  too), the same dialog over a few moments in film order: the start (first
+  line), up to 3 doubtful lines spread over the film (AI meaning mismatch
+  first, then no reference line, then the other issues), the middle and the
+  end (last line), moments in the same 30 s merged. Chips name each moment
+  (✓ once checked); Previous / Next, "✓ Looks right · next"; a moment Plex
+  can't stream offers Try again / Skip. The last one opens a summary ("5 of 6
+  moments look right", Watch again, Done) whose checkbox marks the track as
+  checked when it can be: an AI checks upload not checked yet ("Keep · checked
+  by me") or a track without a reference ("Mark as validated"), both local.
+  Nothing goes to Plex from the check. The review queue and an AI job's page show the same view, with the same button (#147, storyboard 06a–06d), the clip on the version that holds the draft's reference track; an AI translation, which has no Sync view (its timing is the reference's), offers it in the selected line's card, and its dialog has no nudge buttons. Then a
   side-by-side line list (time, with the downloaded time and the shift under
   it when they differ, reference text, proposed text, issues). The list
   follows the timeline's window ("142 lines between 12:33 and 22:57"): **5
