@@ -956,9 +956,10 @@ the source of an **AI translation** (#20).
   …/subtitles/translate` `{"lang", "reference": 0, "read_images", "auto_write":
   true}`; the `ai_subtitle_batch` setting picks the mode), and the page opens
   Jobs. **Written without a review** (#119): with `auto_write`, a finished
-  translation whose AI checks score (the share of its translated lines the
-  pipeline's Go checks leave unflagged, run again on its texts, so a reused
-  translation is checked too; its timing is the reference's own) reaches
+  translation whose AI checks score (#158: the same score as a download, below
+  "AI checks score": its sync against the reference and the AI match check's
+  confidence, stored on its draft and shown on the job page; a failed check
+  leaves it for review) reaches
   `subtitle_ai_checks_min` is uploaded like a download with AI checks
   ("Written by AI checks", with that score); the others, and every one with
   "Send every one to Review instead" (no `auto_write`), wait in Review. The
@@ -1100,7 +1101,8 @@ the source of an **AI translation** (#20).
   subtitle at all (#69), a copy shifted by +5 s came back exactly on time
   (every line −5.000 s), and the unshifted file was left unchanged.
 - **AI checks score** (#84; the iOS app calls the batch "Download with AI checks"): one
-  number for a downloaded file timed against a reference, from the quality
+  number for a downloaded file or a finished AI translation (#158: the same formula
+  everywhere) timed against a reference, from the quality
   score below (sync) and the AI match check's confidence (0–1, as a
   percentage): their mean, rounded half away from zero. A `partial` verdict
   caps it at 84; a `wrong_file` verdict rejects the file and the next search

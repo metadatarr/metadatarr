@@ -299,7 +299,7 @@ var Definitions = []Definition{
 		Key:         KeySubtitleAIChecksMin,
 		Env:         "METADATARR_SUBTITLE_AI_CHECKS_MIN",
 		Default:     "85",
-		Description: "AI checks: the score from which a subtitle is written to Plex without a review (70–100): a download from Find subtitles (sync and the AI's confidence that the lines are the same), or an AI translation started from the list (the share of its lines the checks leave unflagged). Below it, the file waits for review.",
+		Description: "AI checks: the score from which a subtitle is written to Plex without a review (70–100): a download from Find subtitles or an AI translation started from the list, scored the same way: its sync and the AI's confidence that its lines are the same as the reference. Below it, the file waits for review.",
 		Validate:    intBetween(70, 100),
 	},
 	{

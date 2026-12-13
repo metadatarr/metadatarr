@@ -176,8 +176,16 @@ func (s *Server) jobDetailView(ctx context.Context, j ai.Job) (jobView, error) {
 	if j.Kind == ai.JobKindLab || j.State != ai.JobReady {
 		return v, nil
 	}
-	score := j.ChecksScore()
-	v.ChecksScore, v.ChecksMin = &score, s.aiChecksMin(ctx)
+	v.ChecksMin = s.aiChecksMin(ctx)
+	score := -1
+	if j.DraftID != "" {
+		if states, err := s.subtitles.DraftStates(ctx, []string{j.DraftID}); err == nil {
+			if st, ok := states[j.DraftID]; ok && st.AIScore >= 0 {
+				score = st.AIScore
+				v.ChecksScore = &score
+			}
+		}
+	}
 	if v.AutoWrite && v.Outcome == outcomeInReview {
 		for _, l := range slices.Backward(j.Log) {
 			if slices.ContainsFunc(heldNotes, func(p string) bool { return strings.HasPrefix(l.Msg, p) }) {
@@ -185,7 +193,7 @@ func (s *Server) jobDetailView(ctx context.Context, j ai.Job) (jobView, error) {
 				break
 			}
 		}
-		if v.Held == "" && score < v.ChecksMin {
+		if v.Held == "" && score >= 0 && score < v.ChecksMin {
 			v.Held = fmt.Sprintf("left for review: AI checks %d < %d", score, v.ChecksMin)
 		}
 	}

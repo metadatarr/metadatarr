@@ -672,6 +672,12 @@ func (s *Server) aiCheckDraft(ctx context.Context, st *studio, it *subtitles.Bat
 	if err != nil {
 		return ai.Verdict{}, err
 	}
+	return s.aiCheckOf(ctx, st, d)
+}
+
+// aiCheckOf asks the model whether a sample of the draft's lines are the
+// same film or episode as its reference (spec §8 "AI checks score").
+func (s *Server) aiCheckOf(ctx context.Context, st *studio, d subtitles.Draft) (ai.Verdict, error) {
 	pairs := checkPairs(d, subtitles.Analyze(d.Reference, d.Cues))
 	if len(pairs) < 5 {
 		return ai.Verdict{}, errors.New("too few lines line up with the reference")

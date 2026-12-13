@@ -119,7 +119,7 @@
 	{#if mode === 'translate'}
 		<p class="mt-3 text-sm">From the reference track, with your subtitle models, then checked line by line.</p>
 		<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
-			{#if !reviewAll}Goes to Plex on its own when the translation <b>passes the AI checks</b> (85 or more of every 100 lines unflagged).
+			{#if !reviewAll}Goes to Plex on its own when the translation <b>passes the AI checks</b> (an AI checks score of 85 or more: its sync and the AI's confidence that it says what the reference says).
 				The others wait in Review, flagged lines first.
 			{:else}Every translation waits in Review, flagged lines first.{/if}
 		</p>
