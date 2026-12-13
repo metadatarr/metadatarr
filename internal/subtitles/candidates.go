@@ -35,6 +35,9 @@ type Candidate struct {
 	// NameOther or NameUnknown, with NameSays the reason ("S03E05").
 	NameCheck string `json:"name_check,omitempty"`
 	NameSays  string `json:"name_says,omitempty"`
+	// ByID: OpenSubtitles.com found it under the item's or its show's ids
+	// (not a free-text query), so its name is not checked for the show.
+	ByID bool `json:"by_id,omitempty"`
 }
 
 var mediaExt = map[string]bool{"srt": true, "ass": true, "ssa": true, "vtt": true, "sub": true,

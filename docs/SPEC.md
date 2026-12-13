@@ -1050,8 +1050,17 @@ the source of an **AI translation** (#20).
     release name names another episode or season (`S03E05`, `3x05`,
     `Season 2`) or, for a film, a year more than one year off (a year in the
     title doesn't count) is never downloaded, unless it matches the file's
-    hash; when every result does, the item is skipped ("every result names
-    another episode or film (S03E05, 1984)");
+    hash; so is, for an episode, one whose words before its number share
+    none with the show's title, original title or sort title ("The.Pitt.S01E06"
+    for another show, #172), except an OpenSubtitles.com result found under
+    the episode's or its show's ids. When every Plex result is rejected that way
+    and OpenSubtitles.com is configured, the item goes on there, as when Plex
+    finds nothing; when every result is, the item is skipped ("every result
+    names another episode, show or film (S03E05, The Pitt, 1984)");
+  - an episode without IMDb/TMDB ids of its own is searched on
+    OpenSubtitles.com by its show's ids with its season and episode numbers
+    first (a free-text query on the file name only when that finds nothing:
+    it matches the same episode number of any show, #172);
   - Plex's subtitle search and its download request are given up after
     **20 s** (with its subtitle quota used up, Plex can hang for minutes); a
     Plex-search batch then goes on with OpenSubtitles.com for that item when
