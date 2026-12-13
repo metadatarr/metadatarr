@@ -133,6 +133,14 @@ func skip(it *subtitles.BatchItem, reason string) time.Time {
 // for one item and keeps the best as a draft. It returns when the
 // OpenSubtitles.com quota resets if it ran out (the item stays pending).
 func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, source, mode string, aiFix bool) time.Time {
+	step := func(what string) { // shown on the job page while it runs (#174)
+		it.Step = what
+		if err := s.subtitles.SetBatchStep(ctx, it.RatingKey, what); err != nil {
+			slog.Warn("subtitle batch: step", "item", it.RatingKey, "err", err)
+		}
+	}
+	defer func() { it.Step = "" }()
+	step("Reading the reference subtitle")
 	d, err := s.checks.Detail(ctx, it.RatingKey)
 	if errors.Is(err, checks.ErrItemNotFound) {
 		return skip(it, "no longer in the library")
@@ -175,6 +183,7 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 	var fetch func(subtitles.Candidate) ([]byte, string, int, time.Time, error)
 	if source == subtitles.BatchFromPlex {
 		var err error
+		step("Searching Plex")
 		if cands, err = s.searchPlexSubtitles(ctx, st, it.Lang); err != nil {
 			slog.Warn("subtitle batch: plex search", "item", it.RatingKey, "err", err)
 			if !s.openSubtitlesConfigured(ctx) {
@@ -190,6 +199,7 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 	var c *opensubtitles.Client
 	useOpenSubtitles := func() bool { // false: the item is skipped
 		var err error
+		step("Searching OpenSubtitles.com")
 		if c, err = s.opensubs.Client(ctx); err != nil {
 			skip(it, "OpenSubtitles.com is not configured")
 			return false
@@ -211,9 +221,24 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 	work := s.releaseWork(ctx, st, m)
 	var found int
 	var others []string
+	before := it.Results // outcomes kept across a pause (quota)
+	it.Results, it.Searched = nil, ""
 	keepSame := func() {
 		subtitles.CheckReleaseNames(cands, work)
+		subtitles.Rank(cands, file.release, file.fps)
 		found = len(cands)
+		it.Searched = joinNonEmpty(" · ", it.Searched, searchedOn(source, cands))
+		for _, c := range cands {
+			r := subtitles.BatchResult{Source: c.Source, ID: c.ID, Release: cmp.Or(c.Release, c.FileName), Outcome: subtitles.ResultNotTried}
+			if c.NameCheck == subtitles.NameOther && !c.HashMatch {
+				r.Why = nameSaysWhy(c.NameSays)
+			}
+			if i := slices.IndexFunc(before, func(b subtitles.BatchResult) bool { return b.Source == r.Source && b.ID == r.ID }); i >= 0 &&
+				before[i].Outcome != subtitles.ResultNotTried {
+				r = before[i]
+			}
+			it.Results = append(it.Results, r)
+		}
 		cands = slices.DeleteFunc(cands, func(c subtitles.Candidate) bool {
 			if c.NameCheck == subtitles.NameOther && !c.HashMatch {
 				if !slices.Contains(others, c.NameSays) {
@@ -256,7 +281,9 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 			return data, "OpenSubtitles: " + name, 0, time.Time{}, err
 		}
 	}
-	subtitles.Rank(cands, file.release, file.fps)
+	if plexFailed != "" {
+		it.Searched = joinNonEmpty(" · ", "Plex: "+plexFailed, it.Searched)
+	}
 	if len(cands) == 0 {
 		switch {
 		case found > 0:
@@ -280,8 +307,34 @@ func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, 
 		}
 	}()
 	rejected := 0 // files the AI check found to be for another film or episode
+	mark := func(c subtitles.Candidate, outcome, why string, score int) {
+		for j := range it.Results {
+			if r := &it.Results[j]; r.Source == c.Source && r.ID == c.ID {
+				r.Outcome, r.Why, r.Score = outcome, why, score
+			}
+		}
+	}
+	markBest := func(outcome, why string) {
+		for j := range it.Results {
+			if r := &it.Results[j]; r.Outcome == subtitles.ResultBest {
+				r.Outcome, r.Why = outcome, cmp.Or(why, r.Why)
+			}
+		}
+	}
+	defer func() { // what was not tried, and why
+		good := it.Status == subtitles.BatchKept || it.Status == subtitles.BatchWritten || it.Score >= st.threshold
+		for j := range it.Results {
+			if r := &it.Results[j]; r.Outcome == subtitles.ResultNotTried && r.Why == "" {
+				r.Why = "only the " + strconv.Itoa(batchTries) + " best-ranked results are tried"
+				if good {
+					r.Why = "a good one was found first"
+				}
+			}
+		}
+	}()
 retry:
 	for i := it.Tried; i < min(batchTries, len(cands)) && it.Score < st.threshold; i++ {
+		step("Downloading result " + strconv.Itoa(i+1) + " of " + strconv.Itoa(min(batchTries, len(cands))))
 		data, name, streamID, pause, err := fetch(cands[i])
 		if !pause.IsZero() {
 			return pause
@@ -298,6 +351,8 @@ retry:
 					_ = s.subtitles.Delete(ctx, it.RatingKey, it.DraftID) // not needed any more
 				}
 				it.Status, it.Reason, it.DraftID, it.Score, it.Release = subtitles.BatchKept, "", "", score, name
+				markBest(subtitles.ResultTried, "a better one was found")
+				mark(cands[i], subtitles.ResultKept, "in sync as Plex downloaded it: kept in Plex", score)
 				return time.Time{}
 			}
 		}
@@ -308,19 +363,23 @@ retry:
 				if ae, ok := errors.AsType[*apiError](deleteStreamError(derr)); ok {
 					msg = ae.msg
 				}
+				mark(cands[i], subtitles.ResultFailed, "out of sync, and Plex refused to delete it", 0)
 				return skip(it, "a subtitle Plex downloaded is out of sync and could not be deleted: "+msg)
 			}
 		}
 		if err != nil {
 			slog.Warn("subtitle batch: download", "item", it.RatingKey, "candidate", cands[i].ID, "err", err)
+			mark(cands[i], subtitles.ResultFailed, "the download failed", 0)
 			continue
 		}
 		if perr != nil {
+			mark(cands[i], subtitles.ResultFailed, "the file could not be read as a subtitle", 0)
 			continue
 		}
 		cues, fit := subtitles.Align(ref, raw)
 		score := subtitles.Analyze(ref, cues).Score
 		if it.DraftID != "" && score <= it.Score {
+			mark(cands[i], subtitles.ResultTried, "re-timed: "+strconv.Itoa(score)+" % in sync, not better than the best", score)
 			continue
 		}
 		draft := subtitles.Draft{RatingKey: it.RatingKey, Lang: it.Lang, Source: name, ReferenceID: refID,
@@ -334,11 +393,14 @@ retry:
 		}
 		it.DraftID, it.Score, it.Release = draft.ID, score, cands[i].Release
 		it.AIScore, it.AIVerdict, it.AIReason = -1, "", ""
+		markBest(subtitles.ResultTried, "a better one was found")
+		mark(cands[i], subtitles.ResultBest, "re-timed: "+strconv.Itoa(score)+" % in sync", score)
 		if err := s.subtitles.UpdateBatchItem(ctx, *it); err != nil { // kept across a pause or a restart
 			slog.Error("update subtitle batch item", "err", err)
 		}
 	}
 	if mode == subtitles.BatchAIChecks && it.DraftID != "" && it.AIScore < 0 {
+		step("AI check")
 		v, err := s.aiCheckDraft(ctx, st, it)
 		switch {
 		case err != nil:
@@ -348,6 +410,7 @@ retry:
 			// Rejected: the next search result is tried (spec §8 "AI checks score").
 			_ = s.subtitles.Delete(ctx, it.RatingKey, it.DraftID)
 			it.DraftID, it.Score, it.Release = "", 0, ""
+			markBest(subtitles.ResultRejected, "AI check: "+v.Reason)
 			rejected++
 			if it.Tried < min(batchTries, len(cands)) {
 				goto retry
@@ -355,6 +418,7 @@ retry:
 			return skip(it, "the AI check says every file found is for another film or episode ("+v.Reason+")")
 		default:
 			if aiFix { // the score is counted on the fixed file (#155)
+				step("AI fix of doubtful lines")
 				s.batchFix(ctx, st, it)
 			}
 			it.AIScore, it.AIVerdict, it.AIReason = subtitles.AIChecksScore(it.Score, v.Kind, v.Confidence), v.Kind, v.Reason
@@ -365,11 +429,13 @@ retry:
 				it.AIReason = "scored " + strconv.Itoa(it.AIScore) + " but Plex refused the upload: review it"
 			} else {
 				it.Status, it.Reason = subtitles.BatchWritten, ""
+				markBest(subtitles.ResultWritten, "")
 				return time.Time{}
 			}
 		}
 	}
 	if aiFix && mode != subtitles.BatchAIChecks && it.DraftID != "" {
+		step("AI fix of doubtful lines")
 		s.batchFix(ctx, st, it)
 	}
 	switch {
@@ -384,6 +450,40 @@ retry:
 		it.Reason = "best of " + strconv.Itoa(it.Tried) + " candidates scores " + strconv.Itoa(it.Score) + " %, below " + strconv.Itoa(st.threshold) + " %"
 	}
 	return time.Time{}
+}
+
+// searchedOn says where an item was searched and how many results came back.
+func searchedOn(source string, cands []subtitles.Candidate) string {
+	if source == subtitles.BatchFromPlex {
+		return "Plex: " + strconv.Itoa(len(cands))
+	}
+	how := "by words: no id matched"
+	switch {
+	case len(cands) == 0:
+		how = ""
+	case slices.ContainsFunc(cands, func(c subtitles.Candidate) bool { return c.ByID && !c.HashMatch }):
+		how = "by ids"
+	case slices.ContainsFunc(cands, func(c subtitles.Candidate) bool { return c.HashMatch }):
+		how = "by file hash"
+	}
+	return joinNonEmpty(", ", "OpenSubtitles.com: "+strconv.Itoa(len(cands)), how)
+}
+
+// nameSaysWhy turns a release-name verdict's reason into why a result was not tried.
+func nameSaysWhy(says string) string {
+	switch {
+	case strings.HasPrefix(says, "S") && strings.Contains(says, "E") && len(says) >= 6 && says[1] >= '0' && says[1] <= '9':
+		return "names another episode (" + says + ")"
+	case strings.HasPrefix(says, "season "):
+		return "names another " + says
+	case len(says) == 4 && strings.Trim(says, "0123456789") == "":
+		return "names another year (" + says + ")"
+	}
+	return "names another show (" + says + ")"
+}
+
+func joinNonEmpty(sep string, parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), sep)
 }
 
 // withPlexFailure puts why Plex's search was given up in front of reason.
@@ -500,6 +600,22 @@ func (s *Server) handleSubtitleBatch(w http.ResponseWriter, r *http.Request) {
 // (body {"keys": [...], "source": "opensubtitles"|"plex"}, those still without a
 // subtitle in their library's language), replacing a finished batch. Only the
 // "plex" source writes to Plex (see above).
+// handleSubtitleBatchResults lists an item's search results in the job,
+// with what happened to each (#174, storyboard 13b).
+func (s *Server) handleSubtitleBatchResults(w http.ResponseWriter, r *http.Request) {
+	it, err := s.subtitles.BatchResults(r.Context(), r.PathValue("key"))
+	if err != nil {
+		slog.Error("subtitle batch results", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the results")
+		return
+	}
+	if it.Status == "" {
+		writeError(w, http.StatusNotFound, "this item is not in the Find subtitles job")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"searched": it.Searched, "results": it.Results})
+}
+
 func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var body struct {

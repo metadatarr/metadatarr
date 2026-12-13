@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 )
 
@@ -47,6 +48,13 @@ type BatchItem struct {
 	AIReason  string `json:"ai_reason"`
 	// SavedAt is when the draft was uploaded to Plex ("" = not yet).
 	SavedAt string `json:"saved_at"`
+	// Step says what the job is doing on the item now ("" when not running on it, #174).
+	Step string `json:"step"`
+	// Searched says where and how it was searched ("Plex: 9 · OpenSubtitles.com: 49, by the file name").
+	Searched string `json:"searched"`
+	// ResultCount is len(Results); GetBatch fills only it, BatchResults the list.
+	ResultCount int           `json:"result_count"`
+	Results     []BatchResult `json:"results,omitempty"`
 	// From the scan.
 	Type         string `json:"type"`
 	Title        string `json:"title"`
@@ -54,6 +62,27 @@ type BatchItem struct {
 	ShowTitle    string `json:"show_title,omitempty"`
 	SeasonIndex  int    `json:"season_index,omitempty"`
 	EpisodeIndex int    `json:"episode_index,omitempty"`
+}
+
+// Outcomes of a search result in a batch item (#174).
+const (
+	ResultNotTried = "not_tried" // Why says why (names another show, a good one was found first…)
+	ResultFailed   = "failed"    // could not be downloaded or read
+	ResultTried    = "tried"     // downloaded and re-timed, Score; not the best
+	ResultRejected = "rejected"  // the AI check says it is for another film or episode
+	ResultBest     = "best"      // the item's draft
+	ResultKept     = "kept"      // Plex's copy in sync, kept on the item
+	ResultWritten  = "written"   // uploaded to Plex by the AI checks
+)
+
+// BatchResult is one search result of a batch item and what happened to it.
+type BatchResult struct {
+	Source  string `json:"source"`
+	ID      string `json:"id"`
+	Release string `json:"release"`
+	Outcome string `json:"outcome"`
+	Why     string `json:"why,omitempty"`
+	Score   int    `json:"score"` // sync %, once tried
 }
 
 // Batch is the current job ("" State: none).
@@ -104,7 +133,7 @@ func (s *Store) GetBatch(ctx context.Context) (Batch, error) {
 		return b, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT b.rating_key, b.lang, b.status, b.reason, b.draft_id, b.release, b.score, b.tried,
-			b.ai_score, b.ai_verdict, b.ai_reason, COALESCE(d.saved_at, ''), i.type, i.title, i.year, COALESCE(gp.title, ''), i.season_index, i.episode_index
+			b.ai_score, b.ai_verdict, b.ai_reason, COALESCE(d.saved_at, ''), b.step, b.searched, json_array_length(b.results), i.type, i.title, i.year, COALESCE(gp.title, ''), i.season_index, i.episode_index
 		FROM subtitle_batch_items b
 		JOIN items i ON i.rating_key = b.rating_key
 		LEFT JOIN items p ON i.type = 'episode' AND p.rating_key = i.parent_key
@@ -118,7 +147,7 @@ func (s *Store) GetBatch(ctx context.Context) (Batch, error) {
 	for rows.Next() {
 		var it BatchItem
 		if err := rows.Scan(&it.RatingKey, &it.Lang, &it.Status, &it.Reason, &it.DraftID, &it.Release, &it.Score, &it.Tried,
-			&it.AIScore, &it.AIVerdict, &it.AIReason, &it.SavedAt, &it.Type, &it.Title, &it.Year, &it.ShowTitle, &it.SeasonIndex, &it.EpisodeIndex); err != nil {
+			&it.AIScore, &it.AIVerdict, &it.AIReason, &it.SavedAt, &it.Step, &it.Searched, &it.ResultCount, &it.Type, &it.Title, &it.Year, &it.ShowTitle, &it.SeasonIndex, &it.EpisodeIndex); err != nil {
 			return b, err
 		}
 		b.Items = append(b.Items, it)
@@ -135,22 +164,59 @@ func (s *Store) SetBatchState(ctx context.Context, state, pausedUntil string) er
 // NextBatchItem returns the first pending item (ok false when none is left).
 func (s *Store) NextBatchItem(ctx context.Context) (BatchItem, bool, error) {
 	var it BatchItem
-	err := s.db.QueryRowContext(ctx, `SELECT rating_key, lang, status, reason, draft_id, release, score, tried, ai_score, ai_verdict, ai_reason
+	var results string
+	err := s.db.QueryRowContext(ctx, `SELECT rating_key, lang, status, reason, draft_id, release, score, tried, ai_score, ai_verdict, ai_reason,
+			searched, results
 		FROM subtitle_batch_items WHERE status = ? ORDER BY position LIMIT 1`, BatchPending).
 		Scan(&it.RatingKey, &it.Lang, &it.Status, &it.Reason, &it.DraftID, &it.Release, &it.Score, &it.Tried,
-			&it.AIScore, &it.AIVerdict, &it.AIReason)
+			&it.AIScore, &it.AIVerdict, &it.AIReason, &it.Searched, &results)
 	if errors.Is(err, sql.ErrNoRows) {
 		return it, false, nil
+	} else if err != nil {
+		return it, false, err
 	}
-	return it, err == nil, err
+	_ = json.Unmarshal([]byte(results), &it.Results) // kept across a pause; unreadable: searched again
+	it.ResultCount = len(it.Results)
+	return it, true, nil
 }
 
-// UpdateBatchItem stores an item's progress.
+// UpdateBatchItem stores an item's progress, its step and its results.
 func (s *Store) UpdateBatchItem(ctx context.Context, it BatchItem) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE subtitle_batch_items SET status = ?, reason = ?, draft_id = ?, release = ?, score = ?, tried = ?,
-		ai_score = ?, ai_verdict = ?, ai_reason = ? WHERE rating_key = ?`,
-		it.Status, it.Reason, it.DraftID, it.Release, it.Score, it.Tried, it.AIScore, it.AIVerdict, it.AIReason, it.RatingKey)
+	if it.Results == nil {
+		it.Results = []BatchResult{}
+	}
+	results, err := json.Marshal(it.Results)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE subtitle_batch_items SET status = ?, reason = ?, draft_id = ?, release = ?, score = ?, tried = ?,
+		ai_score = ?, ai_verdict = ?, ai_reason = ?, step = ?, searched = ?, results = ? WHERE rating_key = ?`,
+		it.Status, it.Reason, it.DraftID, it.Release, it.Score, it.Tried, it.AIScore, it.AIVerdict, it.AIReason,
+		it.Step, it.Searched, string(results), it.RatingKey)
 	return err
+}
+
+// SetBatchStep stores what the job is doing on an item now.
+func (s *Store) SetBatchStep(ctx context.Context, ratingKey, step string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE subtitle_batch_items SET step = ? WHERE rating_key = ?`, step, ratingKey)
+	return err
+}
+
+// BatchResults returns an item's search results ("" status: not in the batch).
+func (s *Store) BatchResults(ctx context.Context, ratingKey string) (BatchItem, error) {
+	var it BatchItem
+	var results string
+	err := s.db.QueryRowContext(ctx, `SELECT rating_key, lang, status, searched, results FROM subtitle_batch_items WHERE rating_key = ?`, ratingKey).
+		Scan(&it.RatingKey, &it.Lang, &it.Status, &it.Searched, &results)
+	if errors.Is(err, sql.ErrNoRows) {
+		return it, nil
+	} else if err != nil {
+		return it, err
+	}
+	it.Results = []BatchResult{}
+	err = json.Unmarshal([]byte(results), &it.Results)
+	it.ResultCount = len(it.Results)
+	return it, err
 }
 
 // RetryBatchItems puts the skipped items among keys back in the queue; it
@@ -158,7 +224,8 @@ func (s *Store) UpdateBatchItem(ctx context.Context, it BatchItem) error {
 func (s *Store) RetryBatchItems(ctx context.Context, keys []string) (int, error) {
 	n := 0
 	for _, k := range keys {
-		res, err := s.db.ExecContext(ctx, `UPDATE subtitle_batch_items SET status = ?, reason = '', tried = 0, ai_score = -1, ai_verdict = '', ai_reason = ''
+		res, err := s.db.ExecContext(ctx, `UPDATE subtitle_batch_items SET status = ?, reason = '', tried = 0, ai_score = -1, ai_verdict = '', ai_reason = '',
+			step = '', searched = '', results = '[]'
 			WHERE rating_key = ? AND status = ?`, BatchPending, k, BatchSkipped)
 		if err != nil {
 			return n, err

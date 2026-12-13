@@ -90,6 +90,12 @@ func (q Query) Values() url.Values {
 	}
 	if v.Get("imdb_id") == "" && v.Get("tmdb_id") == "" && v.Get("parent_imdb_id") == "" && v.Get("parent_tmdb_id") == "" {
 		set("query", q.Text)
+		if v.Get("query") != "" && q.Season > 0 { // a search by hand for an episode (#174)
+			set("season_number", strconv.Itoa(q.Season))
+			if q.Episode > 0 {
+				set("episode_number", strconv.Itoa(q.Episode))
+			}
+		}
 	}
 	return v
 }

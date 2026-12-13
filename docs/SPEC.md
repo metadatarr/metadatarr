@@ -948,6 +948,13 @@ the source of an **AI translation** (#20).
   04f) "Pick another file…" on a draft made from a file (a download or an
   upload), and "Find a subtitle…" on top only for an item without a readable
   reference, which Find subtitles can't time:
+  - **Search by hand** (#174, storyboard 13c): the same dialog's second mode,
+    also on top as "Search by hand…" and linked from a Find subtitles row
+    (`?find=hand`): words (filled with the show's or film's title), season and
+    episode for an episode, searched on OpenSubtitles.com only (Plex's search
+    takes no words; `GET …/candidates?lang=&q=&season=&episode=`). Ranked as
+    below; a name for another show, episode or film stays listed, last, with
+    what it says. Searching is free; "Try this one" downloads, as below.
   - **Plex's own search** (no key): Plex asks OpenSubtitles through its
     servers. Its `score` is shown; it can't tell a hash match. "Try this one"
     makes Plex download the file onto the item (a Plex write, see "Editing in
@@ -1046,6 +1053,15 @@ the source of an **AI translation** (#20).
     Plex refuses ("Allow media deletion" off) skips the item with that reason.
     The item is then refreshed and its sync measured again. A download Plex
     finishes after the 30 s wait is not deleted (it shows as a track in the studio);
+  - **what each row got** (#174, storyboard 13a–13b): a row says what the
+    job is doing on it now ("Downloading result 2 of 3", "AI check"), where it
+    was searched ("Plex: 9 · OpenSubtitles.com: 49, by words: no id matched"), and
+    keeps every search result with what happened to it (not tried and why,
+    failed, tried with its sync, rejected by the AI check, best, kept, written;
+    `subtitle_batch_items.results`, `GET /api/subtitles/batch/items/{key}/results`)
+    until the list is cleared or the row retried. A result's "Try this one" opens
+    the item's Subtitles tab (`?try=source:id`), which downloads it into a draft;
+    a skipped or poor row has "Search by hand…";
   - **release names first** (#88, as the iOS app): a result whose file or
     release name names another episode or season (`S03E05`, `3x05`,
     `Season 2`) or, for a film, a year more than one year off (a year in the

@@ -128,6 +128,10 @@ func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request
 	file := fileOf(m)
 	cands := []subtitles.Candidate{}
 	errs := map[string]string{}
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		s.searchByHand(w, r, st, m, file, lang, q)
+		return
+	}
 
 	if found, err := s.searchPlexSubtitles(ctx, st, lang); err != nil {
 		slog.Warn("plex subtitle search", "item", st.item.RatingKey, "err", err)
@@ -161,6 +165,55 @@ func (s *Server) handleSubtitleCandidates(w http.ResponseWriter, r *http.Request
 	subtitles.Rank(cands, file.release, file.fps)
 	writeJSON(w, http.StatusOK, map[string]any{"candidates": cands, "errors": errs, "release": file.release, "fps": file.fps,
 		"opensubtitles": configured, "quota": quota})
+}
+
+// searchByHand is the candidates list for words the user typed (#174,
+// storyboard 13c), with season= and episode= for an episode: OpenSubtitles.com
+// only, as Plex's search takes no words. Results naming something else stay
+// listed, ranked last.
+func (s *Server) searchByHand(w http.ResponseWriter, r *http.Request, st *studio, m plex.Metadata, file movieFile, lang, q string) {
+	ctx := r.Context()
+	if len(q) > 200 {
+		writeError(w, http.StatusBadRequest, "the search is too long")
+		return
+	}
+	season, _ := strconv.Atoi(r.URL.Query().Get("season"))
+	episode, _ := strconv.Atoi(r.URL.Query().Get("episode"))
+	if season < 0 || season > 999 || episode < 0 || episode > 9999 {
+		writeError(w, http.StatusBadRequest, "season and episode must be numbers")
+		return
+	}
+	cands := []subtitles.Candidate{}
+	errs := map[string]string{}
+	var quota *opensubtitles.Quota
+	configured := false
+	if s.opensubs != nil {
+		c, err := s.opensubs.Client(ctx)
+		switch {
+		case errors.Is(err, opensubtitles.ErrNoKey):
+		case err != nil:
+			slog.Error("opensubtitles settings", "err", err)
+			errs[subtitles.SourceOpenSubtitles] = "could not read the OpenSubtitles.com settings"
+		default:
+			configured = true
+			subs, err := s.opensubs.Search(ctx, c, opensubtitles.Query{Text: q, Language: lang, Season: season, Episode: episode})
+			if err != nil {
+				slog.Warn("opensubtitles search by hand", "item", st.item.RatingKey, "err", err)
+				errs[subtitles.SourceOpenSubtitles] = openSubtitlesError(err)
+			} else if quota, err = c.Quota(ctx); err != nil {
+				slog.Warn("opensubtitles quota", "err", err)
+			}
+			for _, x := range subs {
+				cands = append(cands, subtitles.Candidate{Source: subtitles.SourceOpenSubtitles, ID: strconv.FormatInt(x.FileID, 10),
+					Release: cmp.Or(x.Release, x.FileName), FileName: x.FileName, FPS: x.FPS, Downloads: x.Downloads,
+					HearingImpaired: x.HearingImpaired, MachineMade: x.MachineMade})
+			}
+		}
+	}
+	subtitles.CheckReleaseNames(cands, s.releaseWork(ctx, st, m))
+	subtitles.Rank(cands, file.release, file.fps)
+	writeJSON(w, http.StatusOK, map[string]any{"candidates": cands, "errors": errs, "release": file.release, "fps": file.fps,
+		"opensubtitles": configured, "quota": quota, "query": q})
 }
 
 // searchOpenSubtitles searches by movie hash (two 64 KB Range reads through
