@@ -7,7 +7,7 @@
 	// the list. Find subtitles (#136: one name) writes the files scoring 85 or more to
 	// Plex with no review (#94): Start is that confirmation, and says so.
 	export type PlanItem = { rating_key: string; lang: string; state: SubtitleState; label: string };
-	export type PlanMode = 'ai_checks' | 'manual' | 'translate';
+	export type PlanMode = 'ai_checks' | 'manual' | 'translate' | 'check';
 
 	let { title, subtitle, items, mode: initial = 'ai_checks', onclose }: {
 		title: string;
@@ -20,6 +20,9 @@
 	const fixable: SubtitleState[] = ['missing', 'missing_audio', 'desync', 'error'];
 	const downloadable = $derived(items.filter((x) => fixable.includes(x.state)));
 	const translatable = $derived(items.filter((x) => x.state !== 'missing_no_ref'));
+	// ✦ AI check (#157): the items with a library-language subtitle and a reference to read it against.
+	const checkable: SubtitleState[] = ['synced', 'desync', 'unchecked', 'error', 'ready', 'in_progress'];
+	const toCheck = $derived(items.filter((x) => checkable.includes(x.state)));
 
 	let dialog = $state<HTMLDialogElement>();
 	$effect(() => dialog?.showModal());
@@ -68,7 +71,7 @@
 	}
 
 	const toTranslate = $derived(estimate ? [...estimate.ok, ...(readPgs ? estimate.pgs : [])] : []);
-	const count = $derived(mode === 'translate' ? (estimate ? toTranslate.length : translatable.length) : downloadable.length);
+	const count = $derived(mode === 'translate' ? (estimate ? toTranslate.length : translatable.length) : mode === 'check' ? toCheck.length : downloadable.length);
 	const unit = $derived(items.every((x) => /S\d+E\d+/.test(x.label)) ? 'episode' : 'item');
 	const lang = $derived(langName(items[0]?.lang ?? ''));
 
@@ -90,6 +93,19 @@
 			busy = '';
 			if (failed.length) error = `Not started: ${failed.join('; ')}`;
 			else goto(`/jobs/batch/${batch}`);
+			return;
+		}
+		if (mode === 'check') {
+			busy = 'Starting…';
+			try {
+				await api('POST', '/api/subtitles/check', { keys: toCheck.map((x) => x.rating_key) });
+				goto('/jobs/check');
+			} catch (e) {
+				if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/jobs/check');
+				else error = (e as Error).message;
+			} finally {
+				busy = '';
+			}
 			return;
 		}
 		busy = 'Starting…';
@@ -118,7 +134,15 @@
 		<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-ink" aria-label="Close" onclick={close}>×</button>
 	</div>
 
-	{#if mode === 'translate'}
+	{#if mode === 'check'}
+		<ol class="mt-4 list-decimal space-y-1 pl-5 text-sm">
+			<li><b>Measure the sync</b> of the subtitle Plex plays against the reference (free, reads only).</li>
+			<li><b>✦ AI reads the lines</b>: about 30 lines, each next to its reference line.</li>
+			<li><b>Final score saved</b>: its sync and the AI's confidence (the same score as downloads and translations), shown on the list and the item.</li>
+			<li><b>No write to Plex.</b></li>
+		</ol>
+		{#if aiReady === false}<p class="mt-3 text-sm text-warn">AI is not set up for subtitles: add an OpenRouter key and a subtitle model in <a href="/settings" class="underline">Settings</a>.</p>{/if}
+	{:else if mode === 'translate'}
 		<ol class="mt-4 list-decimal space-y-1 pl-5 text-sm">
 			<li><b>Plan</b>: your subtitle models, the cost below.</li>
 			{#if estimate?.pgs.length && readPgs}<li><b>Read the picture subtitles' text</b> with AI.</li>{/if}
@@ -158,7 +182,14 @@
 	{/if}
 
 	<dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-1 rounded-xl sm:grid-cols-[auto_1fr] border-2 border-line bg-paper p-3 text-sm">
-		{#if mode !== 'translate'}
+		{#if mode === 'check'}
+			<dt class="text-muted">AI</dt>
+			<dd>one short check per item (about 30 lines) with your subtitle model: usually well under $0.01 each</dd>
+			{#if toCheck.length < items.length}
+				<dt class="text-muted">Left out</dt>
+				<dd>{items.length - toCheck.length} with no {lang} subtitle or no reference</dd>
+			{/if}
+		{:else if mode !== 'translate'}
 			<dt class="text-muted">Downloads</dt>
 			<dd>up to {downloadable.length * 3} (3 tries each); Plex's search first, then your OpenSubtitles.com quota
 				<span class="block text-xs text-muted">Plex downloads each result onto the item; one not kept is deleted again (needs "Allow media deletion" in Plex).</span></dd>
@@ -199,10 +230,12 @@
 	<div class="mt-4 flex items-center justify-end gap-2">
 		{#if busy && mode !== 'translate'}<span class="mr-auto text-sm text-muted">{busy}</span>{/if}
 		<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={close}>Cancel</button>
-		<button type="button" class="btn-sticker px-4 py-1.5 font-semibold" disabled={!!busy || count === 0 || (mode === 'translate' && !estimate)}
+		<button type="button" class="btn-sticker px-4 py-1.5 font-semibold" disabled={!!busy || count === 0 || (mode === 'translate' && !estimate) || (mode === 'check' && aiReady === false)}
 			onclick={start}>Start · {count} {unit}{count === 1 ? '' : 's'}</button>
 	</div>
-	{#if mode !== 'translate' && downloadMode === 'ai_checks'}
+	{#if mode === 'check'}
+		<p class="mt-3 text-xs text-muted">Nothing is written to Plex.</p>
+	{:else if mode !== 'translate' && downloadMode === 'ai_checks'}
 		<p class="mt-3 text-xs text-muted">Start is your confirmation for the {lang} files written without a review. Each one can be kept or deleted later from its {unit}.</p>
 	{:else if mode === 'translate' && !reviewAll}
 		<p class="mt-3 text-xs text-muted">Start is your confirmation for the {lang} translations written without a review. Each one can be kept or deleted later from its {unit}.</p>

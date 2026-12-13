@@ -6,9 +6,9 @@
 
 	// Jobs (#157, storyboard 10d): one row per job, never per file. A job is one of
 	// four kinds, each with its own steps: a metadata batch (from a library's table),
-	// an ✦ AI translation and Find subtitles (from the subtitle list or an item page),
-	// and later the ✦ AI check. A job started from an item page is a batch of 1.
-	type Kind = 'bulk' | 'translate' | 'find_subtitles';
+	// an ✦ AI translation, Find subtitles and the ✦ AI check (from the subtitle list or
+	// an item page). A job started from an item page is a batch of 1.
+	type Kind = 'bulk' | 'translate' | 'find_subtitles' | 'ai_check';
 	type State = 'running' | 'waiting' | 'done' | 'failed';
 	type Row = {
 		key: string;
@@ -104,8 +104,8 @@
 	const rows = $derived.by<Row[]>(() => {
 		if (!data) return [];
 		const others: Row[] = data.others.map((o) => ({
-			key: o.kind, kind: o.kind === 'bulk' ? 'bulk' : 'find_subtitles', lab: false, id: '—', title: o.title.replace(/^Find subtitles · /, ''), items: o.items,
-			step: o.state === 'running' ? (o.kind === 'bulk' ? (o.step.startsWith('applying') ? 'Write to Plex' : 'Prepare') : 'Search & re-time') : o.waiting ? 'Your review' : 'done',
+			key: o.kind, kind: o.kind, lab: false, id: '—', title: o.title.replace(/^(Find subtitles|✦ AI check) · /, ''), items: o.items,
+			step: o.state === 'running' ? (o.kind === 'bulk' ? (o.step.startsWith('applying') ? 'Write to Plex' : 'Prepare') : o.kind === 'ai_check' ? 'Measure · ✦ AI reads' : 'Search & re-time') : o.waiting ? 'Your review' : 'done',
 			progress: o.step, state: o.state === 'running' ? 'running' : o.waiting ? 'waiting' : 'done',
 			label: o.state === 'running' ? (o.until ? 'Paused' : 'Running') : o.waiting ? 'Waiting for you' : 'Done',
 			href: o.href, cost: null, updated: o.updated_at, until: o.until, failed: []
@@ -116,7 +116,8 @@
 		{ key: '', label: 'All' },
 		{ key: 'bulk', label: 'Metadata batch' },
 		{ key: 'translate', label: '✦ AI translation' },
-		{ key: 'find_subtitles', label: 'Find subtitles' }
+		{ key: 'find_subtitles', label: 'Find subtitles' },
+		{ key: 'ai_check', label: '✦ AI check' }
 	];
 	const states: { key: State | ''; label: string }[] = [
 		{ key: '', label: 'All' },

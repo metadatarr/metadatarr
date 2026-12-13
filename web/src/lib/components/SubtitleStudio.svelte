@@ -530,6 +530,9 @@
 
 	// Find subtitles for this item (#121, #136): the list's plan sheet, for one item.
 	let autoPlan = $state(false);
+	// ✦ Check with AI (#157): a job of 1 item, the same as from the list.
+	let checkPlan = $state(false);
+	const hasLangSub = $derived(streams.some((x) => x.language === lang && !x.forced && x.readable));
 	const planLabel = $derived(item ? (item.show ? `${item.show.title} ${episodeCode(item)}` : item.title) : '');
 
 	let copied = $state('');
@@ -632,6 +635,10 @@
 						✦ {job?.state === 'running' ? `Translating… (job #${job.id})` : 'Translate…'}
 					</button>
 				{/if}
+				{#if aiOn && hasRef && hasLangSub}
+					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => (checkPlan = true)}
+						title="Scores the subtitle Plex has: its sync and the AI's reading of its lines. Nothing is written to Plex.">✦ Check with AI…</button>
+				{/if}
 				<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => uploadDialog?.showModal()}>Upload a file</button>
 				{#if hasRef}
 					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" disabled={busy} onclick={() => upload(undefined, false, true)}
@@ -693,6 +700,11 @@
 				{#if onPlex}On Plex now: <span class="text-ink">{chipName(onPlex)}</span>{onPlex.kind === 'external' ? ` (${chipScore(onPlex)})` : ', in the file'}
 				{:else}On Plex now: no {langName(lang)} subtitle selected{/if}
 			</p>
+			{#if info.ai_check}
+				{@const c = info.ai_check}
+				<p class="mt-1 text-xs">✦ AI checks score <b>{c.score}</b> (sync {c.sync} %, AI confidence {Math.round(c.confidence * 100)} %{c.verdict !== 'match' ? `, ${c.verdict.replace('_', ' ')}` : ''})
+					<span class="text-muted">· checked {new Date(c.checked_at).toLocaleDateString()} on {streams.find((x) => x.id === c.stream_id)?.title || 'its track'}</span></p>
+			{/if}
 		</div>
 		{#if view && report}
 			<div class="text-right" aria-live="polite">
@@ -1159,6 +1171,10 @@
 {#if autoPlan && item}
 	<PlanSheet title="Find subtitles · 1 {item.show ? 'episode' : 'item'}" subtitle={planLabel} mode="ai_checks"
 		items={[{ rating_key: key, lang, state: externals.length ? 'desync' : 'missing', label: planLabel }]} onclose={() => (autoPlan = false)} />
+{/if}
+{#if checkPlan && item}
+	<PlanSheet title="✦ Check with AI · 1 {item.show ? 'episode' : 'item'}" subtitle={planLabel} mode="check"
+		items={[{ rating_key: key, lang, state: 'synced', label: planLabel }]} onclose={() => (checkPlan = false)} />
 {/if}
 {#if watchAt !== null && view}
 	<ClipDialog itemKey={key} version={Math.max(0, version)} at={watchAt} reference={view.draft.reference} {cues}

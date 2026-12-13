@@ -14,7 +14,7 @@
 	const filters: { value: Filter; label: string; states: SubtitleState[]; hint: string }[] = [
 		{ value: 'all', label: 'All', states: [], hint: 'Every movie and episode.' },
 		{ value: 'attention', label: 'Needs attention', states: ['missing', 'missing_audio', 'desync', 'unchecked', 'error'],
-			hint: 'No subtitle, out of sync, or its sync not measured yet. Rows with no reference have their own filter.' },
+			hint: 'No subtitle, out of sync, its sync not measured yet, or a ✦ AI check under the minimum. Rows with no reference have their own filter.' },
 		{ value: 'missing', label: 'No subtitle', states: ['missing', 'missing_audio'],
 			hint: 'No subtitle in the library language, but a reference to time one against. Only a warning (yellow) when the audio is in that language.' },
 		{ value: 'desync', label: 'Out of sync', states: ['desync'], hint: 'The subtitle scores below the sync threshold against its reference.' },
@@ -29,7 +29,11 @@
 		{ value: 'forced_only', label: 'Forced only', states: ['forced_only'], hint: 'The only subtitle in the library language is forced.' },
 		{ value: 'skipped', label: 'Skipped', states: ['skipped_audio'], hint: 'The audio is in the library language and the setting skips such videos.' }
 	];
-	const inFilter = (s: SubtitleState, f: Filter) => f === 'all' || filters.find((x) => x.value === f)!.states.includes(s);
+	// A row in sync whose ✦ AI check scored under the minimum (#157) needs attention, out of In sync.
+	let checksMin = $state(85);
+	const lowAI = (r: SubtitleOverviewRow) => (r.state === 'synced' || r.state === 'validated') && !!r.ai_check && r.ai_check.score < checksMin;
+	const inFilter = (r: SubtitleOverviewRow, f: Filter) =>
+		f === 'all' || (lowAI(r) ? f === 'attention' : filters.find((x) => x.value === f)!.states.includes(r.state));
 
 	let rows = $state<SubtitleOverviewRow[]>([]);
 	let batch = $state<SubtitleBatch['batch'] | null>(null);
@@ -49,10 +53,12 @@
 
 	async function load() {
 		try {
-			const [r, b] = await Promise.all([
+			const [r, b, c] = await Promise.all([
 				api<{ items: SubtitleOverviewRow[]; threshold: number; measuring: string[] }>('GET', '/api/subtitles'),
-				api<SubtitleBatch>('GET', '/api/subtitles/batch')
+				api<SubtitleBatch>('GET', '/api/subtitles/batch'),
+				api<{ checks_min: number }>('GET', '/api/subtitles/check')
 			]);
+			checksMin = c.checks_min || 85;
 			rows = r.items;
 			threshold = r.threshold;
 			measuring = r.measuring ?? [];
@@ -77,9 +83,9 @@
 	const libraries = $derived([...new Map(rows.map((r) => [r.library_key, r.library_title])).entries()]);
 	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
 	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio))));
-	const inSync = $derived(inLibrary.filter((r) => synced(r.state)).length);
+	const inSync = $derived(inLibrary.filter((r) => synced(r.state) && !lowAI(r)).length);
 	const langs = $derived([...new Set(inLibrary.map((r) => r.lang))]);
-	const count = (f: Filter) => inLibrary.filter((r) => inFilter(r.state, f)).length;
+	const count = (f: Filter) => inLibrary.filter((r) => inFilter(r, f)).length;
 	const waiting = $derived(inLibrary.filter((r) => r.state === 'ready').length);
 	const running = $derived(inLibrary.filter((r) => r.state === 'in_progress').length);
 
@@ -90,7 +96,7 @@
 		const q = query.trim().toLowerCase();
 		const m = new Map<string, Group>();
 		for (const r of inLibrary) {
-			if (!inFilter(r.state, filter) || (q && !matches(r, q))) continue;
+			if (!inFilter(r, filter) || (q && !matches(r, q))) continue;
 			const key = r.type === 'episode' ? `show:${r.show_key}` : r.rating_key;
 			let g = m.get(key);
 			if (!g) m.set(key, (g = { key, title: r.type === 'episode' ? (r.show_title ?? '') : r.title, show: r.type === 'episode', rows: [] }));
@@ -132,6 +138,8 @@
 		ready: { label: 'Waiting for review', cls: 'bg-sun' }
 	};
 	function badge(r: SubtitleOverviewRow): { text: string; cls: string } {
+		if (r.ai_check && (r.state === 'synced' || r.state === 'validated' || r.state === 'desync'))
+			return { text: `${badges[r.state].label} · ✦ ${r.ai_check.score}`, cls: lowAI(r) ? 'bg-sun' : badges[r.state].cls };
 		const b = badges[r.state];
 		if ((r.state === 'desync' || r.state === 'synced') && r.check) return { text: `${b.label} · ${r.check.score} %`, cls: b.cls };
 		return { text: b.label, cls: b.cls };
@@ -140,7 +148,7 @@
 		if (!g.show) return badge(g.rows[0]);
 		const n = g.rows.length;
 		if (filter === 'all') {
-			const off = g.rows.filter((r) => inFilter(r.state, 'attention')).length;
+			const off = g.rows.filter((r) => inFilter(r, 'attention')).length;
 			return off ? { text: `${off} to fix`, cls: 'bg-cherry' } : { text: `${n} episode${n === 1 ? '' : 's'}`, cls: 'bg-paper' };
 		}
 		const b = badges[g.rows[0].state];
@@ -155,8 +163,8 @@
 			case 'missing': return `no ${lang} subtitle${c?.reference_lang ? ` · reference ${c.reference_kind} ${langName(c.reference_lang)}` : ''}`;
 			case 'missing_audio': return `no ${lang} subtitle (the audio is ${lang})`;
 			case 'missing_no_ref': return `no ${lang} subtitle, nothing to time one against`;
-			case 'desync': return `${lang} ${r.source} · ${c?.score ?? 0} % (threshold ${threshold} %)`;
-			case 'synced': return r.source === 'embedded' ? `${lang} embedded: in sync by design` : `${lang} ${r.source} · ${c?.score ?? 0} %`;
+			case 'desync': return `${lang} ${r.source} · ${c?.score ?? 0} % (threshold ${threshold} %)` + aiNote(r);
+			case 'synced': return (r.source === 'embedded' ? `${lang} embedded: in sync by design` : `${lang} ${r.source} · ${c?.score ?? 0} %`) + aiNote(r);
 			case 'validated': return `${lang} · no reference, ${r.validated === 'manual' ? 'checked by hand' : 'validated by Plex sync and character names'}`;
 			case 'unchecked': return `${lang} ${r.source || 'subtitle'} · measured in the background`;
 			case 'error': return "its sync couldn't be measured: re-check it";
@@ -169,6 +177,8 @@
 			case 'ready': return `${w?.kind === 'ai' ? '✦ AI translation' : 'Find subtitles'}${w && w.score >= 0 ? ` · sync ${w.score} %` : ''}`;
 		}
 	}
+	const aiNote = (r: SubtitleOverviewRow) =>
+		r.ai_check ? ` · ✦ AI checks score ${r.ai_check.score}${r.ai_check.verdict === 'match' ? '' : ` (${r.ai_check.verdict.replace('_', ' ')})`}` : '';
 	function groupDetail(g: Group): string {
 		if (!g.show) {
 			const r = g.rows[0];
@@ -222,7 +232,7 @@
 		const shows = picked.every((g) => g.show);
 		const n = pickedItems.length;
 		plan = {
-			title: `${mode === 'translate' ? '✦ Translate with AI' : 'Find subtitles'} · ${unit(n, shows)}`,
+			title: `${mode === 'translate' ? '✦ Translate with AI' : mode === 'check' ? '✦ Check with AI' : 'Find subtitles'} · ${unit(n, shows)}`,
 			subtitle: picked.length === 1 ? picked[0].title : `${picked.length} ${shows ? 'shows' : 'titles'} · ${unit(n, shows)}`,
 			items: pickedItems.map(asPlan),
 			mode
@@ -383,6 +393,8 @@
 				<b class="mr-1">{picked.length} selected · {unit(pickedItems.length, picked.every((g) => g.show))} · each button starts one job</b>
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan('ai_checks')}>Find subtitles…</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => openPlan('translate')}>✦ Translate with AI…</button>
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => openPlan('check')}
+					title="Scores the subtitle Plex has: its sync and the AI's reading of its lines. Nothing is written to Plex.">✦ Check with AI…</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheck} title="Measures the sync again, in the background (only reads from Plex)">Re-check</button>
 				<button type="button" class="btn-sticker bg-cherry px-3 py-1 text-ink" onclick={() => (deleting = { keys: pickedItems.map((r) => r.rating_key), lang: pickedItems[0].lang, unit: picked.every((g) => g.show) ? 'episode' : 'item' })}>Delete external subtitles…</button>
 				<span class="flex-1"></span>

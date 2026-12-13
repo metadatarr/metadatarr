@@ -124,6 +124,9 @@ type OverviewRow struct {
 	State string `json:"state"`
 	// Work is what Metadatarr is doing, or has ready, for the row (nil: nothing).
 	Work *Work `json:"work,omitempty"`
+	// AICheck is the ✦ AI check's final score of the checked track (#157; nil: none,
+	// or made on another track).
+	AICheck *AICheck `json:"ai_check,omitempty"`
 }
 
 // Row states. StateInProgress and StateReady come from Work.

@@ -1109,6 +1109,23 @@ the source of an **AI translation** (#20).
   second opinion for small offsets, not a replacement. On a film with no
   subtitle at all (#69), a copy shifted by +5 s came back exactly on time
   (every line −5.000 s), and the unshifted file was left unchanged.
+- **✦ AI check job** (#157, storyboard 10f): from the list's bar ("✦ Check
+  with AI…") or the item's Subtitles tab (a batch of 1), the plan lists its
+  steps and starts `POST /api/subtitles/check` `{"keys"}` (409 while one runs
+  or without AI; `GET` returns the job and `checks_min`, `DELETE` stops and
+  clears it; one job at a time, in memory, listed on the Jobs page as kind
+  `ai_check`, page `/jobs/check`). For each item: **measure the sync** of the
+  subtitle Plex plays as it is (free; an embedded one counts 100), **the AI
+  reads its lines** (the same check as above, about 30 lines aligned with the
+  reference), and the **final score** (the AI checks score above, on the sync
+  as it is) is saved (`subtitle_ai_checks`, migration 0036) with the sync,
+  verdict, confidence, lines read and doubted, and cost. Items with no
+  library-language subtitle, no reference, a PGS reference not read yet, or a
+  track that can't be read are skipped with the reason. **Nothing is written
+  to Plex.** The score counts while the checked track is the same: the list
+  row gets `ai_check` (its badge "In sync · ✦ 88"; a row in sync scoring under
+  `subtitle_ai_checks_min` moves to *Needs attention*), and the Subtitles tab
+  shows it (`GET …/subtitles` `ai_check`).
 - **AI checks score** (#84; the iOS app calls the batch "Download with AI checks"): one
   number for a downloaded file or a finished AI translation (#158: the same formula
   everywhere) timed against a reference, from the quality

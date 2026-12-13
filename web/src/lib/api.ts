@@ -587,7 +587,7 @@ export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJob
 export type AIJobList = { jobs: AIJob[]; others: OtherJob[]; running: number; spent_month: number; balance: number | null };
 // Background work listed beside the AI translations (#59): the Find subtitles run and the batch action.
 export type OtherJob = {
-	kind: 'find_subtitles' | 'bulk';
+	kind: 'find_subtitles' | 'bulk' | 'ai_check';
 	title: string;
 	state: 'running' | 'ready';
 	step: string;
@@ -685,6 +685,7 @@ export type SubtitleCandidates = {
 };
 export type SubtitleInfo = {
 	lang: string;
+	ai_check?: SubtitleAICheck | null; // the ✦ AI check of a track still in Plex (#157)
 	target_language: string;
 	streams: SubtitleStream[];
 	files: string[]; // the media files' names (not paths), one per version
@@ -748,7 +749,33 @@ export type SubtitleOverviewRow = {
 	// The row's status, computed by the server (includes the work in flight).
 	state: SubtitleState;
 	work?: SubtitleWork;
+	ai_check?: SubtitleAICheck; // the ✦ AI check's final score of the checked track (#157)
 };
+
+// The ✦ AI check of the subtitle Plex has (#157): its sync as it is, the AI's verdict, the final score.
+export type SubtitleAICheck = {
+	stream_id: number;
+	sync: number;
+	verdict: 'match' | 'partial' | 'wrong_file' | string;
+	confidence: number;
+	reason?: string;
+	score: number;
+	lines: number;
+	bad: number;
+	cost: number;
+	model?: string;
+	checked_at: string;
+};
+export type CheckJobItem = {
+	rating_key: string;
+	lang: string;
+	title: string;
+	status: 'pending' | 'done' | 'skipped' | 'failed';
+	step?: 'measure' | 'ai' | 'score';
+	reason?: string;
+	check?: SubtitleAICheck;
+};
+export type CheckJob = { id: number; state: 'running' | 'done'; started_at: string; updated_at: string; items: CheckJobItem[] };
 
 export type SubtitleState =
 	| 'missing'
