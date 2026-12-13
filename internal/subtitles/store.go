@@ -175,6 +175,13 @@ func (s *Store) MarkSaved(ctx context.Context, d *Draft, streamID int, by string
 	return affected(res, err)
 }
 
+// SetAIScore stores a draft's AI checks score (-1: none) before it is written (#158).
+func (s *Store) SetAIScore(ctx context.Context, d *Draft, score int) error {
+	d.AIScore = score
+	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET ai_score = ? WHERE id = ? AND rating_key = ?`, score, d.ID, d.RatingKey)
+	return affected(res, err)
+}
+
 // MarkChecked records that you kept a track written without a review.
 func (s *Store) MarkChecked(ctx context.Context, d *Draft) error {
 	d.CheckedAt = s.stamp()

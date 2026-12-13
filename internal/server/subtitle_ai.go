@@ -207,7 +207,7 @@ type jobPayload struct {
 	Lyrics     []bool          `json:"lyrics"`
 	MergedFrom int             `json:"merged_from"`
 	// AutoWrite (#119): the finished translation goes to Plex on its own when
-	// it passes the AI checks (ai.Job.ChecksScore at aiChecksMin or more).
+	// its AI checks score (translationScore) reaches aiChecksMin.
 	AutoWrite bool `json:"auto_write,omitempty"`
 }
 
@@ -322,18 +322,56 @@ func (s *Server) jobDraft(ctx context.Context, j ai.Job) (string, string, error)
 	if err := s.subtitles.Create(ctx, &d); err != nil {
 		return "", "", err
 	}
-	note := ""
+	note := s.scoreTranslation(ctx, j, &d)
 	if p.AutoWrite {
-		note = s.autoWriteTranslation(ctx, j, &d)
+		if n := s.autoWriteTranslation(ctx, j, &d); n != "" {
+			note = n
+		}
 	}
 	return d.ID, note, nil
 }
 
+// scoreTranslation gives a finished translation's draft the AI checks score
+// of a download (#158, spec §8 "AI checks score"): its sync against the
+// reference and the AI's confidence that its lines say what the reference
+// says, by subtitles.AIChecksScore. It answers a job log line when the check
+// could not run (no AI, no reference lines): the draft then keeps -1.
+func (s *Server) scoreTranslation(ctx context.Context, j ai.Job, d *subtitles.Draft) string {
+	if s.ai == nil || len(d.Reference) == 0 {
+		return ""
+	}
+	item, err := s.checks.Detail(ctx, j.RatingKey)
+	if err != nil {
+		slog.Warn("AI translation score: read item", "item", j.RatingKey, "err", err)
+		return "AI checks: could not read the item"
+	}
+	st, err := s.newStudio(ctx, item)
+	if err != nil {
+		slog.Warn("AI translation score: studio", "item", j.RatingKey, "err", err)
+		return "AI checks: could not read the item's subtitles"
+	}
+	v, err := s.aiCheckOf(ctx, st, *d)
+	if err != nil {
+		slog.Warn("AI translation score: AI check", "item", j.RatingKey, "job", j.ID, "err", err)
+		return "AI checks failed: " + err.Error()
+	}
+	score := subtitles.AIChecksScore(subtitles.Analyze(d.Reference, d.Cues).Score, v.Kind, v.Confidence)
+	if err := s.subtitles.SetAIScore(ctx, d, score); err != nil {
+		slog.Error("store AI translation score", "item", j.RatingKey, "err", err)
+	}
+	return fmt.Sprintf("AI checks %d (%s)", score, v.Kind)
+}
+
 // autoWriteTranslation uploads the draft of a translation started with
-// auto_write when it passes the AI checks; otherwise, or when Plex refuses,
-// the draft waits in Review as usual. It answers the job log's line on it.
+// auto_write when its AI checks score (scoreTranslation) reaches the minimum;
+// otherwise, or when Plex refuses, the draft waits in Review as usual. It
+// answers the job log's line on it.
 func (s *Server) autoWriteTranslation(ctx context.Context, j ai.Job, d *subtitles.Draft) string {
-	score, need := j.ChecksScore(), s.aiChecksMin(ctx)
+	score, need := d.AIScore, s.aiChecksMin(ctx)
+	if score < 0 {
+		slog.Info("AI translation left for review: no AI checks score", "item", j.RatingKey, "job", j.ID)
+		return "left for review: no AI checks score"
+	}
 	if score < need {
 		slog.Info("AI translation left for review", "item", j.RatingKey, "job", j.ID, "score", score, "min", need)
 		return fmt.Sprintf("left for review: AI checks %d < %d", score, need)

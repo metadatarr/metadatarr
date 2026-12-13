@@ -720,7 +720,7 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 	}
 	name := subtitleName(st.fileTitle(), d.Lang, body.Forced, body.HearingImpaired, strings.HasPrefix(d.Source, aiSourcePrefix))
 	s.writeToPlex(w, r, func(pms *plex.PMS) error {
-		return s.uploadDraft(r.Context(), pms, st, &d, name, body.Select, subtitles.WrittenByYou, -1)
+		return s.uploadDraft(r.Context(), pms, st, &d, name, body.Select, subtitles.WrittenByYou, d.AIScore)
 	})
 }
 

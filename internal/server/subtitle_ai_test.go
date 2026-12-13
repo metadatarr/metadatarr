@@ -148,9 +148,9 @@ func TestSubtitleStudioAI(t *testing.T) {
 	if w := strings.Join(e.pms.Writes(), "\n"); !strings.Contains(w, "title=The+Matrix+%28AI%29.fr.srt") {
 		t.Errorf("AI draft not labelled in Plex:\n%s", w)
 	}
-	// Translating again reads the cache.
+	// Translating again reads the cache: the only chat is its AI check (#158).
 	n := len(e.ai.Chats())
-	if j, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`); len(e.ai.Chats()) != n || j.Cost != 0 {
+	if j, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now"}`); len(e.ai.Chats()) != n+1 || j.Cost != 0 {
 		t.Errorf("second translation: chats %d → %d, cost %v", n, len(e.ai.Chats()), j.Cost)
 	}
 	// The second translation's draft is ready; a third one applied supersedes it.
@@ -330,6 +330,9 @@ func TestSubtitleTranslateKeepsLyrics(t *testing.T) {
 		t.Fatalf("translate: %d cues %q", len(c), []string{c[0].Text, c[1].Text, c[2].Text, c[3].Text})
 	}
 	for _, ch := range e.ai.Chats() {
+		if strings.HasPrefix(ch.Messages[0].Content, "Subtitle check.") {
+			continue // the AI check of the finished draft (#158) reads its lines
+		}
 		for _, m := range ch.Messages {
 			if strings.Contains(m.Content, "SING") || strings.Contains(m.Content, "ALONG") {
 				t.Fatalf("lyrics sent to the model: %.200s", m.Content)
@@ -492,19 +495,20 @@ func TestJobOutcome(t *testing.T) {
 		t.Errorf("in_review filter = %v", got)
 	}
 
-	// Held back: lines too long to read score under the minimum.
-	long := slices.Clone(cues)
-	for k := range long {
-		long[k].Text = fmt.Sprintf("Where is number %d going with all these people running around?", k)
+	// Held back: the AI check finds only a partial match, which caps the
+	// score under the minimum (#158: the same score as a download).
+	e.ai.Reply = func(req ai.ChatRequest) aitest.Answer {
+		if strings.HasPrefix(req.Messages[0].Content, "Subtitle check.") {
+			return aitest.Answer{Text: `{"verdict":"partial","confidence":0.9,"reason":"Some lines differ.","bad":[3]}`, Cost: 0.001}
+		}
+		return fakeSubtitleModel(req)
 	}
-	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(long)))
-	e.do(http.MethodPut, "/api/settings", `{"ai_model_subtitle_escalate":"off"}`)
 	held, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now","regenerate":true,"auto_write":true}`)
 	if hv := detail(held.ID); hv.Outcome != "in_review" || !strings.HasPrefix(hv.Held, "left for review: AI checks ") ||
 		hv.ChecksScore == nil || *hv.ChecksScore >= hv.ChecksMin {
 		t.Errorf("held: %+v", hv)
 	}
-	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
+	e.ai.Reply = fakeSubtitleModel
 
 	// Written by you from Review, then a rejected draft.
 	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+manual.DraftID+"/save", `{"select":true}`); r.Code != http.StatusOK {
