@@ -42,13 +42,75 @@ type pgsPlacement struct {
 	x, y int
 }
 
+// pgsEntry is a palette entry: YCbCr and alpha.
+type pgsEntry struct{ y, cr, cb, a uint8 }
+
+// pgsDecoded is a display set's placed objects, their palette and the box
+// they cover.
+type pgsDecoded struct {
+	placed  []pgsPlacement
+	palette [256]pgsEntry
+	objects map[uint16]*pgsObject
+	box     image.Rectangle
+}
+
+// draw walks every pixel of the placed objects, relative to the box.
+func (d *pgsDecoded) draw(set func(x, y int, e pgsEntry)) {
+	for _, pl := range d.placed {
+		o := d.objects[pl.id]
+		if o == nil {
+			continue
+		}
+		ox, oy := pl.x-d.box.Min.X, pl.y-d.box.Min.Y
+		pgsRLE(o, func(x, y int, c uint8) {
+			if e := d.palette[c]; e.a != 0 {
+				set(ox+x, oy+y, e)
+			}
+		})
+	}
+}
+
 // PGSImage decodes a display set into a grayscale picture of its captions,
 // dark text on white, cropped to the objects it shows. It answers
 // errPGSImage for a set that clears the screen or carries no object.
 func PGSImage(payload []byte) (*image.Gray, error) {
+	d, err := decodePGS(payload)
+	if err != nil {
+		return nil, err
+	}
+	img := image.NewGray(image.Rect(0, 0, d.box.Dx(), d.box.Dy()))
+	for i := range img.Pix {
+		img.Pix[i] = 0xff
+	}
+	d.draw(func(x, y int, e pgsEntry) {
+		// Light text with a dark outline, on nothing: the pixel's
+		// brightness over black, inverted to dark text on white.
+		v := uint16(e.y) * uint16(e.a) / 255
+		img.SetGray(x, y, color.Gray{Y: 255 - uint8(v)})
+	})
+	return img, nil
+}
+
+// PGSPicture decodes a display set into its captions as the film shows
+// them (#170): their own colours on a transparent background, cropped to
+// the objects. It answers errPGSImage as PGSImage does.
+func PGSPicture(payload []byte) (*image.NRGBA, error) {
+	d, err := decodePGS(payload)
+	if err != nil {
+		return nil, err
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, d.box.Dx(), d.box.Dy()))
+	d.draw(func(x, y int, e pgsEntry) {
+		r, g, b := color.YCbCrToRGB(e.y, e.cb, e.cr)
+		img.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: e.a})
+	})
+	return img, nil
+}
+
+func decodePGS(payload []byte) (*pgsDecoded, error) {
 	var (
 		placed  []pgsPlacement
-		palette [256]struct{ y, a uint8 }
+		palette [256]pgsEntry
 		objects = map[uint16]*pgsObject{}
 	)
 	for len(payload) >= 3 {
@@ -80,7 +142,7 @@ func PGSImage(payload []byte) (*image.Gray, error) {
 			}
 		case segPDS:
 			for p := d[min(len(d), 2):]; len(p) >= 5; p = p[5:] {
-				palette[p[0]].y, palette[p[0]].a = p[1], p[4]
+				palette[p[0]] = pgsEntry{y: p[1], cr: p[2], cb: p[3], a: p[4]}
 			}
 		case segODS:
 			// id (2), version (1), sequence flags (1: 0x80 first, 0x40 last),
@@ -115,28 +177,7 @@ func PGSImage(payload []byte) (*image.Gray, error) {
 	if box.Empty() {
 		return nil, errPGSImage
 	}
-	img := image.NewGray(image.Rect(0, 0, box.Dx(), box.Dy()))
-	for i := range img.Pix {
-		img.Pix[i] = 0xff
-	}
-	for _, pl := range placed {
-		o := objects[pl.id]
-		if o == nil {
-			continue
-		}
-		ox, oy := pl.x-box.Min.X, pl.y-box.Min.Y
-		pgsRLE(o, func(x, y int, c uint8) {
-			// Light text with a dark outline, on nothing: the pixel's
-			// brightness over black, inverted to dark text on white.
-			e := palette[c]
-			if e.a == 0 {
-				return
-			}
-			v := uint16(e.y) * uint16(e.a) / 255
-			img.SetGray(ox+x, oy+y, color.Gray{Y: 255 - uint8(v)})
-		})
-	}
-	return img, nil
+	return &pgsDecoded{placed: placed, palette: palette, objects: objects, box: box}, nil
 }
 
 // pgsRLE walks an object's run-length data: a non-zero byte is one pixel of
@@ -211,6 +252,48 @@ func ReadPGSCaptions(ctx context.Context, r io.ReaderAt, index int) ([]PGSCaptio
 	if x.track.codec != pgsCodec {
 		return nil, ErrNotText
 	}
+	return readPGSCaptions(ctx, r, x, nil, func(p []byte) (image.Image, error) { return PGSImage(p) })
+}
+
+// PGSTrack is a PGS track of a Matroska file, its index read once, to cut
+// out the pictures of a stretch of the film (#170).
+type PGSTrack struct{ x mkvIndex }
+
+// OpenPGS reads the index of the PGS track at position index.
+func OpenPGS(r io.ReaderAt, index int) (*PGSTrack, error) {
+	x, err := indexMKV(r, index)
+	if err != nil {
+		return nil, err
+	}
+	if x.track.codec != pgsCodec {
+		return nil, ErrNotText
+	}
+	if len(x.entries) == 0 {
+		return nil, ErrNotIndexed
+	}
+	return &PGSTrack{x}, nil
+}
+
+// pgsWindowLead is how far before a stretch the display sets are read: a
+// caption showing at its start began before it, and its clear comes after.
+const pgsWindowLead = 30_000
+
+// Pictures cuts out the captions showing between from and to (ms), as the
+// film shows them (PGSPicture), reading only the display sets indexed near
+// that stretch.
+func (t *PGSTrack) Pictures(ctx context.Context, r io.ReaderAt, from, to int) ([]PGSCaption, error) {
+	ms := func(ticks int64) int { return int(ticks * t.x.timescale / 1e6) }
+	keep := func(e cueEntry) bool { at := ms(e.time); return at >= from-pgsWindowLead && at <= to+pgsWindowLead }
+	caps, err := readPGSCaptions(ctx, r, t.x, keep, func(p []byte) (image.Image, error) { return PGSPicture(p) })
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(caps, func(c PGSCaption) bool { return c.End <= from || c.Start > to }), nil
+}
+
+// readPGSCaptions reads the indexed display sets keep accepts (nil: all) and
+// draws the ones that show a caption.
+func readPGSCaptions(ctx context.Context, r io.ReaderAt, x mkvIndex, keep func(cueEntry) bool, draw func([]byte) (image.Image, error)) ([]PGSCaption, error) {
 	var (
 		mu       sync.Mutex
 		firstErr error
@@ -220,6 +303,9 @@ func ReadPGSCaptions(ctx context.Context, r io.ReaderAt, index int) ([]PGSCaptio
 		sets     []pgsSet
 	)
 	for _, e := range x.entries {
+		if keep != nil && !keep(e) {
+			continue
+		}
 		if e.rel < 0 {
 			if clusters[e.cluster] {
 				continue
@@ -258,7 +344,7 @@ func ReadPGSCaptions(ctx context.Context, r io.ReaderAt, index int) ([]PGSCaptio
 		if !show || images[s.at] != nil {
 			continue
 		}
-		img, err := PGSImage(s.payload)
+		img, err := draw(s.payload)
 		if err != nil {
 			continue // a set that can't be drawn: its caption has no picture
 		}

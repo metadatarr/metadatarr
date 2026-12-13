@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image/png"
 	"os"
 	"testing"
@@ -111,6 +112,78 @@ func TestPGSImage(t *testing.T) {
 	// Truncated data fails cleanly.
 	if _, err := PGSImage(pgsDisplaySet(0, 0, rows)[:20]); err == nil {
 		t.Error("truncated set decoded")
+	}
+}
+
+func TestPGSPicture(t *testing.T) {
+	t.Parallel()
+	img, err := PGSPicture(pgsDisplaySet(500, 900, [][]uint8{{0, 1, 2, 3}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 4 || b.Dy() != 1 {
+		t.Fatalf("bounds = %v", b)
+	}
+	for _, c := range []struct {
+		x       int
+		light   bool
+		visible bool
+	}{
+		{0, false, false}, // colour 0: nothing drawn, transparent
+		{1, true, true},   // white text
+		{2, false, true},  // black outline
+		{3, false, false}, // transparent palette entry
+	} {
+		p := img.NRGBAAt(c.x, 0)
+		if (p.A != 0) != c.visible || c.visible && (p.R > 128) != c.light {
+			t.Errorf("pixel %d = %v", c.x, p)
+		}
+	}
+	clear := append(pgsSegment(segPCS, []byte{0x07, 0x80, 0x04, 0x38, 0x10, 0, 2, 0, 0, 0, 0}), pgsSegment(segEND, nil)...)
+	if _, err := PGSPicture(clear); !errors.Is(err, errPGSImage) {
+		t.Errorf("clear = %v", err)
+	}
+}
+
+func TestPGSTrackPictures(t *testing.T) {
+	t.Parallel()
+	rows := [][]uint8{{1, 1, 2, 0}, {0, 1, 1, 2}}
+	clear := append(pgsSegment(segPCS, []byte{0x07, 0x80, 0x04, 0x38, 0x10, 0, 2, 0, 0, 0, 0}), pgsSegment(segEND, nil)...)
+	sets := []pgsSet{{1000, pgsDisplaySet(10, 10, rows)}, {2500, clear}, {4000, pgsDisplaySet(20, 900, rows)}, {6000, clear},
+		{20_000, pgsDisplaySet(20, 900, rows)}, {21_000, clear}}
+	for _, withRel := range []bool{true, false} {
+		r := bytes.NewReader(pgsSetsMKV(sets, withRel))
+		tr, err := OpenPGS(r, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct {
+			from, to int
+			starts   []int
+		}{
+			{0, 10_000, []int{1000, 4000}},
+			{2000, 2000, []int{1000}}, // a caption showing at that moment
+			{3000, 3500, nil},         // between captions
+			{20_500, 20_500, []int{20_000}},
+		} {
+			got, err := tr.Pictures(context.Background(), r, c.from, c.to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var starts []int
+			for _, g := range got {
+				starts = append(starts, g.Start)
+				if img, err := png.Decode(bytes.NewReader(g.PNG)); err != nil || img.Bounds().Dx() != 4 {
+					t.Errorf("picture at %d: %v", g.Start, err)
+				}
+			}
+			if fmt.Sprint(starts) != fmt.Sprint(c.starts) {
+				t.Errorf("withRel %v, %d-%d: %v, want %v", withRel, c.from, c.to, starts, c.starts)
+			}
+		}
+	}
+	if _, err := OpenPGS(bytes.NewReader([]byte("nope")), 0); err == nil {
+		t.Error("not a Matroska file: no error")
 	}
 }
 

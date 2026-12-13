@@ -4,6 +4,7 @@
 
 <script lang="ts">
 	import type { Cue } from '#lib/api.ts';
+	import PgsCaption from '#lib/components/PgsCaption.svelte';
 
 	// "▶ Watch this moment" (#125, storyboard 03e): 30 seconds of the real video,
 	// the reference line on top and the draft's line at the bottom, as in the iOS
@@ -13,6 +14,8 @@
 	// "▶ Check on video…" (#168, storyboard 11a–11c) gives it a list of moments
 	// (start, doubtful lines, middle, end) to walk through, each marked
 	// "Looks right", then a summary that can mark the track validated.
+	// A PGS reference (#170, storyboard 12a–12c) shows its caption picture on
+	// top, cut out of the file, instead of "[image subtitle]".
 	let {
 		itemKey,
 		version = 0,
@@ -22,6 +25,7 @@
 		reference,
 		cues,
 		refLabel,
+		pgs,
 		label,
 		onnudge,
 		validateLabel,
@@ -36,6 +40,7 @@
 		reference: Cue[];
 		cues: Cue[];
 		refLabel: string;
+		pgs?: number; // the reference's stream when it is a PGS track: its pictures on top
 		label: string;
 		onnudge?: (from: number, to: number, ms: number) => void; // none: an AI translation keeps the reference's timing
 		validateLabel?: string; // the summary's checkbox, when the track can be marked checked
@@ -61,6 +66,8 @@
 	let loading = $state(true);
 	let film = $state(0); // the film's time now, ms
 	let showRef = $state(true);
+	let picState = $state<'loading' | 'shown' | 'none'>('loading');
+	let unindexed = $state('');
 
 	$effect(() => dialog?.showModal());
 	$effect(() => {
@@ -193,7 +200,19 @@
 		<div class="relative mt-3 overflow-hidden rounded-xl border-2 border-line bg-night">
 			<!-- svelte-ignore a11y_media_has_caption: the captions are the two subtitles drawn below -->
 			<video bind:this={video} class="block aspect-video w-full" controls autoplay playsinline ontimeupdate={tick}></video>
-			{#if showRef && refLine}
+			{#if showRef && refLine && pgs}
+				<div class="pointer-events-none absolute inset-x-4 top-3 text-center">
+					{#key refLine.start}
+						<PgsCaption overlay {itemKey} stream={pgs} at={Math.round((refLine.start + refLine.end) / 2)} fallback={plain(refLine.text)}
+							onstate={(s, why) => { picState = s; if (why) unindexed = why; }} />
+					{/key}
+					{#if picState === 'loading'}
+						<span class="rounded-md bg-black/60 px-2.5 py-1 text-sm text-sky">Cutting the {refLabel} captions out of the file…</span>
+					{:else if picState === 'none'}
+						<p class="text-lg font-semibold whitespace-pre-line text-sky [text-shadow:0_0_4px_#000,0_0_2px_#000]">{plain(refLine.text)}</p>
+					{/if}
+				</div>
+			{:else if showRef && refLine}
 				<p class="pointer-events-none absolute inset-x-4 top-3 text-center text-lg font-semibold whitespace-pre-line text-sky [text-shadow:0_0_4px_#000,0_0_2px_#000]">{plain(refLine.text)}</p>
 			{/if}
 			{#if line}
@@ -201,6 +220,9 @@
 			{/if}
 			{#if loading && !error}<p class="absolute inset-0 grid place-items-center text-sm text-white">Plex is preparing the clip…</p>{/if}
 		</div>
+		{#if unindexed}
+			<p class="mt-2 text-sm text-warn" role="note">⚠ {unindexed[0].toUpperCase() + unindexed.slice(1)}. The timing still works.</p>
+		{/if}
 		{#if error}
 			<p class="mt-2 flex flex-wrap items-center gap-2 text-sm text-danger" role="alert">{error}
 				<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" onclick={() => attempt++}>Try again</button>
@@ -209,7 +231,7 @@
 		{/if}
 		<div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
 			<span class="font-mono">{clock(film)}</span>
-			<label class="flex items-center gap-1"><input type="checkbox" bind:checked={showRef} /> {refLabel} on top</label>
+			<label class="flex items-center gap-1"><input type="checkbox" bind:checked={showRef} /> {refLabel}{pgs ? ' (PGS picture)' : ''} on top</label>
 			<span class="flex-1"></span>
 			{#if stretch && onnudge}
 				<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-ink" onclick={() => onnudge!(stretch![0], stretch![1], -500)}
@@ -221,12 +243,12 @@
 		{#if checking}
 			<div class="mt-3 flex flex-wrap items-center gap-2">
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={idx === 0} onclick={() => go(idx - 1)}>← Previous moment</button>
-				<span class="min-w-40 flex-1 text-xs text-muted">{list[idx].note ?? ''}{list[idx].note ? ' · ' : ''}{onnudge ? 'Nudging moves this stretch in the draft; nothing' : 'Nothing'} goes to Plex from here.</span>
+				<span class="min-w-40 flex-1 text-xs text-muted">{list[idx].note ?? ''}{list[idx].note ? ' · ' : ''}{pgs ? `On top: the ${refLabel} caption as the film draws it, cut out of the file (free, no AI). ` : ''}{onnudge ? 'Nudging moves this stretch in the draft; nothing' : 'Nothing'} goes to Plex from here.</span>
 				<button type="button" class="btn-sticker bg-grass px-3 py-1 font-semibold text-ink" onclick={looksRight}>✓ Looks right · next</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={next}>{idx < list.length - 1 ? 'Next moment →' : 'Finish'}</button>
 			</div>
 		{:else}
-			<p class="mt-2 text-xs text-muted">{refLabel} in blue at the top, the draft's {label} at the bottom.{onnudge ? ' Nudging moves this stretch in the draft; nothing' : ' Nothing'} goes to Plex from here.</p>
+			<p class="mt-2 text-xs text-muted">{pgs ? `${refLabel} caption picture from the file` : `${refLabel} in blue`} at the top, the draft's {label} at the bottom.{onnudge ? ' Nudging moves this stretch in the draft; nothing' : ' Nothing'} goes to Plex from here.</p>
 		{/if}
 	{/if}
 </dialog>

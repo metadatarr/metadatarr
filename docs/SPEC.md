@@ -296,6 +296,21 @@ For each item (and season, for shows):
   `subtitle_image_pictures`); from then on the track is a **text** reference
   (`ai_text`, no longer `timing_only`): picked like a text track, translated
   and used by the match check. Nothing is written to Plex.
+  **Its caption pictures shown** (#170, storyboard 12a–12c, free, no AI):
+  `GET /api/items/{key}/subtitles/pgs/{stream}/caption?at=` answers the
+  caption showing at that time (ms) as the film draws it (the palette's own
+  colours on a transparent PNG). Only the display sets indexed near it are
+  read (30 s before, 30 s ahead, so a clip's next lines come with it); the
+  track's index and pictures stay in memory (8 tracks), never in the
+  database. A file whose Cues don't index the track answers `422` with the
+  reason; no caption then, `404`. The subtitle tab's Reference column shows
+  the picture in place of `[image subtitle]` (a row's picture is asked for
+  once it is on screen), and the clip dialog draws it on top, sized as on a
+  1920-wide frame, in place of the reference line; while it loads it says
+  "Cutting the English captions out of the file…", and an unindexed file
+  keeps `[image subtitle]` with the reason under the video. A PGS track whose
+  text was read by AI keeps its text in the column; the dialog still shows
+  the picture.
 - **Target language:** the primary subtag of the Plex library's language
   (`fr-FR` → `fr`), overridable per library. Plex ISO 639-2 stream codes
   (`fra`, `fre`) and BCP 47 tags (`fr`, `pt-BR`) are normalised to ISO 639-1.

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"image/color"
 	"image/png"
 	"math"
 	"net/http"
@@ -158,5 +159,70 @@ func TestPGSText(t *testing.T) {
 	}
 	if len(jobs.Jobs) != 2 {
 		t.Errorf("jobs = %+v", jobs.Jobs)
+	}
+}
+
+// A PGS reference's caption pictures (#170): cut out of the file for the
+// moment asked, without AI, as the film draws them (transparent PNG).
+func TestPGSCaptionPicture(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	mkv, err := os.ReadFile("../subtitles/testdata/pgs.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
+	e.pms.SetItems("1", plex.Metadata{RatingKey: "101", Type: "movie", Title: "M", Media: []plex.Media{{Part: []plex.Part{{
+		ID: 60, Key: "/library/parts/60/1/m.mkv", Container: "mkv", Size: int64(len(mkv)), Stream: []plex.Stream{
+			{ID: 601, StreamType: 3, Codec: "pgs", LanguageCode: "eng", Index: 0},
+			{ID: 602, StreamType: 3, Codec: "srt", LanguageCode: "eng", Index: 1},
+		}}}}}})
+	e.pms.SetPartData(60, mkv)
+	if st := e.scanAll(); st.Scan.Status != "completed" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+	caps, err := subtitles.ReadPGSCaptions(t.Context(), bytes.NewReader(mkv), 0)
+	if err != nil || len(caps) != 3 {
+		t.Fatalf("captions = %d, %v", len(caps), err)
+	}
+	for _, c := range []struct {
+		at    int
+		code  int
+		width int
+	}{
+		{caps[0].Start, http.StatusOK, 0},
+		{(caps[1].Start + caps[1].End) / 2, http.StatusOK, 1},
+		{caps[0].Start, http.StatusOK, 0}, // from memory
+		{caps[2].End + 60_000, http.StatusNotFound, -1},
+	} {
+		r := e.do(http.MethodGet, "/api/items/101/subtitles/pgs/601/caption?at="+strconv.Itoa(c.at), "")
+		if r.Code != c.code {
+			t.Fatalf("at %d = %d %s", c.at, r.Code, r.Body)
+		}
+		if c.width < 0 {
+			continue
+		}
+		img, err := png.Decode(strings.NewReader(r.Body))
+		if err != nil {
+			t.Fatalf("at %d: %v", c.at, err)
+		}
+		want, _ := png.Decode(bytes.NewReader(caps[c.width].PNG))
+		if img.Bounds() != want.Bounds() {
+			t.Errorf("at %d: %v, want %v", c.at, img.Bounds(), want.Bounds())
+		}
+		if img.ColorModel() != color.NRGBAModel {
+			t.Errorf("at %d: %T, want the film's colours with alpha", c.at, img)
+		}
+	}
+	for _, c := range []struct{ path, want string }{
+		{"/api/items/101/subtitles/pgs/602/caption?at=1000", "not one of this item's PGS"},
+		{"/api/items/101/subtitles/pgs/601/caption?at=x", "milliseconds"},
+	} {
+		if r := e.do(http.MethodGet, c.path, ""); r.Code != http.StatusBadRequest || !strings.Contains(r.Body, c.want) {
+			t.Errorf("%s = %d %s", c.path, r.Code, r.Body)
+		}
+	}
+	if n := len(e.ai.Chats()); n != 0 {
+		t.Errorf("asked the model %d times", n)
 	}
 }
