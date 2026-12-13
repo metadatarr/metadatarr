@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/metadatarr/metadatarr/internal/plex"
 )
 
 // "▶ Watch this moment" (#125, storyboard 03e): a short stretch of the video
@@ -52,6 +56,21 @@ func (c *clipSessions) add(key string) string {
 	}
 	c.byID[id] = clipSession{key: key, expires: now.Add(clipTTL)}
 	return id
+}
+
+// take removes and returns the live sessions of key ("" for every item), to
+// be stopped in Plex (#148).
+func (c *clipSessions) take(key string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var ids []string
+	for id, v := range c.byID {
+		if key == "" || v.key == key {
+			ids = append(ids, id)
+			delete(c.byID, id)
+		}
+	}
+	return ids
 }
 
 func (c *clipSessions) valid(id, key string) bool {
@@ -104,8 +123,18 @@ func (s *Server) handleClipStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := st.item.RatingKey
+	// One clip plays at a time (#148, #168): the sessions still alive are
+	// stopped first, or Plex may refuse the next start with HTTP 400.
+	stopClips(r.Context(), st.pms, s.clips.take(""))
 	session := s.clips.add(key)
 	resp, err := st.pms.ClipPlaylist(r.Context(), key, version, at, session)
+	if he := (*plex.HTTPError)(nil); errors.As(err, &he) && he.Status == http.StatusBadRequest {
+		// As Plex Web does: ask for the decision, then start again once.
+		slog.Debug("clip: start refused, retrying after the decision", "item", key)
+		if derr := st.pms.ClipDecision(r.Context(), key, version, at, session); derr == nil {
+			resp, err = st.pms.ClipPlaylist(r.Context(), key, version, at, session)
+		}
+	}
 	if err != nil {
 		slog.Warn("clip: start", "item", key, "err", err)
 		writeError(w, http.StatusFailedDependency, "Plex could not stream this video: "+err.Error())
@@ -158,4 +187,36 @@ func (s *Server) handleClipFile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", ct)
 	}
 	_, _ = io.Copy(w, resp.Body)
+}
+
+// clipStopper ends Plex transcode sessions; *plex.PMS is one.
+type clipStopper interface {
+	ClipStop(ctx context.Context, session string) error
+}
+
+// stopClips ends sessions in Plex, best effort: a session Plex already ended
+// answers 404, which is fine.
+func stopClips(ctx context.Context, pms clipStopper, ids []string) {
+	for _, id := range ids {
+		sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := pms.ClipStop(sctx, id); err != nil {
+			slog.Debug("clip: stop", "session", id, "err", err)
+		}
+		cancel()
+	}
+}
+
+// handleClipStop ends the item's clip sessions when its dialog closes or
+// moves to another moment (#148): DELETE …/clip. Nothing in the library changes.
+func (s *Server) handleClipStop(w http.ResponseWriter, r *http.Request) {
+	ids := s.clips.take(r.PathValue("key"))
+	if len(ids) > 0 {
+		pms, err := s.auth.ServerClient(r.Context())
+		if err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		stopClips(r.Context(), pms, ids)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

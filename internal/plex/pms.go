@@ -491,6 +491,33 @@ func (p *PMS) subtitleText(ctx context.Context, streamID int, autoAdjust bool) (
 // (#125, as the iOS app's clip). It changes nothing in the library; Plex ends
 // the session on its own. The caller closes the body.
 func (p *PMS) ClipPlaylist(ctx context.Context, ratingKey string, mediaIndex, offset int, session string) (*http.Response, error) {
+	q := clipQuery(ratingKey, mediaIndex, offset, session)
+	return p.open(ctx, "/video/:/transcode/universal/start.m3u8", q, "*/*")
+}
+
+// ClipDecision asks Plex's transcoder how it would play the clip (#148): Plex
+// Web makes this call before start.m3u8, and a Plex that refused a start
+// (HTTP 400) for a new session usually takes it after the decision.
+func (p *PMS) ClipDecision(ctx context.Context, ratingKey string, mediaIndex, offset int, session string) error {
+	resp, err := p.open(ctx, "/video/:/transcode/universal/decision", clipQuery(ratingKey, mediaIndex, offset, session), "application/json")
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	return resp.Body.Close()
+}
+
+// ClipStop ends a clip's transcode session (#148), so the next clip does not
+// run into the one still alive. It changes nothing in the library.
+func (p *PMS) ClipStop(ctx context.Context, session string) error {
+	resp, err := p.open(ctx, "/video/:/transcode/universal/stop", url.Values{"session": {session}}, "*/*")
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
+func clipQuery(ratingKey string, mediaIndex, offset int, session string) url.Values {
 	q := url.Values{}
 	for k, v := range map[string]string{
 		"path": "/library/metadata/" + ratingKey, "mediaIndex": strconv.Itoa(mediaIndex), "partIndex": "0",
@@ -501,7 +528,7 @@ func (p *PMS) ClipPlaylist(ctx context.Context, ratingKey string, mediaIndex, of
 	} {
 		q.Set(k, v)
 	}
-	return p.open(ctx, "/video/:/transcode/universal/start.m3u8", q, "*/*")
+	return q
 }
 
 // ClipFile opens a file of a clip's HLS session (a playlist or a segment),
@@ -529,7 +556,7 @@ func (p *PMS) open(ctx context.Context, path string, q url.Values, accept string
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, ErrUnauthorized
 	}
-	return nil, fmt.Errorf("plex server %s: HTTP %d", path, resp.StatusCode)
+	return nil, &HTTPError{Path: path, Status: resp.StatusCode}
 }
 
 // UploadSubtitle uploads an SRT file (the request body) to an item, the way
