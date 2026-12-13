@@ -1,0 +1,94 @@
+<script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { page } from '$app/state';
+	import BackLink from '#lib/components/BackLink.svelte';
+	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
+	import { api, subtitlesHref, usd, type AIJob, type AIJobList } from '#lib/api.ts';
+
+	// An ✦ AI translation job of several items (#157, storyboard 10e): the translations one
+	// plan started, with the kind's steps and one row per item. Each row opens the item;
+	// its own translation page (#id) keeps every request and cost.
+	const batch = $derived(page.params.batch ?? '');
+	let jobs = $state<AIJob[] | null>(null);
+	let error = $state<string | null>(null);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	async function load() {
+		clearTimeout(timer);
+		try {
+			const d = await api<AIJobList>('GET', '/api/jobs');
+			jobs = d.jobs.filter((j) => j.batch === batch).toSorted((a, b) => a.id - b.id);
+			error = null;
+		} catch (e) {
+			error = (e as Error).message;
+		}
+		if (jobs?.some((j) => j.state === 'running')) timer = setTimeout(load, 5000);
+	}
+	$effect(() => {
+		if (batch) load();
+	});
+	onDestroy(() => clearTimeout(timer));
+
+	const n = $derived(jobs?.length ?? 0);
+	const translating = (j: AIJob) => j.state === 'running' && j.step !== 'ready';
+	const count = (f: (j: AIJob) => boolean): number => (jobs ?? []).filter(f).length;
+	const running = $derived(count((j) => j.state === 'running'));
+	const failed = $derived(count((j) => j.state === 'failed'));
+	const uploaded = $derived(count((j) => j.outcome === 'uploaded'));
+	const review = $derived(count((j) => j.outcome === 'in_review'));
+	const scored = $derived(count((j) => j.checks_score !== undefined));
+	const finished = $derived(count((j) => j.state !== 'running'));
+	const steps = $derived<JobStep[]>([
+		{ label: 'Plan', note: 'models and cost, confirmed', state: 'done' },
+		{ label: 'Translate', note: count(translating) ? `${n - count(translating)} of ${n}` : 'done', state: count(translating) ? 'running' : 'done' },
+		{ label: '✦ AI checks', note: running ? `${scored} of ${n} scored` : `${scored} scored`, state: running ? (count(translating) < n ? 'running' : 'waiting') : 'done' },
+		{ label: 'Write / Review', note: finished < n ? 'waiting' : `${uploaded} to Plex · ${review} in review${failed ? ` · ${failed} failed` : ''}`,
+			state: finished < n ? 'waiting' : failed ? 'failed' : 'done' }
+	]);
+	const status = $derived(running ? 'Running' : review ? 'In review' : failed ? 'Failed' : 'Done');
+	const cost = $derived((jobs ?? []).reduce((c: number, j: AIJob) => c + j.cost, 0));
+	function where(j: AIJob): string {
+		if (j.state === 'running') return j.step === 'ready' ? '… AI checks' : `… ${j.step}${j.step_total > 1 ? ` ${j.step_done}/${j.step_total}` : ''}`;
+		if (j.state === 'failed') return `✕ ${j.error || 'failed'}`;
+		if (j.state === 'cancelled') return 'cancelled';
+		return j.outcome === 'uploaded' ? '→ Plex' : j.outcome === 'in_review' ? '→ Review' : j.outcome === 'discarded' ? 'discarded' : 'done';
+	}
+</script>
+
+<svelte:head><title>✦ AI translation · Jobs · Metadatarr</title></svelte:head>
+
+<BackLink href="/jobs" label="Jobs" />
+{#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
+{#if !jobs}
+	<p class="mt-6 text-muted">Loading…</p>
+{:else if !jobs.length}
+	<p class="mt-6 card-sticker p-6">This job has no translation (any more). <a href="/jobs" class="underline">All jobs</a></p>
+{:else}
+	<div class="mt-2 flex flex-wrap items-center gap-3">
+		<h1 class="text-3xl font-bold">#{jobs[0].id} ✦ AI translation · {n} items</h1>
+		<span class="badge-sticker rounded-full px-3 py-0.5 text-sm font-semibold {running ? 'bg-sky' : review ? 'bg-sun' : failed ? 'bg-cherry' : 'bg-grass'}">{status}</span>
+	</div>
+	<p class="mt-1 text-sm text-muted">{jobs[0].lang.toUpperCase()} · started {new Date(jobs[0].created_at).toLocaleString()} · {usd(cost)} so far</p>
+	<JobSteps {steps} />
+	<div class="mt-4 overflow-x-auto card-sticker">
+		<table class="w-full text-left text-sm [&_td]:px-2 [&_th]:px-2">
+			<thead class="text-xs text-muted">
+				<tr><th class="p-2">Item (opens its page)</th><th>Translation</th><th>✦ AI checks score</th><th>Then</th><th class="text-right">Cost</th></tr>
+			</thead>
+			<tbody>
+				{#each jobs as j (j.id)}
+					<tr class="border-t border-line/20">
+						<td class="p-2"><a href={subtitlesHref(j.rating_key, j.lang, j.outcome === 'in_review' ? j.draft_id : undefined)} class="font-semibold hover:underline">{j.title || j.rating_key}</a></td>
+						<td><a href="/jobs/{j.id}" class="font-mono underline">#{j.id}</a> {j.state === 'running' ? 'running' : j.state}</td>
+						<td>{j.checks_score ?? ''}</td>
+						<td class="max-w-[18rem] truncate font-semibold {j.state === 'failed' ? 'text-danger' : ''}" title={where(j)}>{where(j)}</td>
+						<td class="text-right font-mono">{usd(j.cost)}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
+	{#if review}
+		<p class="mt-4 flex items-center gap-3"><span class="flex-1 text-sm text-muted">Translations scoring under the minimum wait for you.</span>
+			<a href="/subtitles/review" class="btn-sticker px-4 py-1.5 font-semibold">Review the {review} waiting</a></p>
+	{/if}
+{/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
+	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
 	import { api, usd, type BulkItem, type BulkJob } from '#lib/api.ts';
 
 	// Batch action review (#59): the server prepares each row's change in the
@@ -41,6 +42,16 @@
 	const applied = $derived(items.filter((it) => it.status === 'applied').length);
 	const failed = $derived(items.filter((it) => it.status === 'failed').length);
 	const ready = $derived(items.filter((it) => it.status === 'ready').length);
+	// A metadata batch's steps (#157, storyboard 10e).
+	const steps = $derived.by<JobStep[]>(() => {
+		const st = job?.state;
+		return [
+			{ label: 'Prepare', note: st === 'preparing' ? `${prepared} of ${items.length} (reads only)` : `${items.length} prepared`, state: st === 'preparing' ? 'running' : 'done' },
+			{ label: 'Your review', note: st === 'preparing' ? 'waiting' : st === 'ready' ? `${ready} to tick` : 'done', state: st === 'preparing' ? 'waiting' : st === 'ready' ? 'running' : 'done' },
+			{ label: 'Write to Plex', note: st === 'applying' ? `${applied + failed} written` : st === 'done' ? `${applied} written${failed ? ` · ${failed} failed` : ''}` : 'waiting',
+				state: st === 'applying' ? 'running' : st === 'done' ? (failed ? 'failed' : 'done') : 'waiting' }
+		];
+	});
 
 	function toggle(key: string) {
 		const s = new Set(unchecked);
@@ -78,8 +89,8 @@
 
 <svelte:head><title>{title} · Metadatarr</title></svelte:head>
 
-<BackLink href="/" label="Libraries" />
-<h1 class="mt-2 text-3xl font-bold">{title}</h1>
+<BackLink href="/jobs" label="Jobs" />
+<h1 class="mt-2 text-3xl font-bold">Metadata batch · {title}{items.length ? ` · ${items.length} item${items.length === 1 ? '' : 's'}` : ''}</h1>
 <p class="mt-2 max-w-2xl text-muted">
 	Each change is prepared first and shown here. Nothing is written to Plex until you apply the checked rows; it then runs in
 	the background, so you can leave this page.
@@ -95,6 +106,7 @@
 		Subtitle drafts are checked in <a href="/subtitles/review" class="underline">Review</a>.
 	</p>
 {:else}
+	<JobSteps {steps} />
 	<div class="sticky top-0 z-20 mt-6 flex flex-wrap items-center gap-2 border-b-2 border-line/15 bg-paper py-2 text-sm">
 		<span aria-live="polite">
 			{#if job.state === 'preparing'}Preparing {prepared} / {items.length}…

@@ -98,6 +98,7 @@ type Job struct {
 	EstCost     float64               `json:"est_cost"` // the same requests at the listed prices
 	Error       string                `json:"error"`
 	DraftID     string                `json:"draft_id"`
+	Batch       string                `json:"batch,omitempty"` // jobs started together from one plan (#157)
 	CreatedAt   string                `json:"created_at"`
 	UpdatedAt   string                `json:"updated_at"`
 	// StepDone and StepTotal count the current step's requests.
@@ -168,6 +169,8 @@ type NewJob struct {
 	Steps map[string]StepConfig
 	// NewBible makes a new bible even when one is stored.
 	NewBible bool
+	// Batch groups the jobs started together from one plan (#157); "" = alone.
+	Batch string
 }
 
 // jobWorker wakes the background worker.
@@ -360,7 +363,7 @@ func (s *Service) CreateJob(ctx context.Context, nj NewJob) (Job, error) {
 	}
 	w := nj.Input.Work
 	j := Job{Kind: cmp.Or(nj.Kind, JobKindSubtitle), RatingKey: w.RatingKey, ReferenceID: w.ReferenceID, Lang: w.TargetLang, Mode: nj.Mode,
-		State: JobRunning, Title: nj.Title, Steps: steps, Input: nj.Input, Estimate: e.Cost,
+		State: JobRunning, Title: nj.Title, Batch: nj.Batch, Steps: steps, Input: nj.Input, Estimate: e.Cost,
 		Texts: slices.Clone(nj.Input.Texts), Flags: []Flag{}, Corrections: []Correction{}}
 	if nj.Mode == ModeBatch {
 		j.Estimate = e.BatchCost
@@ -392,10 +395,10 @@ func (s *Service) CreateJob(ctx context.Context, nj NewJob) (Job, error) {
 	j.CreatedAt, j.UpdatedAt = now, now
 	in, _ := json.Marshal(j.Input)
 	res, err := s.db.ExecContext(ctx, `INSERT INTO ai_jobs (kind, rating_key, reference_id, lang, mode, state, step, title, steps,
-			input, payload, bible, texts, flags, corrections, log, estimate, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?)`,
+			input, payload, bible, texts, flags, corrections, log, estimate, created_at, updated_at, batch)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?, ?)`,
 		j.Kind, j.RatingKey, j.ReferenceID, j.Lang, j.Mode, j.State, j.Step, j.Title, plainJSON(j.Steps),
-		string(in), string(j.Payload), j.Bible, plainJSON(j.Texts), plainJSON(j.Log), j.Estimate, now, now)
+		string(in), string(j.Payload), j.Bible, plainJSON(j.Texts), plainJSON(j.Log), j.Estimate, now, now, j.Batch)
 	if err != nil {
 		return Job{}, err
 	}
@@ -430,7 +433,7 @@ func usd(v float64) string {
 }
 
 const jobColumns = `id, kind, rating_key, reference_id, lang, mode, state, step, title, steps, estimate, error, draft_id,
-	created_at, updated_at,
+	created_at, updated_at, batch,
 	(SELECT COALESCE(SUM(cost), 0) FROM ai_job_requests r WHERE r.job_id = ai_jobs.id),
 	(SELECT COALESCE(SUM(est_cost), 0) FROM ai_job_requests r WHERE r.job_id = ai_jobs.id)`
 
@@ -438,7 +441,7 @@ func scanJob(sc interface{ Scan(...any) error }, extra ...any) (Job, error) {
 	var j Job
 	var steps string
 	err := sc.Scan(append([]any{&j.ID, &j.Kind, &j.RatingKey, &j.ReferenceID, &j.Lang, &j.Mode, &j.State, &j.Step, &j.Title,
-		&steps, &j.Estimate, &j.Error, &j.DraftID, &j.CreatedAt, &j.UpdatedAt, &j.Cost, &j.EstCost}, extra...)...)
+		&steps, &j.Estimate, &j.Error, &j.DraftID, &j.CreatedAt, &j.UpdatedAt, &j.Batch, &j.Cost, &j.EstCost}, extra...)...)
 	_ = json.Unmarshal([]byte(steps), &j.Steps)
 	return j, err
 }

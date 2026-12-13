@@ -207,7 +207,7 @@ type jobPayload struct {
 	Lyrics     []bool          `json:"lyrics"`
 	MergedFrom int             `json:"merged_from"`
 	// AutoWrite (#119): the finished translation goes to Plex on its own when
-	// its AI checks score (translationScore) reaches aiChecksMin.
+	// its AI checks score (scoreTranslation, #158) reaches aiChecksMin.
 	AutoWrite bool `json:"auto_write,omitempty"`
 }
 
@@ -228,11 +228,13 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		// its text with AI first, then start the job (#104; the plan's Start).
 		ReadImages bool `json:"read_images"`
 		AutoWrite  bool `json:"auto_write"`
+		// Batch groups the jobs one plan starts (#157): one job on the Jobs page.
+		Batch string `json:"batch"`
 	}
 	err := json.NewDecoder(r.Body).Decode(&body)
 	body.Mode = cmp.Or(body.Mode, s.translateMode(r.Context()))
-	if err != nil || !langParam.MatchString(body.Lang) || (body.Mode != ai.ModeNow && body.Mode != ai.ModeBatch) {
-		writeError(w, http.StatusBadRequest, `body must be {"lang": "fr", "reference": 11, "mode": "now|batch", "regenerate": false}`)
+	if err != nil || !langParam.MatchString(body.Lang) || (body.Mode != ai.ModeNow && body.Mode != ai.ModeBatch) || !batchParam.MatchString(body.Batch) {
+		writeError(w, http.StatusBadRequest, `body must be {"lang": "fr", "reference": 11, "mode": "now|batch", "regenerate": false, "batch": ""}`)
 		return
 	}
 	st, ok := s.aiStudio(w, r)
@@ -245,7 +247,7 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		x, apiErr := st.pgsStream(ctx, strconv.Itoa(src.refID))
 		if apiErr == nil {
 			apiErr = s.startPGSRead(st, x, false, func(ctx context.Context) {
-				if _, err := s.translateJob(ctx, st, src.refID, body.Lang, body.Mode, body.Regenerate, body.AutoWrite); err != nil {
+				if _, err := s.translateJob(ctx, st, src.refID, body.Lang, body.Mode, body.Regenerate, body.AutoWrite, body.Batch); err != nil {
 					slog.Warn("translate after reading PGS text", "item", st.item.RatingKey, "err", err)
 				}
 			})
@@ -261,7 +263,7 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	j, err := s.createTranslateJob(ctx, st, src, body.Lang, body.Mode, body.Regenerate, body.AutoWrite)
+	j, err := s.createTranslateJob(ctx, st, src, body.Lang, body.Mode, body.Regenerate, body.AutoWrite, body.Batch)
 	if err != nil {
 		aiError(w, err)
 		return
@@ -270,16 +272,19 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 }
 
 // translateJob starts the translation of the reference refID into lang.
-func (s *Server) translateJob(ctx context.Context, st *studio, refID int, lang, mode string, regenerate, autoWrite bool) (ai.Job, error) {
+func (s *Server) translateJob(ctx context.Context, st *studio, refID int, lang, mode string, regenerate, autoWrite bool, batch string) (ai.Job, error) {
 	src, apiErr := st.translationSource(ctx, refID, lang)
 	if apiErr != nil {
 		return ai.Job{}, apiErr
 	}
-	return s.createTranslateJob(ctx, st, src, lang, mode, regenerate, autoWrite)
+	return s.createTranslateJob(ctx, st, src, lang, mode, regenerate, autoWrite, batch)
 }
 
-func (s *Server) createTranslateJob(ctx context.Context, st *studio, src translationSrc, lang, mode string, regenerate, autoWrite bool) (ai.Job, error) {
-	return s.ai.CreateJob(ctx, ai.NewJob{Title: jobTitle(st.item), Mode: mode, Regenerate: regenerate,
+// batchParam is a plan's batch id (#157): empty, or up to 64 letters, digits and dashes.
+var batchParam = regexp.MustCompile(`^[A-Za-z0-9-]{0,64}$`)
+
+func (s *Server) createTranslateJob(ctx context.Context, st *studio, src translationSrc, lang, mode string, regenerate, autoWrite bool, batch string) (ai.Job, error) {
+	return s.ai.CreateJob(ctx, ai.NewJob{Title: jobTitle(st.item), Mode: mode, Regenerate: regenerate, Batch: batch,
 		Input:   s.jobInput(ctx, st, src, lang),
 		Payload: jobPayload{Reference: src.ref, Cues: src.cues, Lyrics: src.lyrics, MergedFrom: src.mergedFrom, AutoWrite: autoWrite}})
 }
