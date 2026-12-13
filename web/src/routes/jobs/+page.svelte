@@ -2,7 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
-	import { api, usd, type AIJob, type AIJobList } from '#lib/api.ts';
+	import { api, usd, type AIJob, type AIJobList, subtitlesHref } from '#lib/api.ts';
 
 	// AI subtitle translations (#40): running now or through OpenRouter's Batch
 	// API. Each one opens on its own page with every step and cost.
@@ -198,7 +198,7 @@
 							{#if j.outcome === 'in_review'}
 								<a href="/jobs/{j.id}" class="whitespace-nowrap text-xs underline">Review</a>
 							{:else if j.outcome === 'uploaded'}
-								<a href="/items/{j.rating_key}/subtitles/{j.lang}" class="whitespace-nowrap text-xs underline">Open in studio</a>
+								<a href={subtitlesHref(j.rating_key, j.lang)} class="whitespace-nowrap text-xs underline">Open the item</a>
 							{/if}
 						</td>
 					</tr>

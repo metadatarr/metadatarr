@@ -4,7 +4,7 @@
 	import PlanSheet, { type PlanItem, type PlanMode } from '#lib/components/PlanSheet.svelte';
 	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
 	import { flag, langName } from '#lib/flags.ts';
-	import { api, episodeCode, type SubtitleBatch, type SubtitleOverviewRow, type SubtitleState } from '#lib/api.ts';
+	import { api, episodeCode, type SubtitleBatch, type SubtitleOverviewRow, type SubtitleState, subtitlesHref } from '#lib/api.ts';
 
 	// One subtitle list (#157, storyboard 10a): every movie and episode, filtered by
 	// state ("Needs attention" by default). A row opens the item; a show opens in
@@ -180,7 +180,7 @@
 		return `Show · ${span} · ${n} episode${n === 1 ? '' : 's'}`;
 	}
 	// A row opens the item; a ready one opens the review queue, a running one its job.
-	const itemHref = (r: SubtitleOverviewRow) => `/items/${r.rating_key}/subtitles/${r.lang}`;
+	const itemHref = (r: SubtitleOverviewRow) => subtitlesHref(r.rating_key, r.lang);
 	const badgeHref = (r: SubtitleOverviewRow) =>
 		r.state === 'ready' ? '/subtitles/review' : r.state === 'in_progress' && r.work?.job_id ? `/jobs/${r.work.job_id}` : itemHref(r);
 

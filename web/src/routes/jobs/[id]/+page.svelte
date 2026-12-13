@@ -3,7 +3,7 @@
 	import DraftReview from '#lib/components/DraftReview.svelte';
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
-	import { api, ApiError, aiSteps, usd, type AIJobDetail, type AIJobRequest, type AIStep } from '#lib/api.ts';
+	import { api, ApiError, aiSteps, usd, type AIJobDetail, type AIJobRequest, type AIStep, subtitlesHref } from '#lib/api.ts';
 
 	// One AI translation job (#40): every step of the pipeline, its requests,
 	// tokens and cost, the bible, the checks and the review's corrections.
@@ -145,9 +145,9 @@
 		<span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold {stateBadge[outcome ?? job.state]}">{badgeText}</span>
 		<span class="ml-auto flex gap-2 text-sm">
 			{#if outcome === 'uploaded'}
-				<a class="btn-sticker bg-card px-3 py-1 text-ink" href="/items/{job.rating_key}/subtitles/{job.lang}">Open in studio</a>
+				<a class="btn-sticker bg-card px-3 py-1 text-ink" href={subtitlesHref(job.rating_key, job.lang)}>Open the item</a>
 			{:else if job.draft_id && !outcome}
-				<a class="btn-sticker px-3 py-1 font-semibold" href="/items/{job.rating_key}/subtitles/{job.lang}?draft={job.draft_id}">Open draft</a>
+				<a class="btn-sticker px-3 py-1 font-semibold" href={subtitlesHref(job.rating_key, job.lang, job.draft_id)}>Open draft</a>
 			{/if}
 			{#if job.state === 'failed'}
 				<button type="button" class="btn-sticker px-3 py-1" disabled={busy} onclick={() => act('retry')}>Retry</button>

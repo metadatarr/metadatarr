@@ -627,8 +627,13 @@ buckets, and it is the default tab.
 
 ### Subtitle studio (#105)
 
-A full page per item and language, `/items/{key}/subtitles/{lang}`, linked
-from the item's "Audio & subtitles" section. A target-language subtitle is
+The **Subtitles tab of the item page** (#157, storyboard 10b:
+`/items/{key}?tab=subtitles&lang={lang}`, `&draft={id}` opens a draft): a
+movie or an episode has one page, the one gateway, with the tabs *Overview*
+(TMDB link, audio & subtitles, details), *Artwork & text*, *Subtitles ·
+{language}* and *Checks*; a show or season keeps its single page. The former
+studio route `/items/{key}/subtitles/{lang}` redirects to the tab; the list,
+the review queue and the jobs link to it. A target-language subtitle is
 **timed against a subtitle already in Plex** (the reference), checked line by
 line, then uploaded on an explicit click. **Movies and episodes** (#21: an episode's breadcrumb leads back to its show and season, its file is named "Show S01E05.fr.srt"); sources: a
 **user-uploaded file**, a track already in Plex, or a **search candidate**
