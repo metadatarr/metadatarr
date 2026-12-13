@@ -640,7 +640,7 @@
 			The TMDB and fanart.tv images the item page offers, per kind: language codes separated by commas,
 			<code>none</code> for images without text. Empty shows every language.
 		</p>
-		<div class="mt-3 grid grid-cols-[8rem_1fr] items-center gap-2 text-sm">
+		<div class="mt-3 grid grid-cols-[8rem_minmax(0,1fr)] items-center gap-2 text-sm">
 			{#each artKinds as k (k.key)}
 				<label for={k.key}>{k.label}</label>
 				<input id={k.key} class="input-sticker px-3 py-1.5" placeholder="all languages"

@@ -146,7 +146,7 @@
 		{/if}
 	{/if}
 
-	<dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 rounded-xl border-2 border-line bg-paper p-3 text-sm">
+	<dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-1 rounded-xl sm:grid-cols-[auto_1fr] border-2 border-line bg-paper p-3 text-sm">
 		{#if mode !== 'translate'}
 			<dt class="text-muted">Downloads</dt>
 			<dd>up to {downloadable.length * 3} (3 tries each); Plex's search first, then your OpenSubtitles.com quota
