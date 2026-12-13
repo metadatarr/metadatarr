@@ -1,160 +1,232 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { onDestroy } from 'svelte';
-	import { listParams } from '#lib/nav.svelte.ts';
+	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import PlanSheet, { type PlanItem, type PlanMode } from '#lib/components/PlanSheet.svelte';
 	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
-	import { langName } from '#lib/flags.ts';
+	import { flag, langName } from '#lib/flags.ts';
 	import { api, episodeCode, type SubtitleBatch, type SubtitleOverviewRow, type SubtitleState } from '#lib/api.ts';
 
-	// One list (#96, storyboard 01a): what is left to fix, what the running batch
-	// does, what waits for review, and one row per show or movie with one action.
-	// Today's table is "All tracks" (/subtitles/all).
+	// One subtitle list (#157, storyboard 10a): every movie and episode, filtered by
+	// state ("Needs attention" by default). A row opens the item; a show opens in
+	// place on its episodes. The selection bar starts a job on the ticked rows.
+	// It replaces To do and All tracks (/subtitles/all redirects here).
+	type Filter = 'attention' | 'missing' | 'desync' | 'unmeasured' | 'in_progress' | 'review' | 'synced' | 'no_reference' | 'forced_only' | 'skipped' | 'all';
+	const filters: { value: Filter; label: string; states: SubtitleState[]; hint: string }[] = [
+		{ value: 'all', label: 'All', states: [], hint: 'Every movie and episode.' },
+		{ value: 'attention', label: 'Needs attention', states: ['missing', 'missing_audio', 'desync', 'unchecked', 'error'],
+			hint: 'No subtitle, out of sync, or its sync not measured yet. Rows with no reference have their own filter.' },
+		{ value: 'missing', label: 'No subtitle', states: ['missing', 'missing_audio'],
+			hint: 'No subtitle in the library language, but a reference to time one against. Only a warning (yellow) when the audio is in that language.' },
+		{ value: 'desync', label: 'Out of sync', states: ['desync'], hint: 'The subtitle scores below the sync threshold against its reference.' },
+		{ value: 'unmeasured', label: 'Not measured', states: ['unchecked', 'error'],
+			hint: 'Its sync is measured in the background after each scan (read-only); a failed measure can be re-checked.' },
+		{ value: 'in_progress', label: 'In progress', states: ['in_progress'], hint: 'A job is working on it. The list refreshes on its own.' },
+		{ value: 'review', label: 'Waiting for review', states: ['ready'], hint: 'A subtitle waits for you in the review queue.' },
+		{ value: 'synced', label: 'In sync', states: ['synced', 'validated'],
+			hint: 'Embedded in the file, at the sync threshold or more, or validated without a reference.' },
+		{ value: 'no_reference', label: 'No reference', states: ['no_reference', 'missing_no_ref'],
+			hint: 'No readable subtitle in another language to time against: add one in Plex (an English .srt), then re-check.' },
+		{ value: 'forced_only', label: 'Forced only', states: ['forced_only'], hint: 'The only subtitle in the library language is forced.' },
+		{ value: 'skipped', label: 'Skipped', states: ['skipped_audio'], hint: 'The audio is in the library language and the setting skips such videos.' }
+	];
+	const inFilter = (s: SubtitleState, f: Filter) => f === 'all' || filters.find((x) => x.value === f)!.states.includes(s);
+
 	let rows = $state<SubtitleOverviewRow[]>([]);
 	let batch = $state<SubtitleBatch['batch'] | null>(null);
+	let threshold = $state(80);
+	let measuring = $state<string[]>([]);
 	let error = $state<string | null>(null);
 	let loading = $state(true);
+	// The filters live in the URL and are remembered for the next visit.
 	const params = listParams('subtitle-list');
+	let filter = $state<Filter>((filters.some((f) => f.value === params.get('f')) ? params.get('f') : 'attention') as Filter);
 	let library = $state(params.get('library'));
 	let query = $state(params.get('q'));
-	$effect(() => params.save({ library, q: query.trim() }, {}));
+	let audio = $state(params.get('audio'));
+	let limit = $state(100);
+	$effect(() => params.save({ f: filter, library, q: query.trim(), audio }, { f: 'attention' }));
+	const restoreScroll = keepScroll('subtitle-list-scroll');
 
 	async function load() {
 		try {
 			const [r, b] = await Promise.all([
-				api<{ items: SubtitleOverviewRow[] }>('GET', '/api/subtitles'),
+				api<{ items: SubtitleOverviewRow[]; threshold: number; measuring: string[] }>('GET', '/api/subtitles'),
 				api<SubtitleBatch>('GET', '/api/subtitles/batch')
 			]);
 			rows = r.items;
+			threshold = r.threshold;
+			measuring = r.measuring ?? [];
 			batch = b.batch;
 		} catch (e) {
 			error = (e as Error).message;
 		} finally {
 			loading = false;
 		}
+		restoreScroll();
 	}
 	load();
-	let timer: ReturnType<typeof setInterval> | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
-		clearInterval(timer);
-		if (batch?.state === 'running' || rows.some((r) => r.state === 'in_progress')) timer = setInterval(load, 10000);
+		clearTimeout(timer);
+		if (measuring.length) timer = setTimeout(load, 3000);
+		else if (batch?.state === 'running' || rows.some((r) => r.state === 'in_progress')) timer = setTimeout(load, 10000);
 	});
-	onDestroy(() => clearInterval(timer));
+	onDestroy(() => clearTimeout(timer));
 
-	const fixable: SubtitleState[] = ['missing', 'missing_audio', 'desync', 'error'];
 	const synced = (s: SubtitleState) => s === 'synced' || s === 'validated';
-	const inLibrary = $derived(rows.filter((r) => !library || r.library_key === library));
 	const libraries = $derived([...new Map(rows.map((r) => [r.library_key, r.library_title])).entries()]);
-	const skipped = $derived(inLibrary.filter((r) => r.state === 'skipped_audio').length);
-	const toFix = $derived(inLibrary.filter((r) => fixable.includes(r.state)).length);
+	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
+	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio))));
 	const inSync = $derived(inLibrary.filter((r) => synced(r.state)).length);
 	const langs = $derived([...new Set(inLibrary.map((r) => r.lang))]);
-	const ready = $derived(inLibrary.filter((r) => r.state === 'ready'));
-	const readyAI = $derived(ready.filter((r) => r.work?.kind === 'ai').length);
+	const count = (f: Filter) => inLibrary.filter((r) => inFilter(r.state, f)).length;
+	const waiting = $derived(inLibrary.filter((r) => r.state === 'ready').length);
+	const running = $derived(inLibrary.filter((r) => r.state === 'in_progress').length);
 
-	// The batch: what it is getting, what it wrote, what it left for review.
-	const counts = $derived.by(() => {
-		const it = batch?.items ?? [];
-		return {
-			getting: it.filter((x) => x.status === 'pending').length,
-			written: it.filter((x) => x.status === 'written' || x.status === 'kept').length,
-			forYou: it.filter((x) => (x.status === 'ready' || x.status === 'poor') && !x.saved_at).length,
-			skipped: it.filter((x) => x.status === 'skipped').length
-		};
-	});
-
-	// To do: one row per show (its episodes to fix) or movie, worst first.
-	type Group = { key: string; title: string; show: boolean; rows: SubtitleOverviewRow[]; fix: SubtitleOverviewRow[]; noRef: boolean };
+	// One row per show (its episodes in the filter) or movie, worst first.
+	type Group = { key: string; title: string; show: boolean; rows: SubtitleOverviewRow[] };
+	const matches = (r: SubtitleOverviewRow, q: string) => r.title.toLowerCase().includes(q) || !!r.show_title?.toLowerCase().includes(q);
 	const groups = $derived.by(() => {
+		const q = query.trim().toLowerCase();
 		const m = new Map<string, Group>();
 		for (const r of inLibrary) {
+			if (!inFilter(r.state, filter) || (q && !matches(r, q))) continue;
 			const key = r.type === 'episode' ? `show:${r.show_key}` : r.rating_key;
 			let g = m.get(key);
-			if (!g) m.set(key, (g = { key, title: r.type === 'episode' ? (r.show_title ?? '') : r.title, show: r.type === 'episode', rows: [], fix: [], noRef: false }));
+			if (!g) m.set(key, (g = { key, title: r.type === 'episode' ? (r.show_title ?? '') : r.title, show: r.type === 'episode', rows: [] }));
 			g.rows.push(r);
-			if (fixable.includes(r.state)) g.fix.push(r);
-			if (r.state === 'missing_no_ref') g.noRef = true;
 		}
-		const q = query.trim().toLowerCase();
-		return [...m.values()]
-			.filter((g) => (g.fix.length || (!g.show && g.noRef)) && (!q || g.title.toLowerCase().includes(q)))
-			.toSorted((a, b) => b.fix.length - a.fix.length || Number(a.noRef) - Number(b.noRef) || a.title.localeCompare(b.title));
+		return [...m.values()].toSorted((a, b) => worst(a) - worst(b) || b.rows.length - a.rows.length || a.title.localeCompare(b.title));
 	});
-
-	function detail(g: Group): string {
-		if (g.show) {
-			const seasons = [...new Set(g.fix.map((r) => r.season_index ?? 0))].toSorted((a, b) => a - b);
-			const span = seasons.length === 1 ? `season ${seasons[0]}` : `seasons ${seasons[0]}–${seasons.at(-1)}`;
-			const missing = g.fix.filter((r) => r.state.startsWith('missing')).length;
-			const parts = [missing && `${missing} missing`, g.fix.length - missing && `${g.fix.length - missing} out of sync`].filter(Boolean);
-			return `Show · ${span} · ${parts.join(', ')}`;
+	const visible = $derived(groups.slice(0, limit));
+	// Worst first: no subtitle, then by sync score, then the rest.
+	function rank(r: SubtitleOverviewRow) {
+		switch (r.state) {
+			case 'missing': return -1;
+			case 'desync': return r.check?.score ?? 0;
+			case 'ready': return 150;
+			case 'error': return 200;
+			case 'missing_audio': return 250;
+			case 'unchecked': return 300;
+			case 'in_progress': return 350;
+			case 'synced': return 400 + (100 - (r.check?.score ?? 100));
+			default: return 600;
 		}
-		const r = g.rows[0];
-		const what = {
-			missing: `no ${langName(r.lang)} subtitle`,
-			missing_audio: `no ${langName(r.lang)} subtitle (the audio is ${langName(r.lang)})`,
-			desync: `out of sync, ${r.check?.score ?? 0} %`,
-			error: "the sync couldn't be measured",
-			missing_no_ref: 'no reference to time it against'
-		} as Partial<Record<SubtitleState, string>>;
-		return `Movie${r.year ? ` · ${r.year}` : ''} · ${what[r.state] ?? r.state}`;
 	}
-	function badge(g: Group): { text: string; cls: string } {
-		if (!g.fix.length) return { text: 'No reference', cls: 'bg-paper' };
-		if (g.show) return { text: `${g.fix.length} to fix`, cls: 'bg-cherry' };
-		const r = g.fix[0];
-		if (r.state === 'desync') return { text: `${r.check?.score ?? 0} %`, cls: 'bg-sun' };
-		if (r.state === 'error') return { text: 'Not measured', cls: 'bg-sun' };
-		return { text: 'Missing', cls: r.state === 'missing_audio' ? 'bg-sun' : 'bg-cherry' };
-	}
-	const studio = (r: SubtitleOverviewRow) => `/items/${r.rating_key}/subtitles/${r.lang}`;
+	const worst = (g: Group) => Math.min(...g.rows.map(rank));
 
-	// Selection: whole rows; the bar acts on every item to fix in them.
-	let selected = $state(new Set<string>());
-	let last = -1;
-	function pick(i: number, e: MouseEvent) {
-		const on = !selected.has(groups[i].key);
-		const next = new Set(selected);
-		const [a, b] = e.shiftKey && last >= 0 ? [Math.min(last, i), Math.max(last, i)] : [i, i];
-		for (let k = a; k <= b; k++) if (groups[k].fix.length) on ? next.add(groups[k].key) : next.delete(groups[k].key);
-		selected = next;
-		last = i;
+	// What a row's state says.
+	const badges: Record<SubtitleState, { label: string; cls: string }> = {
+		missing: { label: 'No subtitle', cls: 'bg-cherry' },
+		missing_audio: { label: 'No subtitle', cls: 'bg-sun' },
+		missing_no_ref: { label: 'No reference', cls: 'bg-paper' },
+		skipped_audio: { label: 'Skipped', cls: 'bg-paper' },
+		desync: { label: 'Out of sync', cls: 'bg-sun' },
+		unchecked: { label: 'Not measured', cls: 'bg-paper' },
+		error: { label: 'Not measured', cls: 'bg-sun' },
+		synced: { label: 'In sync', cls: 'bg-grass' },
+		validated: { label: 'Validated', cls: 'bg-grass' },
+		no_reference: { label: 'No reference', cls: 'bg-paper' },
+		forced_only: { label: 'Forced only', cls: 'bg-paper' },
+		in_progress: { label: 'In progress', cls: 'bg-sky' },
+		ready: { label: 'Waiting for review', cls: 'bg-sun' }
+	};
+	function badge(r: SubtitleOverviewRow): { text: string; cls: string } {
+		const b = badges[r.state];
+		if ((r.state === 'desync' || r.state === 'synced') && r.check) return { text: `${b.label} · ${r.check.score} %`, cls: b.cls };
+		return { text: b.label, cls: b.cls };
 	}
-	const picked = $derived(groups.filter((g) => selected.has(g.key)));
-	const pickedItems = $derived(picked.flatMap((g) => g.fix));
-	const unit = (n: number, show: boolean) => `${n} ${show ? 'episode' : 'item'}${n === 1 ? '' : 's'}`;
-
-	// The plan sheet.
-	let plan = $state<{ title: string; subtitle: string; items: PlanItem[]; mode: PlanMode } | null>(null);
-	const asPlan = (r: SubtitleOverviewRow): PlanItem => ({
-		rating_key: r.rating_key, lang: r.lang, state: r.state,
-		label: r.type === 'episode' ? `${r.show_title} ${episodeCode(r)}` : r.title
-	});
-	function openPlan(gs: Group[], mode: PlanMode = 'ai_checks') {
-		const items = gs.flatMap((g) => g.fix);
-		const shows = gs.every((g) => g.show);
-		plan = {
-			title: mode === 'translate' ? `✦ Translate with AI · ${unit(items.length, shows)}` : `Find subtitles · ${unit(items.length, shows)}`,
-			subtitle: gs.length === 1 ? (gs[0].show ? `${gs[0].title} · ${detail(gs[0]).split(' · ')[1]}` : gs[0].title) : `${gs.length} ${shows ? 'shows' : 'titles'} · ${unit(items.length, shows)}`,
-			items: items.map(asPlan),
-			mode
-		};
+	function groupBadge(g: Group): { text: string; cls: string } {
+		if (!g.show) return badge(g.rows[0]);
+		const n = g.rows.length;
+		if (filter === 'all') {
+			const off = g.rows.filter((r) => inFilter(r.state, 'attention')).length;
+			return off ? { text: `${off} to fix`, cls: 'bg-cherry' } : { text: `${n} episode${n === 1 ? '' : 's'}`, cls: 'bg-paper' };
+		}
+		const b = badges[g.rows[0].state];
+		return { text: filter === 'attention' ? `${n} to fix` : `${n} ${b.label.toLowerCase()}`, cls: filter === 'attention' ? 'bg-cherry' : b.cls };
 	}
+	// The row's second line: what it is and why it is in this state.
+	function detail(r: SubtitleOverviewRow): string {
+		const c = r.check;
+		const lang = langName(r.lang);
+		const w = r.work;
+		switch (r.state) {
+			case 'missing': return `no ${lang} subtitle${c?.reference_lang ? ` · reference ${c.reference_kind} ${langName(c.reference_lang)}` : ''}`;
+			case 'missing_audio': return `no ${lang} subtitle (the audio is ${lang})`;
+			case 'missing_no_ref': return `no ${lang} subtitle, nothing to time one against`;
+			case 'desync': return `${lang} ${r.source} · ${c?.score ?? 0} % (threshold ${threshold} %)`;
+			case 'synced': return r.source === 'embedded' ? `${lang} embedded: in sync by design` : `${lang} ${r.source} · ${c?.score ?? 0} %`;
+			case 'validated': return `${lang} · no reference, ${r.validated === 'manual' ? 'checked by hand' : 'validated by Plex sync and character names'}`;
+			case 'unchecked': return `${lang} ${r.source || 'subtitle'} · measured in the background`;
+			case 'error': return "its sync couldn't be measured: re-check it";
+			case 'no_reference': return `${lang} subtitle · no reference to measure it against`;
+			case 'forced_only': return `only a forced ${lang} subtitle`;
+			case 'skipped_audio': return `${lang} audio`;
+			case 'in_progress':
+				if (w?.kind === 'ai') return `✦ AI translation · ${w.step ?? 'queued'}${w.total ? ` ${w.done ?? 0}/${w.total}` : ''}`;
+				return w?.until ? 'Find subtitles · waiting for the download quota' : 'Find subtitles · queued or searching';
+			case 'ready': return `${w?.kind === 'ai' ? '✦ AI translation' : 'Find subtitles'}${w && w.score >= 0 ? ` · sync ${w.score} %` : ''}`;
+		}
+	}
+	function groupDetail(g: Group): string {
+		if (!g.show) {
+			const r = g.rows[0];
+			return `Movie${r.year ? ` · ${r.year}` : ''} · ${detail(r)}`;
+		}
+		const seasons = [...new Set(g.rows.map((r) => r.season_index ?? 0))].toSorted((a, b) => a - b);
+		const span = seasons.length === 1 ? `season ${seasons[0]}` : `seasons ${seasons[0]}–${seasons.at(-1)}`;
+		const n = g.rows.length;
+		return `Show · ${span} · ${n} episode${n === 1 ? '' : 's'}`;
+	}
+	// A row opens the item; a ready one opens the review queue, a running one its job.
+	const itemHref = (r: SubtitleOverviewRow) => `/items/${r.rating_key}/subtitles/${r.lang}`;
+	const badgeHref = (r: SubtitleOverviewRow) =>
+		r.state === 'ready' ? '/subtitles/review' : r.state === 'in_progress' && r.work?.job_id ? `/jobs/${r.work.job_id}` : itemHref(r);
 
-	// A show's row opens in place on its episodes to fix (#115, storyboard 03a).
+	// A show's row opens in place on its episodes.
 	let open = $state(new Set<string>());
 	function toggleOpen(key: string) {
 		const next = new Set(open);
 		if (!next.delete(key)) next.add(key);
 		open = next;
 	}
-	function epState(r: SubtitleOverviewRow): { text: string; cls: string } {
-		switch (r.state) {
-			case 'desync': return { text: `Out of sync · ${r.check?.score ?? 0} %`, cls: 'bg-sun' };
-			case 'error': return { text: "Couldn't measure its sync", cls: 'bg-paper' };
-			case 'missing_audio': return { text: `No subtitle (${langName(r.lang)} audio)`, cls: 'bg-sun' };
-			default: return { text: 'No subtitle', cls: 'bg-cherry' };
-		}
+
+	// Selection: whole rows; the bar acts on every item in them.
+	let selected = $state(new Set<string>());
+	let last = -1;
+	function pick(i: number, e: MouseEvent) {
+		const on = !selected.has(visible[i].key);
+		const next = new Set(selected);
+		const [a, b] = e.shiftKey && last >= 0 ? [Math.min(last, i), Math.max(last, i)] : [i, i];
+		for (let k = a; k <= b; k++) on ? next.add(visible[k].key) : next.delete(visible[k].key);
+		selected = next;
+		last = i;
+	}
+	const picked = $derived(groups.filter((g) => selected.has(g.key)));
+	const pickedItems = $derived(picked.flatMap((g) => g.rows));
+	const unit = (n: number, show: boolean) => `${n} ${show ? 'episode' : 'item'}${n === 1 ? '' : 's'}`;
+	function setFilter(f: Filter) {
+		filter = f;
+		selected = new Set();
+		limit = 100;
+	}
+
+	// The plan sheet: each button starts one job; the sheet leaves out what it can't do.
+	let plan = $state<{ title: string; subtitle: string; items: PlanItem[]; mode: PlanMode } | null>(null);
+	const asPlan = (r: SubtitleOverviewRow): PlanItem => ({
+		rating_key: r.rating_key, lang: r.lang, state: r.state,
+		label: r.type === 'episode' ? `${r.show_title} ${episodeCode(r)}` : r.title
+	});
+	function openPlan(mode: PlanMode) {
+		const shows = picked.every((g) => g.show);
+		const n = pickedItems.length;
+		plan = {
+			title: `${mode === 'translate' ? '✦ Translate with AI' : 'Find subtitles'} · ${unit(n, shows)}`,
+			subtitle: picked.length === 1 ? picked[0].title : `${picked.length} ${shows ? 'shows' : 'titles'} · ${unit(n, shows)}`,
+			items: pickedItems.map(asPlan),
+			mode
+		};
 	}
 
 	// An item Plex holds more than once (#117): its external tracks per file, "French ×2".
@@ -168,16 +240,16 @@
 	// Delete external subtitles… (#115): counts first, deletes after the red button.
 	let deleting = $state<{ keys: string[]; lang: string; unit: string } | null>(null);
 	// Re-check: queued on the server, measured in the background.
-	let measuring = $state(0);
 	async function recheck() {
 		error = null;
 		try {
-			measuring = ((await api<{ measuring: string[] }>('POST', '/api/subtitles/recheck', { keys: pickedItems.map((r) => r.rating_key) })).measuring ?? []).length;
+			measuring = (await api<{ measuring: string[] }>('POST', '/api/subtitles/recheck', { keys: pickedItems.map((r) => r.rating_key) })).measuring ?? [];
 			selected = new Set();
 		} catch (e) {
 			error = (e as Error).message;
 		}
 	}
+	const hint = $derived(filters.find((f) => f.value === filter)!.hint);
 </script>
 
 <svelte:head><title>Subtitles · Metadatarr</title></svelte:head>
@@ -187,143 +259,141 @@
 		<h1 class="text-3xl font-semibold">Subtitles</h1>
 		{#if !loading}
 			<div class="mt-2 flex flex-wrap items-center gap-3 text-sm">
-				<span class="font-semibold">{toFix} to fix</span>
-				<div class="h-3 w-48 overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-valuemin="0"
+				<span class="text-muted">Every movie and episode{langs.length === 1 ? `, ${langName(langs[0])}` : ''} · {inLibrary.length} items</span>
+				<div class="h-3 w-40 overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-valuemin="0"
 					aria-valuemax={inLibrary.length} aria-valuenow={inSync} aria-label="In sync">
 					<div class="h-full bg-grass" style="width:{inLibrary.length ? (inSync / inLibrary.length) * 100 : 0}%"></div>
 				</div>
-				<span class="text-muted">{inSync} of {inLibrary.length} in sync{langs.length === 1 ? ` in ${langName(langs[0])}` : ''}</span>
+				<span class="text-muted">{inSync} in sync</span>
 			</div>
 		{/if}
 	</div>
 	<div class="flex flex-wrap items-center gap-3 text-sm">
-		{#if batch?.items.length}
-			<a href="/subtitles/batch" class="rounded-full border-2 border-line bg-card px-3 py-1 hover:bg-sun/30">
-				{batch?.mode === 'ai_checks' ? '✦ ' : ''}{batch?.state === 'paused' ? 'Paused' : counts.getting ? `Getting ${counts.getting}` : 'Done'}
-				· {counts.written} written to Plex · {counts.forYou} for you{counts.skipped ? ` · ${counts.skipped} not found` : ''}
-			</a>
+		{#if running}<a href="/jobs" class="underline">{running} in progress</a>{/if}
+		{#if batch?.items.length}<a href="/subtitles/batch" class="underline">Last Find subtitles run</a>{/if}
+		{#if waiting}
+			<a href="/subtitles/review" class="btn-sticker px-4 py-1.5 font-semibold">{waiting} waiting for review · Review</a>
 		{/if}
-		{#if skipped}
-			<span class="rounded-full border-2 border-line bg-sky/30 px-3 py-1" data-testid="skipped-pill">
-				{skipped} video{skipped === 1 ? '' : 's'} skipped: audio in the library language ·
-				<a href="/subtitles/all" class="font-semibold underline">See them</a> · <a href="/settings" class="font-semibold underline">Settings</a>
-			</span>
-		{/if}
-		<a href="/subtitles/all" class="btn-sticker bg-card px-3 py-1 text-ink">All tracks</a>
 	</div>
 </div>
 
 {#if error}<p class="mt-4 text-danger" role="alert">{error}</p>{/if}
 
-{#if ready.length}
-	<section class="mt-6 flex flex-wrap items-center gap-4 card-sticker bg-sky/30 p-4">
-		<div class="flex-1">
-			<b class="text-lg">{ready.length} need{ready.length === 1 ? 's' : ''} your eyes</b>
-			<span class="block text-sm text-muted">
-				{[ready.length - readyAI && `${ready.length - readyAI} download${ready.length - readyAI === 1 ? '' : 's'} to check`,
-					readyAI && `${readyAI} AI translation${readyAI === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
-			</span>
-		</div>
-		<a href="/subtitles/review" class="btn-sticker px-5 py-2 font-semibold">Review</a>
-	</section>
-{/if}
-
-<div class="mt-8 flex flex-wrap items-end justify-between gap-3">
-	<h2 class="text-2xl font-semibold">To do</h2>
-	<div class="flex flex-wrap items-center gap-3 text-sm">
-		{#if libraries.length > 1}
-			<label class="flex items-center gap-2">Library
-				<select bind:value={library} class="rounded-lg border-2 border-line bg-card px-2 py-1">
-					<option value="">All</option>
-					{#each libraries as [k, t] (k)}<option value={k}>{t}</option>{/each}
-				</select>
-			</label>
-		{/if}
-		<input bind:value={query} type="search" aria-label="Search" placeholder="Search a title or show"
-			class="w-64 rounded-lg border-2 border-line bg-card px-3 py-1" />
+<div class="mt-6 flex flex-wrap items-center gap-2 text-sm">
+	<div class="hidden flex-wrap gap-1.5 md:flex" role="tablist" aria-label="Filter">
+		{#each filters as f (f.value)}
+			{@const n = count(f.value)}
+			{#if n || f.value === 'all' || f.value === 'attention' || f.value === filter}
+				<button type="button" role="tab" aria-selected={filter === f.value} title={f.hint}
+					class="rounded-full border-2 border-line px-3 py-0.5 font-semibold {filter === f.value ? 'bg-ink text-paper' : 'bg-card'}"
+					onclick={() => setFilter(f.value)}>{f.label} <span class="opacity-70">{n}</span></button>
+			{/if}
+		{/each}
 	</div>
+	<select value={filter} onchange={(e) => setFilter(e.currentTarget.value as Filter)} aria-label="Filter" class="input-sticker w-full px-2 py-1.5 md:hidden">
+		{#each filters as f (f.value)}<option value={f.value}>{f.label} ({count(f.value)})</option>{/each}
+	</select>
+	<span class="flex-1"></span>
+	{#if libraries.length > 1}
+		<select bind:value={library} aria-label="Library" class="input-sticker px-2 py-1">
+			<option value="">All libraries</option>
+			{#each libraries as [k, t] (k)}<option value={k}>{t}</option>{/each}
+		</select>
+	{/if}
+	{#if audioLangs.length > 1}
+		<select bind:value={audio} aria-label="Audio language" class="input-sticker px-2 py-1">
+			<option value="">Any audio</option>
+			{#each audioLangs as l (l)}<option value={l}>{flag(l)} {langName(l)}</option>{/each}
+		</select>
+	{/if}
+	<input bind:value={query} type="search" aria-label="Search" placeholder="Search a title or show" class="input-sticker w-56 px-3 py-1" />
 </div>
+<p class="mt-2 text-sm text-muted">
+	{hint}
+	{#if filter === 'skipped'}<a href="/settings" class="underline">Settings</a>{/if}
+</p>
+{#if measuring.length}
+	<p class="mt-1 text-sm" role="status">◐ Re-checking {measuring.length} in the background (only reads from Plex); the list refreshes on its own.</p>
+{/if}
 
 {#if loading}
 	<p class="mt-4 text-muted">Loading…</p>
+{:else if !rows.length}
+	<p class="mt-4 card-sticker p-4">No movies or episodes yet: scan a library first.</p>
 {:else if !groups.length}
-	<p class="mt-4 card-sticker p-4">{query ? 'Nothing matches.' : 'Nothing to fix: every subtitle is there and in sync. 🎉'}</p>
+	<p class="mt-4 card-sticker p-4">{query ? 'Nothing matches.' : filter === 'attention' ? 'Nothing to fix: every subtitle is there and in sync. 🎉' : 'Nothing here.'}</p>
 {:else}
 	<div class="mt-3 card-sticker p-0">
-		{#if selected.size}
-			<div class="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-t-[inherit] border-b-2 border-line px-4 py-2 text-sm" style="background: color-mix(in srgb, var(--color-sun) 40%, var(--color-card))" role="toolbar" aria-label="Selected">
-				<b>{picked.length} selected · {unit(pickedItems.length, picked.every((g) => g.show))}</b>
-				<span class="flex-1"></span>
-				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan(picked)}>Find subtitles ({pickedItems.length})…</button>
-				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => openPlan(picked, 'translate')}>✦ Translate with AI…</button>
-				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (deleting = { keys: pickedItems.map((r) => r.rating_key), lang: pickedItems[0].lang, unit: picked.every((g) => g.show) ? 'episode' : 'item' })}>Delete external subtitles…</button>
-				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheck}>Re-check</button>
-				<button type="button" class="px-2 underline" onclick={() => (selected = new Set())}>Clear</button>
-			</div>
-		{/if}
 		<ul>
-			{#each groups as g, i (g.key)}
-				{@const b = badge(g)}
+			{#each visible as g, i (g.key)}
+				{@const b = groupBadge(g)}
 				{@const opened = g.show && open.has(g.key)}
+				{@const r0 = g.rows[0]}
 				<li class="border-b border-line/20 last:border-b-0 {selected.has(g.key) ? 'bg-sun/15' : ''}">
 					<!-- On a phone the badge and the button go to a second line, under the title. -->
 					<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 sm:flex-nowrap">
-						<input type="checkbox" aria-label="Select {g.title}" checked={selected.has(g.key)} disabled={!g.fix.length}
-							onclick={(e) => pick(i, e)} />
+						<input type="checkbox" aria-label="Select {g.title}" checked={selected.has(g.key)} onclick={(e) => pick(i, e)} />
 						{#if g.show}
 							<button type="button" class="w-4 text-muted" aria-expanded={opened} aria-label="{opened ? 'Close' : 'Open'} {g.title}"
 								onclick={() => toggleOpen(g.key)}>{opened ? '▾' : '▸'}</button>
 						{:else}<span class="w-4"></span>{/if}
-						<img src="/api/items/{g.show ? g.rows[0].show_key : g.rows[0].rating_key}/image/poster?w=80" alt="" loading="lazy" width="32" height="48"
+						<img src="/api/items/{g.show ? r0.show_key : r0.rating_key}/image/poster?w=80" alt="" loading="lazy" width="32" height="48"
 							class="h-12 w-8 rounded border-2 border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
 						<div class="min-w-0 flex-1">
 							{#if g.show}
 								<button type="button" class="text-left font-semibold hover:underline" onclick={() => toggleOpen(g.key)}>{g.title}</button>
 							{:else}
-								<a href={studio(g.rows[0])} class="font-semibold hover:underline">{g.title}</a>
-								{@const vs = g.rows[0].versions ?? []}
+								<a href={itemHref(r0)} class="font-semibold hover:underline">{g.title}</a>
+								{@const vs = r0.versions ?? []}
 								{#if vs.length > 1}<span class="ml-1 rounded-full border border-line bg-sky/40 px-2 text-xs" title={vs.map((v) => `${v.resolution || 'version'}: ${tracksOf(v.external)}`).join('\n')}>{vs.length} versions · {vs.map((v) => v.resolution).filter(Boolean).join(' / ')}</span>{/if}
 							{/if}
-							<span class="block truncate text-sm text-muted">{detail(g)}</span>
+							{#if !library && libraries.length > 1}<span class="ml-1 text-xs text-muted">{r0.library_title}</span>{/if}
+							<span class="block truncate text-sm text-muted">{groupDetail(g)}</span>
 						</div>
 						<div class="flex w-full items-center gap-3 pl-7 sm:contents">
-						<span class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</span>
-						{#if g.fix.length}
-							<button type="button" class="btn-sticker whitespace-nowrap px-3 py-1 font-semibold" onclick={() => openPlan([g])}>Find subtitles{g.fix.length > 1 ? ` (${g.fix.length})` : ''}…</button>
-						{:else}
-							<button type="button" class="btn-sticker w-24 bg-card px-3 py-1 text-ink" onclick={() => goto(studio(g.rows[0]))}>Open</button>
-						{/if}
+							{#if g.show}
+								<span class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</span>
+								<a href="/items/{r0.show_key}" class="btn-sticker whitespace-nowrap bg-card px-3 py-1 text-ink">Open show →</a>
+							{:else}
+								<a href={badgeHref(r0)} class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</a>
+								<a href={itemHref(r0)} class="btn-sticker whitespace-nowrap bg-card px-3 py-1 text-ink">Open item →</a>
+							{/if}
 						</div>
 					</div>
 					{#if opened}
-						<ul class="border-t border-line/20 bg-paper/50 pb-1" aria-label="Episodes of {g.title} to fix">
-							{#each g.fix.toSorted((a, b) => (a.season_index ?? 0) - (b.season_index ?? 0) || (a.episode_index ?? 0) - (b.episode_index ?? 0)) as r (r.rating_key)}
-								{@const st = epState(r)}
+						<ul class="border-t border-line/20 bg-paper/50 pb-1" aria-label="Episodes of {g.title}">
+							{#each g.rows.toSorted((a, b) => (a.season_index ?? 0) - (b.season_index ?? 0) || (a.episode_index ?? 0) - (b.episode_index ?? 0)) as r (r.rating_key)}
+								{@const st = badge(r)}
 								{@const vs = r.versions ?? []}
 								<li class="flex items-center gap-3 py-1.5 pr-4 pl-10 text-sm sm:pl-[5.75rem]">
 									<span class="w-16 shrink-0 font-mono text-xs text-muted">{episodeCode(r)}</span>
-									<a href={studio(r)} class="min-w-0 flex-1 truncate hover:underline">{r.title}
+									<a href={itemHref(r)} class="min-w-0 flex-1 truncate hover:underline">{r.title}
 										{#if vs.length > 1}<span class="ml-2 rounded-full border border-line bg-sky/40 px-2 text-xs" title="Plex holds {vs.length} files of this episode">{vs.length} versions{vs[0].resolution ? ` · ${vs[0].resolution}` : ''}</span>{/if}</a>
-									<span class="hidden w-44 truncate text-xs text-muted sm:block">{vs.length > 1 ? tracksOf(vs[0].external) : r.external.length ? `External: ${r.external.map(langName).join(', ')}` : 'No external subtitle'}</span>
-									<a href={studio(r)} class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {st.cls}">{st.text}</a>
+									<span class="hidden w-56 truncate text-xs text-muted sm:block" title={detail(r)}>{detail(r)}</span>
+									<a href={badgeHref(r)} class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {st.cls}">{st.text}</a>
 								</li>
-								{#each vs.slice(1) as v, k (k)}
-									<li class="flex items-center gap-3 py-1 pr-4 pl-10 text-sm sm:pl-[5.75rem]" aria-label="{r.title}, version {k + 2}">
-										<span class="w-16 shrink-0"></span>
-										<span class="min-w-0 flex-1 truncate"><span class="ml-0 rounded-full border border-line bg-paper px-2 text-xs">{v.resolution || `Version ${k + 2}`}</span></span>
-										<span class="hidden w-44 truncate text-xs text-muted sm:block">{tracksOf(v.external)}</span>
-										<span class="w-[7.5rem]"></span>
-									</li>
-								{/each}
 							{/each}
 						</ul>
 					{/if}
 				</li>
 			{/each}
 		</ul>
+		{#if selected.size}
+			<div class="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-b-[inherit] bg-ink px-4 py-2.5 text-sm text-paper" role="toolbar" aria-label="Selected">
+				<b class="mr-1">{picked.length} selected · {unit(pickedItems.length, picked.every((g) => g.show))} · each button starts one job</b>
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan('ai_checks')}>Find subtitles…</button>
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => openPlan('translate')}>✦ Translate with AI…</button>
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheck} title="Measures the sync again, in the background (only reads from Plex)">Re-check</button>
+				<button type="button" class="btn-sticker bg-cherry px-3 py-1 text-ink" onclick={() => (deleting = { keys: pickedItems.map((r) => r.rating_key), lang: pickedItems[0].lang, unit: picked.every((g) => g.show) ? 'episode' : 'item' })}>Delete external subtitles…</button>
+				<span class="flex-1"></span>
+				<button type="button" class="px-2 underline" onclick={() => (selected = new Set())}>Clear</button>
+			</div>
+		{/if}
 	</div>
-	<p class="mt-2 text-sm text-muted">Most to fix first. A show opens on its episodes. Tick rows (Shift-click for a range) and the bar above acts on all of them; a row's own Find subtitles opens the plan for that show or movie.</p>
-	{#if measuring}<p class="mt-1 text-sm text-muted" role="status">{measuring} queued for a re-check: measured in the background.</p>{/if}
+	{#if groups.length > limit}
+		<button type="button" class="btn-sticker mt-3 bg-card px-3 py-1 text-sm text-ink" onclick={() => (limit += 200)}>Show more ({groups.length - limit} left)</button>
+	{/if}
+	<p class="mt-2 text-sm text-muted">Worst first. A show opens on its episodes. Tick rows (Shift-click for a range): the bar starts a job on all of them.</p>
 {/if}
 
 {#if plan}

@@ -50,9 +50,9 @@ the background sync measure never write. The writes (all listed under
 **Skipping videos by audio** (#145): the setting `subtitle_skip_audio`
 (`METADATARR_SUBTITLE_SKIP_AUDIO`, off by default) skips a video with an audio
 track in its library's language: its row state is `skipped_audio`, outside the
-To do list, its counts and Find subtitles, and not sync-measured; All tracks
-shows it dimmed with a "Skipped" tab. Only rows that would be on the To do
-list are skipped: a subtitle in sync or validated, forced-only, work in flight
+list's "Needs attention" filter and Find subtitles, and not sync-measured; the
+list shows it under "Skipped". Only rows that would need attention
+are skipped: a subtitle in sync or validated, forced-only, work in flight
 and a waiting draft keep their state.
 
 **Subtitles go through the Plex API, with no media mount** (#105): Plex
@@ -636,23 +636,28 @@ from Plex's own search or OpenSubtitles.com (#108). External
 (sidecar/downloaded) and embedded (#110) text tracks are the reference, or
 the source of an **AI translation** (#20).
 
-- **One list** (nav "Subtitle studio", `/subtitles`, #96): the count to fix
-  (no subtitle, out of sync, not measurable) and a bar of the rows in sync; the
-  last batch's line ("✦ Getting N · W written to Plex · R for you", to
-  `/subtitles/batch`); "N need your eyes" when drafts wait for review; **To do**:
-  one row per show (its episodes to fix) or movie, most to fix first, with a
-  badge and one action, **Find subtitles…** (the plan) or **Open** (no reference).
-  A show's row opens in place on its episodes to fix (#115: code, title, external
-  tracks, state; each opens the studio). An item Plex holds more than once (#117:
+- **One list** (nav "Subtitles", `/subtitles`, #96, #157 storyboard 10a): every
+  movie and episode in one list with **filters** ("Needs attention" by default:
+  no subtitle, out of sync, not measured; then *No subtitle*, *Out of sync*,
+  *Not measured*, *In progress*, *Waiting for review*, *In sync*, *No
+  reference*, *Forced only*, *Skipped* and *All*, each with its count; a filter
+  with nothing in it is hidden), a library, audio language and search filter,
+  and a bar of the rows in sync. It replaces the former To do list and All
+  tracks: `/subtitles/all` redirects to it, its tab becoming the filter. One
+  row per show (its episodes in the filter) or movie, worst first, with its
+  state badge and **Open item →** (a show: **Open show →**); a ready row's
+  badge opens the review queue, a running one its job; "N waiting for review ·
+  Review" leads to the review queue. A show's row opens in place on its
+  episodes (#115: code, title, state; each opens the item). An item Plex holds more than once (#117:
   two Media, e.g. 2160p and 1080p; the scan records each file's resolution and
   subtitle languages in `items.versions`, returned as `versions` when there are
-  two or more) shows a small "2 versions · 2160p" badge, and each other file on
-  a line of its own with its resolution and external tracks ("French ×2"); All
-  tracks shows the badge, each file's tracks on hover. Ticked rows (Shift-click for a range)
-  share a bar: "Find subtitles (N)…", "✦ Translate with AI…", "Delete external
-  subtitles…" (below) and "Re-check". **Find subtitles** is the one name of the
+  two or more) shows a small "2 versions · 2160p" badge, each file's external
+  tracks on hover ("French ×2"). Ticked rows (Shift-click for a range)
+  share a bar where each button starts one job: "Find subtitles…", "✦ Translate
+  with AI…", "Re-check" and "Delete external subtitles…" (below); the plan
+  leaves out the rows it can't act on. **Find subtitles** is the one name of the
   batch (#136, storyboard 04: no more "Auto download", "batch fix" or "Download
-  with AI checks"); it starts from a To do row, this bar, or the item studio's
+  with AI checks"); it starts from this bar or the item studio's
   header, all opening the same plan. **The plan** sheet (#115,
   storyboard 03b, 04b) lists its steps (Plex's subtitle search, then OpenSubtitles.com
   when Plex has nothing; files named for another episode skipped; the best one
@@ -669,8 +674,7 @@ the source of an **AI translation** (#20).
   (`DELETE /library/streams/{id}`, a 404 counts as gone; never an embedded
   track), then the item is refreshed, its checks recomputed and its sync
   measured again. The answer counts `tracks`, `items`, `deleted` and lists the
-  items Plex refused (`failed`, e.g. "Allow media deletion" off). **All tracks** opens the
-  table below. "Review" opens the **review queue** (#98, `/subtitles/review`; since #136 the only
+  items Plex refused (`failed`, e.g. "Allow media deletion" off). "Review" opens the **review queue** (#98, `/subtitles/review`; since #136 the only
   place a draft from Find subtitles or an AI translation is checked and applied,
   "Review · 1 of N": the ready drafts, downloads first). A download shows its
   file, sync score and fit, its AI check (the batch's verdict and AI checks
@@ -707,7 +711,7 @@ the source of an **AI translation** (#20).
   corrections mapped onto the draft's lines, lyrics left out, its bible), tabs
   *Flagged and fixed*, *Fixed by the review* and *Whole file* with each line
   editable, the bible, and Validate · write to Plex or Reject.
-- **All tracks** (`/subtitles/all`, the former overview): every movie and
+- **Row states** (the list's filters; formerly the All tracks table, `/subtitles/all`): every movie and
   episode (#21: grouped by show and season, episodes always by number; the
   sort orders the movies, the search also matches the show; a season row
   shows "N of M episodes", "Show all M" adds the episodes the tab or search
@@ -968,7 +972,7 @@ the source of an **AI translation** (#20).
   by model into one OpenRouter batch per step. Each job ends as a studio
   draft, applied from the studio as usual, unless written as above.
 - **Find subtitles** (#38, #115, #136, `/subtitles/batch`): "Find subtitles (N)…"
-  in All tracks' selection bar for the selected rows (#59), as in the list; the plan starts `POST /api/subtitles/batch` `{"keys":
+  in the list's selection bar for the selected rows (#59); the plan starts `POST /api/subtitles/batch` `{"keys":
   [...], "source": "plex", "mode": …}` (the API still takes `"opensubtitles"`). Rows with no subtitle, *Out of sync* or *Measure
   failed* are taken (the page is titled "Find subtitles"); the others are
   left out, and an item with an embedded subtitle in the language is skipped.

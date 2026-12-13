@@ -306,7 +306,7 @@ var Definitions = []Definition{
 		Key:         KeySubtitleSkipAudio,
 		Env:         "METADATARR_SUBTITLE_SKIP_AUDIO",
 		Default:     "off",
-		Description: "Subtitle studio: on = a video with an audio track in its library's language is skipped (no need for subtitles): it leaves the To do list, its counts and Find subtitles, and stays in All tracks marked as skipped.",
+		Description: "Subtitle studio: on = a video with an audio track in its library's language is skipped (no need for subtitles): it leaves the list's Needs attention filter and Find subtitles, and stays in the list under Skipped.",
 		Validate:    oneOf("on", "off"),
 	},
 	{
