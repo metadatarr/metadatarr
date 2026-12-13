@@ -69,10 +69,12 @@ type Server struct {
 	// imageReads are the AI readings of PGS tracks running (#104).
 	imageReads imageReads
 	// clips are the HLS sessions of "Watch this moment" (#125).
-	clips   clipSessions
-	batch   batchRunner
-	bulk    bulkRunner
-	recheck recheckQueue
+	clips clipSessions
+	batch batchRunner
+	bulk  bulkRunner
+	// checkRun is the ✦ AI check job (#157).
+	checkRun checkRunner
+	recheck  recheckQueue
 	// mux serves the API; batch actions replay its write routes.
 	mux      *http.ServeMux
 	opensubs *opensubtitles.Service
@@ -164,6 +166,9 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/bulk/apply", s.requireSession(s.handleApplyBulk))
 	mux.HandleFunc("DELETE /api/bulk", s.requireSession(s.handleClearBulk))
 	mux.HandleFunc("GET /api/subtitles", s.requireSession(s.handleSubtitleOverview))
+	mux.HandleFunc("GET /api/subtitles/check", s.requireSession(s.handleGetCheckJob))
+	mux.HandleFunc("POST /api/subtitles/check", s.requireSession(s.handleStartCheckJob))
+	mux.HandleFunc("DELETE /api/subtitles/check", s.requireSession(s.handleClearCheckJob))
 	mux.HandleFunc("GET /api/subtitles/batch", s.requireSession(s.handleSubtitleBatch))
 	mux.HandleFunc("POST /api/subtitles/batch", s.requireSession(s.handleStartSubtitleBatch))
 	mux.HandleFunc("POST /api/subtitles/batch/resume", s.requireSession(s.handleResumeSubtitleBatch))

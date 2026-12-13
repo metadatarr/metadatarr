@@ -379,8 +379,16 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 			versions = append(versions, v)
 		}
 	}
+	// The ✦ AI check of a track still in Plex (#157): its final score, shown on its chip.
+	var aiCheck *subtitles.AICheck
+	if all, err := s.subtitles.AIChecks(r.Context()); err == nil {
+		if c, ok := all[st.item.RatingKey+"/"+lang]; ok && slices.ContainsFunc(streams, func(x subtitleStream) bool { return x.ID == c.StreamID }) {
+			aiCheck = &c
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"lang": lang, "target_language": st.item.TargetLanguage, "streams": streams, "files": files, "versions": versions,
+		"ai_check":     aiCheck,
 		"reference_id": pickReference(streams, st.prefs, lang),
 		"has_lang":     slices.ContainsFunc(streams, func(x subtitleStream) bool { return x.Language == lang }),
 		"drafts":       drafts, "threshold": st.threshold,

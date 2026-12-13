@@ -35,7 +35,7 @@ func monthStart(now time.Time) time.Time {
 // otherJob is background work listed on the Jobs page beside the AI
 // translations (#59): the Find subtitles batch and the batch action from a list.
 type otherJob struct {
-	Kind      string `json:"kind"` // find_subtitles | bulk
+	Kind      string `json:"kind"` // find_subtitles | bulk | ai_check
 	Title     string `json:"title"`
 	State     string `json:"state"` // running | ready (finished, or waiting for a review)
 	Step      string `json:"step"`
@@ -80,6 +80,33 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 		}
 		out = append(out, j)
 	}
+	s.checkRun.mu.Lock()
+	if job := s.checkRun.job; job != nil {
+		j := otherJob{Kind: "ai_check", Title: fmt.Sprintf("✦ AI check · %d item%s", len(job.Items), plural(len(job.Items))),
+			State: ai.JobRunning, Href: "/jobs/check", UpdatedAt: job.UpdatedAt, Items: len(job.Items)}
+		count := map[string]int{}
+		var scores []int
+		for _, it := range job.Items {
+			count[it.Status]++
+			if it.Check != nil {
+				scores = append(scores, it.Check.Score)
+			}
+		}
+		if job.State == "running" {
+			j.Step = fmt.Sprintf("checking %d / %d", len(job.Items)-count[checkPending], len(job.Items))
+		} else {
+			j.State, j.Step = ai.JobReady, fmt.Sprintf("%d scored", count[checkDone])
+			if len(scores) > 0 {
+				slices.Sort(scores)
+				j.Step += fmt.Sprintf(" · median score %d", scores[len(scores)/2])
+			}
+			if n := count[checkSkipped] + count[checkFailed]; n > 0 {
+				j.Step += fmt.Sprintf(" · %d not checked", n)
+			}
+		}
+		out = append(out, j)
+	}
+	s.checkRun.mu.Unlock()
 	s.bulk.mu.Lock()
 	if job := s.bulk.job; job != nil {
 		name := map[string]string{bulkMatch: "Confirm TMDB matches", bulkLogo: "Best logo", bulkPoster: "Best poster",

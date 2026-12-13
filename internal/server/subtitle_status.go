@@ -41,7 +41,14 @@ func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow,
 	if err != nil {
 		return nil, 0, err
 	}
+	aiChecks, err := s.subtitles.AIChecks(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	for i := range rows {
+		if c, ok := aiChecks[rows[i].RatingKey+"/"+rows[i].Lang]; ok && rows[i].Check != nil && rows[i].Check.StreamID == c.StreamID {
+			rows[i].AICheck = &c
+		}
 		w := work[rows[i].RatingKey+"/"+rows[i].Lang]
 		if w != nil && w.State == subtitles.WorkReady && rows[i].AppliedAt > w.CreatedAt {
 			w = nil // superseded: a subtitle was applied since this draft was made

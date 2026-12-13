@@ -6,4 +6,4 @@
 - [x] T004 One subtitle list with filters (10a)
 - [x] T005 Item page Subtitles tab; redirects from the studio routes (10b)
 - [x] T006 Job kinds and steps; plan sheet per kind; jobs list and job page (10c–10e)
-- [ ] T007 ✦ AI check job (10f)
+- [x] T007 ✦ AI check job (10f)
