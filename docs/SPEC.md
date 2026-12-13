@@ -1240,7 +1240,27 @@ the source of an **AI translation** (#20).
 
 A page in the nav bar, **Jobs** (`/jobs`), with a badge counting the
 running jobs (`GET /api/jobs/active` → `{"running"}`, polled every 15 s).
-A job is an AI subtitle translation (above). A finished job makes a studio
+**One row per job, never per file** (#157, storyboard 10d–10e): a job is one
+of four kinds, each with its own steps, shown as boxes on its page and listed
+by the plan sheet that starts it: a **metadata batch** (Prepare, reads only ·
+Your review: tick rows · Write to Plex; `/bulk`), an **✦ AI translation**
+(Plan · Read the picture subtitles' text when needed · Translate · ✦ AI
+checks · Write: 85 or more to Plex, the rest to Review), **Find subtitles**
+(Search · Download & re-time · ✦ Check & fix · score · Write / Review;
+`/subtitles/batch`) and the **✦ AI check** (Measure sync · ✦ AI reads the
+lines · Final score; no write to Plex). Filters: kind, and state *Running*,
+*Waiting for you* (a draft in review, a metadata batch to tick), *Done*,
+*Failed*; columns job, kind, items, step, progress, state, cost. The
+translations one plan starts share a `batch` id (`POST …/subtitles/translate`
+`"batch"`, up to 64 letters, digits and dashes; `ai_jobs.batch`, migration
+0035): they are one row, whose page `/jobs/batch/{batch}` shows the steps and
+one line per item (its translation #, AI checks score, then: to Plex or to
+Review). A translation started from an item page is a batch of 1 (its own
+page `/jobs/{id}`). The list gives each finished translation its AI checks
+score (`checks_score`). Find subtitles and the metadata batch say how many
+items they hold (`items`) and whether something waits for you (`waiting`).
+
+A translation job is an AI subtitle translation (above). A finished job makes a studio
 draft, saved by the user as any other, except a translation started from the
 list's plan with `auto_write` (#119), which is uploaded when it passes the AI
 checks.

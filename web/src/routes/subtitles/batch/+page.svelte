@@ -2,7 +2,8 @@
 	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api, episodeCode, type SubtitleBatch, type SubtitleBatchItem, type SubtitleOverviewRow } from '#lib/api.ts';
+	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
+	import { api, episodeCode, subtitlesHref, type SubtitleBatch, type SubtitleBatchItem, type SubtitleOverviewRow } from '#lib/api.ts';
 
 	// The Find subtitles run (#38, #136): progress only. The job prepares drafts in the
 	// background (from OpenSubtitles.com it only reads from Plex; from Plex search, #65,
@@ -60,10 +61,24 @@
 	}
 	const retry = () => act('POST', '/api/subtitles/batch/retry', { keys: [] });
 	const skipped = $derived(items.filter((it) => it.status === 'skipped').length);
+	// The kind's steps (#157, storyboard 10e), counted from the items.
+	const checked = $derived(items.filter((it) => it.ai_score >= 0).length);
+	const ai = $derived(data?.batch.mode === 'ai_checks' || items.some((it) => it.ai_score >= 0));
+	const steps = $derived.by<JobStep[]>(() => {
+		const st = data?.batch.state;
+		const going = st === 'running' || st === 'paused';
+		const found = doneCount - skipped;
+		const s: JobStep[] = [
+			{ label: 'Search', note: going ? `${doneCount} of ${items.length}${st === 'paused' ? ' · paused' : ''}` : `${found} found${skipped ? ` · ${skipped} not found` : ''}`, state: going ? 'running' : 'done' },
+			{ label: 'Download & re-time', note: `${found} re-timed`, state: going ? 'running' : 'done' }
+		];
+		if (ai) s.push({ label: '✦ Check & fix · score', note: `${checked} scored`, state: going ? 'running' : 'done' });
+		s.push({ label: 'Write / Review', note: going ? 'waiting' : `${written} to Plex · ${waiting} in review`, state: going ? 'waiting' : 'done' });
+		return s;
+	});
 	// A row opens the item's subtitle studio (on its draft, if any), as a link would: its
 	// Back returns here. Ctrl/⌘ or Shift opens it in a new tab.
-	const studioOf = (it: SubtitleBatchItem) =>
-		`/items/${it.rating_key}/subtitles/${it.lang}${it.draft_id ? `?draft=${it.draft_id}` : ''}`;
+	const studioOf = (it: SubtitleBatchItem) => subtitlesHref(it.rating_key, it.lang, it.draft_id || undefined);
 	function openStudio(e: MouseEvent, it: SubtitleBatchItem) {
 		if ((e.target as Element).closest('a, button, input, label')) return;
 		if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(studioOf(it), '_blank', 'noopener');
@@ -83,8 +98,8 @@
 
 <svelte:head><title>Find subtitles · Metadatarr</title></svelte:head>
 
-<BackLink href="/subtitles" label="Subtitles" />
-<h1 class="mt-2 text-3xl font-bold">Find subtitles</h1>
+<BackLink href="/jobs" label="Jobs" />
+<h1 class="mt-2 text-3xl font-bold">Find subtitles{items.length ? ` · ${items.length} item${items.length === 1 ? '' : 's'}` : ''}</h1>
 <p class="mt-2 max-w-2xl text-muted">
 	{#if fromPlex}
 		For each movie or episode without a subtitle, or whose subtitle is out of sync, Plex downloads its best search results
@@ -110,6 +125,7 @@
 		No run yet: start one with <b>Find subtitles</b> from the <a href="/subtitles" class="underline">subtitle list</a>.
 	</p>
 {:else}
+	<JobSteps {steps} />
 	<div class="mt-6 flex flex-wrap items-center gap-2 text-sm">
 		<span aria-live="polite">
 			{#if data.batch.state === 'running'}Preparing {doneCount} / {items.length}…

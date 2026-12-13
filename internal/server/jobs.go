@@ -42,6 +42,8 @@ type otherJob struct {
 	Until     string `json:"until,omitempty"` // a quota pause ends then (RFC 3339)
 	Href      string `json:"href"`            // its page
 	UpdatedAt string `json:"updated_at"`
+	Items     int    `json:"items"`
+	Waiting   bool   `json:"waiting,omitempty"` // finished, with something to review (#157)
 }
 
 // otherJobs lists them, with state (if set) as a filter.
@@ -49,7 +51,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 	out := []otherJob{}
 	if b, err := s.subtitles.GetBatch(ctx); err == nil && b.State != "" {
 		j := otherJob{Kind: "find_subtitles", Title: fmt.Sprintf("Find subtitles · %d item%s", len(b.Items), plural(len(b.Items))),
-			State: ai.JobRunning, Href: "/subtitles/batch", UpdatedAt: b.StartedAt}
+			State: ai.JobRunning, Href: "/subtitles/batch", UpdatedAt: b.StartedAt, Items: len(b.Items)}
 		done, drafts, skipped, kept := 0, 0, 0, 0
 		for _, it := range b.Items {
 			if it.Status != subtitles.BatchPending {
@@ -69,7 +71,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 		case subtitles.BatchPaused:
 			j.Step, j.Until = fmt.Sprintf("waiting for the download quota (%d / %d)", done, len(b.Items)), b.PausedUntil
 		case subtitles.BatchDone:
-			j.State, j.Step = ai.JobReady, fmt.Sprintf("%d draft%s to apply, %d skipped", drafts, plural(drafts), skipped)
+			j.State, j.Step, j.Waiting = ai.JobReady, fmt.Sprintf("%d draft%s to apply, %d skipped", drafts, plural(drafts), skipped), drafts > 0
 			if kept > 0 {
 				j.Step = fmt.Sprintf("%d kept in Plex, ", kept) + j.Step
 			}
@@ -83,7 +85,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 		name := map[string]string{bulkMatch: "Confirm TMDB matches", bulkLogo: "Best logo", bulkPoster: "Best poster",
 			bulkBackground: "Best backdrop", bulkAIText: "AI " + job.Field}[job.Action]
 		j := otherJob{Kind: "bulk", Title: fmt.Sprintf("%s · %d item%s", name, len(job.Items), plural(len(job.Items))),
-			State: ai.JobRunning, Href: "/bulk", UpdatedAt: job.UpdatedAt}
+			State: ai.JobRunning, Href: "/bulk", UpdatedAt: job.UpdatedAt, Items: len(job.Items)}
 		count := map[string]int{}
 		for _, it := range job.Items {
 			count[it.Status]++
@@ -94,7 +96,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 		case bulkApplying:
 			j.Step = fmt.Sprintf("applying %d / %d", count[bulkApplied]+count[bulkFailed], count[bulkApplied]+count[bulkFailed]+count[bulkReady])
 		case bulkReady:
-			j.State, j.Step = ai.JobReady, fmt.Sprintf("%d change%s to review", count[bulkReady], plural(count[bulkReady]))
+			j.State, j.Step, j.Waiting = ai.JobReady, fmt.Sprintf("%d change%s to review", count[bulkReady], plural(count[bulkReady])), true
 		default:
 			j.State, j.Step = ai.JobReady, fmt.Sprintf("%d applied, %d failed", count[bulkApplied], count[bulkFailed])
 		}
@@ -118,8 +120,8 @@ type jobView struct {
 	Outcome   string `json:"outcome,omitempty"`
 	WrittenBy string `json:"written_by,omitempty"` // subtitles.WrittenByYou or WrittenByAIChecks
 	AIScore   int    `json:"ai_score,omitempty"`   // the AI checks score it was written with
-	// Detail only: started to be written to Plex on its own, its AI checks
-	// score and the minimum, and why it waits in review ("" = no reason).
+	// Its AI checks score (#158, also in the list), and, detail only: started to be
+	// written to Plex on its own, the minimum, and why it waits in review ("" = no reason).
 	AutoWrite   bool   `json:"auto_write,omitempty"`
 	ChecksScore *int   `json:"checks_score,omitempty"`
 	ChecksMin   int    `json:"checks_min,omitempty"`
@@ -152,6 +154,10 @@ func (s *Server) jobViews(ctx context.Context, jobs []ai.Job) ([]jobView, error)
 				}
 			default:
 				v.Outcome = outcomeInReview
+			}
+			if st, ok := states[j.DraftID]; ok && st.AIScore >= 0 {
+				score := st.AIScore
+				v.ChecksScore = &score
 			}
 		}
 		out[i] = v

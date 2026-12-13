@@ -75,19 +75,21 @@
 	async function start() {
 		error = null;
 		if (mode === 'translate') {
+			// One plan is one job (#157): its translations share a batch id.
+			const batch = crypto.randomUUID();
 			const failed: string[] = [];
 			for (const [i, r] of toTranslate.entries()) {
 				busy = `Starting ${i + 1} / ${toTranslate.length}…`;
 				try {
 					// A PGS item: its text is read first, then the translation starts (#104).
-					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, read_images: estimate!.pgs.includes(r), auto_write: !reviewAll });
+					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, read_images: estimate!.pgs.includes(r), auto_write: !reviewAll, batch });
 				} catch (e) {
 					failed.push(`${r.label}: ${(e as Error).message}`);
 				}
 			}
 			busy = '';
 			if (failed.length) error = `Not started: ${failed.join('; ')}`;
-			else goto('/jobs?state=running');
+			else goto(`/jobs/batch/${batch}`);
 			return;
 		}
 		busy = 'Starting…';
@@ -117,7 +119,13 @@
 	</div>
 
 	{#if mode === 'translate'}
-		<p class="mt-3 text-sm">From the reference track, with your subtitle models, then checked line by line.</p>
+		<ol class="mt-4 list-decimal space-y-1 pl-5 text-sm">
+			<li><b>Plan</b>: your subtitle models, the cost below.</li>
+			{#if estimate?.pgs.length && readPgs}<li><b>Read the picture subtitles' text</b> with AI.</li>{/if}
+			<li><b>Translate</b> the reference track, then review it line by line.</li>
+			<li><b>✦ AI checks</b>: its sync and the AI's confidence give the score.</li>
+			<li><b>{reviewAll ? 'Review' : 'Write'}</b>: {reviewAll ? 'every translation waits in Review.' : '85 or more to Plex, the rest to Review.'}</li>
+		</ol>
 		<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
 			{#if !reviewAll}Goes to Plex on its own when the translation <b>passes the AI checks</b> (an AI checks score of 85 or more: its sync and the AI's confidence that it says what the reference says).
 				The others wait in Review, flagged lines first.
@@ -126,11 +134,10 @@
 		<label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={reviewAll} /> Send every one to Review instead</label>
 	{:else}
 		<ol class="mt-4 list-decimal space-y-1 pl-5 text-sm">
-			<li>Search Plex's subtitle search, then OpenSubtitles.com if Plex has nothing.</li>
-			<li>Skip any file whose name is for another {unit === 'episode' ? 'episode' : 'film'}.</li>
-			<li>Download the best one and re-time it to the reference track.</li>
-			{#if downloadMode === 'ai_checks'}<li>✦ AI checks it's the right {unit === 'episode' ? 'episode' : 'film'}.</li>{/if}
-			{#if aiReady && aiFix}<li>✦ AI checks and fixes the doubtful lines (split or merged lines, missing or wrong ones).</li>{/if}
+			<li><b>Search</b> Plex's subtitle search, then OpenSubtitles.com if Plex has nothing; a file named for another {unit === 'episode' ? 'episode' : 'film'} is skipped.</li>
+			<li><b>Download and re-time</b> the best one against the reference track.</li>
+			{#if downloadMode === 'ai_checks' || (aiReady && aiFix)}<li><b>✦ {aiReady && aiFix ? 'Check and fix' : 'Check'}</b>: {aiReady && aiFix ? 'the doubtful lines fixed (split or merged lines, missing or wrong ones), then ' : ''}the AI checks score (right {unit === 'episode' ? 'episode' : 'film'}, sync and confidence).</li>{/if}
+			<li><b>{downloadMode === 'ai_checks' ? 'Write' : 'Review'}</b>: {downloadMode === 'ai_checks' ? '85 or more to Plex, the rest to Review.' : 'every file waits in Review.'}</li>
 		</ol>
 		<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
 			{#if downloadMode === 'ai_checks'}Goes to Plex on its own when the <b>AI checks score is 85 or more</b>{aiReady && aiFix ? ', counted on the fixed file' : ''}. Anything lower waits in Review.
@@ -185,7 +192,7 @@
 			{/if}
 		{/if}
 		<dt class="text-muted">Runs in the background</dt>
-		<dd>you can close this page; {mode === 'translate' ? 'Jobs' : 'the Find subtitles page'} shows it; drafts wait in Review</dd>
+		<dd>you can close this page; its job page shows it; drafts wait in Review</dd>
 	</dl>
 
 	{#if error}<p class="mt-3 text-sm text-danger" role="alert">{error}</p>{/if}

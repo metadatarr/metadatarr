@@ -537,6 +537,7 @@ export type AIJob = {
 	est_cost: number; // the same requests at the listed prices
 	error: string;
 	draft_id: string;
+	batch?: string; // jobs started together from one plan (#157)
 	// A finished translation (#138): where its subtitle is, read from its draft.
 	outcome?: 'uploaded' | 'in_review' | 'discarded';
 	written_by?: 'you' | 'ai_checks';
@@ -593,6 +594,8 @@ export type OtherJob = {
 	until?: string; // a quota pause ends then
 	href: string; // its page
 	updated_at: string;
+	items: number;
+	waiting?: boolean; // finished, with something for you to review (#157)
 };
 
 // Translation lab (#42): variants of the AI translation tried on a sample.

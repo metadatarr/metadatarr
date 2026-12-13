@@ -68,13 +68,13 @@ func TestJobNow(t *testing.T) {
 	if err != nil || est.Sent != 349 || len(est.Steps) != 4 || est.Cached {
 		t.Fatalf("estimate = %+v, %v", est, err)
 	}
-	j, err := e.svc.CreateJob(ctx, ai.NewJob{Title: "Matrix (1999)", Mode: ai.ModeNow, Input: film(), Payload: map[string]int{"x": 1}})
+	j, err := e.svc.CreateJob(ctx, ai.NewJob{Title: "Matrix (1999)", Mode: ai.ModeNow, Input: film(), Payload: map[string]int{"x": 1}, Batch: "plan-1"})
 	if err != nil || j.Step != ai.StepPrepare || j.State != ai.JobRunning {
 		t.Fatalf("create = %s %s, %v", j.Step, j.State, err)
 	}
 	tick(t, e, 1)
 	j, reqs, _, prefix, err := e.svc.JobDetail(ctx, j.ID)
-	if err != nil || j.State != ai.JobReady || j.DraftID != "d1" || ready.ID != j.ID || string(ready.Payload) != `{"x":1}` {
+	if err != nil || j.State != ai.JobReady || j.DraftID != "d1" || ready.ID != j.ID || string(ready.Payload) != `{"x":1}` || j.Batch != "plan-1" {
 		t.Fatalf("job = %s %q %v (log %v)", j.State, j.Error, err, j.Log)
 	}
 	// Prepare 1, translate 4 (+1 retry of the chunk that left out cue 7),
