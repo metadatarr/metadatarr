@@ -101,15 +101,16 @@
 
 {#if version}
 	<span class="inline-flex items-center overflow-hidden rounded-full border-2 border-line bg-card text-ink">
-		<a href={releaseUrl} target="_blank" rel="noopener" class="px-2 py-1 hover:bg-sun"
+		<!-- Hidden on a phone, where the header row has no room for it. -->
+		<a href={releaseUrl} target="_blank" rel="noopener" class="hidden px-2 py-1 hover:bg-sun sm:block"
 			title="Metadatarr on GitHub" aria-label="Metadatarr on GitHub">
 			<GitHubMark />
 		</a>
 		{#if isRelease && ready}
-			<button class="border-l-2 border-line px-2 py-0.5 font-medium hover:bg-sun" onclick={openAll}
+			<button class="border-line px-2 py-0.5 sm:border-l-2 font-medium hover:bg-sun" onclick={openAll}
 				title="What's new">v{version}</button>
 		{:else}
-			<span class="border-l-2 border-line px-2 py-0.5 font-medium">{isRelease ? `v${version}` : version}</span>
+			<span class="border-line px-2 py-0.5 font-medium sm:border-l-2">{isRelease ? `v${version}` : version}</span>
 		{/if}
 	</span>
 {/if}

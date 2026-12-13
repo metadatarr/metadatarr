@@ -65,7 +65,7 @@
 			{:else}
 				<input type="search" aria-label="Filter {label} models" placeholder="Filter…" bind:value={query}
 					class="w-32 input-sticker px-3 py-1.5 text-sm" disabled={!models || disabled} />
-				<select {id} bind:value class="min-w-0 flex-1 input-sticker px-3 py-1.5 text-sm" disabled={!models || disabled}>
+				<select {id} bind:value class="min-w-0 flex-1 basis-56 input-sticker px-3 py-1.5 text-sm" disabled={!models || disabled}>
 					{#if emptyLabel}<option value={emptyValue}>{emptyLabel}</option>{/if}
 					{#if missing || (!models && value && value !== emptyValue)}<option value={value}>{value}{missing ? ' (no longer listed)' : ''}</option>{/if}
 					{#if listed && !filtered.includes(listed)}<option value={listed.id}>{listed.name}</option>{/if}

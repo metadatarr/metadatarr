@@ -266,7 +266,8 @@
 				{@const b = badge(g)}
 				{@const opened = g.show && open.has(g.key)}
 				<li class="border-b border-line/20 last:border-b-0 {selected.has(g.key) ? 'bg-sun/15' : ''}">
-					<div class="flex items-center gap-3 px-4 py-2.5">
+					<!-- On a phone the badge and the button go to a second line, under the title. -->
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 sm:flex-nowrap">
 						<input type="checkbox" aria-label="Select {g.title}" checked={selected.has(g.key)} disabled={!g.fix.length}
 							onclick={(e) => pick(i, e)} />
 						{#if g.show}
@@ -285,19 +286,21 @@
 							{/if}
 							<span class="block truncate text-sm text-muted">{detail(g)}</span>
 						</div>
+						<div class="flex w-full items-center gap-3 pl-7 sm:contents">
 						<span class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</span>
 						{#if g.fix.length}
 							<button type="button" class="btn-sticker whitespace-nowrap px-3 py-1 font-semibold" onclick={() => openPlan([g])}>Find subtitles{g.fix.length > 1 ? ` (${g.fix.length})` : ''}…</button>
 						{:else}
 							<button type="button" class="btn-sticker w-24 bg-card px-3 py-1 text-ink" onclick={() => goto(studio(g.rows[0]))}>Open</button>
 						{/if}
+						</div>
 					</div>
 					{#if opened}
 						<ul class="border-t border-line/20 bg-paper/50 pb-1" aria-label="Episodes of {g.title} to fix">
 							{#each g.fix.toSorted((a, b) => (a.season_index ?? 0) - (b.season_index ?? 0) || (a.episode_index ?? 0) - (b.episode_index ?? 0)) as r (r.rating_key)}
 								{@const st = epState(r)}
 								{@const vs = r.versions ?? []}
-								<li class="flex items-center gap-3 py-1.5 pr-4 pl-[5.75rem] text-sm">
+								<li class="flex items-center gap-3 py-1.5 pr-4 pl-10 text-sm sm:pl-[5.75rem]">
 									<span class="w-16 shrink-0 font-mono text-xs text-muted">{episodeCode(r)}</span>
 									<a href={studio(r)} class="min-w-0 flex-1 truncate hover:underline">{r.title}
 										{#if vs.length > 1}<span class="ml-2 rounded-full border border-line bg-sky/40 px-2 text-xs" title="Plex holds {vs.length} files of this episode">{vs.length} versions{vs[0].resolution ? ` · ${vs[0].resolution}` : ''}</span>{/if}</a>
@@ -305,7 +308,7 @@
 									<a href={studio(r)} class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {st.cls}">{st.text}</a>
 								</li>
 								{#each vs.slice(1) as v, k (k)}
-									<li class="flex items-center gap-3 py-1 pr-4 pl-[5.75rem] text-sm" aria-label="{r.title}, version {k + 2}">
+									<li class="flex items-center gap-3 py-1 pr-4 pl-10 text-sm sm:pl-[5.75rem]" aria-label="{r.title}, version {k + 2}">
 										<span class="w-16 shrink-0"></span>
 										<span class="min-w-0 flex-1 truncate"><span class="ml-0 rounded-full border border-line bg-paper px-2 text-xs">{v.resolution || `Version ${k + 2}`}</span></span>
 										<span class="hidden w-44 truncate text-xs text-muted sm:block">{tracksOf(v.external)}</span>

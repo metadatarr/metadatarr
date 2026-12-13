@@ -831,7 +831,7 @@
 					{@const o = origin(s)}
 					<li class="flex flex-wrap items-center gap-3 border-t border-line/15 pt-1">
 						<b class="w-24">{langName(s.language)}</b>
-						<span class="min-w-0 flex-1 truncate">{draftOf(s)?.source || s.title || s.codec.toUpperCase()}
+						<span class="min-w-0 flex-1 basis-48 truncate">{draftOf(s)?.source || s.title || s.codec.toUpperCase()}
 							<span class="text-xs text-muted">· {s.kind === 'external' ? 'external' : 'in the file'}{s.selected ? ' · selected in Plex' : ''}{s.id === info?.reference_id ? ' · the reference' : ''}</span></span>
 						<span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold {o.cls}">{o.label}</span>
 					</li>
