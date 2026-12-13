@@ -68,6 +68,8 @@ type Server struct {
 	reads     *fullReads
 	// imageReads are the AI readings of PGS tracks running (#104).
 	imageReads imageReads
+	// pgsPictures are the PGS reference captions cut out of files to show (#170).
+	pgsPictures pgsPictures
 	// clips are the HLS sessions of "Watch this moment" (#125).
 	clips clipSessions
 	batch batchRunner
@@ -202,6 +204,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/items/{key}/subtitles/pgs/{stream}", s.requireSession(s.handlePGSText))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/pgs/{stream}", s.requireSession(s.handlePGSRead))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/pgs/{stream}/pictures/{n}", s.requireSession(s.handlePGSPicture))
+	mux.HandleFunc("GET /api/items/{key}/subtitles/pgs/{stream}/caption", s.requireSession(s.handlePGSCaption))
 	mux.HandleFunc("PATCH /api/items/{key}/subtitles/pgs/{stream}/lines/{n}", s.requireSession(s.handlePGSFix))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/drafts/{id}/file", s.requireSession(s.handleSubtitleFile))
 	mux.HandleFunc("POST /api/items/{key}/lab/estimate", s.requireSession(s.handleLabEstimate))
