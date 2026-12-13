@@ -29,11 +29,11 @@
 	const nav = [
 		{ href: '/', label: 'Libraries' },
 		{ href: '/logos', label: 'Missing logos' },
-		{ href: '/subtitles', label: 'Subtitle studio' },
+		{ href: '/subtitles', label: 'Subtitles' },
 		{ href: '/jobs', label: 'Jobs' },
 		{ href: '/settings', label: 'Settings' }
 	];
-	// Library and item pages live under "Libraries"; an item's studio under "Subtitle studio".
+	// Library and item pages live under "Libraries"; an item's studio under "Subtitles".
 	const studio = $derived(/^\/items\/[^/]+\/subtitles\//.test(page.url.pathname));
 	const active = (href: string) =>
 		href === '/'
@@ -90,7 +90,7 @@
 		</div>
 	</header>
 	<!-- The library matrix and the subtitle studio get the full width so their columns fit. -->
-	<main class="mx-auto {['/libraries/[key]', '/subtitles', '/subtitles/all', '/subtitles/review', '/items/[key]/subtitles/[lang]'].includes(page.route.id ?? '') ? 'max-w-screen-2xl' : 'max-w-5xl'} px-4 py-8 sm:px-6 sm:py-10">
+	<main class="mx-auto {['/libraries/[key]', '/subtitles', '/subtitles/review', '/items/[key]/subtitles/[lang]'].includes(page.route.id ?? '') ? 'max-w-screen-2xl' : 'max-w-5xl'} px-4 py-8 sm:px-6 sm:py-10">
 		{#if session.error}
 			<p class="text-danger">Backend unreachable: {session.error}</p>
 		{:else if session.me === null}

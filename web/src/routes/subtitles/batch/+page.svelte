@@ -83,7 +83,7 @@
 
 <svelte:head><title>Find subtitles · Metadatarr</title></svelte:head>
 
-<BackLink href="/subtitles" label="Subtitle studio" />
+<BackLink href="/subtitles" label="Subtitles" />
 <h1 class="mt-2 text-3xl font-bold">Find subtitles</h1>
 <p class="mt-2 max-w-2xl text-muted">
 	{#if fromPlex}
