@@ -452,9 +452,19 @@ export type SubtitleDraft = {
 	written_by: '' | 'you' | 'ai_checks';
 	ai_score: number;
 	checked_at: string;
+	// The AI fix of the doubtful lines (#155): its changes, cost and model ('' = never run).
+	ai_fixes?: SubtitleFix[];
+	ai_fix_cost?: number;
+	ai_fix_model?: string;
 	created_at: string;
 	updated_at: string;
 };
+// One change (or verdict) of the AI fix: the lines it replaced and put in their place.
+export type SubtitleFix = { id: number; kind: 'ok' | 'retime' | 'rewrite' | 'add' | 'wrong'; why: string; refs: number[]; before: Cue[]; after: Cue[] };
+// A row of a download's review (#155): reference lines and draft lines that say the same thing.
+export type SubtitleRow = { start: number; refs: number[]; cues: number[]; issues: string[]; fix: number; fix_kind: SubtitleFix['kind'] | ''; doubt: boolean };
+// Whether the AI fix is offered for a draft, and its estimate (cost -1: price unknown).
+export type SubtitleFixEstimate = { offered: boolean; reason: string; rows: number; requests: number; model: string; cost: number };
 export type SubtitleReport = {
 	score: number;
 	coverage: number;
@@ -466,6 +476,8 @@ export type SubtitleReport = {
 export type SubtitleDraftView = {
 	draft: SubtitleDraft & { reference: Cue[]; raw: Cue[]; cues: Cue[] };
 	analysis: SubtitleReport;
+	rows?: SubtitleRow[];
+	fix?: { fixed: number; ok: number; wrong: number; failed: number; cost: number; model: string }; // after an AI fix
 	fit_label: string;
 	threshold: number;
 	poor: boolean;

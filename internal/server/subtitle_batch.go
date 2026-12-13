@@ -107,7 +107,7 @@ func (s *Server) runBatch(ctx context.Context) {
 			s.batch.mu.Unlock()
 			return
 		}
-		pause := s.prepareBatchItem(ctx, &it, b.Source, b.Mode)
+		pause := s.prepareBatchItem(ctx, &it, b.Source, b.Mode, b.AIFix)
 		if ctx.Err() != nil {
 			return
 		}
@@ -132,7 +132,7 @@ func skip(it *subtitles.BatchItem, reason string) time.Time {
 // prepareBatchItem finds, downloads and aligns up to batchTries candidates
 // for one item and keeps the best as a draft. It returns when the
 // OpenSubtitles.com quota resets if it ran out (the item stays pending).
-func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, source, mode string) time.Time {
+func (s *Server) prepareBatchItem(ctx context.Context, it *subtitles.BatchItem, source, mode string, aiFix bool) time.Time {
 	d, err := s.checks.Detail(ctx, it.RatingKey)
 	if errors.Is(err, checks.ErrItemNotFound) {
 		return skip(it, "no longer in the library")
@@ -329,6 +329,9 @@ retry:
 			}
 			return skip(it, "the AI check says every file found is for another film or episode ("+v.Reason+")")
 		default:
+			if aiFix { // the score is counted on the fixed file (#155)
+				s.batchFix(ctx, st, it)
+			}
 			it.AIScore, it.AIVerdict, it.AIReason = subtitles.AIChecksScore(it.Score, v.Kind, v.Confidence), v.Kind, v.Reason
 		}
 		if it.AIScore >= s.aiChecksMin(ctx) && it.Score >= st.threshold {
@@ -340,6 +343,9 @@ retry:
 				return time.Time{}
 			}
 		}
+	}
+	if aiFix && mode != subtitles.BatchAIChecks && it.DraftID != "" {
+		s.batchFix(ctx, st, it)
 	}
 	switch {
 	case it.DraftID == "" && rejected > 0:
@@ -475,6 +481,7 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 		Keys   []string `json:"keys"`
 		Source string   `json:"source"`
 		Mode   string   `json:"mode"`
+		AIFix  bool     `json:"ai_fix"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Keys) == 0 {
 		writeError(w, http.StatusBadRequest, `body must be {"keys": ["<rating key>", ...]}`)
@@ -491,7 +498,7 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := r.Context()
-	if body.Mode == subtitles.BatchAIChecks && !s.aiReady(ctx) {
+	if (body.Mode == subtitles.BatchAIChecks || body.AIFix) && !s.aiReady(ctx) {
 		writeError(w, http.StatusConflict, "AI is not set up for subtitles: add an OpenRouter key and a subtitle model in Settings")
 		return
 	}
@@ -543,7 +550,7 @@ func (s *Server) handleStartSubtitleBatch(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "none of these items lacks a subtitle or has one out of sync")
 		return
 	}
-	if err := s.subtitles.StartBatch(ctx, items, body.Source, body.Mode); err != nil {
+	if err := s.subtitles.StartBatch(ctx, items, body.Source, body.Mode, body.AIFix); err != nil {
 		slog.Error("start subtitle batch", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not start the batch")
 		return
@@ -714,6 +721,22 @@ func checkPairs(d subtitles.Draft, rep subtitles.Report) []ai.CheckPair {
 		}
 	}
 	return out
+}
+
+// batchFix runs the AI fix (#155) on the item's draft once (not again after a
+// restart), and updates its sync score. A failure leaves the draft as it was.
+func (s *Server) batchFix(ctx context.Context, st *studio, it *subtitles.BatchItem) {
+	d, err := s.subtitles.Get(ctx, it.RatingKey, it.DraftID)
+	if err != nil || d.AIFixModel != "" {
+		return
+	}
+	if _, err := s.runFix(ctx, st, &d); err != nil {
+		if !errors.Is(err, errNoFix) {
+			slog.Warn("subtitle batch: AI fix", "item", it.RatingKey, "err", err)
+		}
+		return
+	}
+	it.Score = subtitles.Analyze(d.Reference, d.Cues).Score
 }
 
 // writeCheckedDraft uploads a draft that scored AutoWriteScore or more, with

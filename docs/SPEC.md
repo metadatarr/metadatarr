@@ -676,7 +676,29 @@ the source of an **AI translation** (#20).
   file, sync score and fit, its AI check (the batch's verdict and AI checks
   score, or "Check with AI", the match check), the drift graph, and its lines
   as *Doubtful* (issues, AI mismatches, reference lines nothing lines up with)
-  or *Whole file* (reference and download side by side); Validate · write to
+  or *Whole file* (reference and download side by side). Since #155 the lines
+  come in **rows**: a downloaded line joins its best-matching reference line and
+  every other one it covers for at least half its length, a reference line
+  still alone joins the line overlapping it most, so a split or merged line is
+  one row ("2 English lines in 1 French line") and "no line here" only shows
+  for a reference line nothing overlaps (`rows` in the draft view). The
+  **AI fix of the doubtful lines** (#155, storyboard 08a–08c): a card "✦ Check
+  and fix the N doubtful lines" with its estimate (`GET …/drafts/{id}/fix`:
+  rows, requests, subtitle model, cost; not offered on AI translations, without
+  a text reference, under the sync threshold or over 300 doubtful rows) sends
+  only the doubtful rows and 2 rows around each, at most 40 doubtful rows a
+  request, to the subtitle model (`POST …/drafts/{id}/fix`). For each it answers
+  ok, retime (the reference lines it translates), rewrite (new text), add (a
+  line for a reference line with none) or wrong (its reason). Timings are
+  computed, never invented: re-timed lines take the span of their reference
+  lines, shared by length, between their neighbours; a move over 3 s is
+  refused. The changes go to the draft with their before/after (`ai_fixes`,
+  cost, model; migration 0034); each has Undo and "Undo all AI fixes"
+  (`POST …/drafts/{id}/fix/undo`, `{"id": n}`, 0 = all; 409 once the lines
+  were edited). Tabs *Still doubtful*, *Fixed by AI*, *OK as is*, *Whole
+  file*. Find subtitles runs it on each kept file when its plan's "✦ Check and
+  fix doubtful lines with AI" is on (`ai_fix`, default on with AI set up),
+  after the AI check; the AI checks score is counted on the fixed file. Validate · write to
   Plex (the save route, selected) when the sync is at the threshold, else "Fix
   the timing in the studio" and "Validate anyway"; Reject deletes the draft
   (nothing was written). An AI translation shows its lines, the flags still
@@ -1082,7 +1104,8 @@ the source of an **AI translation** (#20).
   score below (sync) and the AI match check's confidence (0–1, as a
   percentage): their mean, rounded half away from zero. A `partial` verdict
   caps it at 84; a `wrong_file` verdict rejects the file and the next search
-  result is tried. Without a reference there is no AI checks score: the file
+  result is tried. With the plan's AI fix (#155) the sync score is measured
+  again on the fixed file before the AI checks score is counted. Without a reference there is no AI checks score: the file
   waits for review. In a Find subtitles run set to **Write good matches to Plex** (the
   plan sheet says what it will do; its Start is the confirmation), a file
   scoring **85 or more** (on the server the setting `subtitle_ai_checks_min` /

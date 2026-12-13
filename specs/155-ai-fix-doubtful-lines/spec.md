@@ -1,6 +1,6 @@
 # Feature Specification: Check and fix doubtful lines with a cheap AI pass
 
-**Feature Branch**: `claude/project-thread-1lwt7m` | **Issue**: #155 | **Created**: 2026-12-13 | **Status**: Draft (storyboard 08a–08c waiting for approval)
+**Feature Branch**: `claude/project-thread-1lwt7m` | **Issue**: #155 | **Created**: 2026-12-13 | **Status**: Approved (storyboard 08a–08c, 2026-12-13)
 
 ## Why
 

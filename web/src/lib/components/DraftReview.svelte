@@ -3,7 +3,7 @@
 	import SyncView from '#lib/components/SyncView.svelte';
 	import ClipDialog from '#lib/components/ClipDialog.svelte';
 	import { langName } from '#lib/flags.ts';
-	import { api, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleInfo } from '#lib/api.ts';
+	import { api, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFix, type SubtitleFixEstimate, type SubtitleInfo } from '#lib/api.ts';
 
 	// One draft under review (#98, storyboard 01c and 01d), shared by the review
 	// queue and an AI job's page while it waits in review (#138, storyboard 05b).
@@ -60,6 +60,7 @@
 	async function open(key: string, id: string) {
 		view = null;
 		ai = null;
+		fixOffer = null;
 		error = null;
 		tab = 'doubt';
 		selected = null;
@@ -71,6 +72,8 @@
 			if (!doubtful) tab = 'all';
 			if (v.draft.source.startsWith('AI translation')) {
 				ai = await api<AIReview>('GET', `/api/items/${key}/subtitles/drafts/${id}/ai`).catch(() => null);
+			} else {
+				loadFixOffer();
 			}
 		} catch (e) {
 			error = (e as Error).message;
@@ -117,14 +120,50 @@
 	}
 
 	// Lines: the reference and the draft side by side, paired by the alignment.
-	type Line = { t: number; ref: string; sub: string; cue: number; issues: string[]; note: string; kind: '' | 'doubt' | 'flagged' | 'fixed' };
+	type Line = { t: number; ref: string; sub: string; cue: number; issues: string[]; note: string; kind: '' | 'doubt' | 'flagged' | 'fixed' | 'ok'; fix?: SubtitleFix; pairing?: string };
 	const issueText: Record<string, string> = {
 		overlap: 'overlaps the previous line', short: 'too short on screen', long: 'too long on screen', lines: 'more than 2 lines',
 		chars: 'a line over 42 characters', speed: 'too fast to read', unmatched: 'no reference line at this time',
 		meaning: "AI: doesn't say what the reference says", empty: 'empty'
 	};
+	// A download's lines come in rows (#155): split and merged lines share one.
+	let refLang = $state('');
+	const refName = $derived(langName(refLang) || 'reference');
+	const secs = (ms: number) => `${clock(ms)}.${Math.floor((ms % 1000) / 100)}`;
+	function fixNote(f: SubtitleFix): string {
+		switch (f.kind) {
+			case 'retime': {
+				const a = f.after[0], z = f.after.at(-1)!, b = f.before[0], y = f.before.at(-1)!;
+				return `Re-timed to the ${f.refs.length === 1 ? 'reference line' : `${f.refs.length} reference lines`}: ${secs(a.start)} → ${secs(z.end)} (was ${secs(b.start)} → ${secs(y.end)})${f.why ? ` · ${f.why}` : ''}`;
+			}
+			case 'add': return `Written by AI: the file had no line here${f.why ? ` · ${f.why}` : ''}`;
+			case 'rewrite': return `Reworded, was: ${f.before[0]?.text.replace(/\n/g, ' / ')}${f.why ? ` · ${f.why}` : ''}`;
+			case 'ok': return `OK: ${f.why || 'fine as it is'}`;
+			default: return `AI: ${f.why || "can't fix it this way"}`;
+		}
+	}
+	const rowLines = $derived.by(() => {
+		if (!view?.rows) return null;
+		const { reference, cues } = view.draft;
+		const fixes = new Map((view.draft.ai_fixes ?? []).map((f) => [f.id, f]));
+		return view.rows.map((r): Line => {
+			const fix = r.fix ? fixes.get(r.fix) : undefined;
+			const pairing = r.refs.length > 1 && r.cues.length === 1 ? `${r.refs.length} ${refName} lines in 1 ${lang} line`
+				: r.refs.length === 1 && r.cues.length > 1 ? `1 ${refName} line in ${r.cues.length} ${lang} lines`
+				: r.refs.length > 1 && r.cues.length > 1 ? `${r.refs.length} ${refName} lines in ${r.cues.length} ${lang} lines` : '';
+			const issues = r.issues.map((x) => (x === 'missing' ? 'no line here' : issueText[x] ?? x));
+			const fixed = fix && (fix.kind === 'retime' || fix.kind === 'add' || fix.kind === 'rewrite');
+			return {
+				t: r.start, ref: r.refs.map((j) => reference[j].text).join('\n'), sub: r.cues.map((i) => cues[i].text).join('\n'),
+				cue: r.cues[0] ?? -1, issues: r.issues, fix, pairing,
+				note: [fix ? fixNote(fix) : '', fix?.kind === 'ok' ? '' : issues.join(', ')].filter(Boolean).join(' · '),
+				kind: fixed ? 'fixed' : fix?.kind === 'ok' ? 'ok' : r.doubt ? 'doubt' : ''
+			};
+		});
+	});
 	const lines = $derived.by(() => {
 		if (!view) return [] as Line[];
+		if (!isAI && rowLines) return rowLines;
 		const { reference, cues } = view.draft;
 		const rep = view.analysis;
 		const fresh = rep.cues.length === cues.length;
@@ -153,11 +192,57 @@
 		});
 		return out.toSorted((a, b) => a.t - b.t);
 	});
-	let tab = $state<'doubt' | 'fixed' | 'all'>('doubt');
+	let tab = $state<'doubt' | 'fixed' | 'ok' | 'all'>('doubt');
 	const shownLines = $derived(
-		tab === 'all' ? lines : tab === 'fixed' ? lines.filter((l) => l.kind === 'fixed') : lines.filter((l) => l.kind !== '')
+		tab === 'all' ? lines : tab === 'fixed' ? lines.filter((l) => l.kind === 'fixed') : tab === 'ok' ? lines.filter((l) => l.kind === 'ok')
+			: isAI ? lines.filter((l) => l.kind !== '') : lines.filter((l) => l.kind === 'doubt')
 	);
-	const doubtful = $derived(lines.filter((l) => l.kind !== '').length);
+	const doubtful = $derived(isAI ? lines.filter((l) => l.kind !== '').length : lines.filter((l) => l.kind === 'doubt').length);
+	const aiFixed = $derived(lines.filter((l) => l.kind === 'fixed').length);
+	const aiOK = $derived(lines.filter((l) => l.kind === 'ok').length);
+	const fixRan = $derived(!isAI && !!view?.draft.ai_fix_model);
+
+	// ✦ Check and fix the doubtful lines with AI (#155, storyboard 08a–08b).
+	let fixOffer = $state<SubtitleFixEstimate | null>(null);
+	async function loadFixOffer() {
+		const key = ratingKey, id = draftId;
+		const [o, info] = await Promise.all([
+			api<SubtitleFixEstimate>('GET', `${base}/drafts/${id}/fix`).catch(() => null),
+			api<SubtitleInfo>('GET', `${base}?lang=${code}`).catch(() => null)
+		]);
+		if (key !== ratingKey || id !== draftId) return;
+		fixOffer = o;
+		refLang = info?.streams.find((x) => x.id === view?.draft.reference_id)?.language ?? '';
+	}
+	async function runFix() {
+		busy = 'The AI checks the doubtful lines…';
+		error = null;
+		try {
+			await flush();
+			const v = await api<SubtitleDraftView>('POST', `${base}/drafts/${view!.draft.id}/fix`);
+			view = v;
+			if (v.fix?.failed) error = `${v.fix.failed} of the AI's answers could not be read: those lines are left as they are.`;
+			tab = aiFixed ? 'fixed' : 'doubt';
+			loadFixOffer();
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = '';
+		}
+	}
+	async function undoFix(id: number) {
+		busy = 'Undoing…';
+		error = null;
+		try {
+			await flush();
+			view = await api<SubtitleDraftView>('POST', `${base}/drafts/${view!.draft.id}/fix/undo`, { id });
+			loadFixOffer();
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = '';
+		}
+	}
 	let find = $state('');
 	const found = $derived(find ? shownLines.filter((l) => (l.ref + ' ' + l.sub).toLowerCase().includes(find.toLowerCase())) : shownLines);
 	let selected = $state<number | null>(null);
@@ -306,7 +391,11 @@
 		<section class="card-sticker min-w-0 p-0">
 			<div class="flex flex-wrap items-center gap-2 border-b-2 border-line p-3" role="tablist" aria-label="Lines">
 				<button role="tab" aria-selected={tab === 'doubt'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'doubt')}>
-					{isAI ? 'Flagged and fixed' : 'Doubtful'} {doubtful}</button>
+					{isAI ? 'Flagged and fixed' : fixRan ? 'Still doubtful' : 'Doubtful'} {doubtful}</button>
+				{#if fixRan}
+					<button role="tab" aria-selected={tab === 'fixed'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'fixed')}>Fixed by AI {aiFixed}</button>
+					<button role="tab" aria-selected={tab === 'ok'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'ok')}>OK as is {aiOK}</button>
+				{/if}
 				{#if isAI}
 					<button role="tab" aria-selected={tab === 'fixed'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'fixed')}>
 						Fixed by the review {ai?.corrections.length ?? 0}</button>
@@ -334,10 +423,16 @@
 											value={l.sub} aria-label="Line at {clock(l.t)}" onchange={(e) => edit(l.cue, (e.currentTarget as HTMLTextAreaElement).value)}></textarea>
 									{:else}{l.sub || '—'}{/if}
 								</td>
-								<td class="p-2 text-xs text-muted">{l.note}</td>
+								<td class="p-2 text-xs text-muted">
+									{#if l.pairing}<span class="block">{l.pairing}</span>{/if}
+									{l.note}
+									{#if l.fix && l.fix.kind !== 'wrong'}
+										<button type="button" class="ml-1 underline" disabled={!!busy} onclick={(e) => { e.stopPropagation(); undoFix(l.fix!.id); }}>Undo</button>
+									{/if}
+								</td>
 							</tr>
 						{:else}
-							<tr><td colspan="4" class="p-4 text-muted">{tab === 'all' ? 'No lines.' : 'Nothing here: see the whole file.'}</td></tr>
+							<tr><td colspan="4" class="p-4 text-muted">{tab === 'all' ? 'No lines.' : tab === 'doubt' && fixRan ? 'Nothing left to check.' : 'Nothing here: see the whole file.'}</td></tr>
 						{/each}
 					</tbody>
 				</table>
@@ -354,6 +449,28 @@
 				{/if}
 				{#if !view.match && !batchItem?.ai_verdict}
 					<button type="button" class="btn-sticker bg-card px-4 py-2 text-ink" disabled={!!busy} onclick={checkAI}>✦ Check with AI</button>
+				{/if}
+				{#if fixRan}
+					<section class="card-sticker flex flex-col gap-1 p-3 text-sm">
+						<b class="text-base">✦ AI fix done</b>
+						<span><b>{aiFixed} fixed</b>, {aiOK} OK as is, {doubtful} still doubtful.</span>
+						<span>Cost <b>{usd(view.draft.ai_fix_cost ?? 0)}</b> · {view.draft.ai_fix_model?.split('/').at(-1)}</span>
+						<span class="text-xs text-muted">Sync {view.analysis.score} %. The changes are in this draft only.</span>
+						{#if fixOffer?.offered}
+							<button type="button" class="btn-sticker bg-card mt-1 px-3 py-1 text-ink" disabled={!!busy} onclick={runFix}>✦ Check the {fixOffer.rows} new doubtful lines · about {fixOffer.cost >= 0 ? usd(fixOffer.cost) : '?'}</button>
+						{/if}
+						{#if view.draft.ai_fixes?.length}
+							<button type="button" class="btn-sticker bg-card mt-1 px-3 py-1 text-ink" disabled={!!busy} onclick={() => undoFix(0)}>Undo all AI fixes</button>
+						{/if}
+					</section>
+				{:else if fixOffer?.offered}
+					<section class="card-sticker flex flex-col gap-1 p-3 text-sm">
+						<b class="text-base">✦ Check and fix the {fixOffer.rows} doubtful lines</b>
+						<span>The AI looks at each one with the 2 lines around it: it re-times split or merged lines, writes a missing line, rewords a wrong one, or says it's fine.</span>
+						<span><b>about {fixOffer.cost >= 0 ? usd(fixOffer.cost) : '? (price unknown)'}</b> · {fixOffer.model.split('/').at(-1)} · {fixOffer.requests} request{fixOffer.requests === 1 ? '' : 's'}</span>
+						<span class="text-xs text-muted">Only these lines are sent, not the whole file. Every change can be undone.</span>
+						<button type="button" class="btn-sticker bg-card mt-1 px-3 py-1 font-semibold text-ink" disabled={!!busy} onclick={runFix}>✦ Check and fix</button>
+					</section>
 				{/if}
 				<button type="button" class="btn-sticker bg-card px-4 py-2 text-ink" disabled={!!busy} onclick={() => (confirmReject = true)}>Reject…</button>
 				{#if poor}

@@ -34,6 +34,7 @@
 	// Find subtitles (#115): Plex's subtitle search first, OpenSubtitles.com when Plex has nothing.
 	const source = 'plex';
 	let reviewAll = $state(false);
+	let aiFix = $state(true); // ✦ Check and fix doubtful lines with AI (#155), on by default
 	const downloadMode = $derived(aiReady === false || reviewAll ? 'manual' : 'ai_checks');
 	let busy = $state('');
 	let error = $state<string | null>(null);
@@ -91,7 +92,7 @@
 		}
 		busy = 'Starting…';
 		try {
-			await api('POST', '/api/subtitles/batch', { keys: downloadable.map((x) => x.rating_key), source, mode: downloadMode });
+			await api('POST', '/api/subtitles/batch', { keys: downloadable.map((x) => x.rating_key), source, mode: downloadMode, ai_fix: !!aiReady && aiFix });
 			goto('/subtitles/batch');
 		} catch (e) {
 			if ((e as ApiError).status === 409 && (e as Error).message.includes('already running')) goto('/subtitles/batch');
@@ -129,9 +130,10 @@
 			<li>Skip any file whose name is for another {unit === 'episode' ? 'episode' : 'film'}.</li>
 			<li>Download the best one and re-time it to the reference track.</li>
 			{#if downloadMode === 'ai_checks'}<li>✦ AI checks it's the right {unit === 'episode' ? 'episode' : 'film'}.</li>{/if}
+			{#if aiReady && aiFix}<li>✦ AI checks and fixes the doubtful lines (split or merged lines, missing or wrong ones).</li>{/if}
 		</ol>
 		<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
-			{#if downloadMode === 'ai_checks'}Goes to Plex on its own when the <b>AI checks score is 85 or more</b>. Anything lower waits in Review.
+			{#if downloadMode === 'ai_checks'}Goes to Plex on its own when the <b>AI checks score is 85 or more</b>{aiReady && aiFix ? ', counted on the fixed file' : ''}. Anything lower waits in Review.
 			{:else}Every file waits in Review.{/if}
 			{#if aiReady === false}<span class="block text-xs text-warn">AI is not set up for subtitles: add an OpenRouter key and a subtitle model in <a href="/settings" class="underline">Settings</a> for the AI checks.</span>{/if}
 		</p>
@@ -143,6 +145,8 @@
 				<label class="flex items-start gap-2"><input type="radio" name="plan-then" class="mt-1" value={true} bind:group={reviewAll} />
 					<span><b>Send every file to Review</b><span class="block text-xs text-muted">Nothing is written until you validate it.</span></span></label>
 			</fieldset>
+			<label class="mt-2 flex items-start gap-2 text-sm"><input type="checkbox" class="mt-1" bind:checked={aiFix} />
+				<span><b>✦ Check and fix doubtful lines with AI</b><span class="block text-xs text-muted">Only the doubtful lines and their neighbours are sent. Not for files out of sync or with over 300 doubtful lines.</span></span></label>
 		{/if}
 	{/if}
 
@@ -154,6 +158,10 @@
 			{#if downloadMode === 'ai_checks'}
 				<dt class="text-muted">AI checks</dt>
 				<dd>one short check per file (about 30 lines) with your subtitle model</dd>
+			{/if}
+			{#if aiReady && aiFix}
+				<dt class="text-muted">AI fix</dt>
+				<dd>only on files with doubtful lines, with your subtitle model: usually well under $0.02 a file (priced on its doubtful lines)</dd>
 			{/if}
 			{#if downloadable.length < items.length}
 				<dt class="text-muted">Left out</dt>

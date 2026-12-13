@@ -42,8 +42,13 @@ type Draft struct {
 	WrittenBy string `json:"written_by"`
 	AIScore   int    `json:"ai_score"`
 	CheckedAt string `json:"checked_at"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	// The AI fix of the doubtful lines (#155): its changes, cost and model
+	// ("" = never run).
+	AIFixes    []Fix   `json:"ai_fixes"`
+	AIFixCost  float64 `json:"ai_fix_cost"`
+	AIFixModel string  `json:"ai_fix_model"`
+	CreatedAt  string  `json:"created_at"`
+	UpdatedAt  string  `json:"updated_at"`
 }
 
 // Store keeps drafts in SQLite.
@@ -65,6 +70,9 @@ func (s *Store) Create(ctx context.Context, d *Draft) error {
 	if d.AIMismatches == nil {
 		d.AIMismatches = []string{}
 	}
+	if d.AIFixes == nil {
+		d.AIFixes = []Fix{}
+	}
 	ref, raw, cues, fit := mustJSON(d.Reference), mustJSON(d.Raw), mustJSON(d.Cues), mustJSON(d.Fit)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO subtitle_drafts
 		(id, rating_key, lang, source, reference_id, reference, raw, cues, fit, raw_stream_id, film_ms, created_at, updated_at)
@@ -74,17 +82,18 @@ func (s *Store) Create(ctx context.Context, d *Draft) error {
 }
 
 const draftCols = `id, rating_key, lang, source, reference_id, reference, raw, cues, fit, plex_stream_id, raw_stream_id, film_ms,
-	ai_mismatches, ai_checked_at, saved_at, created_at, updated_at, written_by, ai_score, checked_at`
+	ai_mismatches, ai_checked_at, saved_at, created_at, updated_at, written_by, ai_score, checked_at, ai_fixes, ai_fix_cost, ai_fix_model`
 
 func scanDraft(row interface{ Scan(...any) error }, withCues bool) (Draft, error) {
 	var d Draft
-	var ref, raw, cues, fit, mismatches string
+	var ref, raw, cues, fit, mismatches, fixes string
 	if err := row.Scan(&d.ID, &d.RatingKey, &d.Lang, &d.Source, &d.ReferenceID, &ref, &raw, &cues, &fit,
 		&d.PlexStreamID, &d.RawStreamID, &d.FilmMS, &mismatches, &d.AICheckedAt, &d.SavedAt, &d.CreatedAt, &d.UpdatedAt,
-		&d.WrittenBy, &d.AIScore, &d.CheckedAt); err != nil {
+		&d.WrittenBy, &d.AIScore, &d.CheckedAt, &fixes, &d.AIFixCost, &d.AIFixModel); err != nil {
 		return d, err
 	}
-	err := errors.Join(json.Unmarshal([]byte(fit), &d.Fit), json.Unmarshal([]byte(mismatches), &d.AIMismatches))
+	err := errors.Join(json.Unmarshal([]byte(fit), &d.Fit), json.Unmarshal([]byte(mismatches), &d.AIMismatches),
+		json.Unmarshal([]byte(fixes), &d.AIFixes))
 	if withCues {
 		err = errors.Join(err, json.Unmarshal([]byte(ref), &d.Reference), json.Unmarshal([]byte(raw), &d.Raw),
 			json.Unmarshal([]byte(cues), &d.Cues))
@@ -126,6 +135,17 @@ func (s *Store) Update(ctx context.Context, d *Draft) error {
 	d.UpdatedAt = s.stamp()
 	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET reference_id = ?, reference = ?, cues = ?, fit = ?, updated_at = ?
 		WHERE id = ? AND rating_key = ?`, d.ReferenceID, mustJSON(d.Reference), mustJSON(d.Cues), mustJSON(d.Fit), d.UpdatedAt, d.ID, d.RatingKey)
+	return affected(res, err)
+}
+
+// SaveFixes stores the draft's cues with its AI fixes, their cost and model (#155).
+func (s *Store) SaveFixes(ctx context.Context, d *Draft) error {
+	d.UpdatedAt = s.stamp()
+	if d.AIFixes == nil {
+		d.AIFixes = []Fix{}
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE subtitle_drafts SET cues = ?, ai_fixes = ?, ai_fix_cost = ?, ai_fix_model = ?, updated_at = ?
+		WHERE id = ? AND rating_key = ?`, mustJSON(d.Cues), mustJSON(d.AIFixes), d.AIFixCost, d.AIFixModel, d.UpdatedAt, d.ID, d.RatingKey)
 	return affected(res, err)
 }
 
