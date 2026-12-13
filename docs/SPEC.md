@@ -1066,9 +1066,9 @@ the source of an **AI translation** (#20).
     release name names another episode or season (`S03E05`, `3x05`,
     `Season 2`) or, for a film, a year more than one year off (a year in the
     title doesn't count) is never downloaded, unless it matches the file's
-    hash; so is, for an episode, one whose words before its number share
-    none with the show's title, original title or sort title ("The.Pitt.S01E06"
-    for another show, #172), except an OpenSubtitles.com result found under
+    hash; so is, for an episode, one whose words before its number lack a
+    word of each of the show's titles (title, original title, sort title;
+    "The.Pitt.S01E06" or "This.City.Is.Ours" for "Law and the City", #172, #175), except an OpenSubtitles.com result found under
     the episode's or its show's ids. When every Plex result is rejected that way
     and OpenSubtitles.com is configured, the item goes on there, as when Plex
     finds nothing; when every result is, the item is skipped ("every result
