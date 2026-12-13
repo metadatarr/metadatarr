@@ -249,7 +249,7 @@
 	// ▶ Watch this moment (#147, storyboard 06a–06d): the editor's clip dialog, at
 	// that time (ms), on the version (media index) that holds the reference track.
 	let watchAt = $state<number | null>(null);
-	let clip = $state({ version: 0, refLabel: 'Reference' });
+	let clip = $state<{ version: number; refLabel: string; pgs?: number }>({ version: 0, refLabel: 'Reference' });
 	async function watch(t: number) {
 		if (!view) return;
 		const refID = view.draft.reference_id;
@@ -258,7 +258,8 @@
 		const versions = info?.versions ?? [];
 		clip = {
 			version: ref && versions.length > 1 ? Math.max(0, versions.findIndex((v) => v.part_ids.includes(ref.part_id))) : 0,
-			refLabel: langName(ref?.language ?? '') || 'Reference'
+			refLabel: langName(ref?.language ?? '') || 'Reference',
+			pgs: ref && ref.codec.toLowerCase() === 'pgs' && ref.readable ? ref.id : undefined // its caption pictures on top (#170)
 		};
 		watchAt = t;
 	}
@@ -514,7 +515,7 @@
 
 {#if watchAt !== null && view}
 	<ClipDialog itemKey={ratingKey} version={clip.version} at={watchAt} reference={view.draft.reference} cues={view.draft.cues}
-		refLabel={clip.refLabel} label={langName(view.draft.lang)} onnudge={isAI ? undefined : shiftRange} onclose={() => (watchAt = null)} />
+		refLabel={clip.refLabel} pgs={clip.pgs} label={langName(view.draft.lang)} onnudge={isAI ? undefined : shiftRange} onclose={() => (watchAt = null)} />
 {/if}
 
 {#if confirmReject && view}

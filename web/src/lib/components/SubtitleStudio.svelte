@@ -6,6 +6,7 @@
 	import SubFormat from '#lib/components/SubFormat.svelte';
 	import SyncView from '#lib/components/SyncView.svelte';
 	import ClipDialog, { type Moment } from '#lib/components/ClipDialog.svelte';
+	import PgsCaption from '#lib/components/PgsCaption.svelte';
 	import PgsTextCard from '#lib/components/PgsTextCard.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import PlanSheet from '#lib/components/PlanSheet.svelte';
@@ -393,9 +394,15 @@
 		const m = fresh ? report!.cues[i].match : -1;
 		return m >= 0 ? view!.draft.reference[m].text : '';
 	};
+	const refCue = (i: number) => {
+		const m = fresh ? report!.cues[i].match : -1;
+		return m >= 0 ? view!.draft.reference[m] : null;
+	};
 
 	// --- Tracks: flags (as in the list) and the external subtitles as chips ---
 	const streams = $derived(info?.streams ?? []);
+	// A PGS reference (#170): its caption pictures in the Reference column and the clip player.
+	const refPgs = $derived(streams.find((s) => s.id === view?.draft.reference_id && s.codec.toLowerCase() === 'pgs' && s.readable)?.id);
 	const externals = $derived(streams.filter((s) => s.kind === 'external' && s.language === lang));
 	const uniq = (l: string[]) => [...new Set(l.filter(Boolean))];
 	const inFile = $derived(streams.filter((s) => s.kind !== 'external'));
@@ -1117,12 +1124,13 @@
 				</span>
 			</div>
 			<div class="hidden grid-cols-[3rem_9rem_1fr_1fr_8rem] gap-2 px-2 text-xs font-semibold text-muted md:grid">
-				<span>#</span><span>Time</span><span>Reference</span><span>Proposed</span><span></span>
+				<span>#</span><span>Time</span><span>Reference{#if refPgs}<span class="font-normal text-muted">{' · PGS, pictures from the file'}</span>{/if}</span><span>Proposed</span><span></span>
 			</div>
 			<ol class="space-y-1">
 				{#each listed as i (i)}
 					{@const c = cues[i]}
 					{@const issues = issuesOf(i)}
+					{@const rc = refCue(i)}
 					<li id="cue-{i}" style="content-visibility:auto;contain-intrinsic-size:auto 5rem"
 						class="grid grid-cols-1 gap-2 rounded-lg border-2 p-2 text-sm md:grid-cols-[3rem_9rem_1fr_1fr_8rem] {selected === i ? 'border-ink bg-sun/15' : 'border-line/20 bg-card'}">
 						<button type="button" class="text-left font-mono text-muted" onclick={() => (selected = i)} aria-label="Select line {i + 1}">{i + 1}</button>
@@ -1137,7 +1145,11 @@
 								<span class="mt-0.5 block font-mono text-[10px] whitespace-nowrap text-muted" title="Timing in the downloaded file">was {stamp(c.orig.start).slice(0, -2)} ({shiftText(c.start - c.orig.start)})</span>
 							{/if}
 						</div>
-						<p class="whitespace-pre-line text-muted"><span class="text-xs md:hidden">Reference: </span>{refText(i).replace(/<[^>]+>/g, '') || '—'}</p>
+						{#if refPgs && rc && rc.text === '[image subtitle]'}
+							<p><span class="text-xs text-muted md:hidden">Reference: </span><PgsCaption itemKey={key} stream={refPgs} at={Math.round((rc.start + rc.end) / 2)} fallback={rc.text} /></p>
+						{:else}
+							<p class="whitespace-pre-line text-muted"><span class="text-xs md:hidden">Reference: </span>{refText(i).replace(/<[^>]+>/g, '') || '—'}</p>
+						{/if}
 						<div>
 							<textarea aria-label="Line {i + 1} text" rows={Math.max(2, c.text.split('\n').length)} class="w-full rounded border border-line/40 bg-paper px-1"
 								value={c.text} onchange={(e) => at(i, { text: e.currentTarget.value })} onfocus={() => (selected = i)}></textarea>
@@ -1229,11 +1241,11 @@
 {/if}
 {#if checkVideo && view && moments.length}
 	<ClipDialog itemKey={key} version={Math.max(0, version)} {moments} reference={view.draft.reference} {cues}
-		refLabel={langName(streams.find((s) => s.id === view?.draft.reference_id)?.language ?? '') || 'Reference'} label={langName(lang)}
+		refLabel={langName(streams.find((s) => s.id === view?.draft.reference_id)?.language ?? '') || 'Reference'} pgs={refPgs} label={langName(lang)}
 		onnudge={isAIDraft ? undefined : shiftRange} validateLabel={checkMark?.label} onvalidate={checkMark?.run} onclose={() => (checkVideo = false)} />
 {/if}
 {#if watchAt !== null && view}
 	<ClipDialog itemKey={key} version={Math.max(0, version)} at={watchAt} reference={view.draft.reference} {cues}
-		refLabel={langName(streams.find((s) => s.id === view?.draft.reference_id)?.language ?? '') || 'Reference'} label={langName(lang)}
+		refLabel={langName(streams.find((s) => s.id === view?.draft.reference_id)?.language ?? '') || 'Reference'} pgs={refPgs} label={langName(lang)}
 		onnudge={shiftRange} onclose={() => (watchAt = null)} />
 {/if}
