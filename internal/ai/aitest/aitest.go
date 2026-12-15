@@ -3,6 +3,7 @@
 package aitest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -23,6 +24,9 @@ type Answer struct {
 	Citations []ai.Citation
 	Images    []string // data URLs
 	Cost      float64
+	// FinishReason is the answer's finish_reason (default "stop"; "length"
+	// is an answer cut off by max_tokens).
+	FinishReason string
 	// NativeFinishReason is the provider's reason (e.g. IMAGE_SAFETY).
 	NativeFinishReason string
 	// ImagesInContent sends the images as content parts instead of in
@@ -214,7 +218,7 @@ func completion(model string, a Answer, content any, annotations, images []map[s
 	}
 	return map[string]any{
 		"id": "gen-1", "model": model,
-		"choices": []map[string]any{{"index": 0, "finish_reason": "stop", "native_finish_reason": a.NativeFinishReason,
+		"choices": []map[string]any{{"index": 0, "finish_reason": cmp.Or(a.FinishReason, "stop"), "native_finish_reason": a.NativeFinishReason,
 			"message": map[string]any{"role": "assistant", "content": content, "annotations": annotations, "images": images}}},
 		"usage": map[string]any{"prompt_tokens": prompt, "completion_tokens": out, "cost": a.Cost,
 			"prompt_tokens_details":     map[string]any{"cached_tokens": a.CachedTokens},

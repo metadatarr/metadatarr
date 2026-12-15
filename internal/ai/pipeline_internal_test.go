@@ -360,6 +360,8 @@ func TestRetrySpec(t *testing.T) {
 			JobRequest{Reasoning: "low", Error: errCutOff + " (12 of 100 cues missing)"}, "", 48000},
 		{"translate without reasoning gets to think", StepTranslate, StepConfig{Reasoning: "none"},
 			JobRequest{Reasoning: "none", Error: "3 of 100 cues missing"}, "low", 48000},
+		{"a translate retry that thought until the limit: none (#201)", StepTranslate, StepConfig{Reasoning: "none"},
+			JobRequest{Reasoning: "low", Attempt: 2, Error: cut.Error}, "none", 48000},
 		{"a bad format: same request", StepReview, StepConfig{Reasoning: "low"},
 			JobRequest{Reasoning: "low", Error: "line 3 has no number"}, "", 32000},
 	}
@@ -367,6 +369,29 @@ func TestRetrySpec(t *testing.T) {
 		got, _ := retrySpec(tc.step, tc.c, tc.r, base)
 		if got.reasoning != tc.reasoning || got.maxTokens != tc.max {
 			t.Errorf("%s: reasoning %q, max %d; want %q, %d", tc.name, got.reasoning, got.maxTokens, tc.reasoning, tc.max)
+		}
+	}
+}
+
+func TestLastTry(t *testing.T) {
+	t.Parallel()
+	cut := errCutOffEmpty + " (reasoning used the token budget?)"
+	cases := []struct {
+		name string
+		r    JobRequest
+		last bool
+	}{
+		{"first try", JobRequest{Attempt: 1, Reasoning: "none", Error: "3 of 100 cues missing"}, false},
+		{"second try, bad answer", JobRequest{Attempt: 2, Reasoning: "low", Error: "3 of 100 cues missing"}, true},
+		{"second try thought until the limit: one more (#201)", JobRequest{Attempt: 2, Reasoning: "low", Error: cut}, false},
+		{"the model's default thought until the limit", JobRequest{Attempt: 2, Error: cut}, false},
+		{"second try without reasoning cut off", JobRequest{Attempt: 2, Reasoning: "none", Error: cut}, true},
+		{"third try", JobRequest{Attempt: 3, Reasoning: "none", Error: cut}, true},
+		{"third try that reasoned", JobRequest{Attempt: 3, Reasoning: "low", Error: cut}, true},
+	}
+	for _, tc := range cases {
+		if got := lastTry(tc.r); got != tc.last {
+			t.Errorf("%s: lastTry = %v", tc.name, got)
 		}
 	}
 }
