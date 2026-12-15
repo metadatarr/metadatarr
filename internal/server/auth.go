@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/auth"
@@ -62,6 +64,10 @@ func cookieValue(r *http.Request, name string) string {
 // requireSession rejects requests without a valid session.
 func (s *Server) requireSession(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if cookieValue(r, sessionCookie) == "" && r.Header.Get("Authorization") != "" {
+			s.tokenSession(w, r, next)
+			return
+		}
 		sess, err := s.auth.Session(r.Context(), cookieValue(r, sessionCookie))
 		if err != nil {
 			slog.Error("session lookup", "err", err)
@@ -207,4 +213,25 @@ func (s *Server) handleSelectServer(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("plex server selected", "server", cfg.ServerName, "url", cfg.ServerURL, "admin", cfg.AdminUsername)
 	writeJSON(w, http.StatusOK, map[string]any{"server": viewServer(cfg)})
+}
+
+// apiTokenSession stands for a request made with the API token (#187): it
+// has no Plex account, so routes that need one (choosing the server) fail.
+var apiTokenSession = &auth.Session{Username: "API token"}
+
+// tokenSession serves a request that carries "Authorization: Bearer <token>"
+// and no session cookie: with the right METADATARR_API_TOKEN a GET or HEAD
+// runs, any other method is refused (the token only reads).
+func (s *Server) tokenSession(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
+	want := s.apiToken.Reveal()
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if want == "" || !ok || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		writeError(w, http.StatusUnauthorized, "sign in with Plex first")
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeError(w, http.StatusForbidden, "the API token only reads (GET)")
+		return
+	}
+	next(w, r.WithContext(context.WithValue(r.Context(), sessionKey, apiTokenSession)))
 }

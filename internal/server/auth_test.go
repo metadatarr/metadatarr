@@ -2,11 +2,13 @@ package server
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/plex/plextest"
+	"github.com/metadatarr/metadatarr/internal/secret"
 )
 
 type meResponse struct {
@@ -153,5 +155,56 @@ func TestSessionCookieAttributes(t *testing.T) {
 	}
 	if sess == nil || !sess.HttpOnly || !sess.Secure || sess.SameSite != http.SameSiteLaxMode || sess.MaxAge <= 0 {
 		t.Fatalf("session cookie = %+v", sess)
+	}
+}
+
+// TestAPIToken: METADATARR_API_TOKEN (#187) reads the API without a session,
+// GET and HEAD only; a wrong or missing token is a 401 as before.
+func TestAPIToken(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	const token = "0123456789abcdef0123456789abcdef"
+	d := e.deps
+	d.APIToken = secret.String(token)
+	srv := httptest.NewServer(New(testUI(), d))
+	t.Cleanup(srv.Close)
+	for _, tc := range []struct {
+		name, method, path, auth string
+		want                     int
+	}{
+		{"read with the token", http.MethodGet, "/api/settings", "Bearer " + token, http.StatusOK},
+		{"head with the token", http.MethodHead, "/api/release-notes", "Bearer " + token, http.StatusOK},
+		{"write with the token", http.MethodPut, "/api/settings", "Bearer " + token, http.StatusForbidden},
+		{"delete with the token", http.MethodDelete, "/api/subtitles/batch", "Bearer " + token, http.StatusForbidden},
+		{"wrong token", http.MethodGet, "/api/settings", "Bearer " + strings.Repeat("x", len(token)), http.StatusUnauthorized},
+		{"not bearer", http.MethodGet, "/api/settings", token, http.StatusUnauthorized},
+		{"no token", http.MethodGet, "/api/settings", "", http.StatusUnauthorized},
+	} {
+		req, err := http.NewRequest(tc.method, srv.URL+tc.path, strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.auth != "" {
+			req.Header.Set("Authorization", tc.auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s: %s %s = %d, want %d", tc.name, tc.method, tc.path, resp.StatusCode, tc.want)
+		}
+	}
+	// Off when unset: the same token is refused by a server without one.
+	req, _ := http.NewRequest(http.MethodGet, e.srv.URL+"/api/settings", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("no token configured: %d, want 401", resp.StatusCode)
 	}
 }

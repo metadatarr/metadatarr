@@ -47,6 +47,7 @@ admin, and from then on only it can sign in.
 | `METADATARR_ADDR` | `:8787` | Listen address |
 | `METADATARR_CONFIG_DIR` | `./config` (`/config` in Docker) | Data directory (SQLite) |
 | `METADATARR_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `METADATARR_API_TOKEN` | — | Optional read-only API token (32+ characters): `Authorization: Bearer <token>` reads `/api` (GET only) without signing in |
 | `TMDB_TOKEN` | — | TMDB v4 read access token |
 | `METADATARR_FANART_API_KEY` | — | Optional fanart.tv project API key (second logo source) |
 | `METADATARR_FANART_CLIENT_KEY` | — | Optional fanart.tv personal key (newer artwork sooner) |
@@ -70,7 +71,7 @@ admin, and from then on only it can sign in.
 | `METADATARR_AI_WEB_SEARCH` | `on` | `on` or `off`: let AI drafts search the web |
 | `METADATARR_AI_WEB_MAX_RESULTS` | `5` | Web results per search (1-10) |
 
-Every variable except `METADATARR_ADDR` and `METADATARR_CONFIG_DIR` can also be set
+Every variable except `METADATARR_ADDR`, `METADATARR_CONFIG_DIR` and `METADATARR_API_TOKEN` can also be set
 in the UI. When a variable is set in the environment, it wins and the UI shows that
 setting as read-only.
 
