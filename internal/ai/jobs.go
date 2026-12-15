@@ -1135,8 +1135,24 @@ func chatRequest(prefix string, r JobRequest, structured bool) ChatRequest {
 
 // pendingRows returns the pending requests of running jobs in mode, with
 // each job's prefix.
+//
+// A batch job's prepare request (the bible) is sent directly, like a "now"
+// one (#197): its siblings of the same film or season wait for that bible, so
+// one slow OpenRouter batch would hold the whole plan. One that a server
+// before #197 put in a batch is sent directly too; its batch answer, if it
+// ever comes, is ignored (only submitted requests take one).
 func (s *Service) pendingRows(ctx context.Context, mode string) ([]JobRequest, map[int64]string, error) {
-	rows, err := s.requests(ctx, `r.state = 'pending' AND r.job_id IN (SELECT id FROM ai_jobs WHERE state = 'running' AND mode = ?)`, mode)
+	where := `r.state = 'pending' AND r.step != ? AND r.job_id IN (SELECT id FROM ai_jobs WHERE state = 'running' AND mode = ?)`
+	if mode == ModeNow {
+		where = `r.job_id IN (SELECT id FROM ai_jobs WHERE state = 'running' AND (mode = ? OR mode = ?)) AND
+			((r.state = 'pending' AND (r.step = ? OR r.job_id IN (SELECT id FROM ai_jobs WHERE mode = ?)))
+			OR (r.state = 'submitted' AND r.step = ?))`
+	}
+	args := []any{StepPrepare, ModeBatch}
+	if mode == ModeNow {
+		args = []any{ModeNow, ModeBatch, StepPrepare, ModeNow, StepPrepare}
+	}
+	rows, err := s.requests(ctx, where, args...)
 	if err != nil {
 		return nil, nil, err
 	}
