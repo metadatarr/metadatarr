@@ -797,7 +797,7 @@ func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, mode
 			u := Usage{PromptTokens: se.InputTokens, CachedTokens: se.CachedTokens, CompletionTokens: se.OutputTokens}
 			per := se.InputTokens / max(1, se.Requests) // a price override applies per request, not to the step's sum
 			se.Cost, se.BatchCost = m.Pricing.At(per).Cost(u), m.Pricing.At(per).Cost(u)
-			if m.Batch != nil {
+			if m.Batch != nil && st != StepPrepare { // the bible is never batched (#197)
 				se.HasBatch, se.BatchCost = true, m.Batch.At(per).Cost(u)
 			}
 		}

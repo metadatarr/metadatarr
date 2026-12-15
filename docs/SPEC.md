@@ -1407,7 +1407,12 @@ checks.
   (`GET /batches/{id}/results`, paged; OpenRouter deletes them after 30 days).
   A failed, expired or cancelled batch fails its requests (each is tried
   twice). A batch refused for the balance (`402`) fails its jobs with "the
-  OpenRouter balance is too low", and "Retry" resends it.
+  OpenRouter balance is too low", and "Retry" resends it. A batch job's
+  **prepare** request (the bible) is never batched: it is sent at once at the
+  normal price (and estimated so), because every sibling of its film or season
+  waits for that bible (#197: 188 episodes held for over an hour by one slow
+  provider batch). A prepare request an older version put in a batch is sent
+  at once too, and that batch's late answer is ignored.
 - **State in SQLite** (`ai_jobs`, `ai_job_requests`: one row per request
   and try, with the message after the shared prefix, the raw answer, the
   tokens (input, cached, cache write, output, reasoning) and the cost;

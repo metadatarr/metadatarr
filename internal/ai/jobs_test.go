@@ -210,11 +210,15 @@ func TestJobBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The prepare request goes in a batch, held at the provider.
+	// The prepare request (the bible) is sent directly (#197); the translate
+	// requests go in a batch, held at the provider.
 	e.f.HoldBatches = true
 	tick(t, e, 1)
-	if len(e.f.Batches) != 1 || e.f.Batches["batch-1"].Model != "anthropic/claude-haiku-5.5" {
+	if len(e.f.Batches) != 1 || e.f.Batches["batch-1"].Model != "google/gemini-3.1-flash-lite" {
 		t.Fatalf("batches = %+v", e.f.Batches)
+	}
+	if b := e.f.Batches["batch-1"]; len(b.Requests) != len(e.f.Chats())-1 {
+		t.Fatalf("%d requests in the batch of %d, want all but the bible", len(b.Requests), len(e.f.Chats()))
 	}
 	// A restart: a new service on the same database picks the batch up.
 	svc := ai.NewService(e.db, func(context.Context) (ai.Config, error) { return *e.cfg, nil })
@@ -226,15 +230,20 @@ func TestJobBatch(t *testing.T) {
 	if err != nil || j.State != ai.JobReady {
 		t.Fatalf("job = %s %q %v\n%v", j.State, j.Error, err, j.Log)
 	}
-	// prepare, translate, review, escalate: one batch each (one model per batch).
-	if len(batches) != 4 || batches[1].Model != "google/gemini-3.1-flash-lite" || batches[0].Provider != "FakeProvider" {
+	// translate, review, escalate: one batch each (one model per batch).
+	if len(batches) != 3 || batches[0].Model != "google/gemini-3.1-flash-lite" || batches[0].Provider != "FakeProvider" {
 		t.Fatalf("batches = %+v", batches)
 	}
 	// Each batch's real cost (0.004) is shared over its requests.
 	perBatch := map[string]float64{}
+	direct := 0.0
 	for _, r := range reqs {
-		if r.BatchID == "" || r.State != "done" || r.EstCost <= 0 {
+		if r.State != "done" || r.EstCost <= 0 || (r.BatchID == "") != (r.Step == ai.StepPrepare) {
 			t.Errorf("request %+v", r)
+		}
+		if r.BatchID == "" {
+			direct += r.Cost
+			continue
 		}
 		perBatch[r.BatchID] += r.Cost
 	}
@@ -243,8 +252,39 @@ func TestJobBatch(t *testing.T) {
 			t.Errorf("batch %s: requests cost %v, want 0.004", id, c)
 		}
 	}
-	if math.Abs(j.Cost-0.016) > 1e-9 {
-		t.Errorf("job cost = %v", j.Cost)
+	if math.Abs(j.Cost-0.012-direct) > 1e-9 {
+		t.Errorf("job cost = %v, want 0.012 + %v", j.Cost, direct)
+	}
+}
+
+// #197: a bible request that an older server put in a batch, which the
+// provider holds, is sent directly; the batch's late answer is ignored.
+func TestJobBibleHeldInBatchIsSentDirectly(t *testing.T) {
+	t.Parallel()
+	e := jobEnv(t)
+	ctx := context.Background()
+	tr := &aitest.Translator{}
+	e.f.Reply = tr.Reply
+	j, err := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeBatch, Input: film()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As before #197: the prepare request was submitted in a batch that stays open.
+	if _, err := e.db.ExecContext(ctx, `INSERT INTO ai_batches (id, model, state, provider, requests, submitted_at)
+		VALUES ('old-batch', 'anthropic/claude-haiku-5.5', 'in_progress', 'Slow', 1, '2026-12-15T12:31:31Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.ExecContext(ctx, `INSERT INTO ai_job_requests (job_id, step, chunk, attempt, nums, model, reasoning,
+		max_tokens, state, batch_id, user, created_at) VALUES (?, 'prepare', 0, 1, '[]', 'anthropic/claude-haiku-5.5', '', 16000,
+		'submitted', 'old-batch', 'Now write the translation bible.', '2026-12-15T12:31:30Z')`, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.f.HoldBatches = true
+	tick(t, e, 1) // the bible is answered directly, the old batch still open
+	e.f.HoldBatches = false
+	tick(t, e, 6)
+	if j, _ = e.svc.GetJob(ctx, j.ID); j.State != ai.JobReady || !strings.Contains(j.Bible, "Matrice") {
+		t.Fatalf("job = %s %q\n%v", j.State, j.Error, j.Log)
 	}
 }
 
@@ -298,6 +338,8 @@ func TestJobBatchFailedSaysWhy(t *testing.T) {
 	t.Parallel()
 	e := jobEnv(t)
 	ctx := context.Background()
+	tr := &aitest.Translator{}
+	e.f.Reply = tr.Reply // the bible is made directly (#197); the translate batch fails
 	e.f.FailBatches = "Reasoning is mandatory for this endpoint and cannot be disabled."
 	j, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeBatch, Input: film()})
 	tick(t, e, 6)
