@@ -542,6 +542,17 @@ func (s *Service) GetJob(ctx context.Context, id int64) (Job, error) {
 	return j, s.stepProgress(ctx, &j)
 }
 
+// AddJobLog adds a line to a finished job's log (the server's later passes on
+// its draft).
+func (s *Service) AddJobLog(ctx context.Context, id int64, msg string) error {
+	j, err := s.GetJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	j.logf(s.now(), "%s", msg)
+	return s.saveJob(ctx, &j)
+}
+
 // saveJob writes what the worker changes in a job.
 func (s *Service) saveJob(ctx context.Context, j *Job) error {
 	j.UpdatedAt = s.now().UTC().Format(time.RFC3339)

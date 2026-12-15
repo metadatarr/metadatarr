@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -597,5 +598,67 @@ func TestJobOutcome(t *testing.T) {
 	}
 	if r := e.do(http.MethodGet, "/api/jobs?state=done", ""); r.Code != http.StatusBadRequest {
 		t.Errorf("unknown state = %d", r.Code)
+	}
+}
+
+// #203: translations held before the fix by an AI check that never answered
+// (logged as "AI checks 0 < 85", no score) are checked again once at start-up,
+// and written to Plex when they reach the minimum.
+func TestRecheckHeldTranslations(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	seedSubtitles(e)
+	var cues []subtitles.Cue
+	for k := range 20 {
+		at := 1000 + k*4000
+		cues = append(cues, subtitles.Cue{Start: at, End: at + 2000, Text: fmt.Sprintf("Where is number %d going?", k)})
+	}
+	e.pms.SetSubtitleText(11, string(subtitles.FormatSRT(cues)))
+	e.do(http.MethodPut, "/api/settings", `{"openrouter_api_key":"sk-or-key","ai_subtitle_mix":"custom"}`)
+	e.scanAll()
+	e.ai.Reply = func(req ai.ChatRequest) aitest.Answer {
+		if strings.HasPrefix(req.Messages[0].Content, "Subtitle check.") {
+			return aitest.Answer{FinishReason: "length"}
+		}
+		return fakeSubtitleModel(req)
+	}
+	held, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now","auto_write":true}`)
+	manual, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now","regenerate":true}`)
+	ctx := context.Background()
+	for _, id := range []int64{held.ID, manual.ID} { // as v0.60 logged it
+		if err := e.deps.AI.AddJobLog(ctx, id, "left for review: AI checks 0 < 85"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w := e.pms.Writes(); len(w) != 0 {
+		t.Fatalf("writes before the restart: %v", w)
+	}
+	e.ai.Reply = fakeSubtitleModel
+
+	srv := httptest.NewServer(New(testUI(), e.deps))
+	t.Cleanup(srv.Close)
+	e.srv = srv
+	last := func(id int64) string {
+		var got struct {
+			Job struct {
+				Outcome string       `json:"outcome"`
+				Log     []ai.LogLine `json:"log"`
+			} `json:"job"`
+		}
+		e.do(http.MethodGet, fmt.Sprintf("/api/jobs/%d", id), "").decode(t, &got)
+		return got.Job.Outcome + " | " + got.Job.Log[len(got.Job.Log)-1].Msg
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(last(held.ID), "checked again") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := last(held.ID); !strings.HasPrefix(got, "uploaded | checked again (#203): written to Plex: AI checks ") {
+		t.Fatalf("held job = %q", got)
+	}
+	if got := last(manual.ID); got != "in_review | left for review: AI checks 0 < 85" {
+		t.Errorf("a job without auto_write = %q", got)
+	}
+	if w := strings.Join(e.pms.Writes(), "\n"); strings.Count(w, "POST /library/metadata/101/subtitles") != 1 {
+		t.Errorf("writes = %s", w)
 	}
 }
