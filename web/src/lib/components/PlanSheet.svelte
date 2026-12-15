@@ -96,21 +96,41 @@
 		return [...m.values()];
 	});
 	let was = $state<Record<string, string>>({}); // a group's own preset before this job's change
+	let repricing = $state<Record<string, string>>({}); // a group's progress while it is priced again
+	let groupError = $state<Record<string, string>>({});
+	// A show can have hundreds of episodes: they are priced again a few at a time, with
+	// the progress on the group, and the plan's cost follows (#191).
 	async function repick(g: Group, id: number) {
 		if (!estimate) return;
 		was[g.key] ??= g.name;
 		const original = presets.find((p) => p.name === was[g.key])?.id;
 		if (id === original) delete override[g.key];
 		else override[g.key] = id;
+		delete groupError[g.key];
+		const keyOf = (x: Priced) => x.preset.owner?.rating_key ?? x.r.rating_key;
+		const items = [...estimate.items];
+		const mine = items.flatMap((x, i) => (keyOf(x) === g.key ? [i] : []));
+		let next = 0;
+		let done = 0;
+		let failed = 0;
 		busy = 'Estimating…';
-		try {
-			const items = await Promise.all(estimate.items.map((x) => ((x.preset.owner?.rating_key ?? x.r.rating_key) === g.key ? price(x.r, override[g.key] ?? 0) : x)));
-			estimate = { ...estimate, items };
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			busy = '';
-		}
+		repricing[g.key] = `Estimating 0 / ${mine.length}…`;
+		const worker = async () => {
+			while (next < mine.length) {
+				const i = mine[next++];
+				try {
+					items[i] = await price(items[i].r, override[g.key] ?? 0);
+				} catch {
+					failed++;
+				}
+				repricing[g.key] = `Estimating ${++done} / ${mine.length}…`;
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(4, mine.length) }, worker));
+		estimate = { ...estimate, items };
+		if (failed) groupError[g.key] = `${failed} of ${mine.length} could not be priced again: their price is still the old preset's.`;
+		delete repricing[g.key];
+		busy = '';
 	}
 	const totalCost = $derived((estimate?.items ?? []).reduce((c, x) => c + Math.max(0, x.cost), 0));
 	const allBatch = $derived((estimate?.items ?? []).every((x) => x.batch));
@@ -221,8 +241,9 @@
 							{#if !presets.some((p) => p.id === g.presetID)}<option value={g.presetID}>{g.name}</option>{/if}
 							{#each presets as p (p.id)}<option value={p.id}>{p.name}{override[g.key] === p.id ? ' · this job only' : ''}</option>{/each}
 						</select>
-						<b class="text-right">~{usd(g.cost)}</b>
+						<b class="text-right" aria-live="polite">{#if repricing[g.key]}<span class="text-xs font-normal text-muted">{repricing[g.key]}</span>{:else}~{usd(g.cost)}{/if}</b>
 						<span class="text-xs text-muted sm:col-span-3">{#if override[g.key] && was[g.key]}Was {was[g.key]}, changed for this job{' · '}{/if}{modelsLine(g.steps)} · {presetLine(g)}</span>
+						{#if groupError[g.key]}<span class="text-xs text-danger sm:col-span-3" role="alert">{groupError[g.key]}</span>{/if}
 					</li>
 				{/each}
 			</ul>
@@ -287,7 +308,7 @@
 				</dd>
 			{/if}
 			<dt class="text-muted">Cost</dt>
-			<dd>{#if estimate}about <b>{usd(totalCost + (readPgs ? estimate.pgsCost : 0))}</b> on OpenRouter {allBatch ? '(batch mode: usually minutes, up to 24 h)' : noneBatch ? '(run at once)' : '(some in batch mode: usually minutes, up to 24 h)'}{#if readPgs && estimate.pgs.length}<span class="block text-xs text-muted">reading {usd(estimate.pgsCost)}, then their translation (priced once read)</span>{/if}{:else}{busy || 'Estimating…'}{/if}</dd>
+			<dd>{#if Object.keys(repricing).length}{Object.values(repricing)[0]}{:else if estimate}about <b>{usd(totalCost + (readPgs ? estimate.pgsCost : 0))}</b> on OpenRouter {allBatch ? '(batch mode: usually minutes, up to 24 h)' : noneBatch ? '(run at once)' : '(some in batch mode: usually minutes, up to 24 h)'}{#if readPgs && estimate.pgs.length}<span class="block text-xs text-muted">reading {usd(estimate.pgsCost)}, then their translation (priced once read)</span>{/if}{:else}{busy || 'Estimating…'}{/if}</dd>
 			{#if estimate?.skipped.length}
 				<dt class="text-muted">Left out</dt>
 				<dd><ul class="list-disc pl-4 text-xs text-muted">{#each estimate.skipped as m (m)}<li>{m}</li>{/each}</ul></dd>
