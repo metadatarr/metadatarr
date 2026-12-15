@@ -43,7 +43,7 @@ func TestPresets(t *testing.T) {
 
 	// The steps a preset runs with: an off step has no model.
 	steps, err := e.svc.PresetSteps(ctx, low)
-	if err != nil || steps[ai.StepReview].Model != "" || steps[ai.StepTranslate].Model != "deepseek/deepseek-v4.1-flash" {
+	if err != nil || steps[ai.StepReview].Model != "" || steps[ai.StepTranslate].Model != "deepseek/deepseek-v4.1-flash-1214" {
 		t.Fatalf("low cost steps = %+v, %v", steps, err)
 	}
 	est, err := e.svc.EstimatePreset(ctx, best)
