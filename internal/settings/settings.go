@@ -229,7 +229,7 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIReasoningSubtitleReview,
 		Env:         "METADATARR_AI_REASONING_SUBTITLE_REVIEW",
-		Default:     "low",
+		Default:     "none",
 		Description: "Subtitle translation, review step: reasoning effort (default = the model's own, none, low, medium or high). Reasoning tokens are billed as output.",
 		Validate:    oneOf("default", "none", "low", "medium", "high"),
 	},
@@ -242,7 +242,7 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIReasoningSubtitleEscalate,
 		Env:         "METADATARR_AI_REASONING_SUBTITLE_ESCALATE",
-		Default:     "low",
+		Default:     "none",
 		Description: "Subtitle translation, escalate step: reasoning effort (default = the model's own, none, low, medium or high). Reasoning tokens are billed as output.",
 		Validate:    oneOf("default", "none", "low", "medium", "high"),
 	},

@@ -922,7 +922,15 @@ the source of an **AI translation** (#20).
     writes are priced at the model's 1-hour write price). The request's own message comes after it: the
     bible and which cues to translate (the script is not repeated), or the
     draft to review. Each step sends its reasoning effort (`reasoning.effort`,
-    `none` by default for translate: reasoning tokens are billed as output).
+    `none` by default for translate, review and escalate: reasoning tokens are
+    billed as output). Review and escalate moved from `low` to `none` in #184:
+    a paired test on a 934-cue episode (one DeepSeek V4.1 Flash draft reviewed
+    twice, scope `doubtful`, chrF against a human French track) gave $0.0049
+    and 33 corrections at `low` (the review spent its 32k reasoning and was
+    retried at `none`) against $0.0011 and 25 at `none`, with chrF 56.41 and
+    56.50 for a draft at 56.52 (on the cues changed: 56.27 and 58.24). A
+    Balanced preset seeded from the old defaults and never edited follows
+    (migration 0039), unless that setting was chosen.
     A source written in capital letters (more than 80 % of its letters:
     broadcast captions) is written in sentence case **in Go** before it is
     translated (models don't do it reliably): lower case, a capital where a
@@ -1509,7 +1517,7 @@ retried with backoff.
   | Logos (upscale, translate, from the poster) | `ai_model_logo` / `METADATARR_AI_MODEL_LOGO` | `google/gemini-2.5-flash-image`; `off` disables it |
   | Subtitle translation and match check (#20) | `ai_model_subtitle` / `METADATARR_AI_MODEL_SUBTITLE` | empty = same as translation |
   | Subtitle translation steps (#40): prepare, translate, review, escalate | `ai_model_subtitle_<step>` / `METADATARR_AI_MODEL_SUBTITLE_<STEP>` | empty = same as the subtitle model; `off` skips the step |
-  | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `low`, translate `none`, review `low`, escalate `low` |
+  | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `low`, translate `none`, review `none`, escalate `none` (#184) |
   | Saver mix (#90, as the iOS app) | `ai_subtitle_mix` / `METADATARR_AI_SUBTITLE_MIX` | `saver`: a step whose model is empty uses `anthropic/claude-sonnet-5.5` (prepare, review, escalate) or `anthropic/claude-haiku-5.5` (translate), and the subtitle model once that one leaves the model list; `custom`: the subtitle model |
   | Review scope (#90, #181) | `ai_subtitle_review_scope` / `METADATARR_AI_SUBTITLE_REVIEW_SCOPE` | `doubtful` (default): the doubtful cues only, errors fixed, no rewording; `flagged`: the cues the checks flagged and 1 in 20; `all`: every cue |
   | Batch API by default (#102) | `ai_subtitle_batch` / `METADATARR_AI_SUBTITLE_BATCH` | `on`: a translation runs through OpenRouter's Batch API; `off`: at once. Since #180 only seeds the Balanced preset, whose own Batch API choice then decides |

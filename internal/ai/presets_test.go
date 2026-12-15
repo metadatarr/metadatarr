@@ -3,6 +3,7 @@ package ai_test
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
@@ -115,5 +116,60 @@ func TestPresets(t *testing.T) {
 	got, err := e.svc.GetJob(ctx, j.ID)
 	if err != nil || got.Preset != ai.PresetLowCost || got.Steps[ai.StepReview].Model != "" {
 		t.Errorf("job = %+v, %v", got, err)
+	}
+}
+
+// TestReviewReasoningMigration: migration 0039 (#184) moves a Balanced preset
+// seeded with review/escalate at low to none, unless it was edited since or
+// the setting was chosen.
+func TestReviewReasoningMigration(t *testing.T) {
+	t.Parallel()
+	migration, err := os.ReadFile("../store/migrations/0039_review_reasoning_none.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, setting    string
+		edited           bool
+		review, escalate string
+	}{
+		{"seeded, not edited", "", false, "none", "none"},
+		{"edited since", "", true, "low", "low"},
+		{"review chosen in settings", "ai_reasoning_subtitle_review", false, "low", "none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := jobEnv(t)
+			ctx := context.Background()
+			e.cfg.Reasoning = map[string]string{ai.StepReview: "low", ai.StepEscalate: "low"}
+			e.cfg.Models[ai.CaseSubtitleEscalate] = "anthropic/claude-haiku-5.5"
+			if _, err := e.svc.Presets(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tc.edited {
+				if _, err := e.db.ExecContext(ctx, `UPDATE ai_presets SET updated_at = 'later' WHERE name = 'Balanced'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.setting != "" {
+				if _, err := e.db.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, 'low')`, tc.setting); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := e.db.ExecContext(ctx, string(migration)); err != nil {
+				t.Fatal(err)
+			}
+			ps, err := e.svc.Presets(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := ps[1]
+			if b.Name != ai.PresetBalanced || b.Steps[ai.StepReview].Reasoning != tc.review || b.Steps[ai.StepEscalate].Reasoning != tc.escalate {
+				t.Errorf("balanced = %+v", b.Steps)
+			}
+			if b.Steps[ai.StepReview].Model != "anthropic/claude-haiku-5.5" || ps[2].Steps[ai.StepReview].Reasoning != "medium" {
+				t.Errorf("other values changed: %+v / %+v", b.Steps, ps[2].Steps)
+			}
+		})
 	}
 }
