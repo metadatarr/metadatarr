@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import { api, usd, type AIJob, type AIJobList } from '#lib/api.ts';
+	import { listLine } from '#lib/calls.ts';
 
 	// Jobs (#157, storyboard 10d): one row per job, never per file. A job is one of
 	// four kinds, each with its own steps: a metadata batch (from a library's table),
@@ -26,6 +27,7 @@
 		updated: string;
 		until?: string;
 		failed: number[]; // failed AI jobs, which can be retried
+		calls?: { text: string; warn: boolean } | null; // where its OpenRouter requests are (#199)
 	};
 
 	let data = $state<AIJobList | null>(null);
@@ -92,7 +94,8 @@
 				title: n > 1 ? `${summary(js.map((j) => j.title || j.rating_key))} · ${n} items` : js[0].title || js[0].rating_key,
 				items: n, step, progress, state: st, label, href,
 				cost: js.reduce((c, j) => c + j.cost, 0), updated: js.map((j) => j.updated_at).toSorted().at(-1)!,
-				failed: failed.map((j) => j.id)
+				failed: failed.map((j) => j.id),
+				calls: listLine(js.map((j) => j.calls), running.length > 0, js[0].created_at, js.map((j) => j.updated_at).toSorted().at(-1)!)
 			} satisfies Row;
 		});
 	}
@@ -230,7 +233,8 @@
 						</td>
 						<td class="p-2"><a href={r.href} class="font-mono underline">{r.id}</a></td>
 						<td class="whitespace-nowrap font-semibold">{kindLabel(r)}</td>
-						<td class="max-w-[22rem] truncate"><a href={r.href} class="font-semibold hover:underline" title={r.title}>{r.title}</a></td>
+						<td class="max-w-[22rem] truncate"><a href={r.href} class="font-semibold hover:underline" title={r.title}>{r.title}</a>
+							{#if r.calls}<span class="mt-0.5 block truncate text-xs {r.calls.warn ? 'w-fit max-w-full rounded-md border-2 border-line bg-sun px-1.5 text-on-fill' : 'text-muted'}" title={r.calls.text}>{r.calls.text}</span>{/if}</td>
 						<td class="whitespace-nowrap">{r.step}</td>
 						<td class="max-w-[16rem] truncate text-muted" title={r.progress}>{r.progress}
 							{#if r.until}<span class="block text-xs">resumes at {new Date(r.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>{/if}</td>

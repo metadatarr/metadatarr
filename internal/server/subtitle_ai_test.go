@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -201,6 +202,51 @@ func TestSubtitleStudioAI(t *testing.T) {
 	}
 	if r := e.do(http.MethodGet, "/api/jobs/999", ""); r.Code != http.StatusNotFound {
 		t.Errorf("unknown job = %d", r.Code)
+	}
+	// The OpenRouter calls (#199): on the detail, on each row of the list, and on
+	// the page of the jobs one plan started (which asks OpenRouter nothing).
+	var calls struct {
+		Calls ai.JobCalls `json:"calls"`
+	}
+	e.do(http.MethodGet, fmt.Sprintf("/api/jobs/%d", job.ID), "").decode(t, &calls)
+	if calls.Calls.Done < 3 || calls.Calls.Requests != calls.Calls.Done || len(calls.Calls.Steps) != 4 || calls.Calls.EndedAt == "" {
+		t.Errorf("detail calls = %+v", calls.Calls)
+	}
+	var rows struct {
+		Jobs []struct {
+			ID    int64           `json:"id"`
+			Batch string          `json:"batch"`
+			Calls *ai.CallSummary `json:"calls"`
+		} `json:"jobs"`
+	}
+	e.do(http.MethodGet, "/api/jobs", "").decode(t, &rows)
+	for _, j := range rows.Jobs {
+		if j.ID == job.ID && (j.Calls == nil || j.Calls.Done != calls.Calls.Done) {
+			t.Errorf("list calls of #%d = %+v", j.ID, j.Calls)
+		}
+	}
+	// Two jobs started from one plan (#157).
+	if _, err := e.db.ExecContext(context.Background(), `UPDATE ai_jobs SET batch = 'plan-1' WHERE id IN (?, ?)`, job.ID, rows.Jobs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if b := "plan-1"; b != "" {
+		var group struct {
+			Jobs  []ai.Job    `json:"jobs"`
+			Calls ai.JobCalls `json:"calls"`
+		}
+		credits := e.ai.CreditReads()
+		e.do(http.MethodGet, "/api/jobs/batch/"+b, "").decode(t, &group)
+		if len(group.Jobs) != 2 || group.Calls.Requests == 0 || e.ai.CreditReads() != credits {
+			t.Errorf("group = %d jobs, %+v (balance read %d times)", len(group.Jobs), group.Calls, e.ai.CreditReads()-credits)
+		}
+	}
+	var none struct {
+		Jobs []ai.Job `json:"jobs"`
+	}
+	if r := e.do(http.MethodGet, "/api/jobs/batch/none", ""); r.Code != http.StatusOK {
+		t.Errorf("unknown group = %d", r.Code)
+	} else if r.decode(t, &none); len(none.Jobs) != 0 {
+		t.Errorf("unknown group jobs = %+v", none.Jobs)
 	}
 
 	// Match check: an uploaded subtitle whose lines 100-119 are another film's.

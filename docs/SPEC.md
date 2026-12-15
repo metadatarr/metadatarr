@@ -1380,6 +1380,26 @@ page `/jobs/{id}`). The list gives each finished translation its AI checks
 score (`checks_score`). Find subtitles and the metadata batch say how many
 items they hold (`items`) and whether something waits for you (`waiting`).
 
+- **OpenRouter calls (#199, storyboard 16).** Both translation job pages have
+  an *OpenRouter calls* panel under the steps: started at, elapsed, last
+  answer; counts of requests *waiting* (not sent), *sending now* (sent
+  directly, held in the worker's memory), *in a batch*, *answered*, *failed*
+  (and how many were retried); one row per step (prepare, translate, review,
+  escalate: model, direct or Batch API, reused bible, off in the preset, time)
+  and one per OpenRouter batch (provider, answered of total, sent at, age, last
+  checked, expiry). A batch with no new answer for 30 min (`ai.SlowAfter`) is
+  *slow*: an amber "Waiting on <provider> for 1 h 04 min" with its expiry, and
+  the Translate box says "waiting on <provider>". The Jobs list adds one line
+  per AI row (what is out and where, the slow warning, or totals and duration
+  once done). It reads SQLite only: the worker's once-a-minute
+  `GET /batches/{id}` also stores `request_counts`, `expires_at`, when it
+  checked and when the answered count last grew (`ai_batches.checked_at`,
+  `progress_at`, `done_requests`, `failed_requests`, `expires_at`, migration
+  0041). API: `GET /api/jobs/{id}` adds `"calls"`, `GET /api/jobs` adds a
+  `"calls"` summary per job, and `GET /api/jobs/batch/{batch}` answers a plan's
+  jobs with their `"calls"` (its page polls it every 5 s instead of the Jobs
+  list, which also reads the OpenRouter balance).
+
 A translation job is an AI subtitle translation (above). A finished job makes a studio
 draft, saved by the user as any other, except a translation started from the
 list's plan with `auto_write` (#119), which is uploaded when it passes the AI

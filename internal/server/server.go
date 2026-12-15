@@ -231,6 +231,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/jobs", s.requireSession(s.handleJobs))
 	mux.HandleFunc("GET /api/jobs/active", s.requireSession(s.handleActiveJobs))
 	mux.HandleFunc("GET /api/jobs/{id}", s.requireSession(s.handleJob))
+	mux.HandleFunc("GET /api/jobs/batch/{batch}", s.requireSession(s.handleJobGroup))
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.requireSession(s.handleCancelJob))
 	mux.HandleFunc("POST /api/jobs/{id}/retry", s.requireSession(s.handleRetryJob))
 	mux.HandleFunc("POST /api/jobs/retry", s.requireSession(s.handleRetryJobs))

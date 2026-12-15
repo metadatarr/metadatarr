@@ -1,5 +1,7 @@
 // Thin fetch wrapper for the Metadatarr API (same origin, cookie session).
 
+import type { CallSummary, JobCalls } from '#lib/calls.ts';
+
 export class ApiError extends Error {
 	constructor(
 		public status: number,
@@ -576,6 +578,7 @@ export type AIJob = {
 	flags: { n: number; issues: string[] }[] | null;
 	corrections: { n: number; step: AIStep; before: string; after: string; why: string }[] | null;
 	log: { at: string; msg: string }[] | null;
+	calls?: CallSummary; // where its OpenRouter requests are (#199), Jobs list only
 };
 export type AIJobRequest = {
 	id: number;
@@ -603,7 +606,9 @@ export type AIJobRequest = {
 	finished_at: string;
 };
 export type AIJobBatch = { id: string; model: string; state: string; provider: string; requests: number; cost: number; submitted_at: string; finished_at: string };
-export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJobBatch[]; prefix: string };
+export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJobBatch[]; prefix: string; calls?: JobCalls };
+// The jobs one plan started (#157) with their OpenRouter calls (#199).
+export type AIJobGroup = { jobs: AIJob[]; calls: JobCalls };
 export type AIJobList = { jobs: AIJob[]; others: OtherJob[]; running: number; spent_month: number; balance: number | null };
 // Background work listed beside the AI translations (#59): the Find subtitles run and the batch action.
 export type OtherJob = {

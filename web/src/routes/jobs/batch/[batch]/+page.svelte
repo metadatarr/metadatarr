@@ -3,7 +3,9 @@
 	import { page } from '$app/state';
 	import BackLink from '#lib/components/BackLink.svelte';
 	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
-	import { api, subtitlesHref, usd, type AIJob, type AIJobList } from '#lib/api.ts';
+	import OpenRouterCalls from '#lib/components/OpenRouterCalls.svelte';
+	import { api, subtitlesHref, usd, type AIJob, type AIJobGroup } from '#lib/api.ts';
+	import { duration, type JobCalls } from '#lib/calls.ts';
 	import { modelShort, reviewLabels } from '#lib/presets.ts';
 
 	// An ✦ AI translation job of several items (#157, storyboard 10e): the translations one
@@ -11,13 +13,16 @@
 	// its own translation page (#id) keeps every request and cost.
 	const batch = $derived(page.params.batch ?? '');
 	let jobs = $state<AIJob[] | null>(null);
+	let calls = $state<JobCalls | null>(null);
 	let error = $state<string | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	async function load() {
 		clearTimeout(timer);
 		try {
-			const d = await api<AIJobList>('GET', '/api/jobs');
-			jobs = d.jobs.filter((j) => j.batch === batch).toSorted((a, b) => a.id - b.id);
+			// Its own route (#199): the Jobs list's also reads the OpenRouter balance.
+			const d = await api<AIJobGroup>('GET', `/api/jobs/batch/${encodeURIComponent(batch)}`);
+			jobs = d.jobs;
+			calls = d.calls;
 			error = null;
 		} catch (e) {
 			error = (e as Error).message;
@@ -38,9 +43,13 @@
 	const review = $derived(count((j) => j.outcome === 'in_review'));
 	const scored = $derived(count((j) => j.checks_score !== undefined));
 	const finished = $derived(count((j) => j.state !== 'running'));
+	// A provider with no answer for a while (#199, storyboard 16c).
+	const slowBatch = $derived(calls && !calls.ended_at ? calls.batches.find((b) => b.slow) : undefined);
 	const steps = $derived<JobStep[]>([
 		{ label: 'Plan', note: 'models and cost, confirmed', state: 'done' },
-		{ label: 'Translate', note: count(translating) ? `${n - count(translating)} of ${n}` : 'done', state: count(translating) ? 'running' : 'done' },
+		slowBatch
+			? { label: 'Translate', note: `waiting on ${slowBatch.provider || 'the provider'}`, state: 'slow' }
+			: { label: 'Translate', note: count(translating) ? `${n - count(translating)} of ${n}` : 'done', state: count(translating) ? 'running' : 'done' },
 		{ label: '✦ AI checks', note: running ? `${scored} of ${n} scored` : `${scored} scored`, state: running ? (count(translating) < n ? 'running' : 'waiting') : 'done' },
 		{ label: 'Write / Review', note: finished < n ? 'waiting' : `${uploaded} to Plex · ${review} in review${failed ? ` · ${failed} failed` : ''}`,
 			state: finished < n ? 'waiting' : failed ? 'failed' : 'done' }
@@ -85,12 +94,13 @@
 		<h1 class="text-3xl font-bold">#{jobs[0].id} ✦ AI translation · {n} items</h1>
 		<span class="badge-sticker rounded-full px-3 py-0.5 text-sm font-semibold {running ? 'bg-sky' : review ? 'bg-sun' : failed ? 'bg-cherry' : 'bg-grass'}">{status}</span>
 	</div>
-	<p class="mt-1 text-sm text-muted">{jobs[0].lang.toUpperCase()} · started {new Date(jobs[0].created_at).toLocaleString()} · {usd(cost)} so far of ~{usd(estimated)} estimated</p>
+	<p class="mt-1 text-sm text-muted">{jobs[0].lang.toUpperCase()} · started {new Date(jobs[0].created_at).toLocaleString()}{#if running && calls}{' '}· running {duration(jobs[0].created_at, calls.now)}{/if} · {usd(cost)} so far of ~{usd(estimated)} estimated</p>
 	{#if presetCounts.length}
 		<p class="mt-2 flex flex-wrap items-center gap-2 text-sm"><span>Presets:</span>
 			{#each presetCounts as [name, k] (name)}<span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold {tint(name)}">{name} · {k}</span>{/each}</p>
 	{/if}
 	<JobSteps {steps} />
+	{#if calls}<OpenRouterCalls {calls} group />{/if}
 	<div class="mt-4 overflow-x-auto card-sticker">
 		<table class="w-full text-left text-sm [&_td]:px-2 [&_th]:px-2">
 			<thead class="text-xs text-muted">

@@ -1,6 +1,6 @@
 # Feature Specification: The state of a job's OpenRouter calls
 
-**Issue**: #199 | **Created**: 2026-12-15 | **Status**: Storyboard awaiting approval (page 16, boards 16a–16e)
+**Issue**: #199 | **Created**: 2026-12-15 | **Status**: Approved (storyboard 16a–16e, 2026-12-15)
 
 ## Why
 
@@ -58,10 +58,11 @@ batches fold into one line.
   resends them as today). "Waiting" = pending and not in flight; "in a batch"
   = submitted; answered = done; failed = failed attempts (a retry is a new
   request).
-- FR-004: API: `GET /api/jobs/{id}/calls` (one job) and
-  `GET /api/jobs/batch/{batch}/calls` (the jobs one plan started) answer the
-  totals, the per-step rows and the batches, with server times. Protected by
-  the session; the read-only API token can call them (GET).
+- FR-004: API: `GET /api/jobs/{id}` adds `"calls"` (one job) and
+  `GET /api/jobs/batch/{batch}` answers the jobs one plan started with their
+  `"calls"`: the totals, the per-step rows, the batches and the requests in
+  flight, with the server's time. Protected by the session; the read-only API
+  token can call them (GET).
 - FR-005: The job pages refresh the panel every 5 s while the job runs (as
   they refresh today), and stop when it ends. The group page loads its jobs
   from a group route instead of the whole Jobs list, which also asks
@@ -85,3 +86,6 @@ batches fold into one line.
   OpenRouter: a synthesis of what is waiting, processing, processed, when the
   job started and for how long". Storyboard page 16 (16a–16e) posted for
   approval; no code before it is approved.
+- 2026-12-15: storyboard page 16 approved by Vincent ("I validate"). The
+  panel's data comes with the routes the pages already poll (no separate
+  `/calls` route); the group page gets its own route.

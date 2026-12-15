@@ -180,6 +180,11 @@ type NewJob struct {
 type jobWorker struct {
 	once sync.Once
 	wake chan struct{}
+	// inFlight holds the direct requests sent and not answered yet, with when
+	// they were sent (#199). They stay pending in the database, so a restart
+	// sends them again.
+	mu       sync.Mutex
+	inFlight map[int64]time.Time
 }
 
 // steps returns the configured model and reasoning of each step.
@@ -461,7 +466,19 @@ func (s *Service) Jobs(ctx context.Context, state string, limit int) ([]Job, err
 		q += ` WHERE state = ?`
 		args = append(args, state)
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
+	return s.listJobs(ctx, q+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
+}
+
+// JobsOfBatch lists the jobs one plan started (#157), oldest first.
+func (s *Service) JobsOfBatch(ctx context.Context, batch string) ([]Job, error) {
+	if batch == "" {
+		return []Job{}, nil
+	}
+	return s.listJobs(ctx, `SELECT `+jobColumns+` FROM ai_jobs WHERE batch = ? ORDER BY id`, batch)
+}
+
+func (s *Service) listJobs(ctx context.Context, q string, args ...any) ([]Job, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1185,7 +1202,9 @@ func (s *Service) runNow(ctx context.Context, c *Client) (bool, error) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			s.sending(r.ID, true)
 			res, err := c.Chat(ctx, chatRequest(prefixes[r.jobID], r, structuredOutput(models, r.Model)))
+			s.sending(r.ID, false)
 			msg := ""
 			if err != nil {
 				if ctx.Err() != nil {
@@ -1445,6 +1464,9 @@ func (s *Service) pollBatches(ctx context.Context, c *Client) error {
 		if err != nil {
 			slog.Warn("ai batch status", "batch", b.id, "err", err)
 			continue
+		}
+		if err := s.noteBatch(ctx, b.id, info); err != nil {
+			return err
 		}
 		if !BatchFinal(info.Status) {
 			if _, err := s.db.ExecContext(ctx, `UPDATE ai_batches SET state = ?, provider = ? WHERE id = ?`, info.Status, info.Provider, b.id); err != nil {
