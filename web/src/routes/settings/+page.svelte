@@ -567,8 +567,8 @@
 			{#if scopeSetting}
 				<fieldset class="mt-6 text-sm" disabled={scopeSetting.read_only}>
 					<legend class="font-medium">Review reads</legend>
-					<label class="mt-1 flex items-center gap-2"><input type="radio" name="scope" checked={(scopeSetting.value || 'flagged') === 'flagged'}
-						onchange={() => saveAI({ ai_subtitle_review_scope: 'flagged' }, 'Review scope saved')} /> Flagged lines and 1 in 20 <span class="text-xs text-muted">(cheaper)</span></label>
+					<label class="mt-1 flex items-center gap-2"><input type="radio" name="scope" checked={scopeSetting.value !== 'all'}
+						onchange={() => saveAI({ ai_subtitle_review_scope: 'doubtful' }, 'Review scope saved')} /> Doubtful lines only, errors fixed <span class="text-xs text-muted">(cheaper)</span></label>
 					<label class="mt-1 flex items-center gap-2"><input type="radio" name="scope" checked={scopeSetting.value === 'all'}
 						onchange={() => saveAI({ ai_subtitle_review_scope: 'all' }, 'Review scope saved')} /> Every line</label>
 				</fieldset>
