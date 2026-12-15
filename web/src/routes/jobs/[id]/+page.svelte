@@ -348,6 +348,7 @@
 		{#if data?.batches.length}
 			<section class="mt-4 card-sticker p-4 text-sm">
 				<h2 class="font-semibold">OpenRouter batches</h2>
+				<div class="mt-1 overflow-x-auto">
 				<table class="mt-1 w-full text-left text-xs [&_td]:px-1.5 [&_th]:px-1.5">
 					<thead class="text-muted"><tr><th class="py-1">Batch</th><th>Model</th><th>Provider</th><th>State</th><th class="text-right">Requests</th><th class="text-right">Batch cost</th><th>Submitted</th><th>Finished</th></tr></thead>
 					<tbody>
@@ -359,6 +360,7 @@
 						{/each}
 					</tbody>
 				</table>
+				</div>
 				<p class="mt-1 text-xs text-muted">A batch can hold the requests of several jobs: its cost covers all of them.</p>
 			</section>
 		{/if}

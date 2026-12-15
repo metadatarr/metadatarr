@@ -724,7 +724,8 @@
 {#if item && info}
 	<!-- Header -->
 	<header class="mt-4 flex flex-wrap items-start gap-4 card-sticker p-4">
-		<div class="min-w-0 flex-1">
+		<!-- min-w: on a phone the actions take the whole width and the score wraps below them (#189) -->
+		<div class="min-w-[min(100%,20rem)] flex-1">
 			<!-- The actions, on top (#121, storyboard 03c); each source opens in a dialog -->
 			<div class="flex flex-wrap items-center gap-2 text-sm" role="toolbar" aria-label="Get a subtitle">
 				<!-- One way to get a file on top (#136, storyboard 04f): Find subtitles. Picking a search result by hand
@@ -1049,7 +1050,24 @@
 					{:else if estimateFor.cached}
 						<p class="mt-2">Already translated by these models: <b>no cost</b>.</p>
 					{:else}
-						<table class="mt-2 w-full text-left text-xs [&_td]:px-1.5 [&_th]:px-1.5">
+						<!-- On a phone the steps stack, one block each, so no column is cut (#189) -->
+						<ul class="mt-2 divide-y divide-line/20 border-b-2 border-line text-xs sm:hidden">
+							{#each estimateFor.steps as st (st.step)}
+								<li class="py-1.5">
+									<p><b>{st.step}</b> <span class="font-mono [overflow-wrap:anywhere]">{st.model}{st.reasoning ? ` · reasoning ${st.reasoning}` : ''}</span></p>
+									{#if st.reused}
+										<p class="text-muted">reused from another episode: no cost</p>
+									{:else}
+										<p class="text-muted">{st.step === 'escalate' ? '≤ ' : ''}{st.requests} request{st.requests === 1 ? '' : 's'} · tokens {st.input_tokens.toLocaleString()} ({st.cached_tokens.toLocaleString()}) / {st.output_tokens.toLocaleString()}{st.calibrated ? ' ✓' : ''}</p>
+										<p>Now <b>{usd(st.cost)}</b> · Batch <b>{usd(st.batch_cost)}</b>{st.has_batch ? '' : ' *'}</p>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+						<p class="mt-1 text-xs font-semibold sm:hidden">Total: now {usd(estimateFor.cost)} · batch {usd(estimateFor.batch_cost)}</p>
+						<p class="text-xs text-muted sm:hidden">{estimateFor.steps.every((st) => st.reused || st.calibrated) ? '✓ calibrated on past jobs, reasoning included' : '✓ = calibrated on past jobs; the others leave out reasoning'}</p>
+						<div class="mt-2 hidden sm:block">
+						<table class="w-full text-left text-xs [&_td]:px-1.5 [&_th]:px-1.5">
 							<thead class="text-muted">
 								<tr><th class="py-1">Step</th><th>Model</th><th class="text-right">Requests</th><th class="text-right">Tokens in (cached) / out</th><th class="text-right">Now</th><th class="text-right">Batch</th></tr>
 							</thead>
@@ -1075,11 +1093,12 @@
 								</tr>
 							</tbody>
 						</table>
+						</div>
 					{/if}
 					<fieldset class="mt-3 flex flex-wrap gap-4 text-sm">
 						<legend class="sr-only">How to run it</legend>
-						<label class="flex items-center gap-1"><input type="radio" bind:group={mode} value="now" /> Translate now <span class="text-xs text-muted">({usd(estimateFor.cost)})</span></label>
-						<label class="flex items-center gap-1"><input type="radio" bind:group={mode} value="batch" /> Run as a background job <span class="text-xs text-muted">({usd(estimateFor.batch_cost)}, within 24 h, usually minutes)</span></label>
+						<label class="inline-flex flex-wrap items-baseline gap-x-1"><input type="radio" bind:group={mode} value="now" /> Translate now <span class="text-xs text-muted">({usd(estimateFor.cost)})</span></label>
+						<label class="inline-flex flex-wrap items-baseline gap-x-1"><input type="radio" bind:group={mode} value="batch" /> Run as a background job <span class="text-xs text-muted">({usd(estimateFor.batch_cost)}, within 24 h, usually minutes)</span></label>
 					</fieldset>
 					<button type="button" class="btn-sticker mt-2 px-2 py-0.5 text-xs font-semibold" onclick={translateAI}
 						disabled={!!aiBusy || busy || job?.state === 'running'}>
@@ -1117,7 +1136,7 @@
 					title="Back to the file's own timing and text, as downloaded or uploaded. Undo with Ctrl+Z.">Reset to the original file</button>
 			{/if}
 			<span class="text-xs text-muted">{dirty || saving ? 'Saving draft…' : 'Draft saved'}</span>
-			<span class="ml-auto flex gap-2">
+			<span class="ml-auto flex flex-wrap gap-2">
 				{#if aiOn && hasRef && !isAIDraft && !streams.find((s) => s.id === view?.draft.reference_id)?.timing_only}
 					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={matchAI} disabled={busy || !!aiBusy}
 						title="Sends 40 sampled line pairs (this subtitle and the reference) to the AI model, which says which ones don't mean the same thing: a wrong {item?.show ? 'episode' : 'film'} or release shows up as many. Costs a fraction of a cent.">
@@ -1270,7 +1289,7 @@
 	{#if view && report}
 		<h2 id="save-title" class="text-lg font-semibold">Upload this subtitle to Plex?</h2>
 		<dl class="mt-3 grid grid-cols-[9rem_1fr] gap-y-1 text-sm">
-			<dt class="text-muted">File name</dt><dd class="break-all font-mono text-xs">{fileName}</dd>
+			<dt class="text-muted">File name</dt><dd class="[overflow-wrap:anywhere] font-mono text-xs">{fileName}</dd>
 			<dt class="text-muted">Language</dt><dd>{lang}</dd>
 			<dt class="text-muted">Lines</dt><dd>{cues.length}</dd>
 			<dt class="text-muted">Sync quality</dt><dd>{report.score} % ({quality})</dd>
@@ -1301,7 +1320,7 @@
 <dialog bind:this={deleteDialog} class="m-auto w-[min(32rem,92vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="delete-title">
 	{#if toDelete}
 		<h2 id="delete-title" class="text-lg font-semibold">Delete <em>{langName(toDelete.language)}{toDelete.forced ? ' forced' : ''} ({chipScore(toDelete)})</em> from Plex?</h2>
-		<p class="mt-2 text-sm">This can't be undone. <span class="font-mono text-xs break-all">{toDelete.title || toDelete.codec}</span></p>
+		<p class="mt-2 text-sm">This can't be undone. <span class="font-mono text-xs [overflow-wrap:anywhere]">{toDelete.title || toDelete.codec}</span></p>
 		<p class="mt-2 text-xs text-muted">
 			A subtitle Plex downloaded, or one that was uploaded, is deleted. A .srt file sitting next to the media file may only be hidden by Plex
 			and come back at the next library scan: remove that file on disk to get rid of it.

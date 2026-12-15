@@ -335,6 +335,7 @@
 	{#if !runs.length}
 		<p class="mt-2 text-sm text-muted">No lab run yet.</p>
 	{:else}
+		<div class="mt-2 overflow-x-auto">
 		<table class="mt-2 w-full text-left text-sm [&_td]:px-2 [&_th]:px-2">
 			<thead class="text-xs text-muted"><tr><th class="py-1">#</th><th>Item</th><th>Sample</th><th>Variants</th><th class="text-right">Cost</th><th>Date</th></tr></thead>
 			<tbody>
@@ -350,5 +351,6 @@
 				{/each}
 			</tbody>
 		</table>
+		</div>
 	{/if}
 </section>
