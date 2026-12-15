@@ -310,3 +310,63 @@ func TestOneHourCache(t *testing.T) {
 		t.Errorf("a cache write is priced at %v, want the 1-hour price", got)
 	}
 }
+
+func TestEstimateReasoning(t *testing.T) {
+	t.Parallel()
+	texts := make([]string, 700)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("Line number %d of the film.", i)
+	}
+	in := JobInput{Work: SubtitleWork{SourceLang: "en", TargetLang: "fr"}, Texts: texts}
+	with := func(effort string) StepEstimate {
+		e := estimate(in, map[string]StepConfig{StepTranslate: {Model: "a/cheap", Reasoning: "none"},
+			StepReview: {Model: "a/strong", Reasoning: effort, Scope: ReviewFlagged}}, "", nil, nil)
+		return e.Steps[1]
+	}
+	none, low, high := with("none"), with("low"), with("high")
+	if none.ReasoningTokens != 0 || low.ReasoningTokens == 0 || high.ReasoningTokens <= low.ReasoningTokens {
+		t.Fatalf("reasoning none %d, low %d, high %d", none.ReasoningTokens, low.ReasoningTokens, high.ReasoningTokens)
+	}
+	// Reasoning is billed as output: it is in the output tokens.
+	if low.OutputTokens != none.OutputTokens+low.ReasoningTokens {
+		t.Errorf("low output %d = %d + %d?", low.OutputTokens, none.OutputTokens, low.ReasoningTokens)
+	}
+	// About 150 cues flagged of 700: a review at low thinks well past its answer
+	// (a real one spent 24k-32k on 184 cues).
+	if low.ReasoningTokens < 10000 || low.ReasoningTokens > 32000 {
+		t.Errorf("review reasoning at low = %d", low.ReasoningTokens)
+	}
+	if r := reasoningTokens(StepReview, "high", 600); r != 32000 {
+		t.Errorf("a request's reasoning stops at its room: %d", r)
+	}
+}
+
+func TestRetrySpec(t *testing.T) {
+	t.Parallel()
+	base := spec{maxTokens: 32000}
+	cut := JobRequest{Step: StepReview, Reasoning: "low", Error: errCutOffEmpty + " (reasoning used the token budget?)"}
+	cases := []struct {
+		name      string
+		step      string
+		c         StepConfig
+		r         JobRequest
+		reasoning string
+		max       int
+	}{
+		{"cut off before any text thinks less", StepReview, StepConfig{Reasoning: "low"}, cut, "none", 48000},
+		{"from high", StepReview, StepConfig{Reasoning: "high"}, JobRequest{Reasoning: "high", Error: cut.Error}, "medium", 48000},
+		{"the model's default", StepReview, StepConfig{}, JobRequest{Error: cut.Error}, "low", 48000},
+		{"cut off mid-answer: more room only", StepReview, StepConfig{Reasoning: "low"},
+			JobRequest{Reasoning: "low", Error: errCutOff + " (12 of 100 cues missing)"}, "", 48000},
+		{"translate without reasoning gets to think", StepTranslate, StepConfig{Reasoning: "none"},
+			JobRequest{Reasoning: "none", Error: "3 of 100 cues missing"}, "low", 48000},
+		{"a bad format: same request", StepReview, StepConfig{Reasoning: "low"},
+			JobRequest{Reasoning: "low", Error: "line 3 has no number"}, "", 32000},
+	}
+	for _, tc := range cases {
+		got, _ := retrySpec(tc.step, tc.c, tc.r, base)
+		if got.reasoning != tc.reasoning || got.maxTokens != tc.max {
+			t.Errorf("%s: reasoning %q, max %d; want %q, %d", tc.name, got.reasoning, got.maxTokens, tc.reasoning, tc.max)
+		}
+	}
+}

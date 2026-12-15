@@ -281,9 +281,10 @@ const (
 // calibrate compares the real tokens of recent finished jobs with what the
 // estimate said for them, per step and model (retries and reasoning included).
 func (s *Service) calibrate(ctx context.Context) (map[string]calibration, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM ai_jobs j WHERE state = ? AND NOT EXISTS
-			(SELECT 1 FROM ai_job_requests r WHERE r.job_id = j.id AND (r.state = 'failed' OR r.attempt > 1))
-		ORDER BY id DESC LIMIT ?`, JobReady, calibrationJobs)
+	// Jobs with a failed or retried request count too: retries are part of
+	// what a step and model really cost.
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM ai_jobs WHERE state = ? ORDER BY id DESC LIMIT ?`,
+		JobReady, calibrationJobs)
 	if err != nil {
 		return nil, err
 	}
@@ -689,6 +690,43 @@ func room(c StepConfig) int {
 	return reasoningRoom
 }
 
+// retrySpec is how a failed request is tried again (note says what changed,
+// for the job's log).
+func retrySpec(step string, c StepConfig, r JobRequest, sp spec) (spec, string) {
+	switch {
+	case step == StepTranslate && c.Reasoning == "none":
+		// A model that went wrong without thinking gets to think, with room for it
+		// (a real retry spent 12k reasoning tokens and had none left to answer).
+		sp.reasoning = "low"
+		sp.maxTokens = min(64000, sp.maxTokens+reasoningRoom)
+		return sp, ", reasoning low"
+	case strings.HasPrefix(r.Error, errCutOffEmpty):
+		// It thought until the limit and wrote nothing: thinking as hard again
+		// would likely burn the same budget (a real review at "low" spent all
+		// 32k, then 24k on its identical retry), so it thinks one step less,
+		// with more room in case the provider doesn't hold to the effort.
+		sp.reasoning = lowerEffort(r.Reasoning)
+		sp.maxTokens = min(64000, sp.maxTokens+reasoningRoom)
+		return sp, fmt.Sprintf(", reasoning %s, %d max tokens", sp.reasoning, sp.maxTokens)
+	case strings.HasPrefix(r.Error, errCutOff):
+		sp.maxTokens = min(64000, sp.maxTokens+reasoningRoom) // cut off mid-answer: more room
+		return sp, fmt.Sprintf(", %d max tokens", sp.maxTokens)
+	}
+	return sp, ""
+}
+
+// lowerEffort is the reasoning effort one step below e ("" is the model's
+// default, which may reason: it becomes low).
+func lowerEffort(e string) string {
+	switch e {
+	case "high":
+		return "medium"
+	case "medium", "":
+		return "low"
+	}
+	return "none"
+}
+
 // buildStep returns the requests of the job's current step (none: skip it).
 func (s *Service) buildStep(j Job) []spec {
 	src, out, _ := j.unitTexts()
@@ -890,16 +928,7 @@ func (s *Service) advance(ctx context.Context, j *Job) (bool, error) {
 				}
 			}
 			sp.user += "\n\nYour previous answer could not be used (" + r.Error + "). Answer again, exactly in the format asked."
-			note := ""
-			if c := j.Steps[j.Step]; j.Step == StepTranslate && c.Reasoning == "none" {
-				// A model that went wrong without thinking gets to think, with room for it
-				// (a real retry spent 12k reasoning tokens and had none left to answer).
-				sp.reasoning, note = "low", ", reasoning low"
-				sp.maxTokens = min(64000, sp.maxTokens+reasoningRoom)
-			} else if strings.HasPrefix(r.Error, errCutOff) {
-				sp.maxTokens = min(64000, sp.maxTokens+reasoningRoom) // it thought until the limit: more room
-				note = fmt.Sprintf(", %d max tokens", sp.maxTokens)
-			}
+			sp, note := retrySpec(j.Step, j.Steps[j.Step], r, sp)
 			if err := s.insertRequest(ctx, *j, sp, r.Attempt+1); err != nil {
 				return false, err
 			}
@@ -1192,8 +1221,12 @@ func (s *Service) answer(ctx context.Context, r JobRequest, res ChatResult, errM
 	return err
 }
 
-// errCutOff starts the error of an answer stopped by max_tokens.
-const errCutOff = "the answer was cut off"
+// errCutOff starts the error of an answer stopped by max_tokens;
+// errCutOffEmpty, of one stopped before any text (all of it reasoning).
+const (
+	errCutOff      = "the answer was cut off"
+	errCutOffEmpty = errCutOff + " before any text"
+)
 
 // validate says why an answer can't be used ("" when it can). src is the
 // job's source cues sent (translate step only: for the shifted-lines check).
@@ -1202,7 +1235,7 @@ func validate(r JobRequest, res ChatResult, src []string) string {
 	if text == "" {
 		// "length" (OpenAI-style) or the provider's own reason (Anthropic: "max_tokens").
 		if res.FinishReason == "length" || res.FinishReason == "max_tokens" {
-			return errCutOff + " before any text (reasoning used the token budget?)"
+			return errCutOffEmpty + " (reasoning used the token budget?)"
 		}
 		return "empty answer"
 	}
