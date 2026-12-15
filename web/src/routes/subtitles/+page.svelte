@@ -3,14 +3,15 @@
 	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import PlanSheet, { type PlanItem, type PlanMode } from '#lib/components/PlanSheet.svelte';
 	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
+	import IgnoreDialog from '#lib/components/IgnoreDialog.svelte';
 	import { flag, langName } from '#lib/flags.ts';
-	import { api, episodeCode, type SubtitleBatch, type SubtitleOverviewRow, type SubtitleState, subtitlesHref } from '#lib/api.ts';
+	import { api, episodeCode, shortDate, type SubtitleBatch, type SubtitleOverviewRow, type SubtitleState, subtitlesHref } from '#lib/api.ts';
 
 	// One subtitle list (#157, storyboard 10a): every movie and episode, filtered by
 	// state ("Needs attention" by default). A row opens the item; a show opens in
 	// place on its episodes. The selection bar starts a job on the ticked rows.
 	// It replaces To do and All tracks (/subtitles/all redirects here).
-	type Filter = 'attention' | 'missing' | 'desync' | 'unmeasured' | 'in_progress' | 'review' | 'synced' | 'no_reference' | 'forced_only' | 'skipped' | 'all';
+	type Filter = 'attention' | 'missing' | 'desync' | 'unmeasured' | 'in_progress' | 'review' | 'synced' | 'no_reference' | 'forced_only' | 'ignored' | 'all';
 	const filters: { value: Filter; label: string; states: SubtitleState[]; hint: string }[] = [
 		{ value: 'all', label: 'All', states: [], hint: 'Every movie and episode.' },
 		{ value: 'attention', label: 'Needs attention', states: ['missing', 'missing_audio', 'desync', 'unchecked', 'error'],
@@ -27,7 +28,8 @@
 		{ value: 'no_reference', label: 'No reference', states: ['no_reference', 'missing_no_ref'],
 			hint: 'No readable subtitle in another language to time against: add one in Plex (an English .srt), then re-check.' },
 		{ value: 'forced_only', label: 'Forced only', states: ['forced_only'], hint: 'The only subtitle in the library language is forced.' },
-		{ value: 'skipped', label: 'Skipped', states: ['skipped_audio'], hint: 'The audio is in the library language and the setting skips such videos.' }
+		{ value: 'ignored', label: 'Ignored', states: ['ignored', 'skipped_audio'],
+			hint: 'Shows and movies you ignored, and videos the audio setting skips. They are out of Needs attention, the counts, Find subtitles and the AI jobs.' }
 	];
 	// A row in sync whose ✦ AI check scored under the minimum (#157) needs attention, out of In sync.
 	let checksMin = $state(85);
@@ -43,7 +45,9 @@
 	let loading = $state(true);
 	// The filters live in the URL and are remembered for the next visit.
 	const params = listParams('subtitle-list');
-	let filter = $state<Filter>((filters.some((f) => f.value === params.get('f')) ? params.get('f') : 'attention') as Filter);
+	// "skipped" was the Ignored filter's name before #195.
+	const savedFilter = params.get('f') === 'skipped' ? 'ignored' : params.get('f');
+	let filter = $state<Filter>((filters.some((f) => f.value === savedFilter) ? savedFilter : 'attention') as Filter);
 	let library = $state(params.get('library'));
 	let query = $state(params.get('q'));
 	let audio = $state(params.get('audio'));
@@ -83,6 +87,10 @@
 	const libraries = $derived([...new Map(rows.map((r) => [r.library_key, r.library_title])).entries()]);
 	const audioLangs = $derived([...new Set(rows.flatMap((r) => r.audio))].toSorted((a, b) => langName(a).localeCompare(langName(b))));
 	const inLibrary = $derived(rows.filter((r) => (!library || r.library_key === library) && (!audio || r.audio.includes(audio))));
+	// Ignored rows (#195) are out of the counts and the in-sync bar.
+	const isIgnored = (r: SubtitleOverviewRow) => r.state === 'ignored' || r.state === 'skipped_audio';
+	const ignoredCount = $derived(inLibrary.filter(isIgnored).length);
+	const counted = $derived(inLibrary.length - ignoredCount);
 	const inSync = $derived(inLibrary.filter((r) => synced(r.state) && !lowAI(r)).length);
 	const langs = $derived([...new Set(inLibrary.map((r) => r.lang))]);
 	const count = (f: Filter) => inLibrary.filter((r) => inFilter(r, f)).length;
@@ -126,7 +134,8 @@
 		missing: { label: 'No subtitle', cls: 'bg-cherry' },
 		missing_audio: { label: 'No subtitle', cls: 'bg-sun' },
 		missing_no_ref: { label: 'No reference', cls: 'bg-paper' },
-		skipped_audio: { label: 'Skipped', cls: 'bg-paper' },
+		skipped_audio: { label: 'Ignored', cls: 'bg-paper' },
+		ignored: { label: 'Ignored', cls: 'bg-paper' },
 		desync: { label: 'Out of sync', cls: 'bg-sun' },
 		unchecked: { label: 'Not measured', cls: 'bg-paper' },
 		error: { label: 'Not measured', cls: 'bg-sun' },
@@ -141,6 +150,8 @@
 		if (r.ai_check && (r.state === 'synced' || r.state === 'validated' || r.state === 'desync'))
 			return { text: `${badges[r.state].label} · ✦ ${r.ai_check.score}`, cls: lowAI(r) ? 'bg-sun' : badges[r.state].cls };
 		const b = badges[r.state];
+		if (r.state === 'skipped_audio') return { text: `⊘ Ignored · ${langName(r.lang)} audio`, cls: b.cls };
+		if (r.state === 'ignored') return { text: '⊘ Ignored', cls: b.cls };
 		if ((r.state === 'desync' || r.state === 'synced') && r.check) return { text: `${b.label} · ${r.check.score} %`, cls: b.cls };
 		return { text: b.label, cls: b.cls };
 	}
@@ -151,6 +162,7 @@
 			const off = g.rows.filter((r) => inFilter(r, 'attention')).length;
 			return off ? { text: `${off} to fix`, cls: 'bg-cherry' } : { text: `${n} episode${n === 1 ? '' : 's'}`, cls: 'bg-paper' };
 		}
+		if (filter === 'ignored') return badge(g.rows[0]);
 		const b = badges[g.rows[0].state];
 		return { text: filter === 'attention' ? `${n} to fix` : `${n} ${b.label.toLowerCase()}`, cls: filter === 'attention' ? 'bg-cherry' : b.cls };
 	}
@@ -170,7 +182,8 @@
 			case 'error': return "its sync couldn't be measured: re-check it";
 			case 'no_reference': return `${lang} subtitle · no reference to measure it against`;
 			case 'forced_only': return `only a forced ${lang} subtitle`;
-			case 'skipped_audio': return `${lang} audio`;
+			case 'skipped_audio': return `${lang} audio · the setting skips such videos`;
+			case 'ignored': return `ignored by you${r.ignored_at ? `, ${shortDate(r.ignored_at)}` : ''}`;
 			case 'in_progress':
 				if (w?.kind === 'ai') return `✦ AI translation · ${w.step ?? 'queued'}${w.total ? ` ${w.done ?? 0}/${w.total}` : ''}`;
 				return w?.until ? 'Find subtitles · waiting for the download quota' : 'Find subtitles · queued or searching';
@@ -187,7 +200,8 @@
 		const seasons = [...new Set(g.rows.map((r) => r.season_index ?? 0))].toSorted((a, b) => a - b);
 		const span = seasons.length === 1 ? `season ${seasons[0]}` : `seasons ${seasons[0]}–${seasons.at(-1)}`;
 		const n = g.rows.length;
-		return `Show · ${span} · ${n} episode${n === 1 ? '' : 's'}`;
+		const ig = g.rows[0].state === 'ignored' && filter === 'ignored' ? ` · ${detail(g.rows[0])}` : '';
+		return `Show · ${span} · ${n} episode${n === 1 ? '' : 's'}${ig}`;
 	}
 	// A row opens the item; a ready one opens the review queue, a running one its job.
 	const itemHref = (r: SubtitleOverviewRow) => subtitlesHref(r.rating_key, r.lang);
@@ -259,6 +273,61 @@
 			error = (e as Error).message;
 		}
 	}
+	// Ignore… and Stop ignoring (#195): asks first, then a toast offers Undo.
+	let ignoring = $state<{ keys: string[]; title: string; shows: number; movies: number; episodes: number } | null>(null);
+	let undo = $state<{ keys: string[]; text: string } | null>(null);
+	let status = $state<string | null>(null);
+	let undoTimer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(undoTimer));
+	const groupKeys = (gs: Group[]) => gs.map((g) => g.rows[0].rating_key); // an episode stands for its show
+	function askIgnore() {
+		const shows = picked.filter((g) => g.show);
+		ignoring = {
+			keys: groupKeys(picked), title: picked.length === 1 ? picked[0].title : '',
+			// every episode of the shows, not only those in this filter
+			shows: shows.length, movies: picked.length - shows.length,
+			episodes: rows.filter((r) => r.type === 'episode' && shows.some((g) => g.rows[0].show_key === r.show_key)).length
+		};
+	}
+	function ignored() {
+		const p = ignoring!;
+		const what = p.title || [p.shows ? `${p.shows} show${p.shows === 1 ? '' : 's'}` : '', p.movies ? `${p.movies} movie${p.movies === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+		showUndo(p.keys, `${what} ignored${p.episodes ? ` · ${p.episodes} episode${p.episodes === 1 ? '' : 's'}` : ''}`);
+		selected = new Set();
+		load();
+	}
+	function showUndo(keys: string[], text: string) {
+		clearTimeout(undoTimer);
+		undo = { keys, text };
+		undoTimer = setTimeout(() => (undo = null), 10000);
+	}
+	async function setIgnore(keys: string[], on: boolean) {
+		error = null;
+		try {
+			await api('POST', '/api/subtitles/ignore', { keys, ignore: on });
+		} catch (e) {
+			error = (e as Error).message;
+		}
+		load();
+	}
+	async function undoIgnore() {
+		const u = undo!;
+		clearTimeout(undoTimer);
+		undo = null;
+		await setIgnore(u.keys, false);
+	}
+	// In the Ignored filter only what you ignored can be stopped; the audio setting is changed in Settings.
+	const pickedIgnored = $derived(picked.filter((g) => g.rows[0].state === 'ignored'));
+	async function stopIgnoring() {
+		const gs = pickedIgnored;
+		await setIgnore(groupKeys(gs), false);
+		selected = new Set();
+		const text = gs.length === 1 ? `${gs[0].title}: no longer ignored` : `${gs.length} no longer ignored`;
+		clearTimeout(undoTimer);
+		undo = null;
+		status = text;
+		setTimeout(() => (status = null), 6000);
+	}
 	const hint = $derived(filters.find((f) => f.value === filter)!.hint);
 </script>
 
@@ -269,10 +338,11 @@
 		<h1 class="text-3xl font-semibold">Subtitles</h1>
 		{#if !loading}
 			<div class="mt-2 flex flex-wrap items-center gap-3 text-sm">
-				<span class="text-muted">Every movie and episode{langs.length === 1 ? `, ${langName(langs[0])}` : ''} · {inLibrary.length} items</span>
+				<span class="text-muted">Every movie and episode{langs.length === 1 ? `, ${langName(langs[0])}` : ''} · {counted} items{#if ignoredCount}{' '}·
+					<button type="button" class="text-ink underline" onclick={() => setFilter('ignored')}>⊘ {ignoredCount} ignored</button>{/if}</span>
 				<div class="h-3 w-40 overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-valuemin="0"
-					aria-valuemax={inLibrary.length} aria-valuenow={inSync} aria-label="In sync">
-					<div class="h-full bg-grass" style="width:{inLibrary.length ? (inSync / inLibrary.length) * 100 : 0}%"></div>
+					aria-valuemax={counted} aria-valuenow={inSync} aria-label="In sync">
+					<div class="h-full bg-grass" style="width:{counted ? (inSync / counted) * 100 : 0}%"></div>
 				</div>
 				<span class="text-muted">{inSync} in sync</span>
 			</div>
@@ -320,7 +390,7 @@
 </div>
 <p class="mt-2 text-sm text-muted">
 	{hint}
-	{#if filter === 'skipped'}<a href="/settings" class="underline">Settings</a>{/if}
+	{#if filter === 'ignored'}The audio setting is in <a href="/settings" class="underline">Settings</a>.{/if}
 </p>
 {#if measuring.length}
 	<p class="mt-1 text-sm" role="status">◐ Re-checking {measuring.length} in the background (only reads from Plex); the list refreshes on its own.</p>
@@ -388,7 +458,20 @@
 				</li>
 			{/each}
 		</ul>
-		{#if selected.size}
+		{#if selected.size && filter === 'ignored'}
+			<div class="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-b-[inherit] bg-ink px-4 py-2.5 text-sm text-paper" role="toolbar" aria-label="Selected">
+				<b class="mr-1">{picked.length} selected{picked.some((g) => g.show) ? ` · ${unit(pickedItems.length, picked.every((g) => g.show))}` : ''}</b>
+				{#if pickedIgnored.length}
+					<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={stopIgnoring}>Stop ignoring{pickedIgnored.length < picked.length ? ` ${pickedIgnored.length}` : ''}</button>
+					<span class="text-xs opacity-80">{pickedIgnored.length === 1 && pickedIgnored[0].show ? `The show comes back with the state it has today.` : 'They come back with the state they have today.'}</span>
+				{/if}
+				{#if pickedIgnored.length < picked.length}
+					<span class="text-xs opacity-80">Skipped by the audio setting: change it in <a href="/settings" class="underline">Settings</a>.</span>
+				{/if}
+				<span class="flex-1"></span>
+				<button type="button" class="px-2 underline" onclick={() => (selected = new Set())}>Clear</button>
+			</div>
+		{:else if selected.size}
 			<div class="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-b-[inherit] bg-ink px-4 py-2.5 text-sm text-paper" role="toolbar" aria-label="Selected">
 				<b class="mr-1">{picked.length} selected · {unit(pickedItems.length, picked.every((g) => g.show))} · each button starts one job</b>
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan('ai_checks')}>Find subtitles…</button>
@@ -397,6 +480,9 @@
 					title="Scores the subtitle Plex has: its sync and the AI's reading of its lines. Nothing is written to Plex.">✦ Check with AI…</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={recheck} title="Measures the sync again, in the background (only reads from Plex)">Re-check</button>
 				<button type="button" class="btn-sticker bg-cherry px-3 py-1 text-ink" onclick={() => (deleting = { keys: pickedItems.map((r) => r.rating_key), lang: pickedItems[0].lang, unit: picked.every((g) => g.show) ? 'episode' : 'item' })}>Delete external subtitles…</button>
+				<span class="hidden h-6 w-0.5 bg-muted sm:block" aria-hidden="true"></span>
+				<button type="button" class="btn-sticker bg-paper px-3 py-1 text-ink" onclick={askIgnore}
+					title="Not a job: the shows and movies leave Needs attention and the jobs. Asks first, can be undone.">⊘ Ignore…</button>
 				<span class="flex-1"></span>
 				<button type="button" class="px-2 underline" onclick={() => (selected = new Set())}>Clear</button>
 			</div>
@@ -405,11 +491,20 @@
 	{#if groups.length > limit}
 		<button type="button" class="btn-sticker mt-3 bg-card px-3 py-1 text-sm text-ink" onclick={() => (limit += 200)}>Show more ({groups.length - limit} left)</button>
 	{/if}
-	<p class="mt-2 text-sm text-muted">Worst first. A show opens on its episodes. Tick rows (Shift-click for a range): the bar starts a job on all of them.</p>
+	<p class="mt-2 text-sm text-muted">Worst first. A show opens on its episodes. Tick rows (Shift-click for a range): the bar starts a job on all of them, or ignores them.</p>
 {/if}
 
 {#if plan}
 	<PlanSheet title={plan.title} subtitle={plan.subtitle} items={plan.items} mode={plan.mode} onclose={() => (plan = null)} />
+{/if}
+{#if ignoring}
+	<IgnoreDialog {...ignoring} ondone={ignored} onclose={() => (ignoring = null)} />
+{/if}
+{#if undo || status}
+	<div role="status" class="fixed right-4 bottom-4 left-4 z-30 flex items-center gap-4 rounded-2xl bg-ink px-4 py-3 text-paper shadow-[4px_4px_0_var(--color-sun)] sm:left-auto">
+		<span class="flex-1">{undo?.text ?? status}</span>
+		{#if undo}<button type="button" class="font-semibold text-sun underline" onclick={undoIgnore}>Undo</button>{/if}
+	</div>
 {/if}
 {#if deleting}
 	<DeleteExternalDialog keys={deleting.keys} lang={deleting.lang} unit={deleting.unit}

@@ -1,6 +1,6 @@
 # Feature Specification: Ignore a show or a movie for subtitles
 
-**Issue**: #195 | **Created**: 2026-12-15 | **Status**: Draft (storyboard 15a–15d, awaiting approval)
+**Issue**: #195 | **Created**: 2026-12-15 | **Status**: Approved (storyboard 15a–15d, 2026-12-15)
 
 ## Why
 
@@ -61,8 +61,9 @@ undone in Settings).
   (show or movie keys only, 400 otherwise), and `POST /api/subtitles/ignore`
   `{"keys": [...], "ignore": true|false}` for the selection bar. Protected by
   the session like every route; the read-only API token cannot call them.
-- FR-007: The item detail answer carries `ignored: true` and `ignored_at` for
-  a show or movie, `ignored_by_show: true` for its seasons and episodes.
+- FR-007: `GET /api/items/{key}/ignore` answers `{"ignored", "ignored_at",
+  "by_show", "owner"}`: a season or an episode answers for its show
+  (`by_show: true`). Overview rows carry `ignored_at`.
 
 ## Out of scope
 
@@ -76,3 +77,4 @@ undone in Settings).
   status" (example: an anime already in French, no subtitle needed). Open
   points settled by the storyboard: the name (Ignore / Ignored), the filter
   shared with the audio setting, where the buttons live.
+- 2026-12-15: storyboard page 15 (15a–15d) approved by Vincent ("I approve").
