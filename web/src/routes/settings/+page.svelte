@@ -111,34 +111,19 @@
 			empty: 'Same as Subtitles' }
 	];
 	const generalCases = $derived(cases.filter((c) => !c.reasoning));
-	const stepCases = $derived(cases.filter((c) => c.reasoning));
 	const reasoningLevels = ['default', 'none', 'low', 'medium', 'high'];
 
-	// Subtitle translation (#102, storyboard 01f): the mix, the Batch API, the
-	// review scope and the AI checks score from which a download is written.
-	const mixSetting = $derived(find('ai_subtitle_mix'));
-	const batchSetting = $derived(find('ai_subtitle_batch'));
-	const scopeSetting = $derived(find('ai_subtitle_review_scope'));
+	// Subtitle translation: its models live in presets (#180, /settings/presets); here
+	// the AI checks score from which a download or translation is written.
 	const checksMinSetting = $derived(find('subtitle_ai_checks_min'));
 	const skipAudioSetting = $derived(find('subtitle_skip_audio'));
-	const saver = $derived((mixSetting?.value || 'saver') === 'saver');
-	const batchOn = $derived((batchSetting?.value || 'on') === 'on');
 	let checksMin = $state('85');
 	let aiStatus = $state<AIStatus | null>(null);
 	async function loadAIStatus() {
 		aiStatus = await api<AIStatus>('GET', '/api/ai/status').catch(() => null);
 	}
-	const modelName = (c: AICase, id: string | undefined) =>
-		(id && models[c]?.find((m) => m.id === id || m.id === `${id}:batch`)?.name) || id || '';
 	const replacedList = $derived(Object.entries(aiStatus?.replaced ?? {}).map(([c, m]) => ({
 		label: cases.find((x) => x.key === c)?.label ?? c, from: m as string, to: aiStatus?.models?.[c as AICase] ?? '' })));
-	// Steps with a model of their own: it wins over the Saver mix.
-	const ownSteps = $derived(stepCases.filter((c) => find(c.setting)?.value).map((c) => c.label.replace('Subtitle translation: ', '')));
-	// Batch models among the subtitle step's list, for "Run through the Batch API".
-	const batchCount = $derived.by(() => {
-		const l = models.subtitle_translate;
-		return l ? { batch: l.filter((m) => m.batch).length, all: l.length } : null;
-	});
 	let reasoning = $state<Record<string, string>>({});
 
 	async function loadModels(refresh = false) {
@@ -512,67 +497,11 @@
 			{/each}
 
 			<h3 class="mt-8 font-semibold">Subtitle translation</h3>
-			<fieldset class="mt-2 space-y-2 text-sm" disabled={mixSetting?.read_only}>
-				<legend class="sr-only">Models for the subtitle translation</legend>
-				<label class="flex gap-2 rounded-xl border-2 p-3 {saver ? 'border-line' : 'border-line/20'}">
-					<input type="radio" name="mix" checked={saver} onchange={() => saveAI({ ai_subtitle_mix: 'saver' }, 'Saver mix saved')} />
-					<span><b>Saver mix</b>
-						<span class="block text-xs text-muted">A strong model where the answer is short, a cheap one for the translation. About $0.04 an episode (half in batch), more for the first of a season.</span></span>
-				</label>
-				<label class="flex gap-2 rounded-xl border-2 p-3 {!saver ? 'border-line' : 'border-line/20'}">
-					<input type="radio" name="mix" checked={!saver} onchange={() => saveAI({ ai_subtitle_mix: 'custom' }, 'My own models saved')} />
-					<span><b>My own models</b>
-						<span class="block text-xs text-muted">Pick a model per step. An empty step uses the Subtitles model.</span></span>
-				</label>
-			</fieldset>
-			{#if mixSetting?.read_only}<p class="mt-1 text-xs text-muted">Set by {mixSetting.env}.</p>{/if}
-
-			<label class="mt-3 flex gap-2 text-sm">
-				<input type="checkbox" checked={batchOn} disabled={batchSetting?.read_only}
-					onchange={(e) => saveAI({ ai_subtitle_batch: e.currentTarget.checked ? 'on' : 'off' }, 'Batch API saved')} />
-				<span><b>Run through the Batch API</b>
-					<span class="block text-xs text-muted">Half price, usually done within minutes, at most 24 h. The studio can still run one translation at once.
-						{#if batchOn}Only models that have a batch endpoint are listed below{batchCount ? ` (${batchCount.batch} of ${batchCount.all})` : ''}.{/if}</span></span>
-			</label>
-
-			{#if saver}
-				<p class="mt-3 text-xs text-muted">With the Saver mix the step models are shown greyed; pick “My own models” to change them.
-					{#if ownSteps.length}{ownSteps.join(', ')} {ownSteps.length === 1 ? 'keeps its' : 'keep their'} own model, which wins over the mix.{/if}</p>
-			{/if}
-			{#each stepCases as c (c.key)}
-				{@const st = find(c.setting)}
-				{#if st}
-					<ModelPicker setting={st} label={c.label} help={c.help} models={models[c.key]} emptyValue={c.emptyValue}
-						emptyLabel={saver ? `Saver mix: ${modelName(c.key, aiStatus?.models?.[c.key]) || '…'}` : c.empty}
-						batch={batchOn ? true : undefined} disabled={saver}
-						onsave={(v) => saveAI({ [c.setting]: v }, `${c.label} model saved`)} />
-					{@const rs = c.reasoning ? find(c.reasoning) : undefined}
-					{#if c.reasoning && rs}
-						<div class="mt-1 flex flex-wrap items-center gap-2 text-sm" class:opacity-50={saver}>
-							<label for={rs.key} class="text-xs">Reasoning</label>
-							<select id={rs.key} class="input-sticker px-2 py-1 text-sm" disabled={rs.read_only || saver}
-								value={reasoning[rs.key] ?? rs.value ?? ''} onchange={(e) => (reasoning[rs.key] = e.currentTarget.value)}>
-								{#each reasoningLevels as l (l)}<option value={l}>{l === 'default' ? "the model's default" : l}</option>{/each}
-							</select>
-							{#if !rs.read_only}
-								<button class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={saver || !reasoning[rs.key] || reasoning[rs.key] === rs.value}
-									onclick={() => saveAI({ [rs.key]: reasoning[rs.key] }, `${c.label} reasoning saved`)}>Save</button>
-							{/if}
-							<span class="text-xs text-muted">Reasoning tokens are billed as output.</span>
-						</div>
-					{/if}
-				{/if}
-			{/each}
-
-			{#if scopeSetting}
-				<fieldset class="mt-6 text-sm" disabled={scopeSetting.read_only}>
-					<legend class="font-medium">Review reads</legend>
-					<label class="mt-1 flex items-center gap-2"><input type="radio" name="scope" checked={(scopeSetting.value || 'flagged') === 'flagged'}
-						onchange={() => saveAI({ ai_subtitle_review_scope: 'flagged' }, 'Review scope saved')} /> Flagged lines and 1 in 20 <span class="text-xs text-muted">(cheaper)</span></label>
-					<label class="mt-1 flex items-center gap-2"><input type="radio" name="scope" checked={scopeSetting.value === 'all'}
-						onchange={() => saveAI({ ai_subtitle_review_scope: 'all' }, 'Review scope saved')} /> Every line</label>
-				</fieldset>
-			{/if}
+			<a href="/settings/presets" class="mt-2 flex items-center gap-3 rounded-xl border-[3px] border-line bg-card p-3 text-sm shadow-sticker-sm hover:-translate-y-0.5">
+				<span class="flex-1"><b>AI translation presets</b>
+					<span class="block text-xs text-muted">The models, reasoning and review of each translation, as named presets (Low cost, Balanced, Best quality…). One is the default; a show or a film can have its own.</span></span>
+				<span aria-hidden="true">→</span>
+			</a>
 
 			{#if checksMinSetting}
 				<h3 class="mt-6 font-semibold">Find subtitles: AI checks score</h3>

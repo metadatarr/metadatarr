@@ -48,6 +48,7 @@ func SettingsConfig(st *settings.Service) ConfigFunc {
 			}
 		}
 		cfg.ReviewScope = get(settings.KeyAISubtitleReviewScope)
+		cfg.Batch = get(settings.KeyAISubtitleBatch) != "off"
 		if get(settings.KeyAISubtitleMix) != "custom" {
 			cfg.Saver = map[string]string{
 				CaseSubtitlePrepare:   settings.DefaultAIModelSubtitleStrong,

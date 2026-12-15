@@ -1,6 +1,6 @@
 # Feature: AI translation presets per show (#180)
 
-**Status**: storyboard drawn (canvas page 14, boards 14a–14f), waiting for the maintainer's approval. No code before it.
+**Status**: storyboard (canvas page 14, boards 14a–14f) approved by the maintainer on 2026-12-15; built.
 
 ## Why
 
@@ -58,21 +58,24 @@ settings before every job and back again.
 
 ## How
 
-- Table `ai_presets(id, name, is_default, values JSON, created_at, updated_at)`
-  (new migration); `values` holds the setting keys above, so the pipeline reads
-  a preset exactly as it reads the settings today (one resolver: preset value,
-  else the global setting, else its default).
-- Table `item_ai_presets(rating_key, preset_id)` for shows and films (keyed by
-  the show's rating key; an episode resolves through its grandparent).
-- The migration seeds Balanced from the current settings, plus Low cost and Best
-  quality, and marks Balanced default. Env vars still win: a setting set by env
-  is read-only in every preset and the editor says so.
-- `ai_jobs.preset` JSON: name + values at Start.
+- Table `ai_presets(id, name, is_default, steps JSON, batch)` (migration 0038):
+  `steps` is the job's own format (`{step: {model, reasoning, scope}}`, a step
+  with no model is off), so a job started with a preset stores exactly its values
+  (`ai_jobs.steps`) and the preset's name (`ai_jobs.preset`).
+- Table `ai_item_presets(rating_key, preset_id, title, type)` for shows and films;
+  an episode or season resolves to its show. No row: the default preset.
+- The starting presets are made on first use (`EnsurePresets`); Balanced takes the
+  steps the settings give (`Config.steps()`) and `ai_subtitle_batch`.
+- `PresetSteps` overrides the settings' step models, reasoning and review scope
+  with the preset's (no Saver mix) and runs the usual fallback for models no
+  longer listed. `EstimatePreset` prices a 600-cue episode with and without a
+  bible, with the calibration.
 - API: `GET/POST /api/ai/presets`, `PUT/DELETE /api/ai/presets/{id}`,
-  `PUT /api/items/{key}/ai-preset`; `GET …/subtitles/translate` (estimate) and
-  `POST …/subtitles/translate` take `preset` (id) to override.
-- UI: settings page section, ItemDetailView (show/film Overview), PlanSheet
-  (translate mode groups), job page rows.
+  `GET/PUT /api/items/{key}/ai-preset`; the translate estimate and start take
+  `preset` (the plan's choice) and answer the preset used.
+- UI: `/settings/presets` (14a, 14b; Settings → AI links to it instead of the
+  step pickers), `AIPresetBox` on a show's or film's page (14c), PlanSheet groups
+  (14d), the AI translation job page's preset chips (14e). Every view stacks at 375 px (14f).
 
 ## Dependencies
 
