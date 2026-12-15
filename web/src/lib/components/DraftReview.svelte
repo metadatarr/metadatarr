@@ -408,23 +408,23 @@
 			</div>
 			<div class="max-h-[calc(100vh-9rem)] min-h-[60vh] overflow-y-auto">
 				<table class="w-full text-sm">
-					<thead class="sticky top-0 bg-paper text-left text-xs text-muted">
+					<thead class="sticky top-0 bg-paper text-left text-xs text-muted max-sm:hidden">
 						<tr><th class="w-20 p-2">Time</th><th class="p-2">Reference</th><th class="p-2">{lang}{isAI ? ' (AI) · click to edit' : ' (downloaded)'}</th><th class="w-48 p-2">Note</th></tr>
 					</thead>
 					<tbody>
 						{#each found as l, k (`${l.cue}-${l.t}-${k}`)}
 							<tr id={l.cue >= 0 ? `line-${l.cue}` : undefined} onclick={() => l.cue >= 0 && (selected = l.cue)}
-								class="border-t border-line/15 align-top {selected === l.cue && l.cue >= 0 ? 'outline-2 outline-ink' : ''}
+								class="border-t border-line/15 align-top max-sm:grid max-sm:grid-cols-[4.5rem_minmax(0,1fr)] {selected === l.cue && l.cue >= 0 ? 'outline-2 outline-ink' : ''}
 								{l.kind === 'fixed' ? 'bg-sky/20' : l.kind === 'flagged' ? 'bg-cherry/15' : l.kind === 'doubt' ? 'bg-cherry/10' : ''}">
 								<td class="p-2 font-mono text-xs text-muted">{clock(l.t)}</td>
-								<td class="p-2 whitespace-pre-line">{l.ref}</td>
-								<td class="p-2 whitespace-pre-line">
+								<td class="p-2 whitespace-pre-line"><span class="block text-xs text-muted sm:hidden">Reference</span>{l.ref}</td>
+								<td class="p-2 whitespace-pre-line max-sm:col-span-2 max-sm:pt-0"><span class="block text-xs text-muted sm:hidden">{lang}{isAI ? ' (AI)' : ''}</span>
 									{#if isAI && l.cue >= 0}
 										<textarea class="w-full resize-y rounded border border-line/30 bg-transparent p-1" rows={Math.max(1, l.sub.split('\n').length)}
 											value={l.sub} aria-label="Line at {clock(l.t)}" onchange={(e) => edit(l.cue, (e.currentTarget as HTMLTextAreaElement).value)}></textarea>
 									{:else}{l.sub || '—'}{/if}
 								</td>
-								<td class="p-2 text-xs text-muted">
+								<td class="p-2 text-xs text-muted max-sm:col-span-2 max-sm:pt-0 {l.pairing || l.note || l.fix ? '' : 'max-sm:hidden'}">
 									{#if l.pairing}<span class="block">{l.pairing}</span>{/if}
 									{l.note}
 									{#if l.fix && l.fix.kind !== 'wrong'}
