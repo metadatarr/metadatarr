@@ -84,7 +84,8 @@ func TestPGSText(t *testing.T) {
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			v = pgsView{}
 			e.do(http.MethodGet, "/api/items/"+key+"/subtitles/pgs/"+stream, "").decode(t, &v)
-			if v.State != "reading" {
+			// "none" until the background read has started (#199: a race on a busy runner).
+			if v.State != "reading" && v.State != "none" {
 				break
 			}
 		}
