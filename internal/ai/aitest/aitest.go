@@ -75,6 +75,7 @@ type Fake struct {
 	FailBatches string
 	// Credits is the account's balance (GET /credits).
 	Credits ai.Credits
+	credits int // reads of the balance
 }
 
 // New starts a fake accepting apiKey; it is closed when the test ends.
@@ -112,6 +113,13 @@ func (f *Fake) Client(_ string, apiKey secret.String) *ai.Client {
 }
 
 // Chats returns the chat requests received so far.
+// CreditReads counts the reads of the balance (GET /credits).
+func (f *Fake) CreditReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.credits
+}
+
 func (f *Fake) Chats() []ai.ChatRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -143,6 +151,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": f.Models})
 	case r.Method == http.MethodGet && r.URL.Path == "/credits":
+		f.credits++
 		writeJSON(w, http.StatusOK, map[string]any{"data": f.Credits})
 	case r.Method == http.MethodPost && r.URL.Path == "/batches":
 		f.createBatch(w, r)
@@ -268,7 +277,9 @@ func (f *Fake) readBatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !results {
-		info := map[string]any{"id": b.ID, "status": b.Status, "provider": "FakeProvider", "usage": map[string]any{"cost": cost}}
+		info := map[string]any{"id": b.ID, "status": b.Status, "provider": "FakeProvider", "usage": map[string]any{"cost": cost},
+			"request_counts": map[string]any{"total": len(b.Requests), "completed": len(b.answers), "failed": 0},
+			"expires_at":     1797428471}
 		if b.err != "" {
 			info["error"] = map[string]any{"message": b.err}
 		}

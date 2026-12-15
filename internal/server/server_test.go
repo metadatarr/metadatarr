@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -63,6 +64,7 @@ type testEnv struct {
 	c       *http.Client
 	sm      *scanner.Manager
 	deps    Deps // to start a second server on the same database (a restart)
+	db      *sql.DB
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -102,7 +104,7 @@ func newEnv(t *testing.T) *testEnv {
 	fakeOS := opensubtitlestest.New(t, "os-key", "neo", "zion")
 	osSvc := opensubtitles.NewService(db, opensubtitles.SettingsConfig(st), "test")
 	osSvc.NewClient = fakeOS.Client
-	e := &testEnv{t: t, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, ai: fakeAI, opensubs: fakeOS, c: newBrowser(), images: map[string][]byte{}, sm: sm}
+	e := &testEnv{t: t, tv: tv, pms: pms, tmdb: fakeTMDB, fanart: fakeFanart, ai: fakeAI, opensubs: fakeOS, c: newBrowser(), images: map[string][]byte{}, sm: sm, db: db}
 	var mu sync.Mutex
 	fetch := func(_ context.Context, u string) ([]byte, error) {
 		mu.Lock()

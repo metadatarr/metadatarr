@@ -262,6 +262,22 @@ func TestDevHarness(t *testing.T) {
 		}
 	}
 	e.ai.RefuseBatches = false
+	// #199: one plan's translations held at a slow provider (45 min without an
+	// answer), for the OpenRouter calls panel and the Jobs list line.
+	e.ai.HoldBatches = true
+	for key, ref := range map[string]int{"102": 12, "104": 14, "106": 16} {
+		e.do(http.MethodPost, "/api/items/"+key+"/subtitles/translate", fmt.Sprintf(`{"lang":"fr","reference":%d,"mode":"batch","regenerate":true,"batch":"harness-plan"}`, ref))
+	}
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		var n int
+		_ = e.db.QueryRow(`SELECT COUNT(*) FROM ai_batches`).Scan(&n)
+		if n > 0 {
+			break
+		}
+	}
+	if _, err := e.db.Exec(`UPDATE ai_batches SET submitted_at = ?`, time.Now().Add(-45*time.Minute).UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
 	// #155: Northern Lights' download waits in Review, as if Find subtitles had found it.
 	var fixDraft draftResponse
 	e.uploadDraftTo("111", subtitles.FormatSRT(fixFR), map[string]string{"lang": "fr", "reference_id": "31"}).decode(t, &fixDraft)

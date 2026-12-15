@@ -153,6 +153,8 @@ type jobView struct {
 	ChecksScore *int   `json:"checks_score,omitempty"`
 	ChecksMin   int    `json:"checks_min,omitempty"`
 	Held        string `json:"held,omitempty"`
+	// Where its OpenRouter requests are (#199): the Jobs list line.
+	Calls *ai.CallSummary `json:"calls,omitempty"`
 }
 
 // jobViews adds the outcome of each finished translation.
@@ -290,6 +292,11 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 	if outcome != "" {
 		jobs = slices.DeleteFunc(jobs, func(j jobView) bool { return j.Outcome != outcome })
 	}
+	if err := s.addCalls(ctx, jobs); err != nil {
+		slog.Error("read job calls", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the jobs")
+		return
+	}
 	running, spent, err := s.ai.JobCounts(ctx, monthStart(time.Now()))
 	if err != nil {
 		slog.Error("count ai jobs", "err", err)
@@ -356,7 +363,57 @@ func (s *Server) handleJob(w http.ResponseWriter, r *http.Request) {
 		jobError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"job": v, "requests": reqs, "batches": batches, "prefix": prefix})
+	calls, err := s.ai.CallsOfJob(r.Context(), id)
+	if err != nil {
+		jobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": v, "requests": reqs, "batches": batches, "prefix": prefix, "calls": calls})
+}
+
+// addCalls sets the Jobs list line of each job (#199).
+func (s *Server) addCalls(ctx context.Context, jobs []jobView) error {
+	ids := make([]int64, len(jobs))
+	for i, j := range jobs {
+		ids[i] = j.ID
+	}
+	sums, err := s.ai.CallSummaries(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for i := range jobs {
+		if c, ok := sums[jobs[i].ID]; ok {
+			jobs[i].Calls = &c
+		}
+	}
+	return nil
+}
+
+// handleJobGroup answers the jobs one plan started (#157) with their
+// OpenRouter calls (#199). Unlike the Jobs list it asks OpenRouter nothing (no
+// balance), so its page can refresh it every few seconds.
+func (s *Server) handleJobGroup(w http.ResponseWriter, r *http.Request) {
+	if !s.jobsAvailable(w) {
+		return
+	}
+	ctx := r.Context()
+	batch := r.PathValue("batch")
+	list, err := s.ai.JobsOfBatch(ctx, batch)
+	if err != nil {
+		jobError(w, err)
+		return
+	}
+	jobs, err := s.jobViews(ctx, list)
+	if err != nil {
+		jobError(w, err)
+		return
+	}
+	calls, err := s.ai.CallsOfJobs(ctx, batch, list)
+	if err != nil {
+		jobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "calls": calls})
 }
 
 func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {

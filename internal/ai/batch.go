@@ -39,7 +39,15 @@ type BatchInfo struct {
 	Usage    struct {
 		Cost float64 `json:"cost"`
 	} `json:"usage"`
-	Errors any `json:"errors,omitempty"`
+	// RequestCounts says how many requests are answered so far (#199).
+	RequestCounts struct {
+		Total     int `json:"total"`
+		Completed int `json:"completed"`
+		Failed    int `json:"failed"`
+	} `json:"request_counts"`
+	// ExpiresAt is when OpenRouter gives up on the batch (Unix seconds, 0 if unknown).
+	ExpiresAt int64 `json:"expires_at"`
+	Errors    any   `json:"errors,omitempty"`
 	// Error is why a failed batch failed (e.g. "Reasoning is mandatory for
 	// this endpoint and cannot be disabled").
 	Error *struct {

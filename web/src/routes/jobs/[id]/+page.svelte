@@ -1,6 +1,7 @@
 <script lang="ts">
 	import BackLink from '#lib/components/BackLink.svelte';
 	import DraftReview from '#lib/components/DraftReview.svelte';
+	import OpenRouterCalls from '#lib/components/OpenRouterCalls.svelte';
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import { api, ApiError, aiSteps, usd, type AIJobDetail, type AIJobRequest, type AIStep, subtitlesHref } from '#lib/api.ts';
@@ -181,6 +182,8 @@
 			</li>
 		{/each}
 	</ol>
+
+	{#if data?.calls}<OpenRouterCalls calls={data.calls} />{/if}
 
 	{#if outcome === 'uploaded'}
 		<p class="mt-5 rounded-lg bg-grass/30 p-3 text-sm">
