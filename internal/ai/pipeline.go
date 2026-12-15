@@ -286,7 +286,9 @@ const reviewPairsHeader = "Cues to review (number|source|draft translation|what 
 // some cues only (ReviewFlagged): the script would cost more than the cues
 // (on Claude Sonnet 5.5, $0.03 of a $0.035 review of a 650-cue episode).
 // Each cue comes with its source line and the line before it, for context.
-func reviewPairsMessage(w SubtitleWork, bible string, nums []int, src, draft []string, flags []Flag) string {
+// With ReviewDoubtful the model fixes errors only, not wording (#181): a
+// correct line rewritten for style costs output and changes nothing a viewer needs.
+func reviewPairsMessage(w SubtitleWork, bible string, nums []int, src, draft []string, flags []Flag, scope string) string {
 	issues := map[int]string{}
 	for _, f := range flags {
 		issues[f.N] = strings.Join(f.Issues, ", ")
@@ -298,6 +300,14 @@ func reviewPairsMessage(w SubtitleWork, bible string, nums []int, src, draft []s
 			fmt.Fprintf(&b, "(before: %s)\n", encodeLine(src[n-2]))
 		}
 		fmt.Fprintf(&b, "%d|%s|%s|%s\n", n, encodeLine(src[n-1]), encodeLine(draft[n-1]), cmp.Or(issues[n], "-"))
+	}
+	if scope == ReviewDoubtful {
+		b.WriteString("\nCheck these translations as a senior subtitle editor and fix only real errors: what the checks flagged " +
+			"(a missing or untranslated cue, a bible term not used, a cue too fast to read: shorten it just enough), wrong " +
+			"meaning, wrong address (tu/vous) or gender. Leave a correct translation as it is: no rewording or condensing for " +
+			"style. Answer only with corrections, one per line: number|corrected translation|short reason. Answer NONE when " +
+			"nothing needs fixing.")
+		return b.String()
 	}
 	b.WriteString("\nReview these translations as a senior subtitle editor: wrong meaning, wrong address (tu/vous) " +
 		"or gender, names or terms not as in the bible, unnatural wording, and what the checks flagged. Answer only with " +
@@ -569,19 +579,50 @@ func tokens(s string) int { return (utf8.RuneCountInString(s)*2 + 6) / 7 }
 type StepConfig struct {
 	Model     string `json:"model"`
 	Reasoning string `json:"reasoning"`
-	// Scope of the review step (#90): ReviewFlagged (also "") or ReviewAll.
+	// Scope of the review step (#90, #181): ReviewDoubtful, ReviewFlagged
+	// (also "", a job from before #181) or ReviewAll.
 	Scope string `json:"scope,omitempty"`
 }
 
 // Review scopes.
 const (
-	ReviewFlagged = "flagged" // the cues the checks flagged, and 1 in reviewSample
-	ReviewAll     = "all"     // every cue
+	// ReviewDoubtful (#181, the default) reads only the cues whose flags need
+	// judgement: missing, untranslated, a glossary term, or a reading speed
+	// over reviewMaxCPS. A line too long or with too many lines is left to
+	// escalate; a cue slightly fast is not condensed for style.
+	ReviewDoubtful = "doubtful"
+	ReviewFlagged  = "flagged" // every cue the checks flagged, and 1 in reviewSample
+	ReviewAll      = "all"     // every cue
 )
 
 // reviewSample: with ReviewFlagged, 1 cue in this many is reviewed even when
 // no check flagged it, so a meaning error the checks can't see may be caught.
 const reviewSample = 20
+
+// reviewMaxCPS: with ReviewDoubtful, a reading-speed flag is reviewed only
+// above this speed (characters per second), where a viewer can't keep up;
+// below it, condensing the line is cosmetic.
+const reviewMaxCPS = 20
+
+// doubtfulShare is the percentage of cues the estimate expects ReviewDoubtful
+// to read (flags aren't known before the job; calibration corrects it).
+const doubtfulShare = 5
+
+// doubtful tells whether a cue's issues need the review with ReviewDoubtful.
+func doubtful(issues []string) bool {
+	for _, i := range issues {
+		switch {
+		case i == IssueMissing, i == IssueUntranslated, strings.HasPrefix(i, issueGlossary):
+			return true
+		case strings.HasPrefix(i, issueSpeed):
+			var cps int
+			if _, err := fmt.Sscanf(strings.TrimPrefix(i, issueSpeed), "%d", &cps); err == nil && cps > reviewMaxCPS {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // reviewNums lists the cues (1-based, of n) the review reads.
 func reviewNums(n int, flags []Flag, scope string) []int {
@@ -590,15 +631,26 @@ func reviewNums(n int, flags []Flag, scope string) []int {
 	}
 	flagged := map[int]bool{}
 	for _, f := range flags {
-		flagged[f.N] = true
+		flagged[f.N] = scope != ReviewDoubtful || doubtful(f.Issues)
 	}
 	var out []int
 	for i := 1; i <= n; i++ {
-		if flagged[i] || i%reviewSample == reviewSample/2 {
+		if flagged[i] || scope != ReviewDoubtful && i%reviewSample == reviewSample/2 {
 			out = append(out, i)
 		}
 	}
 	return out
+}
+
+// reviewedCues is how many cues of sent the estimate expects the review to read.
+func reviewedCues(sent int, scope string) int {
+	switch scope {
+	case ReviewAll:
+		return sent
+	case ReviewDoubtful:
+		return (sent*doubtfulShare + 99) / 100
+	}
+	return (sent*(100/6+100/reviewSample) + 99) / 100 // about 1 cue in 6 flagged, plus the sample
 }
 
 // StepEstimate is the expected size and cost of one step. Costs are -1 when
@@ -699,17 +751,18 @@ func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, mode
 			se.InputTokens = se.Requests*(prefix+bible+80) + sent // each chunk's cues are sent again
 			se.OutputTokens = out
 		case StepReview:
-			reviewed, reviewOut := len(us), out
-			if c.Scope != ReviewAll { // flags aren't known yet: about 1 cue in 6 flagged, plus the sample
-				reviewed = (len(us)*(100/6+100/reviewSample) + 99) / 100
-				reviewOut = out * reviewed / max(1, len(us))
-			}
+			reviewed := reviewedCues(len(us), c.Scope) // flags aren't known yet
+			reviewOut := out * reviewed / max(1, len(us))
 			se.Requests = (reviewed + reviewChunk - 1) / reviewChunk
 			se.InputTokens = se.Requests*(prefix+bible+250) + reviewOut
 			if c.Scope != ReviewAll { // no script: the rules, and each cue with its source and the line before
 				se.InputTokens = se.Requests*(tokens(subtitleRules(in.Work))+bible+250) + reviewOut + 2*sent*reviewed/max(1, len(us))
 			}
-			se.OutputTokens = reviewed*15/100*25 + 50*se.Requests // ~15 % of the reviewed cues corrected
+			fixed := 15 // % of the reviewed cues corrected
+			if c.Scope == ReviewDoubtful {
+				fixed = 50 // each of them was flagged for a reason
+			}
+			se.OutputTokens = reviewed*fixed/100*25 + 50*se.Requests
 		case StepEscalate:
 			se.Requests = 1 // at most: only when cues still break a rule; no script prefix
 			se.InputTokens = tokens(subtitleRules(in.Work)) + bible + len(us)*2/100*60
@@ -724,11 +777,7 @@ func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, mode
 			case StepTranslate:
 				cues = min(len(us), translateChunk)
 			case StepReview:
-				reviewed := se.Requests * reviewChunk
-				if c.Scope != ReviewAll {
-					reviewed = (len(us)*(100/6+100/reviewSample) + 99) / 100
-				}
-				cues = min(reviewed, len(us), reviewChunk)
+				cues = min(reviewedCues(len(us), c.Scope), reviewChunk)
 			case StepEscalate:
 				cues = len(us) * 2 / 100
 			}

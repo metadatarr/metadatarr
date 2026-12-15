@@ -41,7 +41,7 @@ type Config struct {
 	Reasoning     map[string]string
 	WebSearch     bool
 	WebMaxResults int
-	// ReviewScope of the subtitle review step: ReviewFlagged ("") or ReviewAll.
+	// ReviewScope of the subtitle review step: ReviewDoubtful, ReviewFlagged ("") or ReviewAll.
 	ReviewScope string
 	// Saver maps a subtitle step's case to the model it uses when its own
 	// setting is empty (the Saver mix, #90); nil: the subtitle model.
