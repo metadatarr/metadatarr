@@ -602,18 +602,19 @@ func reviewNums(n int, flags []Flag, scope string) []int {
 }
 
 // StepEstimate is the expected size and cost of one step. Costs are -1 when
-// the model's price is unknown; reasoning tokens are counted only through
-// calibration.
+// the model's price is unknown.
 type StepEstimate struct {
-	Step         string  `json:"step"`
-	Model        string  `json:"model"`
-	Reasoning    string  `json:"reasoning"`
-	Requests     int     `json:"requests"`
-	InputTokens  int     `json:"input_tokens"`
-	CachedTokens int     `json:"cached_tokens"`
-	OutputTokens int     `json:"output_tokens"`
-	Cost         float64 `json:"cost"`
-	BatchCost    float64 `json:"batch_cost"`
+	Step         string `json:"step"`
+	Model        string `json:"model"`
+	Reasoning    string `json:"reasoning"`
+	Requests     int    `json:"requests"`
+	InputTokens  int    `json:"input_tokens"`
+	CachedTokens int    `json:"cached_tokens"`
+	OutputTokens int    `json:"output_tokens"`
+	// ReasoningTokens is the part of OutputTokens expected to be reasoning.
+	ReasoningTokens int     `json:"reasoning_tokens"`
+	Cost            float64 `json:"cost"`
+	BatchCost       float64 `json:"batch_cost"`
 	// HasBatch: the model has a batch variant (else batch costs the same).
 	HasBatch bool `json:"has_batch"`
 	// Reused: a bible made earlier (another episode of the show) is reused.
@@ -640,6 +641,28 @@ type JobEstimate struct {
 	BatchCost float64        `json:"batch_cost"`
 	// Cached: the same translation was made before and costs nothing.
 	Cached bool `json:"cached"`
+}
+
+// reasoningTokens is what one request of step is expected to spend
+// reasoning at effort, for cues sent (reasoning tokens are billed as
+// output). Measured on real jobs: a review at "low" spent 130 to 170 a cue
+// (DeepSeek V4.1 Flash, 184 cues), a translate retry at "low" about 120.
+// It stops at the request's room (16k answer + 16k reasoning).
+func reasoningTokens(step, effort string, cues int) int {
+	if effort == "none" {
+		return 0
+	}
+	perCue, flat := 150, 6000 // medium, or the model's default
+	switch effort {
+	case "low":
+		perCue, flat = 120, 3000
+	case "high":
+		perCue, flat = 250, 12000
+	}
+	if step == StepPrepare {
+		return flat
+	}
+	return min(perCue*cues, 16000+reasoningRoom)
 }
 
 // estimate sizes a job; prices come from the model list (nil: unknown).
@@ -695,9 +718,27 @@ func estimate(in JobInput, steps map[string]StepConfig, reusedBible string, mode
 		if se.Requests > 1 {
 			se.CachedTokens = (se.Requests - 1) * prefix // the first request writes the cache
 		}
+		if se.Requests > 0 {
+			cues := 0 // cues sent per request
+			switch st {
+			case StepTranslate:
+				cues = min(len(us), translateChunk)
+			case StepReview:
+				reviewed := se.Requests * reviewChunk
+				if c.Scope != ReviewAll {
+					reviewed = (len(us)*(100/6+100/reviewSample) + 99) / 100
+				}
+				cues = min(reviewed, len(us), reviewChunk)
+			case StepEscalate:
+				cues = len(us) * 2 / 100
+			}
+			se.ReasoningTokens = se.Requests * reasoningTokens(st, c.Reasoning, cues)
+			se.OutputTokens += se.ReasoningTokens
+		}
 		if k, ok := cal[st+"/"+c.Model]; ok {
 			se.InputTokens, se.CachedTokens = int(float64(se.InputTokens)*k.In), int(float64(se.CachedTokens)*k.In)
 			se.OutputTokens, se.Calibrated = int(float64(se.OutputTokens)*k.Out), k.Jobs
+			se.ReasoningTokens = int(float64(se.ReasoningTokens) * k.Out)
 		}
 		se.Cost, se.BatchCost = -1, -1
 		for _, m := range models {

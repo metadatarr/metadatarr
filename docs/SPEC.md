@@ -891,7 +891,11 @@ the source of an **AI translation** (#20).
     on top of its answer (a review with reasoning medium on Haiku 5.5 spent
     all of 16k thinking and answered nothing). An answer cut off by the limit
     (finish reason `length`, or the provider's own, e.g. Anthropic's
-    `max_tokens`) is retried with 16k more again.
+    `max_tokens`) is retried with 16k more again. One cut off **before any
+    text** (all reasoning) is also retried one reasoning step lower (#178:
+    high → medium → low → none, the model's default → low): a real review
+    at `low` with DeepSeek V4.1 Flash spent all 32k thinking, then 24k on an
+    identical retry. The budget itself was not cut: it is unchanged since #52.
     **Prices** follow the model list's `overrides`: a request of
     `min_prompt_tokens` or more (cache included) is priced at the override
     (e.g. Haiku 5.5: 5× from 100,000 prompt tokens), in estimates (per
@@ -1369,9 +1373,13 @@ checks.
   `ai_batches`; `ai_bibles`). The worker starts with the server and picks up
   running jobs and submitted batches after a restart; a "now" request cut off
   by a stop is sent again.
-- **Estimate.** From the texts (about 3.5 characters a token), then
-  **calibrated** per step and model on the last 10 jobs that finished with no
-  failed or retried request (at least 3 of them per step and model): their real
+- **Estimate.** From the texts (about 3.5 characters a token), with
+  **reasoning tokens** counted as output when a step's reasoning isn't `none`
+  (#178): per cue sent, 120 at `low`, 150 at `medium` or the model's default,
+  250 at `high`, at most 32k a request; prepare 3k, 6k or 12k. Then
+  **calibrated** per step and model on the last 10 finished jobs, retried or
+  failed requests included (retries are part of the real cost; at least 3 jobs
+  per step and model): their real
   input and output tokens (retries and reasoning included) against what the
   estimate said for them, as factors kept between 0.5 and 5. The studio marks
   calibrated steps with ✓.
