@@ -30,3 +30,28 @@ func TestMatchSubtitle(t *testing.T) {
 		t.Errorf("pairs not sent: %s", user)
 	}
 }
+
+// #203: a model that thinks anyway and is cut off before answering gets room
+// on the second try; the check itself asks for no reasoning.
+func TestCheckSubtitleCutOff(t *testing.T) {
+	t.Parallel()
+	e := newService(t)
+	calls := 0
+	e.f.Reply = func(req ai.ChatRequest) aitest.Answer {
+		calls++
+		if calls == 1 {
+			return aitest.Answer{FinishReason: "length", ReasoningTokens: 150, CompletionTokens: 150}
+		}
+		return aitest.Answer{Text: `{"verdict":"match","confidence":0.97,"reason":"ok","bad":[]}`}
+	}
+	pairs := []ai.CheckPair{{Reference: "Hello", Line: "Bonjour", HasLine: true}}
+	v, err := e.svc.CheckSubtitle(context.Background(), "en", "fr", pairs)
+	if err != nil || v.Kind != ai.VerdictMatch || v.Confidence != 0.97 {
+		t.Fatalf("verdict = %+v, %v", v, err)
+	}
+	chats := e.f.Chats()
+	if len(chats) != 2 || chats[0].MaxTokens != 150 || chats[1].MaxTokens != 4000 ||
+		chats[0].Reasoning == nil || chats[0].Reasoning.Effort != "none" {
+		t.Errorf("requests = %+v", chats)
+	}
+}

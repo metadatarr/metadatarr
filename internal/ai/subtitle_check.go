@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// checkRetryTokens is the AI check's room when its first answer was cut off.
+const checkRetryTokens = 4000
+
 // CheckPair is a reference line and the subtitle line timed against it, with
 // GapMS the subtitle's start minus the reference's (Line "" when none).
 type CheckPair struct {
@@ -55,7 +58,9 @@ func checkRequest(pairs []CheckPair, from, to, model string) ChatRequest {
 		}
 		fmt.Fprintf(&b, "\n%d|%s|%s|%s", i, clip(p.Reference), line, gap)
 	}
-	return ChatRequest{Model: model, Temperature: ptr(0.0), MaxTokens: 150,
+	// No reasoning: the answer is a short verdict, and a model that thinks by
+	// default spent all 150 tokens thinking and answered nothing (#203).
+	return ChatRequest{Model: model, Temperature: ptr(0.0), MaxTokens: 150, Reasoning: &Reasoning{Effort: "none"},
 		Messages: []Message{{Role: "user", Content: b.String()}}}
 }
 
@@ -109,6 +114,10 @@ func (s *Service) CheckSubtitle(ctx context.Context, from, to string, pairs []Ch
 		if v, ok := parseVerdict(res.Text, len(pairs)); ok {
 			v.Model, v.Cost = cmp.Or(res.Model, model), cost
 			return v, nil
+		}
+		if res.FinishReason == "length" || res.FinishReason == "max_tokens" {
+			// Cut off (a model that thinks anyway): room to think and answer.
+			req.MaxTokens = checkRetryTokens
 		}
 	}
 	return Verdict{Cost: cost}, &AnswerError{"the model's AI check answer was invalid twice: try again or pick another model"}

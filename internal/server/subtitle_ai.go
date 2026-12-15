@@ -365,9 +365,10 @@ func (s *Server) jobDraft(ctx context.Context, j ai.Job) (string, string, error)
 	if err := s.subtitles.Create(ctx, &d); err != nil {
 		return "", "", err
 	}
+	d.AIScore = -1 // not checked yet (the column's default)
 	note := s.scoreTranslation(ctx, j, &d)
 	if p.AutoWrite {
-		if n := s.autoWriteTranslation(ctx, j, &d); n != "" {
+		if n := s.autoWriteTranslation(ctx, j, &d, note); n != "" {
 			note = n
 		}
 	}
@@ -409,10 +410,14 @@ func (s *Server) scoreTranslation(ctx context.Context, j ai.Job, d *subtitles.Dr
 // auto_write when its AI checks score (scoreTranslation) reaches the minimum;
 // otherwise, or when Plex refuses, the draft waits in Review as usual. It
 // answers the job log's line on it.
-func (s *Server) autoWriteTranslation(ctx context.Context, j ai.Job, d *subtitles.Draft) string {
+// why is scoreTranslation's line when the check could not run.
+func (s *Server) autoWriteTranslation(ctx context.Context, j ai.Job, d *subtitles.Draft, why string) string {
 	score, need := d.AIScore, s.aiChecksMin(ctx)
 	if score < 0 {
-		slog.Info("AI translation left for review: no AI checks score", "item", j.RatingKey, "job", j.ID)
+		slog.Info("AI translation left for review: no AI checks score", "item", j.RatingKey, "job", j.ID, "why", why)
+		if why != "" {
+			return "left for review: no AI checks score (" + why + ")"
+		}
 		return "left for review: no AI checks score"
 	}
 	if score < need {
