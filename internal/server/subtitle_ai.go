@@ -450,6 +450,63 @@ func (s *Server) autoWriteTranslation(ctx context.Context, j ai.Job, d *subtitle
 	return fmt.Sprintf("written to Plex: AI checks %d ≥ %d", score, need)
 }
 
+// failedCheckNote is the log line of a translation held back before #203: its
+// AI check had not answered (a model that thinks by default spent its 150
+// tokens thinking), but the line read as a score of 0.
+const failedCheckNote = "left for review: AI checks 0 < "
+
+// heldByFailedCheck lists the finished auto_write translations held back that
+// way, their draft still unwritten and unscored.
+func (s *Server) heldByFailedCheck(ctx context.Context) []ai.Job {
+	jobs, err := s.ai.Jobs(ctx, ai.JobReady, 5000)
+	if err != nil {
+		slog.Warn("held AI translations: list jobs", "err", err)
+		return nil
+	}
+	var out []ai.Job
+	for _, j := range jobs {
+		if j.Kind == ai.JobKindLab || j.DraftID == "" {
+			continue
+		}
+		full, err := s.ai.GetJob(ctx, j.ID)
+		if err != nil || len(full.Log) == 0 || !strings.HasPrefix(full.Log[len(full.Log)-1].Msg, failedCheckNote) {
+			continue
+		}
+		var p jobPayload
+		if json.Unmarshal(full.Payload, &p) != nil || !p.AutoWrite {
+			continue
+		}
+		if d, err := s.subtitles.Get(ctx, j.RatingKey, j.DraftID); err != nil || d.SavedAt != "" || d.AIScore >= 0 {
+			continue
+		}
+		out = append(out, full)
+	}
+	return out
+}
+
+// recheckHeld runs the AI check of each held translation again, once, and
+// writes those that reach the minimum to Plex as their plan's Start asked
+// (#203; the job log says what became of it).
+func (s *Server) recheckHeld(ctx context.Context, jobs []ai.Job) {
+	slog.Info("AI translations held by a failed AI check: checking again", "jobs", len(jobs))
+	written := 0
+	for _, j := range jobs {
+		d, err := s.subtitles.Get(ctx, j.RatingKey, j.DraftID)
+		if err != nil || d.SavedAt != "" {
+			continue
+		}
+		note := s.scoreTranslation(ctx, j, &d)
+		n := s.autoWriteTranslation(ctx, j, &d, note)
+		if strings.HasPrefix(n, "written to Plex") {
+			written++
+		}
+		if err := s.ai.AddJobLog(ctx, j.ID, "checked again (#203): "+n); err != nil {
+			slog.Error("held AI translation: log", "job", j.ID, "err", err)
+		}
+	}
+	slog.Info("AI translations held by a failed AI check: done", "jobs", len(jobs), "written", written)
+}
+
 // matchPairs picks up to ai.MatchSample cues aligned with a reference cue,
 // evenly spread over the subtitle (indexes into d.Cues).
 func matchPairs(d subtitles.Draft, rep subtitles.Report) ([]ai.MatchPair, []int) {

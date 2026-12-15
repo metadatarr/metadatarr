@@ -41,7 +41,8 @@ spec §8 "AI checks score"): a Find subtitles run set to "Write good matches to 
 (`internal/server/subtitle_batch.go`, `mode: "ai_checks"`) uploads each subtitle scoring 85 or
 more, the plan's Start being the confirmation; the iOS app (`metadatarr/metadatarr-ios`) does the same. AI translations started from the list's plan with `auto_write` (#119, `internal/server/subtitle_ai.go`
 `autoWriteTranslation`) are uploaded the same way when their AI checks score (share of unflagged lines)
-reaches that minimum. Do not add other writes unless an issue asks for it.
+reaches that minimum; those held before #203 by an AI check that never answered are checked again once at
+start-up and written the same way (#205, `recheckHeld`). Do not add other writes unless an issue asks for it.
 
 ## Layout
 

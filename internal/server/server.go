@@ -111,6 +111,9 @@ func New(ui fs.FS, d Deps) http.Handler {
 	if s.ai != nil {
 		s.ai.OnJobReady = s.jobDraft
 		s.ai.StartJobs(context.Background())
+		if held := s.heldByFailedCheck(context.Background()); len(held) > 0 {
+			go s.recheckHeld(context.Background(), held)
+		}
 	}
 	if s.fetchImage == nil {
 		s.fetchImage = fetchProviderImage

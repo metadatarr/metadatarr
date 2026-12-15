@@ -1240,7 +1240,9 @@ the source of an **AI translation** (#20).
   is retried once, with 4,000 tokens when it was cut off (#203: DeepSeek V4.1
   Flash, the subtitle model's fallback, thinks by default and spent all 150
   tokens thinking). A translation whose check could not run waits in review,
-  its job log saying why (not a score of 0).
+  its job log saying why (not a score of 0). Translations held before that
+  fix (log "left for review: AI checks 0 < N", draft unscored, auto_write) are
+  checked again once at start-up and written when they reach the minimum (#205).
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
   tracks in 100 ms bins, FFT cross-correlation for each frame-rate ratio
   (1, 25/23.976, 24/23.976, 25/24 and their inverses), refined to 10 ms, then
