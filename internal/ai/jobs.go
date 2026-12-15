@@ -44,7 +44,8 @@ const (
 	reqDone      = "done"
 	reqFailed    = "failed"
 
-	// maxAttempts is how many times a request is tried before its job fails.
+	// maxAttempts is how many times a request is tried before its job fails
+	// (one more when the last try reasoned until the limit: see lastTry).
 	maxAttempts = 2
 	// reasoningRoom is the output tokens added for a request that reasons.
 	reasoningRoom = 16000
@@ -717,9 +718,10 @@ func room(c StepConfig) int {
 // for the job's log).
 func retrySpec(step string, c StepConfig, r JobRequest, sp spec) (spec, string) {
 	switch {
-	case step == StepTranslate && c.Reasoning == "none":
+	case step == StepTranslate && c.Reasoning == "none" && r.Reasoning == "none":
 		// A model that went wrong without thinking gets to think, with room for it
 		// (a real retry spent 12k reasoning tokens and had none left to answer).
+		// A retry that then thought until the limit is tried without (below).
 		sp.reasoning = "low"
 		sp.maxTokens = min(64000, sp.maxTokens+reasoningRoom)
 		return sp, ", reasoning low"
@@ -736,6 +738,17 @@ func retrySpec(step string, c StepConfig, r JobRequest, sp spec) (spec, string) 
 		return sp, fmt.Sprintf(", %d max tokens", sp.maxTokens)
 	}
 	return sp, ""
+}
+
+// lastTry says whether a failed request is not tried again, failing its job.
+// A request that reasoned until max_tokens and wrote nothing on its last try
+// gets one more, one effort lower (#201: 3 of 62 translate retries at "low"
+// spent all 20k tokens thinking and failed their jobs).
+func lastTry(r JobRequest) bool {
+	if r.Attempt == maxAttempts && strings.HasPrefix(r.Error, errCutOffEmpty) && r.Reasoning != "none" {
+		return false
+	}
+	return r.Attempt >= maxAttempts
 }
 
 // lowerEffort is the reasoning effort one step below e ("" is the model's
@@ -938,7 +951,7 @@ func (s *Service) advance(ctx context.Context, j *Job) (bool, error) {
 		case reqPending, reqSubmitted:
 			done = false
 		case reqFailed:
-			if r.Attempt >= maxAttempts {
+			if lastTry(r) {
 				j.State, j.Error = JobFailed, fmt.Sprintf("%s, request %d: %s", j.Step, r.Chunk+1, r.Error)
 				j.logf(s.now(), "failed: %s", j.Error)
 				return true, s.saveJob(ctx, j)

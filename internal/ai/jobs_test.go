@@ -310,6 +310,36 @@ func TestJobRefusedBatchAndRetry(t *testing.T) {
 	}
 }
 
+// #201: a translate retry (at "low") that thinks until max_tokens and writes
+// nothing gets a third try without reasoning, instead of failing the job.
+func TestJobTranslateRetryCutOffThirdTry(t *testing.T) {
+	t.Parallel()
+	e := jobEnv(t)
+	ctx := context.Background()
+	tr := &aitest.Translator{Drop: []int{7}}
+	e.f.Reply = func(req ai.ChatRequest) aitest.Answer {
+		if req.Reasoning != nil && req.Reasoning.Effort == "low" && strings.Contains(req.Messages[len(req.Messages)-1].Content, "could not be used") {
+			return aitest.Answer{FinishReason: "length", ReasoningTokens: 20000}
+		}
+		return tr.Reply(req)
+	}
+	j, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeNow, Input: film()})
+	tick(t, e, 1)
+	j, reqs, _, _, err := e.svc.JobDetail(ctx, j.ID)
+	if err != nil || j.State != ai.JobReady {
+		t.Fatalf("job = %s %q %v\n%v", j.State, j.Error, err, j.Log)
+	}
+	var tries []string
+	for _, r := range reqs {
+		if r.Step == ai.StepTranslate && r.Chunk == 0 {
+			tries = append(tries, fmt.Sprintf("%d:%s:%s", r.Attempt, r.Reasoning, r.State))
+		}
+	}
+	if fmt.Sprint(tries) != "[1:none:failed 2:low:failed 3:none:done]" {
+		t.Errorf("tries of the first chunk = %v", tries)
+	}
+}
+
 func TestJobFailsAfterTwoBadAnswers(t *testing.T) {
 	t.Parallel()
 	e := jobEnv(t)

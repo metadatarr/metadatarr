@@ -877,7 +877,10 @@ the source of an **AI translation** (#20).
        shifted ones < 0.3; windows of cues of about one length are skipped).
        A translate retry runs with reasoning `low` when the step's is `none`,
        with 16k more output tokens for it (a real retry spent 12k reasoning
-       and had none left to answer).
+       and had none left to answer). A retry that reasons until its token
+       limit and writes nothing gets a third try, one effort lower (`low` →
+       `none`), instead of failing the job (#201: 3 of 62 retries at `low` on
+       DeepSeek V4.1 Flash spent all 20k tokens thinking).
        On the last try shifted lines are kept, and the review realigns them.
     3. **checks** (Go, free): at most 2 lines of 42 characters, about 17
        characters per second (from the reference's durations) unless the
