@@ -28,15 +28,6 @@ type CallCounts struct {
 	Retried int `json:"retried"` // failed ones tried again
 }
 
-func (c *CallCounts) add(o CallCounts) {
-	c.Waiting += o.Waiting
-	c.Sending += o.Sending
-	c.InBatch += o.InBatch
-	c.Done += o.Done
-	c.Failed += o.Failed
-	c.Retried += o.Retried
-}
-
 // StepCalls is one step of the pipeline in the calls panel.
 type StepCalls struct {
 	Step  string `json:"step"`
@@ -335,7 +326,7 @@ func (s *Service) calls(ctx context.Context, jobs []Job, where string, arg any) 
 	defer func() { _ = brows.Close() }()
 	for brows.Next() {
 		var b BatchCalls
-		if err := brows.Scan(&b.ID, &b.Model, &b.State, &b.Provider, &b.Requests, &b.JobBatch.Cost, &b.SubmittedAt, &b.FinishedAt,
+		if err := brows.Scan(&b.ID, &b.Model, &b.State, &b.Provider, &b.Requests, &b.Cost, &b.SubmittedAt, &b.FinishedAt,
 			&b.CheckedAt, &b.ProgressAt, &b.Done, &b.Failed, &b.ExpiresAt, &b.Mine); err != nil {
 			return out, err
 		}
