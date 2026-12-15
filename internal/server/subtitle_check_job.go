@@ -67,6 +67,10 @@ func (s *Server) handleStartCheckJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `body must be {"keys": ["…"]} (1 to 5000 items)`)
 		return
 	}
+	if body.Keys = s.dropIgnored(r.Context(), body.Keys); len(body.Keys) == 0 {
+		writeError(w, http.StatusBadRequest, "every one of these items is ignored")
+		return
+	}
 	if !s.aiReady(r.Context()) {
 		writeError(w, http.StatusConflict, "AI is not set up for subtitles: add an OpenRouter key and a subtitle model in Settings")
 		return

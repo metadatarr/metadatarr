@@ -557,7 +557,7 @@
 				<input type="checkbox" checked={skipAudioSetting.value === 'on'} disabled={skipAudioSetting.read_only}
 					onchange={(e) => save({ subtitle_skip_audio: e.currentTarget.checked ? 'on' : 'off' }, 'Setting saved')} />
 				<span><b>Skip videos whose audio is already in the library language</b>
-					<span class="block text-xs text-muted">No need to look for subtitles when you can already hear the language. These videos leave the list's Needs attention filter and Find subtitles. They stay in the list under Skipped. Only videos that would need attention are skipped; a subtitle already in sync stays as it is. A video with several audio tracks counts if one of them is in that language.</span>
+					<span class="block text-xs text-muted">No need to look for subtitles when you can already hear the language. These videos leave the list's Needs attention filter and Find subtitles. They stay in the list under Ignored. Only videos that would need attention are skipped; a subtitle already in sync stays as it is. A video with several audio tracks counts if one of them is in that language.</span>
 					{#if skipAudioSetting.read_only}<span class="block text-xs text-muted">Set by {skipAudioSetting.env}.</span>{/if}</span>
 			</label>
 		</section>

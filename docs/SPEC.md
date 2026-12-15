@@ -51,9 +51,23 @@ the background sync measure never write. The writes (all listed under
 (`METADATARR_SUBTITLE_SKIP_AUDIO`, off by default) skips a video with an audio
 track in its library's language: its row state is `skipped_audio`, outside the
 list's "Needs attention" filter and Find subtitles, and not sync-measured; the
-list shows it under "Skipped". Only rows that would need attention
+list shows it under "Ignored" (#195; formerly "Skipped"). Only rows that would need attention
 are skipped: a subtitle in sync or validated, forced-only, work in flight
 and a waiting draft keep their state.
+
+**Ignoring a show or a movie** (#195, storyboard 15): **Ignore…** in the
+list's selection bar (after a confirmation, with Undo in a toast) or the
+"Subtitles for this show/movie" box on its page ignores a show or a movie for
+subtitles (table `subtitle_ignores`, Metadatarr only, nothing written to Plex).
+A show is ignored whole, its episodes added later too; an episode or a season
+page says "Ignored with the show". Its rows get the state `ignored` (work in
+flight and a waiting draft keep theirs): out of every filter but *Ignored* and
+*All*, out of the counts and the in-sync bar ("N items · ⊘ M ignored"), left out
+by Find subtitles, the AI check job and Re-check, and not sync-measured. The
+*Ignored* filter (formerly *Skipped*) lists them with the rows the audio
+setting skips ("Ignored · French audio"); Stop ignoring there or on the page
+undoes it. Routes: `GET`/`PUT`/`DELETE /api/items/{key}/ignore`, `POST
+/api/subtitles/ignore` `{"keys": […], "ignore": true|false}`.
 
 **Subtitles go through the Plex API, with no media mount** (#105): Plex
 accepts uploads, serves sidecar subtitles as SRT, and answers `Range`
@@ -667,7 +681,7 @@ the source of an **AI translation** (#20).
   movie and episode in one list with **filters** ("Needs attention" by default:
   no subtitle, out of sync, not measured; then *No subtitle*, *Out of sync*,
   *Not measured*, *In progress*, *Waiting for review*, *In sync*, *No
-  reference*, *Forced only*, *Skipped* and *All*, each with its count; a filter
+  reference*, *Forced only*, *Ignored* (#195) and *All*, each with its count; a filter
   with nothing in it is hidden), a library, audio language and search filter,
   and a bar of the rows in sync. It replaces the former To do list and All
   tracks: `/subtitles/all` redirects to it, its tab becoming the filter. One

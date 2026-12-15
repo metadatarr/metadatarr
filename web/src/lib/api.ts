@@ -746,6 +746,7 @@ export type SyncCheck = {
 };
 export type SubtitleOverviewRow = {
 	rating_key: string;
+	ignored_at?: string; // when the user ignored its show or movie (#195)
 	type: 'movie' | 'episode';
 	title: string;
 	year: number;
@@ -804,6 +805,7 @@ export type SubtitleState =
 	| 'missing'
 	| 'missing_audio'
 	| 'skipped_audio' // the audio is in the library language and the setting skips such videos (#145)
+	| 'ignored' // the user ignores its show or movie for subtitles (#195)
 	| 'missing_no_ref' // no subtitle, and no readable text track to time one against
 	| 'desync'
 	| 'unchecked'
@@ -907,3 +909,15 @@ export type PGSText = {
 export const subtitlesHref = (key: string, lang: string, draft?: string, extra?: Record<string, string>) =>
 	`/items/${key}?tab=subtitles&lang=${encodeURIComponent(lang)}${draft ? `&draft=${encodeURIComponent(draft)}` : ''}${
 		extra ? Object.entries(extra).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('') : ''}`;
+
+// Whether an item is ignored for subtitles (#195): its own ignore, or its show's (by_show).
+export type ItemIgnore = {
+	ignored: boolean;
+	ignored_at: string;
+	by_show: boolean;
+	owner: { rating_key: string; title: string; type: string };
+};
+
+// "15 Dec": a short date for an ignore.
+export const shortDate = (iso: string) =>
+	iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';

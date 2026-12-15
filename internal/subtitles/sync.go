@@ -120,6 +120,8 @@ type OverviewRow struct {
 	// Validated is how the subtitle was validated without a reference ("auto",
 	// "manual"; "" = not validated): only while the checked track is the one validated.
 	Validated string `json:"validated,omitempty"`
+	// IgnoredAt is when the user ignored the row's show or movie (#195; "": not ignored).
+	IgnoredAt string `json:"ignored_at,omitempty"`
 	// State is the row's status (a State… constant), set by SetState.
 	State string `json:"state"`
 	// Work is what Metadatarr is doing, or has ready, for the row (nil: nothing).
@@ -133,6 +135,7 @@ type OverviewRow struct {
 const (
 	StateMissing      = "missing"
 	StateSkippedAudio = "skipped_audio"  // the audio is in the library language and the user skips such videos (#145)
+	StateIgnored      = "ignored"        // the user ignores its show or movie for subtitles (#195)
 	StateMissingAudio = "missing_audio"  // no subtitle, but the audio is in the language: a warning
 	StateMissingNoRef = "missing_no_ref" // no subtitle, and no readable text track to time one against
 	StateDesync       = "desync"
@@ -226,6 +229,23 @@ func (r *OverviewRow) SkipAudio() {
 		if slices.Contains(r.Audio, r.Lang) {
 			r.State = StateSkippedAudio
 		}
+	}
+}
+
+// Owner is the rating key an ignore is set on: an episode's show, else the item itself.
+func (r *OverviewRow) Owner() string {
+	if r.ShowKey != "" {
+		return r.ShowKey
+	}
+	return r.RatingKey
+}
+
+// Ignore marks the row ignored (#195), whatever its subtitle state, except
+// work in flight: a running job or a draft waiting for review keeps its state.
+func (r *OverviewRow) Ignore(at string) {
+	r.IgnoredAt = at
+	if r.State != StateInProgress && r.State != StateReady {
+		r.State = StateIgnored
 	}
 }
 

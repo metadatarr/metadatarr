@@ -19,6 +19,7 @@
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 	import SubtitleStudio from '#lib/components/SubtitleStudio.svelte';
 	import AIPresetBox from '#lib/components/AIPresetBox.svelte';
+	import IgnoreBox from '#lib/components/IgnoreBox.svelte';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 
@@ -247,6 +248,7 @@
 {/if}
 
 {#if tabbed && tab === 'subtitles'}
+	<IgnoreBox itemKey={item.rating_key} type={item.type} title={item.title} lang={item.target_language} />
 	{#key subLang}<SubtitleStudio itemKey={item.rating_key} lang={subLang} />{/key}
 {/if}
 
@@ -278,6 +280,9 @@
 		</div>
 	{/if}
 </section>
+{#if item.type === 'show' || item.type === 'season'}
+	<IgnoreBox itemKey={item.rating_key} type={item.type} title={item.title} lang={item.target_language} />
+{/if}
 {#if (item.type === 'show' || item.type === 'movie') && aiStatus?.configured}
 	<AIPresetBox itemKey={item.rating_key} type={item.type} />
 {/if}

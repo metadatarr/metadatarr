@@ -45,6 +45,10 @@ func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow,
 	if err != nil {
 		return nil, 0, err
 	}
+	ignores, err := s.subtitles.Ignores(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	for i := range rows {
 		if c, ok := aiChecks[rows[i].RatingKey+"/"+rows[i].Lang]; ok && rows[i].Check != nil && rows[i].Check.StreamID == c.StreamID {
 			rows[i].AICheck = &c
@@ -57,6 +61,9 @@ func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow,
 		rows[i].SetState(threshold)
 		if skipAudio {
 			rows[i].SkipAudio()
+		}
+		if g, ok := ignores[rows[i].Owner()]; ok {
+			rows[i].Ignore(g.IgnoredAt)
 		}
 	}
 	return rows, threshold, nil
@@ -223,6 +230,7 @@ func (s *Server) handleRecheckSubtitles(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, `body must be {"keys": ["…"]} (1 to 2000)`)
 		return
 	}
+	body.Keys = s.dropIgnored(r.Context(), body.Keys)
 	q := &s.recheck
 	q.mu.Lock()
 	for _, k := range body.Keys {
