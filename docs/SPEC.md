@@ -1235,8 +1235,12 @@ the source of an **AI translation** (#20).
   in `ai_checks` mode (#94). The AI check is the iOS prompt: 10 consecutive
   reference lines (with letters) around 15 %, 50 % and 85 % of the reference,
   each with the draft line aligned with it and the gap, one user message
-  (`index|reference|line|gap`), `max_tokens` 150, temperature 0, answer
-  `{"verdict", "confidence", "reason", "bad"}`; an invalid answer is retried once.
+  (`index|reference|line|gap`), `max_tokens` 150, temperature 0, reasoning
+  `none`, answer `{"verdict", "confidence", "reason", "bad"}`; an invalid answer
+  is retried once, with 4,000 tokens when it was cut off (#203: DeepSeek V4.1
+  Flash, the subtitle model's fallback, thinks by default and spent all 150
+  tokens thinking). A translation whose check could not run waits in review,
+  its job log saying why (not a score of 0).
 - **Alignment** (`internal/subtitles`, pure Go): speech activity of both
   tracks in 100 ms bins, FFT cross-correlation for each frame-rate ratio
   (1, 25/23.976, 24/23.976, 25/24 and their inverses), refined to 10 ms, then

@@ -11,7 +11,7 @@ func TestCheckRequestAndVerdict(t *testing.T) {
 		{Reference: "Bye"},
 	}, "en", "fr", "m")
 	text := req.Messages[0].Content
-	if len(req.Messages) != 1 || req.Messages[0].Role != "user" || req.MaxTokens != 150 ||
+	if len(req.Messages) != 1 || req.Messages[0].Role != "user" || req.MaxTokens != 150 || req.Reasoning == nil || req.Reasoning.Effort != "none" ||
 		!strings.HasSuffix(text, "\n0|Hello there|Bonjour|-1.2s\n1|Bye|-|none") || !strings.HasPrefix(text, "Subtitle check. Each line: index|en line|fr line") {
 		t.Errorf("request = %+v", req)
 	}

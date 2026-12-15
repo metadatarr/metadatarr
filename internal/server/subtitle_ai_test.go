@@ -568,6 +568,19 @@ func TestJobOutcome(t *testing.T) {
 		hv.ChecksScore == nil || *hv.ChecksScore >= hv.ChecksMin {
 		t.Errorf("held: %+v", hv)
 	}
+	// #203: a check that never answers (cut off twice) holds the draft with
+	// its reason, not as a score of 0.
+	e.ai.Reply = func(req ai.ChatRequest) aitest.Answer {
+		if strings.HasPrefix(req.Messages[0].Content, "Subtitle check.") {
+			return aitest.Answer{FinishReason: "length"}
+		}
+		return fakeSubtitleModel(req)
+	}
+	failed, _ := e.translate(`{"lang":"fr","reference":11,"mode":"now","regenerate":true,"auto_write":true}`)
+	if fv := detail(failed.ID); fv.Outcome != "in_review" || fv.ChecksScore != nil ||
+		!strings.HasPrefix(fv.Log[len(fv.Log)-1].Msg, "left for review: no AI checks score (AI checks failed: ") {
+		t.Errorf("check failed: %+v", fv)
+	}
 	e.ai.Reply = fakeSubtitleModel
 
 	// Written by you from Review, then a rejected draft.
