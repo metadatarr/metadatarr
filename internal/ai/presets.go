@@ -53,7 +53,7 @@ const (
 	PresetBestQuality = "Best quality"
 
 	// presetCheapModel runs every step of Low cost.
-	presetCheapModel = "deepseek/deepseek-v4.1-flash"
+	presetCheapModel = "deepseek/deepseek-v4.1-flash-1214"
 )
 
 var reasoningLevels = []string{"", "none", "low", "medium", "high"}
