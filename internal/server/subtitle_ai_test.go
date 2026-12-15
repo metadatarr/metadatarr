@@ -105,14 +105,28 @@ func TestSubtitleStudioAI(t *testing.T) {
 		len(est.Estimate.Steps) != 4 || est.Estimate.Cost <= 0 || len(e.ai.Chats()) != 0 {
 		t.Fatalf("estimate = %d %+v, chats %d", r.Code, est, len(e.ai.Chats()))
 	}
-	// The default mode is the Batch API, unless ai_subtitle_batch is off (#102).
+	// The default mode is the Batch API, unless the item's preset runs at once (#102, #180).
 	if est.Mode != ai.ModeBatch {
 		t.Errorf("default mode = %q, want batch", est.Mode)
 	}
-	e.do(http.MethodPut, "/api/settings", `{"ai_subtitle_batch":"off"}`)
+	var presets struct {
+		Presets []ai.Preset `json:"presets"`
+	}
+	e.do(http.MethodGet, "/api/ai/presets", "").decode(t, &presets)
+	var balanced ai.Preset
+	for _, p := range presets.Presets {
+		if p.IsDefault {
+			balanced = p
+		}
+	}
+	balanced.Batch = false
+	pbody, _ := json.Marshal(balanced)
+	if r := e.do(http.MethodPut, fmt.Sprintf("/api/ai/presets/%d", balanced.ID), string(pbody)); r.Code != http.StatusOK {
+		t.Fatalf("update preset = %d %s", r.Code, r.Body)
+	}
 	e.do(http.MethodGet, "/api/items/101/subtitles/translate?lang=fr", "").decode(t, &est)
 	if est.Mode != ai.ModeNow {
-		t.Errorf("mode with ai_subtitle_batch off = %q, want now", est.Mode)
+		t.Errorf("mode with the preset's Batch API off = %q, want now", est.Mode)
 	}
 
 	// Translate: a job, then a draft with the reference's timing, labelled as AI.

@@ -15,7 +15,6 @@ import (
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/checks"
-	"github.com/metadatarr/metadatarr/internal/settings"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
@@ -182,22 +181,49 @@ func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	e, err := s.ai.EstimateJob(r.Context(), s.jobInput(r.Context(), st, src, lang))
+	presetID, _ := strconv.ParseInt(r.URL.Query().Get("preset"), 10, 64)
+	ps, err := s.itemPreset(r.Context(), st, presetID)
+	if err != nil {
+		jobPresetError(w, err)
+		return
+	}
+	e, err := s.ai.EstimateSteps(r.Context(), s.jobInput(r.Context(), st, src, lang), ps.steps, false)
 	if err != nil {
 		aiError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"estimate": e, "reference_id": src.refID, "reference_lang": src.refLang,
-		"merged_from": src.mergedFrom, "lyrics": src.lyricCount(), "mode": s.translateMode(r.Context())})
+		"merged_from": src.mergedFrom, "lyrics": src.lyricCount(), "mode": ps.preset.Mode(),
+		"preset": map[string]any{"id": ps.preset.ID, "name": ps.preset.Name, "own": ps.own, "chosen": ps.chosen,
+			"steps": ps.steps, "owner": ps.owner}})
 }
 
-// translateMode is the default mode of a translation job: batch unless the
-// setting ai_subtitle_batch is off (#102).
-func (s *Server) translateMode(ctx context.Context) string {
-	if v, err := s.settings.Get(ctx, settings.KeyAISubtitleBatch); err == nil && v == "off" {
-		return ai.ModeNow
+// jobPreset is the preset an item's translation runs with, and its steps today.
+type jobPreset struct {
+	preset ai.Preset
+	steps  map[string]ai.StepConfig
+	own    bool              // the show's or film's own (not the default)
+	chosen bool              // picked for this job (the plan's override)
+	owner  map[string]string // the show or film whose preset it is
+}
+
+// itemPreset resolves the preset of an item's translation (#180): id > 0 is
+// the plan's choice for this job, else the show's or film's, else the default.
+func (s *Server) itemPreset(ctx context.Context, st *studio, id int64) (jobPreset, error) {
+	key, title, typ := presetOwner(st.item)
+	out := jobPreset{owner: map[string]string{"rating_key": key, "title": title, "type": typ}}
+	var err error
+	if id > 0 {
+		out.preset, err = s.ai.Preset(ctx, id)
+		out.chosen = true
+	} else {
+		out.preset, out.own, err = s.ai.ItemPreset(ctx, key)
 	}
-	return ai.ModeBatch
+	if err != nil {
+		return out, err
+	}
+	out.steps, err = s.ai.PresetSteps(ctx, out.preset)
+	return out, err
 }
 
 // jobPayload is what a translation job keeps to make its draft.
@@ -230,9 +256,12 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		AutoWrite  bool `json:"auto_write"`
 		// Batch groups the jobs one plan starts (#157): one job on the Jobs page.
 		Batch string `json:"batch"`
+		// Preset picked in the plan for this job (#180); 0 = the item's.
+		Preset int64 `json:"preset"`
 	}
 	err := json.NewDecoder(r.Body).Decode(&body)
-	body.Mode = cmp.Or(body.Mode, s.translateMode(r.Context()))
+	modeGiven := body.Mode != ""
+	body.Mode = cmp.Or(body.Mode, ai.ModeBatch) // checked here; "" is the preset's below
 	if err != nil || !langParam.MatchString(body.Lang) || (body.Mode != ai.ModeNow && body.Mode != ai.ModeBatch) || !batchParam.MatchString(body.Batch) {
 		writeError(w, http.StatusBadRequest, `body must be {"lang": "fr", "reference": 11, "mode": "now|batch", "regenerate": false, "batch": ""}`)
 		return
@@ -242,12 +271,20 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ctx := r.Context()
+	ps, err := s.itemPreset(ctx, st, body.Preset)
+	if err != nil {
+		jobPresetError(w, err)
+		return
+	}
+	if !modeGiven {
+		body.Mode = ps.preset.Mode()
+	}
 	src, apiErr := st.translationSource(ctx, body.Reference, body.Lang)
 	if apiErr == errTimingOnly && body.ReadImages {
 		x, apiErr := st.pgsStream(ctx, strconv.Itoa(src.refID))
 		if apiErr == nil {
 			apiErr = s.startPGSRead(st, x, false, func(ctx context.Context) {
-				if _, err := s.translateJob(ctx, st, src.refID, body.Lang, body.Mode, body.Regenerate, body.AutoWrite, body.Batch); err != nil {
+				if _, err := s.translateJob(ctx, st, src.refID, body.Lang, body.Mode, body.Regenerate, body.AutoWrite, body.Batch, ps); err != nil {
 					slog.Warn("translate after reading PGS text", "item", st.item.RatingKey, "err", err)
 				}
 			})
@@ -263,7 +300,7 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		writeError(w, apiErr.status, apiErr.msg)
 		return
 	}
-	j, err := s.createTranslateJob(ctx, st, src, body.Lang, body.Mode, body.Regenerate, body.AutoWrite, body.Batch)
+	j, err := s.createTranslateJob(ctx, st, src, body.Lang, body.Mode, body.Regenerate, body.AutoWrite, body.Batch, ps)
 	if err != nil {
 		aiError(w, err)
 		return
@@ -272,19 +309,20 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 }
 
 // translateJob starts the translation of the reference refID into lang.
-func (s *Server) translateJob(ctx context.Context, st *studio, refID int, lang, mode string, regenerate, autoWrite bool, batch string) (ai.Job, error) {
+func (s *Server) translateJob(ctx context.Context, st *studio, refID int, lang, mode string, regenerate, autoWrite bool, batch string, ps jobPreset) (ai.Job, error) {
 	src, apiErr := st.translationSource(ctx, refID, lang)
 	if apiErr != nil {
 		return ai.Job{}, apiErr
 	}
-	return s.createTranslateJob(ctx, st, src, lang, mode, regenerate, autoWrite, batch)
+	return s.createTranslateJob(ctx, st, src, lang, mode, regenerate, autoWrite, batch, ps)
 }
 
 // batchParam is a plan's batch id (#157): empty, or up to 64 letters, digits and dashes.
 var batchParam = regexp.MustCompile(`^[A-Za-z0-9-]{0,64}$`)
 
-func (s *Server) createTranslateJob(ctx context.Context, st *studio, src translationSrc, lang, mode string, regenerate, autoWrite bool, batch string) (ai.Job, error) {
+func (s *Server) createTranslateJob(ctx context.Context, st *studio, src translationSrc, lang, mode string, regenerate, autoWrite bool, batch string, ps jobPreset) (ai.Job, error) {
 	return s.ai.CreateJob(ctx, ai.NewJob{Title: jobTitle(st.item), Mode: mode, Regenerate: regenerate, Batch: batch,
+		Steps: ps.steps, Preset: ps.preset.Name,
 		Input:   s.jobInput(ctx, st, src, lang),
 		Payload: jobPayload{Reference: src.ref, Cues: src.cues, Lyrics: src.lyrics, MergedFrom: src.mergedFrom, AutoWrite: autoWrite}})
 }

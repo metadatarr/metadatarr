@@ -43,6 +43,8 @@ type Config struct {
 	WebMaxResults int
 	// ReviewScope of the subtitle review step: ReviewDoubtful, ReviewFlagged ("") or ReviewAll.
 	ReviewScope string
+	// Batch: a translation runs through the Batch API by default (ai_subtitle_batch).
+	Batch bool
 	// Saver maps a subtitle step's case to the model it uses when its own
 	// setting is empty (the Saver mix, #90); nil: the subtitle model.
 	Saver map[string]string

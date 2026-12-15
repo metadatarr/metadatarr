@@ -996,10 +996,12 @@ the source of an **AI translation** (#20).
   per season (its group row) and for every row shown. "✦ Translate with AI…"
   opens the plan sheet (as the list's), which first estimates each selected
   item, one at a time (`GET /api/items/{key}/subtitles/translate`, its default
-  reference; free, no AI call), then shows the total cost and the items
+  reference; free, no AI call), then shows one row per show or film with its
+  preset (changeable for this job) and cost, the total cost and the items
   skipped (e.g. no reference). On Start, each item gets a job (`POST
   …/subtitles/translate` `{"lang", "reference": 0, "read_images", "auto_write":
-  true}`; the `ai_subtitle_batch` setting picks the mode), and the page opens
+  true, "preset"}`; the item's AI translation preset, or the one picked in the plan
+  for this job (#180), picks the steps and the mode), and the page opens
   Jobs. **Written without a review** (#119): with `auto_write`, a finished
   translation whose AI checks score (#158: the same score as a download, below
   "AI checks score": its sync against the reference and the AI match check's
@@ -1510,13 +1512,37 @@ retried with backoff.
   | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `low`, translate `none`, review `low`, escalate `low` |
   | Saver mix (#90, as the iOS app) | `ai_subtitle_mix` / `METADATARR_AI_SUBTITLE_MIX` | `saver`: a step whose model is empty uses `anthropic/claude-sonnet-5.5` (prepare, review, escalate) or `anthropic/claude-haiku-5.5` (translate), and the subtitle model once that one leaves the model list; `custom`: the subtitle model |
   | Review scope (#90, #181) | `ai_subtitle_review_scope` / `METADATARR_AI_SUBTITLE_REVIEW_SCOPE` | `doubtful` (default): the doubtful cues only, errors fixed, no rewording; `flagged`: the cues the checks flagged and 1 in 20; `all`: every cue |
-  | Batch API by default (#102) | `ai_subtitle_batch` / `METADATARR_AI_SUBTITLE_BATCH` | `on`: a translation started without a mode (the plan sheet, the studio's default choice) runs through OpenRouter's Batch API; `off`: at once. Settings → AI then lists only models with a batch variant for the four steps |
+  | Batch API by default (#102) | `ai_subtitle_batch` / `METADATARR_AI_SUBTITLE_BATCH` | `on`: a translation runs through OpenRouter's Batch API; `off`: at once. Since #180 only seeds the Balanced preset, whose own Batch API choice then decides |
 
-  Settings → AI groups the subtitle translation (#102): the Saver mix or
-  "My own models" (under Saver the step pickers are greyed and show the mix's
-  model), "Run through the Batch API", the review scope, the Find subtitles AI
-  checks score, a link to the translation lab, and the models OpenRouter no
-  longer lists with the one used instead (`GET /api/ai/status` `replaced`).
+  **AI translation presets** (#180, storyboard page 14) replace these step
+  settings in the UI: a preset is a name, the model (or off) and reasoning of
+  each step, what the review reads (nothing = review off, `doubtful`, `flagged`,
+  `all`), escalate on or off, and the Batch API (table `ai_presets`). One is the
+  default. On first use three are made: **Low cost** (DeepSeek V4.1 Flash
+  prepares and translates, reasoning none, no review, no escalate), **Balanced**
+  (the default: the steps the settings above gave, so nothing changes) and
+  **Best quality** (Claude Sonnet 5.5 every step, reasoning medium/low/medium/medium,
+  every line reviewed, escalate). Settings → AI links to `/settings/presets`:
+  the presets as cards (cost of a 600-line episode, calibrated, batch or at once;
+  models; review; who uses it), New, Edit, Duplicate, Make default, Delete (not
+  the default; its shows go back to the default), and the shows and films with a
+  preset of their own. A show or a film is given a preset on its item page or
+  there (`ai_item_presets`); its seasons and episodes use the show's; any other
+  item uses the default. The AI translation plan groups its items by show or
+  film with their preset and cost, and a group's preset can be changed for that
+  job only. A job keeps the preset's name (`ai_jobs.preset`) and its steps as
+  they were at Start (a retry uses them); its page shows a chip per row that
+  opens those values. A model a preset names that OpenRouter no longer lists is
+  replaced as for the settings. The AI checks score that lets a translation go
+  to Plex (`subtitle_ai_checks_min`) stays one setting for every preset. Routes:
+  `GET/POST /api/ai/presets`, `PUT/DELETE /api/ai/presets/{id}`,
+  `GET/PUT /api/items/{key}/ai-preset` (`{"preset_id": 0}` = the default);
+  `GET/POST /api/items/{key}/subtitles/translate` take `preset` for the plan's choice
+  and answer the preset used.
+
+  Settings → AI keeps the Find subtitles AI checks score, a link to the
+  translation lab, and the models OpenRouter no longer lists with the one used
+  instead (`GET /api/ai/status` `replaced`).
 
   The dropdowns list the endpoint's models (`GET {base}/models`, cached in
   SQLite for 24 h, "Refresh list" reloads it) that fit the case: text cases

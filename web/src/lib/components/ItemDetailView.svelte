@@ -18,6 +18,7 @@
 	import PlexLink from '#lib/components/PlexLink.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 	import SubtitleStudio from '#lib/components/SubtitleStudio.svelte';
+	import AIPresetBox from '#lib/components/AIPresetBox.svelte';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 
@@ -277,6 +278,9 @@
 		</div>
 	{/if}
 </section>
+{#if (item.type === 'show' || item.type === 'movie') && aiStatus?.configured}
+	<AIPresetBox itemKey={item.rating_key} type={item.type} />
+{/if}
 
 {/if}
 

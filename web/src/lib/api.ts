@@ -515,8 +515,27 @@ export type SubtitleAIEstimate = {
 	reference_lang: string;
 	merged_from: number; // the reference's cue count when it was roll-up captions merged into lines, else 0
 	lyrics: number; // lines of song lyrics (♪) kept as they are: estimate.cues counts the others
-	mode: 'now' | 'batch'; // the default mode (setting ai_subtitle_batch)
+	mode: 'now' | 'batch'; // the default mode: the preset's Batch API (#180)
+	// The preset it is priced with (#180): the plan's choice, else the show's or film's, else the default.
+	preset?: { id: number; name: string; own: boolean; chosen: boolean; steps: AIPresetSteps; owner: { rating_key: string; title: string; type: string } };
 };
+
+// AI translation presets (#180, storyboard page 14).
+export type AIPresetSteps = Partial<Record<AIStep, AIStepConfig>>;
+export type AIPresetUse = { rating_key: string; title: string; type: string; preset_id: number };
+// Cost of a typical episode (600 lines): cost/batch_cost with the season bible made,
+// bible/bible_batch added for the first episode of a season.
+export type AIPresetEstimate = { cost: number; batch_cost: number; bible: number; bible_batch: number };
+export type AIPreset = {
+	id: number;
+	name: string;
+	is_default: boolean;
+	steps: AIPresetSteps;
+	batch: boolean;
+	used_by: AIPresetUse[];
+	estimate?: AIPresetEstimate;
+};
+export type ItemAIPreset = { preset: AIPreset; own_preset_id: number; owner: { rating_key: string; title: string; type: string }; estimate?: AIPresetEstimate };
 
 // AI translation jobs (#40).
 export type AIStep = 'prepare' | 'translate' | 'review' | 'escalate';
@@ -531,13 +550,14 @@ export type AIJob = {
 	state: 'running' | 'ready' | 'failed' | 'cancelled';
 	step: AIStep | 'ready';
 	title: string;
-	steps: Partial<Record<AIStep, { model: string; reasoning: string }>>;
+	steps: Partial<Record<AIStep, { model: string; reasoning: string; scope?: string }>>;
 	estimate: number;
 	cost: number; // spent: reported, or the batch's cost shared out
 	est_cost: number; // the same requests at the listed prices
 	error: string;
 	draft_id: string;
 	batch?: string; // jobs started together from one plan (#157)
+	preset?: string; // the preset it ran with (#180); steps hold its values at Start
 	// A finished translation (#138): where its subtitle is, read from its draft.
 	outcome?: 'uploaded' | 'in_review' | 'discarded';
 	written_by?: 'you' | 'ai_checks';
@@ -599,7 +619,7 @@ export type OtherJob = {
 };
 
 // Translation lab (#42): variants of the AI translation tried on a sample.
-export type AIStepConfig = { model: string; reasoning: string }; // model '' = off; reasoning '' = the model's default
+export type AIStepConfig = { model: string; reasoning: string; scope?: 'doubtful' | 'flagged' | 'all' }; // model '' = off; reasoning '' = the model's default
 export type LabVariant = { name: string; steps: Partial<Record<AIStep, AIStepConfig>>; job_id?: number; estimate?: SubtitleAIEstimate['estimate'] };
 export type LabRun = {
 	id: number;
