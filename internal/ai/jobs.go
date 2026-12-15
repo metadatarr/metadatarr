@@ -760,7 +760,7 @@ func (s *Service) buildStep(j Job) []spec {
 			part := nums[lo:min(lo+reviewChunk, len(nums))]
 			user := reviewMessage(j.Bible, part, out, j.Flags)
 			if scope != ReviewAll {
-				user = reviewPairsMessage(j.Input.Work, j.Bible, part, src, out, j.Flags)
+				user = reviewPairsMessage(j.Input.Work, j.Bible, part, src, out, j.Flags, scope)
 			}
 			specs = append(specs, spec{chunk: len(specs), nums: part, user: user, maxTokens: 16000 + room(j.Steps[StepReview])})
 		}

@@ -223,7 +223,7 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAIModelSubtitleReview,
 		Env:         "METADATARR_AI_MODEL_SUBTITLE_REVIEW",
-		Description: "Subtitle translation, review step: reviews the draft against the script and returns corrections only, on the cues the checks flagged and 1 in 20 (ai_subtitle_review_scope). Empty = the Saver mix's model (ai_subtitle_mix saver) or the subtitle model (custom); off skips the step.",
+		Description: "Subtitle translation, review step: reviews the draft against the script and returns corrections only, on the doubtful cues by default (ai_subtitle_review_scope). Empty = the Saver mix's model (ai_subtitle_mix saver) or the subtitle model (custom); off skips the step.",
 		Options:     OptionsAIModels,
 	},
 	{
@@ -263,9 +263,9 @@ var Definitions = []Definition{
 	{
 		Key:         KeyAISubtitleReviewScope,
 		Env:         "METADATARR_AI_SUBTITLE_REVIEW_SCOPE",
-		Default:     "flagged",
-		Description: "Subtitle translation, review step: flagged = only the cues the checks flagged plus 1 in 20 (cheaper), all = every cue.",
-		Validate:    oneOf("flagged", "all"),
+		Default:     "doubtful",
+		Description: "Subtitle translation, review step: doubtful = only the cues a check flagged as missing, untranslated, a glossary term not used or over 20 characters per second, errors fixed but no rewording (cheapest); flagged = every flagged cue plus 1 in 20; all = every cue.",
+		Validate:    oneOf("doubtful", "flagged", "all"),
 	},
 	{
 		Key:         KeyAIWebSearch,

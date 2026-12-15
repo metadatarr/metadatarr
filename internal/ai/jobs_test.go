@@ -307,8 +307,10 @@ func TestJobBatchFailedSaysWhy(t *testing.T) {
 	}
 }
 
-// #90: by default the review reads the cues the checks flagged and 1 in 20;
-// ai_subtitle_review_scope "all" reads every cue, as before.
+// #90: "flagged" (also a job's "") reads the cues the checks flagged and 1 in
+// 20; "all" reads every cue, as before; #181: "doubtful" (the setting's
+// default) reads only the cues whose flag needs judgement, here the glossary
+// one: the line too long is left to escalate, and nothing is sampled.
 func TestJobReviewScope(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -321,6 +323,7 @@ func TestJobReviewScope(t *testing.T) {
 				!slices.Contains(nums, 11)
 		}},
 		{ai.ReviewAll, func(nums []int) bool { return len(nums) == 349 }},
+		{ai.ReviewDoubtful, func(nums []int) bool { return slices.Equal(nums, []int{10}) }},
 	} {
 		e := jobEnv(t)
 		e.cfg.ReviewScope = tc.scope
@@ -343,6 +346,9 @@ func TestJobReviewScope(t *testing.T) {
 				nums = append(nums, r.Nums...)
 				if tc.scope == "" && (!strings.Contains(r.User, "Cues to review") || !strings.Contains(r.User, "30|Line 30.|FR Line 30.|-")) {
 					t.Errorf("review prompt:\n%.3000s", r.User[strings.Index(r.User, "Cues to review"):])
+				}
+				if tc.scope == ai.ReviewDoubtful && !strings.Contains(r.User, "no rewording or condensing for style") {
+					t.Errorf("doubtful review prompt:\n%s", r.User)
 				}
 			}
 		}

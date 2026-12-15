@@ -41,7 +41,7 @@ type Config struct {
 	Reasoning     map[string]string
 	WebSearch     bool
 	WebMaxResults int
-	// ReviewScope of the subtitle review step: ReviewFlagged ("") or ReviewAll.
+	// ReviewScope of the subtitle review step: ReviewDoubtful, ReviewFlagged ("") or ReviewAll.
 	ReviewScope string
 	// Batch: a translation runs through the Batch API by default (ai_subtitle_batch).
 	Batch bool

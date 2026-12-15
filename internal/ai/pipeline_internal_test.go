@@ -370,3 +370,35 @@ func TestRetrySpec(t *testing.T) {
 		}
 	}
 }
+
+// #181: the doubtful review reads what needs judgement, not cosmetic flags.
+func TestReviewNumsDoubtful(t *testing.T) {
+	t.Parallel()
+	flags := []Flag{
+		{N: 2, Issues: []string{IssueLongLine}},
+		{N: 3, Issues: []string{"reading speed 19 chars/s (source 12)"}},
+		{N: 4, Issues: []string{"reading speed 24 chars/s (source 15)"}},
+		{N: 5, Issues: []string{"glossary: Neo → Néo"}},
+		{N: 6, Issues: []string{IssueMissing}},
+		{N: 7, Issues: []string{IssueUntranslated, IssueLongLine}},
+	}
+	if got := reviewNums(40, flags, ReviewDoubtful); !slices.Equal(got, []int{4, 5, 6, 7}) {
+		t.Errorf("doubtful = %v", got)
+	}
+	if got := reviewNums(40, flags, ReviewFlagged); !slices.Equal(got, []int{2, 3, 4, 5, 6, 7, 10, 30}) {
+		t.Errorf("flagged = %v", got)
+	}
+	// The estimate expects fewer cues, so a cheaper review.
+	texts := make([]string, 1000)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("Line number %d of the episode.", i)
+	}
+	in := JobInput{Work: SubtitleWork{SourceLang: "en", TargetLang: "fr"}, Texts: texts}
+	review := func(scope string) StepEstimate {
+		return estimate(in, map[string]StepConfig{StepReview: {Model: "a/strong", Reasoning: "low", Scope: scope}}, "", nil, nil).Steps[0]
+	}
+	d, f := review(ReviewDoubtful), review(ReviewFlagged)
+	if d.OutputTokens*3 > f.OutputTokens || d.ReasoningTokens != 50*120 {
+		t.Errorf("doubtful %d out (%d reasoning), flagged %d", d.OutputTokens, d.ReasoningTokens, f.OutputTokens)
+	}
+}

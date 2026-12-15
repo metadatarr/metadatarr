@@ -865,15 +865,25 @@ the source of an **AI translation** (#20).
        too), no cue missing
        or left untranslated (identical and at least two words), balanced
        `<i>` tags, the bible's glossary terms used.
-    4. **review**: by default (#90, `ai_subtitle_review_scope` `flagged`)
-       only the cues the checks flagged plus 1 in 20 (cue 10, 30, …: a
-       meaning error the checks can't see may still be caught). Such a review
+    4. **review**: by default (#181, `ai_subtitle_review_scope` `doubtful`)
+       only the **doubtful** cues: a check flagged them missing, untranslated,
+       without a bible term, or over 20 characters per second (a line too long
+       or with too many lines is left to escalate, and a cue between 17 and 20
+       characters per second is not condensed: cosmetic). The prompt asks for
+       real errors only, no rewording or condensing for style; with no
+       doubtful cue the step makes no request. On a 1,050-cue episode with
+       DeepSeek V4.1 Flash (reasoning low) this cut the review's estimate from
+       about 27k to 7k output tokens. `flagged` (#90) reads every flagged cue
+       plus 1 in 20 (cue 10, 30, …: a meaning error the checks can't see may
+       still be caught); a job from before #181 has it. These reviews
        sends **no script**: its prompt is the rules, the bible and each cue as
        `n|source|draft|flags` with the source line before it (the script
        would cost more than the cues). `all` reads every cue, with the script
        prefix, in chunks of 600 cues;
        the model answers **corrections only**, `n|text|reason` (or `NONE`):
-       meaning, address, gender, names and terms, wording, flagged cues.
+       meaning, address, gender, names and terms, wording (not with
+       `doubtful`), flagged cues. The estimate expects `doubtful` to read 5 %
+       of the cues, `flagged` 1 in 6 plus the sample; calibration corrects both.
     5. **escalate**: only when cues still break a rule other than reading
        speed or the glossary (missing, untranslated, too many or too long
        lines, tags): one request rewrites them. It doesn't start with the
@@ -1501,7 +1511,7 @@ retried with backoff.
   | Subtitle translation steps (#40): prepare, translate, review, escalate | `ai_model_subtitle_<step>` / `METADATARR_AI_MODEL_SUBTITLE_<STEP>` | empty = same as the subtitle model; `off` skips the step |
   | Reasoning effort of each step | `ai_reasoning_subtitle_<step>` / `METADATARR_AI_REASONING_SUBTITLE_<STEP>` | `default` (the model's), `none`, `low`, `medium`, `high`; prepare `low`, translate `none`, review `low`, escalate `low` |
   | Saver mix (#90, as the iOS app) | `ai_subtitle_mix` / `METADATARR_AI_SUBTITLE_MIX` | `saver`: a step whose model is empty uses `anthropic/claude-sonnet-5.5` (prepare, review, escalate) or `anthropic/claude-haiku-5.5` (translate), and the subtitle model once that one leaves the model list; `custom`: the subtitle model |
-  | Review scope (#90) | `ai_subtitle_review_scope` / `METADATARR_AI_SUBTITLE_REVIEW_SCOPE` | `flagged`: the cues the checks flagged and 1 in 20; `all`: every cue |
+  | Review scope (#90, #181) | `ai_subtitle_review_scope` / `METADATARR_AI_SUBTITLE_REVIEW_SCOPE` | `doubtful` (default): the doubtful cues only, errors fixed, no rewording; `flagged`: the cues the checks flagged and 1 in 20; `all`: every cue |
   | Batch API by default (#102) | `ai_subtitle_batch` / `METADATARR_AI_SUBTITLE_BATCH` | `on`: a translation runs through OpenRouter's Batch API; `off`: at once. Since #180 only seeds the Balanced preset, whose own Batch API choice then decides |
 
   **AI translation presets** (#180, storyboard page 14) replace these step

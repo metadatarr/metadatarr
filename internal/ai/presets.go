@@ -58,11 +58,6 @@ const (
 
 var reasoningLevels = []string{"", "none", "low", "medium", "high"}
 
-// ReviewDoubtful reviews only the cues with a real problem (missing,
-// untranslated, glossary, reading speed); accepted in a preset so that it
-// can hold the value the review settings take.
-const ReviewDoubtful = "doubtful"
-
 // validate checks a preset's name and steps, and tidies them.
 func (p *Preset) validate() error {
 	p.Name = strings.TrimSpace(p.Name)
@@ -86,7 +81,7 @@ func (p *Preset) validate() error {
 		if st == StepReview && c.Model != "" {
 			c.Scope = p.Steps[st].Scope
 			if c.Scope == "" {
-				c.Scope = ReviewFlagged
+				c.Scope = ReviewDoubtful
 			}
 			if !slices.Contains([]string{ReviewDoubtful, ReviewFlagged, ReviewAll}, c.Scope) {
 				return &SetupError{"the review reads doubtful, flagged or all lines"}
