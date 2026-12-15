@@ -20,11 +20,11 @@ settings before every job and back again.
   - per step (prepare, translate, review, escalate): model (or Off) and reasoning
     (default, none, low, medium, high), today's `ai_model_subtitle_*` and
     `ai_reasoning_subtitle_*` values;
-  - what the review reads: nothing / flagged lines and 1 in 20 / every line
-    (`ai_subtitle_review_scope`; "nothing" = review step off);
-  - condense fixes on or off (the cosmetic "line a bit too long" fixes; the key
-    is the one the review-cost change adds, see Dependencies);
-  - escalate on or off (escalate step off when off);
+  - what the review reads, `ai_subtitle_review_scope`: nothing (review model
+    `off`) / doubtful lines (`doubtful`: missing, untranslated, glossary term not
+    used, reading speed over 20 cps; no rewording or condensing for style) /
+    flagged lines and 1 in 20 (`flagged`) / every line, with the script (`all`);
+  - escalate on or off (off = `ai_model_subtitle_escalate` `off`);
   - Batch API on or off (`ai_subtitle_batch`).
   The editor shows the cost per episode, batch and at once, and the first
   episode of a season's extra for the bible, from the calibrated estimate.
@@ -32,9 +32,9 @@ settings before every job and back again.
 - **Starting presets**: on first start, three presets are created.
   **Balanced** = today's settings as they are (Saver mix or the user's own models),
   and it is the default, so nothing changes for a user who never opens presets.
-  **Low cost** = one cheap model for every step, reasoning none, no review, no escalate.
+  **Low cost** = one cheap model for every step, reasoning none, no review, no escalate (~$0.01 an episode at once).
   **Best quality** = a strong model for every step, reasoning medium, every line
-  reviewed, condense fixes and escalate on.
+  reviewed, escalate on.
 - **14c A show or a film picks its preset** on its item page (Overview tab), or
   from Settings. Seasons and episodes have none of their own: they take their
   show's. An item with no preset uses the default. Changing it changes no
@@ -76,9 +76,12 @@ settings before every job and back again.
 
 ## Dependencies
 
-The review-cost change (sibling work: review of doubtful lines only, no cosmetic
-condense) adds or renames review settings. Presets reuse its keys verbatim; this
-spec is updated with them before `/speckit-plan`.
+The review-cost change (sibling work) adds the value `doubtful` to
+`ai_subtitle_review_scope` (its new default) and no new key: condensing for style
+is simply not part of `doubtful`. A preset's values are exactly these keys:
+`ai_subtitle_mix`, `ai_model_subtitle_{prepare,translate,review,escalate}`,
+`ai_reasoning_subtitle_{prepare,translate,review,escalate}`,
+`ai_subtitle_review_scope`, `ai_subtitle_batch`.
 
 ## Constitution check
 

@@ -2,7 +2,7 @@
 
 - [x] T001 Storyboard: canvas page 14, boards 14a–14f (desktop and 375 px)
 - [ ] T002 Storyboard approved by the maintainer (blocks every UI task)
-- [ ] T003 Align setting keys with the review-cost change; update spec.md
+- [x] T003 Align setting keys with the review-cost change; update spec.md
 - [ ] T004 Migration: `ai_presets`, `item_ai_presets`, `ai_jobs.preset`; seed 3 presets
 - [ ] T005 Resolver: preset > setting > default, used by pipeline and estimate
 - [ ] T006 API routes for presets and item assignment, with tests (fake OpenRouter)
