@@ -19,6 +19,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
 	"github.com/metadatarr/metadatarr/internal/releasenotes"
 	"github.com/metadatarr/metadatarr/internal/scanner"
+	"github.com/metadatarr/metadatarr/internal/secret"
 	"github.com/metadatarr/metadatarr/internal/settings"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
@@ -49,6 +50,10 @@ type Deps struct {
 	WebhookLimit, BadWebhookLimit *webhook.Limiter
 	// FetchImage downloads a TMDB or fanart.tv image (default: over HTTPS).
 	FetchImage FetchImageFunc
+	// APIToken (METADATARR_API_TOKEN, #187) lets a script read the API with
+	// "Authorization: Bearer <token>" instead of a session: GET and HEAD only.
+	// Empty: off.
+	APIToken secret.String
 	// SyncMeasureIdle is how often the background sync measure looks for
 	// subtitles to measure when it has nothing to do (0: off, as in tests).
 	SyncMeasureIdle time.Duration
@@ -66,6 +71,7 @@ type Server struct {
 	webhooks  *webhook.Store
 	subtitles *subtitles.Store
 	reads     *fullReads
+	apiToken  secret.String
 	// imageReads are the AI readings of PGS tracks running (#104).
 	imageReads imageReads
 	// pgsPictures are the PGS reference captions cut out of files to show (#170).
@@ -96,7 +102,7 @@ type Server struct {
 // URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
-		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), plexSearchTimeout: cmp.Or(d.PlexSearchTimeout, 20*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(), imageReads: imageReads{jobs: map[string]*imageRead{}},
+		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), plexSearchTimeout: cmp.Or(d.PlexSearchTimeout, 20*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(), apiToken: d.APIToken, imageReads: imageReads{jobs: map[string]*imageRead{}},
 		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute, settle: 2 * time.Second}}
 	s.resumeBatch()
 	if d.SyncMeasureIdle > 0 {

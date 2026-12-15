@@ -88,6 +88,13 @@ considered is not needed.
   is stored in SQLite. Sessions last 30 days.
 - Every `/api/*` route requires a session except `health`, `version`, `auth/*`
   and the Plex webhook (`POST /api/webhooks/plex/{secret}`, §9).
+- **Read-only API token** (#187, optional): with `METADATARR_API_TOKEN` set (env
+  var only, 32 characters or more; a shorter one is ignored with a warning), a
+  request with no session cookie and `Authorization: Bearer <token>` is served
+  as a session for `GET` and `HEAD` only; any other method gets `403`, a wrong
+  token `401`. It is compared in constant time, held as a secret (never logged
+  nor returned), and has no Plex account, so choosing the server needs a real
+  sign-in. For scripts and agents that read the API (diagnosis, monitoring).
 - Plex tokens (account and server) are stored in SQLite, never logged and never
   returned by the API.
 
