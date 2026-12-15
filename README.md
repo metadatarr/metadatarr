@@ -61,7 +61,7 @@ admin, and from then on only it can sign in.
 | `METADATARR_AI_MODEL_SUBTITLE_PREPARE` / `_TRANSLATE` / `_REVIEW` / `_ESCALATE` | the Saver mix's | Subtitle translation: model of each step (`off` skips it) |
 | `METADATARR_AI_SUBTITLE_MIX` | `saver` | `saver`: a step with no model of its own uses Claude Sonnet 5.5 (prepare, review, escalate) or Claude Haiku 5.5 (translate); `custom`: the subtitle model |
 | `METADATARR_AI_SUBTITLE_REVIEW_SCOPE` | `flagged` | Review step: `flagged` (the cues the checks flagged, and 1 in 20) or `all` |
-| `METADATARR_AI_REASONING_SUBTITLE_PREPARE` / `_TRANSLATE` / `_REVIEW` / `_ESCALATE` | `low` / `none` / `low` / `low` | Reasoning effort of each step: `default`, `none`, `low`, `medium` or `high` |
+| `METADATARR_AI_REASONING_SUBTITLE_PREPARE` / `_TRANSLATE` / `_REVIEW` / `_ESCALATE` | `low` / `none` / `none` / `none` | Reasoning effort of each step: `default`, `none`, `low`, `medium` or `high` |
 | `METADATARR_SUBTITLE_REFERENCE_LANGS` | `en` | Subtitle studio: reference track languages, in order of preference |
 | `METADATARR_SUBTITLE_SYNC_THRESHOLD` | `80` | Subtitle studio: sync quality (0-100) below which saving needs an override |
 | `METADATARR_OPENSUBTITLES_API_KEY` | — | Optional OpenSubtitles.com API key: subtitle studio candidates by file hash |

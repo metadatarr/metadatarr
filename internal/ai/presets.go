@@ -130,7 +130,7 @@ func (s *Service) EnsurePresets(ctx context.Context) error {
 	low[StepEscalate] = StepConfig{}
 	balanced := Preset{Name: PresetBalanced, IsDefault: true, Steps: cfg.steps(), Batch: cfg.Batch}
 	if balanced.Steps[StepTranslate].Model == "" { // no subtitle model at all: the Saver mix's
-		balanced.Steps = all(strong, [4]string{"low", "none", "low", "low"}, ReviewFlagged)
+		balanced.Steps = all(strong, [4]string{"low", "none", "none", "none"}, ReviewDoubtful)
 		balanced.Steps[StepTranslate] = StepConfig{Model: settings.DefaultAIModelSubtitleCheap, Reasoning: "none"}
 	}
 	for _, p := range []Preset{
