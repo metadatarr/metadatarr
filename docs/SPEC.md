@@ -55,6 +55,17 @@ list shows it under "Ignored" (#195; formerly "Skipped"). Only rows that would n
 are skipped: a subtitle in sync or validated, forced-only, work in flight
 and a waiting draft keep their state.
 
+**Show status bar (#213).** Each show row on `/subtitles` has a bar of all its
+episodes (ignored left out, whatever the state filter or search), parts sized by
+share, at least 5 px, separated by a 2 px outline: green in sync, red to fix
+(no subtitle, out of sync, ✦ AI check under the minimum), blue in progress or
+waiting for review, amber warnings (no reference, forced only, not measured,
+no subtitle with that audio). A label names the worst part ("N to fix" > "N in
+progress / to review" > the warning > "✓ All in sync"); hovering gives the
+count of each state. It replaces the former "N episodes" / "N to fix" pill
+(the count stays on the row's second line); movie rows keep their badge. The
+page's in-sync summary bar uses the same colours. Spec: `specs/213-show-status-bar`.
+
 **Ignoring a show or a movie** (#195, storyboard 15): **Ignore…** in the
 list's selection bar (after a confirmation, with Undo in a toast) or the
 "Subtitles for this show/movie" box on its page ignores a show or a movie for
