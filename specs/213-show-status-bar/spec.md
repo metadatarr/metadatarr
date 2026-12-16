@@ -1,6 +1,6 @@
 # Feature Specification: Status bar of each show on the Subtitles list
 
-**Issue**: #213 | **Created**: 2026-12-16 | **Status**: Storyboard awaiting approval (canvas page 17, boards 17a–17c)
+**Issue**: #213 | **Created**: 2026-12-16 | **Status**: Approved (storyboard 17a–17c, 2026-12-16)
 
 ## Why
 
