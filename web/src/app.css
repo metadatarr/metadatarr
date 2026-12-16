@@ -79,6 +79,11 @@
 	color: var(--color-on-fill);
 	font-weight: 500;
 }
+/* A badge on the paper or card color follows the theme text (on-fill stays dark in dark mode). */
+.badge-sticker.bg-paper,
+.badge-sticker.bg-card {
+	color: var(--color-ink);
+}
 
 @utility tab-sticker {
 	border: 2px solid var(--color-line);
