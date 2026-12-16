@@ -92,6 +92,14 @@
 	const ignoredCount = $derived(inLibrary.filter(isIgnored).length);
 	const counted = $derived(inLibrary.length - ignoredCount);
 	const inSync = $derived(inLibrary.filter((r) => synced(r.state) && !lowAI(r)).length);
+	const summary = $derived.by(() => {
+		const n = { ok: 0, fix: 0, work: 0, warn: 0 };
+		for (const r of inLibrary) if (!isIgnored(r)) n[partOf(r)]++;
+		return [
+			{ key: 'ok', n: n.ok, cls: 'bg-grass' }, { key: 'fix', n: n.fix, cls: 'bg-cherry' },
+			{ key: 'work', n: n.work, cls: 'bg-sky' }, { key: 'warn', n: n.warn, cls: 'bg-sun' }
+		];
+	});
 	const langs = $derived([...new Set(inLibrary.map((r) => r.lang))]);
 	const count = (f: Filter) => inLibrary.filter((r) => inFilter(r, f)).length;
 	const waiting = $derived(inLibrary.filter((r) => r.state === 'ready').length);
@@ -165,6 +173,65 @@
 		if (filter === 'ignored') return badge(g.rows[0]);
 		const b = badges[g.rows[0].state];
 		return { text: filter === 'attention' ? `${n} to fix` : `${n} ${b.label.toLowerCase()}`, cls: filter === 'attention' ? 'bg-cherry' : b.cls };
+	}
+	// A show's status bar (#213): every episode of the show in the library and audio filters,
+	// whatever the state filter or search, ignored ones left out.
+	type Part = { key: 'ok' | 'fix' | 'work' | 'warn'; n: number; cls: string; name: string };
+	type Bar = { total: number; parts: Part[]; label: string; dot: string; aria: string };
+	const showRows = $derived.by(() => {
+		const m = new Map<string, SubtitleOverviewRow[]>();
+		for (const r of inLibrary) {
+			if (r.type !== 'episode' || isIgnored(r)) continue;
+			const k = r.show_key ?? '';
+			const l = m.get(k);
+			if (l) l.push(r);
+			else m.set(k, [r]);
+		}
+		return m;
+	});
+	const partOf = (r: SubtitleOverviewRow): Part['key'] =>
+		lowAI(r) || r.state === 'missing' || r.state === 'desync' ? 'fix'
+			: synced(r.state) ? 'ok'
+			: r.state === 'in_progress' || r.state === 'ready' ? 'work'
+			: 'warn';
+	const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+	function showBar(showKey: string): Bar | null {
+		const eps = showRows.get(showKey);
+		if (!eps?.length) return null;
+		const c = { ok: 0, fix: 0, work: 0, warn: 0 };
+		const sub = { missing: 0, desync: 0, low: 0, prog: 0, rev: 0, forced: 0, noref: 0, unm: 0, other: 0 };
+		for (const r of eps) {
+			c[partOf(r)]++;
+			if (lowAI(r)) sub.low++;
+			else if (r.state === 'missing') sub.missing++;
+			else if (r.state === 'desync') sub.desync++;
+			else if (r.state === 'in_progress') sub.prog++;
+			else if (r.state === 'ready') sub.rev++;
+			else if (r.state === 'forced_only') sub.forced++;
+			else if (r.state === 'no_reference' || r.state === 'missing_no_ref') sub.noref++;
+			else if (r.state === 'unchecked' || r.state === 'error') sub.unm++;
+			else if (r.state === 'missing_audio') sub.other++;
+		}
+		const parts: Part[] = [
+			{ key: 'ok', n: c.ok, cls: 'bg-grass', name: 'in sync' },
+			{ key: 'fix', n: c.fix, cls: 'bg-cherry', name: 'to fix' },
+			{ key: 'work', n: c.work, cls: 'bg-sky', name: 'in progress or waiting for review' },
+			{ key: 'warn', n: c.warn, cls: 'bg-sun', name: 'warnings' }
+		];
+		let label: string, dot: string;
+		if (c.fix) [label, dot] = [`${c.fix} to fix`, 'bg-cherry'];
+		else if (c.work) [label, dot] = [sub.prog && sub.rev ? `${c.work} being worked on` : sub.rev ? `${c.work} to review` : `${c.work} in progress`, 'bg-sky'];
+		else if (c.warn) {
+			const one = (sub.forced === c.warn && `${c.warn} forced only`) || (sub.noref === c.warn && `${c.warn} no reference`) || (sub.unm === c.warn && `${c.warn} not measured`);
+			[label, dot] = [one || `${c.warn} warnings`, 'bg-sun'];
+		} else [label, dot] = ['✓ All in sync', 'bg-grass'];
+		// The tooltip: each state with its count.
+		const detail = [
+			[c.ok, 'in sync'], [sub.missing, 'no subtitle'], [sub.desync, 'out of sync'], [sub.low, 'low ✦ AI check'],
+			[sub.prog, 'in progress'], [sub.rev, 'waiting for review'], [sub.forced, 'forced only'], [sub.noref, 'no reference'],
+			[sub.unm, 'not measured'], [sub.other, 'no subtitle (audio in that language)']
+		].filter(([n]) => n).map(([n, w]) => `${n} ${w}`);
+		return { total: eps.length, parts, label, dot, aria: `${plural(eps.length, 'episode')} · ${detail.join(' · ')}` };
 	}
 	// The row's second line: what it is and why it is in this state.
 	function detail(r: SubtitleOverviewRow): string {
@@ -342,7 +409,11 @@
 					<button type="button" class="text-ink underline" onclick={() => setFilter('ignored')}>⊘ {ignoredCount} ignored</button>{/if}</span>
 				<div class="h-3 w-40 overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-valuemin="0"
 					aria-valuemax={counted} aria-valuenow={inSync} aria-label="In sync">
-					<div class="h-full bg-grass" style="width:{counted ? (inSync / counted) * 100 : 0}%"></div>
+					<div class="flex h-full">
+						{#each summary as p (p.key)}
+							{#if p.n}<div class="h-full {p.cls} {p.key === 'ok' ? '' : 'border-l-2 border-line'}" style="width:{(p.n / counted) * 100}%;min-width:5px"></div>{/if}
+						{/each}
+					</div>
 				</div>
 				<span class="text-muted">{inSync} in sync</span>
 			</div>
@@ -407,6 +478,7 @@
 		<ul>
 			{#each visible as g, i (g.key)}
 				{@const b = groupBadge(g)}
+				{@const bar = g.show && filter !== 'ignored' ? showBar(g.rows[0].show_key ?? '') : null}
 				{@const opened = g.show && open.has(g.key)}
 				{@const r0 = g.rows[0]}
 				<li class="border-b border-line/20 last:border-b-0 {selected.has(g.key) ? 'bg-sun/15' : ''}">
@@ -432,7 +504,19 @@
 						</div>
 						<div class="flex w-full items-center gap-3 pl-7 sm:contents">
 							{#if g.show}
-								<span class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</span>
+								{#if bar}
+									<button type="button" class="flex min-w-0 flex-1 items-center gap-2 text-xs sm:w-72 sm:flex-none" title={bar.aria}
+										aria-expanded={opened} onclick={() => toggleOpen(g.key)}>
+										<span class="flex h-3 min-w-0 flex-1 overflow-hidden rounded-full border-2 border-line bg-paper" role="img" aria-label={bar.aria}>
+											{#each bar.parts as p, pi (p.key)}
+												{#if p.n}<span class="h-full {p.cls} {pi && bar.parts.slice(0, pi).some((x) => x.n) ? 'border-l-2 border-line' : ''}" style="flex:{p.n} 1 0;min-width:5px"></span>{/if}
+											{/each}
+										</span>
+										<span class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-semibold text-ink sm:w-28"><span class="inline-block size-2.5 rounded-full border border-line {bar.dot}"></span>{bar.label}</span>
+									</button>
+								{:else}
+									<span class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</span>
+								{/if}
 								<a href="/items/{r0.show_key}" class="btn-sticker whitespace-nowrap bg-card px-3 py-1 text-ink">Open show →</a>
 							{:else}
 								<a href={badgeHref(r0)} class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {b.cls}">{b.text}</a>
