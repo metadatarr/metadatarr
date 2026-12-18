@@ -40,20 +40,38 @@
 		...(subLang ? [{ value: 'subtitles' as Tab, label: `Subtitles · ${langLabel(subLang)}` }] : []),
 		{ value: 'checks', label: 'Checks' }
 	]);
+	// The picked tab is kept locally so a tap always switches, even if the URL update fails
+	// (seen on iOS Safari); an outside change of ?tab= wins again.
+	let picked = $state<Tab | null>(null);
+	$effect(() => {
+		page.url.searchParams.get('tab');
+		picked = null;
+	});
 	const tab = $derived.by<Tab>(() => {
-		const t = page.url.searchParams.get('tab') as Tab;
+		const t = (picked ?? page.url.searchParams.get('tab')) as Tab;
 		return tabs.some((x) => x.value === t) ? t : 'overview';
 	});
 	const shown = (t: Tab) => !tabbed || tab === t;
 	function setTab(t: Tab) {
+		picked = t;
 		const u = new URL(page.url.href);
 		u.searchParams.set('tab', t);
 		if (t !== 'subtitles') {
 			u.searchParams.delete('lang');
 			u.searchParams.delete('draft');
 		}
-		replaceState(u, page.state);
+		try {
+			replaceState(u, page.state);
+		} catch {
+			// the local pick above already switched the tab
+		}
 	}
+	let tabsEl = $state<HTMLElement>();
+	// Keep the active tab visible when the row scrolls sideways (mobile).
+	$effect(() => {
+		tab;
+		tabsEl?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+	});
 	function langLabel(code: string) {
 		try {
 			return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
@@ -238,10 +256,10 @@
 </div>
 
 {#if tabbed}
-	<div class="mt-6 flex flex-wrap gap-1.5 border-b-[3px] border-line pl-1.5" role="tablist" aria-label="Item sections">
+	<div bind:this={tabsEl} class="tabs-scroll mt-6 flex flex-nowrap gap-1.5 overflow-x-auto border-b-[3px] border-line pl-1.5 whitespace-nowrap" role="tablist" aria-label="Item sections">
 		{#each tabs as t (t.value)}
 			<button type="button" role="tab" aria-selected={tab === t.value}
-				class="-mb-[3px] rounded-t-xl border-[3px] border-b-0 border-line px-4 py-1.5 font-semibold {tab === t.value ? 'bg-card' : 'bg-paper text-muted hover:text-ink'}"
+				class="-mb-[3px] shrink-0 rounded-t-xl border-[3px] border-b-0 border-line px-4 py-1.5 font-semibold {tab === t.value ? 'bg-card' : 'bg-paper text-muted hover:text-ink'}"
 				onclick={() => setTab(t.value)}>{t.label}</button>
 		{/each}
 	</div>
@@ -610,3 +628,12 @@
 		</div>
 	{/if}
 </dialog>
+
+<style>
+	.tabs-scroll {
+		scrollbar-width: none;
+	}
+	.tabs-scroll::-webkit-scrollbar {
+		display: none;
+	}
+</style>
