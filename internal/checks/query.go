@@ -70,7 +70,8 @@ const scoreBucket = `CASE WHEN h.score IS NULL THEN 'none' WHEN h.score >= 100 T
 // Filter selects items. Empty fields do not filter. Type "" means movies,
 // shows and collections (not seasons or episodes). Failing lists check IDs that must all
 // fail. Score is a ScoreBuckets entry. Sort is "title" (default), "score"
-// (worst first), or either prefixed with "-" to reverse it.
+// (worst first), "added" (Plex added date, newest first), or any prefixed
+// with "-" to reverse it.
 type Filter struct {
 	Library string
 	Parent  string // a show's rating key: its seasons; a season's: its episodes
@@ -170,6 +171,10 @@ func (e *Engine) Items(ctx context.Context, f Filter) ([]Item, int, error) {
 		order = `h.score IS NULL, h.score ASC, ` + order
 	case "-score":
 		order = `h.score IS NULL, h.score DESC, ` + order
+	case "added":
+		order = `i.plex_added_at IS NULL, i.plex_added_at DESC, ` + order
+	case "-added":
+		order = `i.plex_added_at IS NULL, i.plex_added_at ASC, ` + order
 	default:
 		return nil, 0, fmt.Errorf("%w: sort %q", ErrInvalidFilter, f.Sort)
 	}

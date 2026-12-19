@@ -21,7 +21,7 @@
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 
 	type Kind = 'movie' | 'show' | 'season' | 'episode' | 'collection';
-	type Sort = 'title' | '-title' | 'score' | '-score';
+	type Sort = 'title' | '-title' | 'score' | '-score' | 'added' | '-added';
 
 	const PAGE = 100;
 	const key = $derived(page.params.key ?? '');
@@ -64,7 +64,7 @@
 	let status = $state<'' | LinkStatus>((qp.get('link') as LinkStatus) ?? '');
 	let bucket = $state<'' | ScoreBucket>((qp.get('score') as ScoreBucket) ?? '');
 	let failing = $state(qp.get('failing') ?? '');
-	let sort = $state<Sort>((qp.get('sort') as Sort) ?? 'title');
+	let sort = $state<Sort>((qp.get('sort') as Sort) ?? 'added');
 	let query = $state(qp.get('q') ?? '');
 	let offset = $state(Math.max(0, Number(qp.get('offset')) || 0));
 
@@ -178,7 +178,7 @@
 		set('link', status);
 		set('score', bucket);
 		set('failing', failing);
-		set('sort', sort === 'title' ? '' : sort);
+		set('sort', sort === 'added' ? '' : sort);
 		set('q', query.trim());
 		set('offset', offset ? String(offset) : '');
 		const qs = params.toString();
@@ -474,8 +474,9 @@
 			<option value={c.id}>{c.name} ({summary?.failing[c.id]})</option>
 		{/each}
 	</select>
-	<!-- Cards have no column headers to sort by. -->
-	<select bind:value={sort} onchange={refilter} aria-label="Sort" class="input-sticker px-2 py-1.5 md:hidden">
+	<select bind:value={sort} onchange={refilter} aria-label="Sort" class="input-sticker px-2 py-1.5">
+		<option value="added">Newest added first</option>
+		<option value="-added">Oldest added first</option>
 		<option value="title">Title A–Z</option>
 		<option value="-title">Title Z–A</option>
 		<option value="score">Worst score first</option>

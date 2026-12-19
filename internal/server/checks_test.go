@@ -23,9 +23,9 @@ func TestChecksFlowOverHTTP(t *testing.T) {
 	e := configured(t)
 	seedLibrary(e)
 	e.pms.SetItems("1",
-		plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999, Summary: "x",
+		plex.Metadata{RatingKey: "101", Type: "movie", Title: "The Matrix", Year: 1999, AddedAt: 2000, Summary: "x",
 			Guids: []plex.GUID{{ID: "tmdb://603"}}, Image: []plex.Image{{Type: "coverPoster"}, {Type: "clearLogo"}}},
-		plex.Metadata{RatingKey: "102", Type: "movie", Title: "Heat", Year: 1995})
+		plex.Metadata{RatingKey: "102", Type: "movie", Title: "Heat", Year: 1995, AddedAt: 3000})
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
 	if st := e.scanAll(); st.Scan.Status != "completed" {
 		t.Fatalf("scan = %+v", st.Scan)
@@ -44,6 +44,14 @@ func TestChecksFlowOverHTTP(t *testing.T) {
 	e.do(http.MethodGet, "/api/items?library=1&type=movie&sort=-score", "").decode(t, &items)
 	if items.Total != 2 || items.Items[0].RatingKey != "101" || items.Items[0].Results["has_logo"] != "pass" {
 		t.Fatalf("best first = %+v", items)
+	}
+	e.do(http.MethodGet, "/api/items?library=1&type=movie&sort=added", "").decode(t, &items)
+	if items.Total != 2 || items.Items[0].RatingKey != "102" {
+		t.Fatalf("newest added first = %+v", items)
+	}
+	e.do(http.MethodGet, "/api/items?library=1&type=movie&sort=-added", "").decode(t, &items)
+	if items.Total != 2 || items.Items[0].RatingKey != "101" {
+		t.Fatalf("oldest added first = %+v", items)
 	}
 	if r := e.do(http.MethodGet, "/api/items?score=bogus", ""); r.Code != http.StatusBadRequest {
 		t.Errorf("invalid score bucket = %d", r.Code)
