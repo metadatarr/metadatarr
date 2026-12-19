@@ -417,8 +417,9 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   TMDB match (the item, its seasons and episodes).
 - Every list can be filtered by failing check(s), library, type (seasons
   included), link status and score bucket (`full` 100 %, `high` 80–99 %,
-  `mid` 50–79 %, `low` < 50 %, `none`), and sorted by title or score in
-  either direction (`sort=title|-title|score|-score`). Each item carries its
+  `mid` 50–79 %, `low` < 50 %, `none`), and sorted by title, score or
+  Plex added date in either direction (`sort=title|-title|score|-score|added|-added`;
+  `added` is newest first; the library list defaults to it). Each item carries its
   per-check results (`results`: pass or fail; absent = n/a), and the library
   summary counts items per type, link status and score bucket.
 - `has_square_art` is off by default: only the mobile apps use square art,
