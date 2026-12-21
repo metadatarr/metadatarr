@@ -174,13 +174,13 @@ func (s *Server) startPGSRead(st *studio, x subtitleStream, again bool, then fun
 		return &apiError{http.StatusConflict, "this track's text is being read"}
 	}
 	s.imageReads.jobs[key] = &imageRead{Stage: "pictures"}
-	go s.readPGSText(st, x, key, then)
+	s.bg.Go(func() { s.readPGSText(st, x, key, then) })
 	return nil
 }
 
 // readPGSText cuts the pictures out of the file, has them read, and keeps the text.
 func (s *Server) readPGSText(st *studio, x subtitleStream, key string, then func(context.Context)) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	ctx, cancel := context.WithTimeout(s.bg.Context(), time.Hour)
 	defer cancel()
 	fail := func(msg string, err error) {
 		slog.Warn("read PGS text", "item", st.item.RatingKey, "stream", x.ID, "err", err)

@@ -240,18 +240,19 @@ func (s *Server) handleRecheckSubtitles(w http.ResponseWriter, r *http.Request) 
 	}
 	if !q.running {
 		q.running = true
-		go s.runRecheck()
+		s.bg.Go(s.runRecheck)
 	}
 	q.mu.Unlock()
 	writeJSON(w, http.StatusAccepted, map[string]any{"measuring": q.measuring()})
 }
 
 func (s *Server) runRecheck() {
-	ctx := context.Background()
+	ctx := s.bg.Context()
 	q := &s.recheck
 	for {
 		q.mu.Lock()
-		if len(q.keys) == 0 {
+		if len(q.keys) == 0 || ctx.Err() != nil {
+			q.keys = nil
 			q.running = false
 			q.mu.Unlock()
 			return

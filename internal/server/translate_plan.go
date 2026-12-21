@@ -44,7 +44,7 @@ type planRunner struct {
 func (s *Server) startPlanRunner(ctx context.Context) {
 	s.plans.once.Do(func() {
 		s.plans.wake = make(chan struct{}, 1)
-		go s.planLoop(ctx)
+		s.bg.Go(func() { s.planLoop(ctx) })
 	})
 }
 

@@ -123,9 +123,9 @@ func (s *Server) handleStartBulk(w http.ResponseWriter, r *http.Request) {
 		job.Items = append(job.Items, bulkItem{Key: k, Title: k, Status: bulkPending})
 	}
 	s.bulk.job = job
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.bg.Context())
 	s.bulk.cancel = cancel
-	go s.prepareBulk(ctx, job)
+	s.bg.Go(func() { s.prepareBulk(ctx, job) })
 	writeJSON(w, http.StatusOK, map[string]any{"job": job})
 }
 
@@ -177,7 +177,7 @@ func (s *Server) handleApplyBulk(w http.ResponseWriter, r *http.Request) {
 	job.State, job.UpdatedAt = bulkApplying, stamp()
 	// The replayed requests carry the session of the user who clicked Apply.
 	cookies := r.Cookies()
-	go s.applyBulk(job, todo, cookies)
+	s.bg.Go(func() { s.applyBulk(s.bg.Context(), job, todo, cookies) })
 	writeJSON(w, http.StatusOK, map[string]any{"job": job})
 }
 
@@ -279,8 +279,11 @@ func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem
 
 // applyBulk replays each row's write route through the server's own routes,
 // one at a time, with the clicking user's session.
-func (s *Server) applyBulk(job *bulkJob, todo []int, cookies []*http.Cookie) {
+func (s *Server) applyBulk(ctx context.Context, job *bulkJob, todo []int, cookies []*http.Cookie) {
 	for _, i := range todo {
+		if ctx.Err() != nil {
+			return // shutting down: the rows left stay unwritten
+		}
 		s.bulk.mu.Lock()
 		it := job.Items[i]
 		s.bulk.mu.Unlock()
