@@ -445,7 +445,7 @@ func (s *Server) importView(im *subtitles.Import) map[string]any {
 		var actions []string
 		switch {
 		case r.Status == "unreadable" || r.Key == "":
-			actions = nil
+			actions = []string{}
 		case len(r.Existing) > 0:
 			actions = []string{"skip", "alongside"}
 			if slices.ContainsFunc(r.Existing, func(t subtitles.ImportTrack) bool { return t.Kind == "external" }) {
