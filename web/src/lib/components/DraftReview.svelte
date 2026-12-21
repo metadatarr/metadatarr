@@ -314,7 +314,7 @@
 
 {#if clip && view}
 	<ClipDialog itemKey={row.rating_key} {version} at={clip.at} moments={clip.moments} reference={view.draft.reference} cues={view.draft.cues}
-		refLabel={from} pgs={pictures} label={lang} onnudge={made ? undefined : shift} onclose={() => (clip = null)} />
+		refLabel={from} {pictures} label={lang} onnudge={made ? undefined : shift} onclose={() => (clip = null)} />
 {/if}
 {#if rejecting}
 	<Dialog title="Reject this subtitle?" width="md:w-[28rem]" onclose={() => (rejecting = false)}>

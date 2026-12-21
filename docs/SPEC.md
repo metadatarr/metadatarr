@@ -332,7 +332,7 @@ For each item (and season, for shows):
   database. A file whose Cues don't index the track answers `422` with the
   reason; no caption then, `404`. The subtitle tab's Reference column shows
   the picture in place of `[image subtitle]` (a row's picture is asked for
-  once it is on screen), and the clip dialog draws it on top, sized as on a
+  once it is on screen), and the video draws it on top, sized as on a
   1920-wide frame, in place of the reference line; while it loads it says
   "Cutting the English captions out of the file…", and an unindexed file
   keeps `[image subtitle]` with the reason under the video. A PGS track whose
@@ -1321,71 +1321,60 @@ the source of an **AI translation** (#20).
   reference) starts a draft with `blank=1`: the reference's timing with empty
   lines to fill in, a count of the lines written, and empty lines never saved
   (`FormatSRT` skips them).
-  Then the toolbar (Undo, Redo, Reset to auto-alignment, **Reset to the
-  original file** (#123: the file's own timing and text, one undoable edit),
-  the draft's saved state, "✦ Is it the right episode/film?" (the AI match
-  check, with its last result), Download .srt, Save to Plex…) and **one synced
-  view** (#123, storyboard 03d; it replaces the drift graph, #92, and the
-  timeline, which a review found hard to read and out of step) with one
-  toolbar ("Sync · 21:00 – 21:20", ◀ ＋ － ▶ Whole film): a **whole-film ribbon**
-  (green in sync, red where a matched line is more than 0.3 s off its
-  reference line; three or more lines in a row off on the same side are a
-  **slip**, drawn with "+2.1 s late"), "Whole film · 3 stretches are late, the
-  rest is in sync" and **Fix the N stretches** (each slip shifted by its median
-  offset, those lines only, undoable), the visible window marked on it; then
-  the lanes on that window's time: the reference (named by its language), the
-  subtitle and the original file (the file's own timing), the fit's offsets
-  and cuts drawn on them, matched / missing / extra lines told apart by colour
-  *and* dashed borders. **Zoom by zone**: drag across the ribbon or the lanes to
-  zoom in on that stretch (a click on the ribbon goes there), double-click to
-  zoom out, Ctrl + wheel zooms, Shift + wheel moves. Blocks wide enough show
-  their **text**; a hover shows the whole line and its times; the selected line
-  is named under the lanes, with **▶ Watch this moment** (#125, storyboard
-  03e, as the iOS app's clip; also under a zoomed view with no line selected,
-  and in the whole-film view, where it plays the first line, #168):
-  a dialog plays 30 s of the real video from 5 s before the line, the reference
-  line on top (blue, can be hidden) and the draft's line at the bottom, drawn
-  over the picture from the film's time, with "−0.5 s / +0.5 s" moving the
-  draft's lines of those 30 s (undoable; nothing goes to Plex from there). The
-  video is Plex's HLS transcode (720p H.264, AAC, the chosen version's media
-  index) **streamed through Metadatarr**: `GET
-  /api/items/{key}/clip/start.m3u8?at=&version=` starts a session (an id the
-  server makes, kept 30 min) and answers its playlist, and `GET
-  /api/items/{key}/clip/session/{session}/…` proxies its playlists and
-  segments, only for a session this server started for that item; playlist
-  URIs are rewritten to those routes without the token, which never reaches the
-  browser. Read-only for the library. The browser plays it natively or with
-  hls.js (loaded only for the dialog). **One clip at a time** (#148): starting
-  a clip first stops the sessions still alive (`GET
-  /video/:/transcode/universal/stop?session=`), closing the dialog stops its
-  item's (`DELETE /api/items/{key}/clip`), and a start Plex still refuses with
-  HTTP 400 is retried once after Plex's `/video/:/transcode/universal/decision`
-  (as Plex Web does). **▶ Check on video…** (#168, storyboard 11a–11c), the
-  final check on the real video: in the editor, next to
-  "Save to Plex…" (a track already in Plex
-  too), the same dialog over a few moments in film order: the start (first
-  line), up to 3 doubtful lines spread over the film (AI meaning mismatch
-  first, then no reference line, then the other issues), the middle and the
-  end (last line), moments in the same 30 s merged. Chips name each moment
-  (✓ once checked); Previous / Next, "✓ Looks right · next"; a moment Plex
-  can't stream offers Try again / Skip. The last one opens a summary ("5 of 6
-  moments look right", Watch again, Done) whose checkbox marks the track as
-  checked when it can be: an AI checks upload not checked yet ("Keep · checked
-  by me") or a track without a reference ("Mark as validated"), both local.
-  Nothing goes to Plex from the check. Review opens the same dialog from "Watch" on a line and from More, the clip on the version that holds the draft's reference track; for an AI translation (its timing is the reference's) it has no nudge buttons. Then a
-  side-by-side line list (time, with the downloaded time and the shift under
-  it when they differ, reference text, proposed text, issues). The list
-  follows the timeline's window ("142 lines between 12:33 and 22:57"): **5
-  random lines** by default, drawn again only when the window or the draft
-  changes or on "🔀 Other lines", "Show all N lines", and the filters
-  *All* / *⚠ Warnings* (no reference line, AI mismatch) / *✕ Errors* (the
-  other issues) with their counts in the window, which list every matching
-  line. A click on a block in the sync view lists and scrolls to its line.
-  Editing: text, start/end timecodes, split, merge, add, delete, drag a block
-  (or its edges) in the sync view, arrow keys on a focused block, "shift this
-  and every later line", "snap to reference", undo/redo. Edits are saved to
-  the draft (SQLite) after a short pause; the score and issues come back
-  with each save. "Download .srt" works at any time.
+  Its screen (#257, storyboard 22u, 22v) has the **video** on the left, the
+  **list of lines** on the right and the **whole film** below; on a phone the
+  video, what is late, the list, and "Write to Plex…" at the bottom. The bar
+  has the draft's saved state, Undo, Redo, *More* (the check on the video, "Is
+  it the right film? Ask AI", "Line it all up again", "Back to the file as it
+  was" (#123: the file's own timing and text, one undoable edit), "Download the
+  .srt file") and **Write to Plex…**, whose dialog says what is written and
+  what is still late, and asks for the forced and SDH marks, whether Plex plays
+  it from now on, and "Write it anyway" under the threshold.
+  - **The list** shows each line beside the one it is compared with and what is
+    wrong with it ("0.8 s late", "no English line here"); *All lines* / *To
+    check* and a search narrow it. The selected line is edited in place: its
+    text, start and end (−/+ 0.1 s, 1 s with Shift, or typed), "Move: only this
+    line / this line and all after it", start with the other subtitle's line,
+    split, join, add, delete; it also tells its time in the file. Edits are
+    saved to the draft (SQLite) after a short pause; the score and what is
+    wrong come back with each save. J and K change line, Enter edits, P plays.
+  - **The whole film**: a strip, green on time and orange where three or more
+    lines in a row are over 0.3 s off on the same side, with the sentence "One
+    part is 0.8 s late, from 08:35 to 11:54" and **Fix this part** (those lines
+    only, by their median offset, undoable) or "Fix the N parts". Under it the
+    two subtitles on the same time, 35 s around the selected line, zoomed with
+    −/+ or "Whole film"; a block is dragged to move the line, by its edge to
+    make it shorter or longer.
+  - **The video** loads only on "Play this line" (#125): the real video with
+    the draft's line at the bottom and the reference line on top (can be
+    hidden), drawn over the picture from the film's time. It is Plex's HLS
+    transcode (720p H.264, AAC, the chosen version's media index), 30 s at a
+    time, **streamed through Metadatarr**: `GET
+    /api/items/{key}/clip/start.m3u8?at=&version=` starts a session (an id the
+    server makes, kept 30 min) and answers its playlist, and `GET
+    /api/items/{key}/clip/session/{session}/…` proxies its playlists and
+    segments, only for a session this server started for that item; playlist
+    URIs are rewritten to those routes without the token, which never reaches
+    the browser. Read-only for the library. The browser plays it natively or
+    with hls.js (loaded only then). **One clip at a time** (#148): starting a
+    clip first stops the sessions still alive (`GET
+    /video/:/transcode/universal/stop?session=`), leaving stops its item's
+    (`DELETE /api/items/{key}/clip`), and a start Plex still refuses with HTTP
+    400 is retried once after Plex's `/video/:/transcode/universal/decision`
+    (as Plex Web does).
+  - **Check it on the video…** (#168) is the final check, in a dialog: a few
+    moments in film order, the start (first line), up to 3 doubtful lines
+    spread over the film (AI meaning mismatch first, then no reference line,
+    then the other issues), the middle and the end (last line), moments in the
+    same 30 s merged. "Looks right" goes to the next, "0.5 s earlier / later"
+    moves the draft's lines of those 30 s (undoable), a moment Plex can't
+    stream offers "Try again" or "Skip". The last one opens a summary ("5 of 6
+    moments look right") that can count the track as checked by the user: an
+    AI checks upload not checked yet, or a track without a reference
+    (validated), both local. Nothing goes to Plex from the check. Review opens
+    the same dialog from "Watch" on a line and from More, on the version that
+    holds the draft's reference track; for an AI translation (its timing is the
+    reference's) it has no move buttons.
 - **API** (all behind the session):
   - `GET /api/subtitles`: the overview rows (movies and episodes, target language, whether the scan saw it, last check) and the threshold.
   - `POST /api/items/{key}/subtitles/sync`: check one movie or episode (read only), store and return the result.

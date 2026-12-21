@@ -427,13 +427,17 @@ test.describe('the item page', () => {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 	});
 
-	test('a late subtitle: the tab says so, and one button opens it lined up', async ({ page }) => {
+	test('a late subtitle: the tab says so, and one button opens it lined up, where a late part is fixed and written', async ({ page }) => {
 		const track = (id: number, language: string) => ({ id, language, codec: 'srt', kind: 'external', title: '', readable: true, forced: false, hearing_impaired: false, selected: language === 'fr', part_id: 1 });
-		const line = { start: 1000, end: 2000, text: 'Bonjour' };
+		// Eight lines, the last four 0.8 s late.
+		const lines = [...Array(8).keys()].map((i) => ({ start: 5000 * i + 1000, end: 5000 * i + 3000, text: `Ligne ${i + 1}` }));
+		const cues = lines.map((c, i) => (i < 4 ? c : { ...c, start: c.start + 800, end: c.end + 800 }));
 		const draft = {
-			draft: { id: 'd1', source: 'Plex track #2', reference_id: 1, reference: [{ ...line, text: 'Hello' }], raw: [], cues: [line], ai_mismatches: [] },
-			analysis: { score: 98, coverage: 1, matched: 1, cues: [{ match: 0, issues: [] }], issues: {}, ref_matched: [true] }, fit_label: '-2.4 s', threshold: 80, poor: false
+			draft: { id: 'd1', source: 'Plex track #2', reference_id: 1, reference: lines.map((c, i) => ({ ...c, text: `Line ${i + 1}` })), raw: cues, cues, ai_mismatches: [] },
+			analysis: { score: 98, coverage: 1, matched: 8, cues: lines.map((_, match) => ({ match, issues: [] })), issues: {}, ref_matched: lines.map(() => true) }, fit_label: '-2.4 s', threshold: 80, poor: false
 		};
+		const edits: { cues: typeof lines }[] = [];
+		const written: unknown[] = [];
 		const made: string[] = [];
 		await page.route('/api/items/1/history', (r) => r.fulfill({ json: { events: [] } }));
 		await page.route('/api/items/1/ignore', (r) => r.fulfill({ json: {} }));
@@ -445,7 +449,15 @@ test.describe('the item page', () => {
 			made.push(r.request().method());
 			return r.fulfill({ json: draft });
 		});
-		await page.route('/api/items/1/subtitles/drafts/d1', (r) => r.fulfill({ json: draft }));
+		await page.route('/api/items/1/subtitles/drafts/d1', (r) => {
+			if (r.request().method() === 'PATCH') edits.push(r.request().postDataJSON());
+			return r.fulfill({ json: draft });
+		});
+		await page.route('/api/items/1/subtitles/drafts/d1/save', (r) => {
+			written.push(r.request().postDataJSON());
+			return r.fulfill({ json: draft });
+		});
+		await page.route('/api/subtitles', (r) => r.fulfill({ json: { items: [], threshold: 80 } }));
 		await page.goto('/items/1?tab=subtitles&lang=fr');
 		await expect(page.getByRole('heading', { name: 'French appears up to 2.4 s late' })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'How late the French track is, over the film' })).toBeVisible();
@@ -453,7 +465,23 @@ test.describe('the item page', () => {
 		expect(made).toEqual([]);
 		await page.getByRole('button', { name: 'Fix the timing' }).click();
 		await expect(page).toHaveURL(/\/items\/1\/subtitles\/fr\?draft=d1/);
-		await expect(page.getByRole('heading', { name: 'French subtitle' })).toBeVisible();
+		await expect(page.getByRole('heading', { name: /French subtitle/ })).toBeVisible();
 		expect(made).toEqual(['POST']);
+
+		await expect(page.getByText('One part is 0.8 s late, from 00:00:21 to 00:00:38.').filter({ visible: true })).toBeVisible();
+		await page.getByRole('list').getByRole('button', { name: /Ligne 2/ }).click();
+		await page.getByRole('textbox', { name: 'French text' }).fill('Ligne deux');
+		await page.getByRole('textbox', { name: 'French text' }).blur();
+		await page.getByRole('button', { name: 'Fix this part' }).filter({ visible: true }).click();
+		await expect(page.getByText('Every part is on time.').filter({ visible: true })).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+		await page.getByRole('button', { name: 'Write to Plex…' }).filter({ visible: true }).click();
+		const ask = page.getByRole('dialog', { name: 'Write this subtitle to Plex?' });
+		await expect(ask.getByRole('checkbox', { name: 'Plex plays this one from now on' })).toBeChecked();
+		expect(edits.at(-1)?.cues).toEqual(lines.map((c, i) => (i === 1 ? { ...c, text: 'Ligne deux' } : c)));
+		expect(written).toEqual([]);
+		await ask.getByRole('button', { name: 'Write to Plex' }).click();
+		await expect(page).toHaveURL(/tab=subtitles&lang=fr/);
+		expect(written).toEqual([{ select: true, forced: false, hearing_impaired: false, override: false }]);
 	});
 });

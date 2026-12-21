@@ -80,11 +80,11 @@ Subtitles:
 - [x] 6 · Track used for timing: choose, file versions, copy file name
 - [x] 6 · Tracks in Plex with score and origin; keep "checked by me", mark as validated, Plex sync, delete from Plex
 - [x] 6 · Image subtitles: read the text with AI (price), lines to look at, fix a line, download, translate from it
-- [ ] 7 · Drafts: open, discard, download, save to Plex (forced, hearing impaired, select it), confirmation under the limit
-- [ ] 7 · Sync view: zoom, pan, drag a line, fix a drifting part, watch this moment
-- [ ] 7 · Lines: edit text and times, split, merge, add, delete, shift all, snap, undo, redo, reset (aligned, original), re-align
-- [ ] 7 · Filters: all, warnings, errors, five at random; "is it the right film?" AI check
-- [ ] 7 · Clip dialog: moments to check, watch again, shift by 0.5 s, looks right, previous, skip
+- [x] 7 · Drafts: open, discard, download, save to Plex (forced, hearing impaired, select it), confirmation under the limit
+- [x] 7 · Sync view: zoom, pan, drag a line, fix a drifting part, watch this moment
+- [x] 7 · Lines: edit text and times, split, merge, add, delete, shift all, snap, undo, redo, reset (aligned, original), re-align
+- [x] 7 · Filters: all, warnings, errors, five at random; "is it the right film?" AI check
+- [x] 7 · Clip dialog: moments to check, watch again, shift by 0.5 s, looks right, previous, skip
 
 ## Jobs (8)
 
