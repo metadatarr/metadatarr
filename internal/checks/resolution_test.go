@@ -47,22 +47,6 @@ func TestResolutionChecksEndToEnd(t *testing.T) {
 		t.Errorf("unmeasured poster: want n/a")
 	}
 
-	// The list describes the low-resolution images and counts sharper ones.
-	items, _, err := e.e.Items(e.ctx, Filter{Library: "1", Failing: []string{"poster_resolution"}})
-	if err != nil || len(items) != 1 || items[0].RatingKey != "101" {
-		t.Fatalf("items = %+v, %v", items, err)
-	}
-	res := items[0].Resolution
-	if p := res["poster"]; !p.Low || p.Width != 680 || p.MinWidth != 1000 || p.MinHeight != 1500 || p.Sharper != 2 || p.Suggestion != nil {
-		t.Errorf("poster = %+v", p)
-	}
-	if l := res["logo"]; !l.Low || l.Sharper != 1 {
-		t.Errorf("logo = %+v", l)
-	}
-	if _, ok := res["background"]; ok {
-		t.Errorf("a sharp background is not listed: %+v", res)
-	}
-
 	// The detail suggests the best sharp image for the target language (fr).
 	d, err := e.e.Detail(e.ctx, "101")
 	if err != nil {
@@ -70,6 +54,9 @@ func TestResolutionChecksEndToEnd(t *testing.T) {
 	}
 	if d.ImageSizes["poster"] != (plex.Size{Width: 680, Height: 1000}) {
 		t.Errorf("image sizes = %v", d.ImageSizes)
+	}
+	if p := d.Resolution["poster"]; !p.Low || p.Width != 680 || p.MinWidth != 1000 || p.MinHeight != 1500 || p.Sharper != 2 {
+		t.Errorf("poster = %+v", p)
 	}
 	if s := d.Resolution["poster"].Suggestion; s == nil || s.FilePath != "/fr-big.jpg" {
 		t.Errorf("poster suggestion = %+v, want the large French poster", s)

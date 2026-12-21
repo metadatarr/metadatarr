@@ -551,7 +551,7 @@
 							<span class="flex-1 font-medium">{s.title || `Season ${s.season_index}`}</span>
 							{#if s.missing_episodes}<span class="text-xs text-warn">{s.missing_episodes} missing</span>{/if}
 							<span class="text-xs text-muted">{s.failing.length ? `${s.failing.length} failing` : 'all good'}</span>
-							<span class="text-xs {s.link.status === 'linked' ? 'text-ok' : 'text-muted'}">{s.link.status}</span>
+							<span class="text-xs {s.link === 'linked' ? 'text-ok' : 'text-muted'}">{s.link}</span>
 						</a>
 					</li>
 				{/each}
@@ -577,7 +577,7 @@
 							<span class="w-14 shrink-0 text-xs text-muted">{episodeCode(ep)}</span>
 							<span class="flex-1 font-medium">{ep.title}</span>
 							<span class="text-xs text-muted">{ep.failing.length ? `${ep.failing.length} failing` : 'all good'}</span>
-							<span class="text-xs {ep.link.status === 'linked' ? 'text-ok' : 'text-muted'}">{ep.link.status}</span>
+							<span class="text-xs {ep.link === 'linked' ? 'text-ok' : 'text-muted'}">{ep.link}</span>
 						</a>
 					</li>
 				{/each}

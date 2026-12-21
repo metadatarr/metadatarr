@@ -45,44 +45,6 @@ func (e *testEnv) scanAll() scanStatus {
 	return st
 }
 
-type itemsResponse struct {
-	Items []struct {
-		RatingKey string `json:"rating_key"`
-		Title     string `json:"title"`
-		Link      struct {
-			Status     string `json:"status"`
-			Source     string `json:"source"`
-			ID         int64  `json:"id"`
-			URL        string `json:"url"`
-			Candidates []struct {
-				ID int64 `json:"id"`
-			} `json:"candidates"`
-		} `json:"link"`
-	} `json:"items"`
-	Total int `json:"total"`
-}
-
-type summaryResponse struct {
-	Summary struct {
-		Links             map[string]int `json:"links"`
-		Failing           map[string]int `json:"failing"`
-		AverageScore      *float64       `json:"average_score"`
-		EffectiveLanguage string         `json:"effective_language"`
-		TargetLanguage    string         `json:"target_language"`
-	} `json:"summary"`
-}
-
-func (e *testEnv) summary(lib string) summaryResponse {
-	e.t.Helper()
-	var s summaryResponse
-	r := e.do(http.MethodGet, "/api/libraries/"+lib+"/summary", "")
-	if r.Code != http.StatusOK {
-		e.t.Fatalf("summary: %d %s", r.Code, r.Body)
-	}
-	r.decode(e.t, &s)
-	return s
-}
-
 func seedLibrary(e *testEnv) {
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1",
@@ -101,10 +63,8 @@ func TestScanWithoutTokenSkipsLinking(t *testing.T) {
 	if st.Scan.Status != "completed" || !strings.Contains(st.Scan.Message, "no TMDB token") {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
-	var items itemsResponse
-	e.do(http.MethodGet, "/api/items?library=1", "").decode(t, &items)
-	if items.Total != 2 || e.summary("1").Summary.Links["pending"] != 2 {
-		t.Fatalf("items = %+v", items)
+	if links := e.links(); links["pending"] != 2 {
+		t.Fatalf("links = %v", links)
 	}
 }
 
@@ -138,32 +98,21 @@ func TestLinkingFlowOverHTTP(t *testing.T) {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
 
-	var items itemsResponse
-	e.do(http.MethodGet, "/api/items?library=1", "").decode(t, &items)
-	if links := e.summary("1").Summary.Links; links["linked"] != 1 || links["suggested"] != 1 {
-		t.Fatalf("counts = %v", links)
+	if links := e.links(); links["linked"] != 1 || links["suggested"] != 1 {
+		t.Fatalf("links = %v", links)
 	}
-	var heat string
-	for _, it := range items.Items {
-		switch it.Title {
-		case "The Matrix":
-			if it.Link.URL != "https://www.themoviedb.org/movie/603" {
-				t.Errorf("matrix link = %+v", it.Link)
-			}
-		case "Heat":
-			heat = it.RatingKey
-			if it.Link.Status != "suggested" || len(it.Link.Candidates) != 1 || it.Link.Candidates[0].ID != 949 {
-				t.Errorf("heat link = %+v", it.Link)
-			}
-		}
+	const heat = "102"
+	if r := e.do(http.MethodGet, "/api/items/101", ""); !strings.Contains(r.Body, `"url":"https://www.themoviedb.org/movie/603"`) {
+		t.Errorf("matrix = %s", r.Body)
 	}
-
-	e.do(http.MethodGet, "/api/items?library=1&link=suggested", "").decode(t, &items)
-	if items.Total != 1 {
-		t.Errorf("filtered total = %d", items.Total)
+	var d struct {
+		Item struct {
+			Link tmdb.LinkView `json:"link"`
+		} `json:"item"`
 	}
-	if r := e.do(http.MethodGet, "/api/items?library=1&link=bogus", ""); r.Code != http.StatusBadRequest {
-		t.Errorf("bad status filter = %d", r.Code)
+	e.do(http.MethodGet, "/api/items/"+heat, "").decode(t, &d)
+	if l := d.Item.Link; l.Status != "suggested" || len(l.Candidates) != 1 || l.Candidates[0].ID != 949 {
+		t.Errorf("heat link = %+v", l)
 	}
 
 	r := e.do(http.MethodGet, "/api/items/"+heat+"/tmdb/search?q=heat", "")
@@ -201,7 +150,6 @@ func TestTMDBRoutesRequireSession(t *testing.T) {
 		{http.MethodGet, "/api/items"},
 		{http.MethodGet, "/api/checks"},
 		{http.MethodPut, "/api/checks"},
-		{http.MethodGet, "/api/libraries/1/summary"},
 		{http.MethodPut, "/api/libraries/1/target-language"},
 		{http.MethodGet, "/api/items/1/tmdb/search"},
 		{http.MethodPut, "/api/items/1/tmdb"},

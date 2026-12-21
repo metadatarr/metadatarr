@@ -55,16 +55,11 @@ list shows it under "Ignored" (#195; formerly "Skipped"). Only rows that would n
 are skipped: a subtitle in sync or validated, forced-only, work in flight
 and a waiting draft keep their state.
 
-**Show status bar (#213).** Each show row on `/subtitles` has a bar of all its
-episodes (ignored left out, whatever the state filter or search), parts sized by
-share, at least 5 px, separated by a 2 px outline: green in sync, red to fix
-(no subtitle, out of sync, ✦ AI check under the minimum), blue in progress or
-waiting for review, amber warnings (no reference, forced only, not measured,
-no subtitle with that audio). A label names the worst part ("N to fix" > "N in
-progress / to review" > the warning > "✓ All in sync"); hovering gives the
-count of each state. It replaces the former "N episodes" / "N to fix" pill
-(the count stays on the row's second line); movie rows keep their badge. The
-page's in-sync summary bar uses the same colours. Spec: `specs/213-show-status-bar`.
+**Status bar of a show (#213).** A line of the Library standing for several
+episodes has a bar of their subtitle states (ignored left out), parts sized by
+share: green in sync, red to fix (no subtitle, out of sync, score under the
+minimum), blue in progress or waiting for review, amber the rest. Hovering
+gives the counts; the state beside it names the worst part.
 
 **Ignoring a show or a movie** (#195, storyboard 15): **Ignore…** in the
 list's selection bar (after a confirmation, with Undo in a toast) or the
@@ -415,13 +410,8 @@ others, but the UI shows a failure as ⚠ rather than ✗.
 - **When results are computed:** at the end of every scan, after a
   configuration change, after a target-language change, and after a manual
   TMDB match (the item, its seasons and episodes).
-- Every list can be filtered by failing check(s), library, type (seasons
-  included), link status and score bucket (`full` 100 %, `high` 80–99 %,
-  `mid` 50–79 %, `low` < 50 %, `none`), and sorted by title, score or
-  Plex added date in either direction (`sort=title|-title|score|-score|added|-added`;
-  `added` is newest first; the library list defaults to it). Each item carries its
-  per-check results (`results`: pass or fail; absent = n/a), and the library
-  summary counts items per type, link status and score bucket.
+- Each item of `GET /api/items` carries its score and its failing checks; the
+  Library filters on them (§8 "Library").
 - `has_square_art` is off by default: only the mobile apps use square art,
   and on a server older than 1.43.0 it would fail for every item.
 - **Shared test cases** (#77): the rules above are pinned by
@@ -446,8 +436,7 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   15 s while the tab is visible. The balance is read from OpenRouter at most
   every 5 minutes. A question mark on Jobs means the count is unavailable.
 - Review counts the subtitle drafts waiting, plus the metadata batch when it
-  is ready to be written. Until they become one list, Library shows Subtitles
-  and Missing logos as two tabs.
+  is ready to be written.
 - Color is status only: green good, orange needs work, red missing or failed,
   blue running, violet waiting for review, grey neutral. Amber is for the main
   button, ticks and links. Both themes meet WCAG AA contrast; Settings holds
@@ -465,40 +454,94 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   back with `history.back()`, so that page returns as it was (filters, page,
   scroll). The in-app history of the tab is kept in `sessionStorage`
   (`metadatarr.history`) so it survives a reload. Opened directly (new tab,
-  bookmark), the button falls back to the parent page: library → Libraries,
-  item → its season/show or its library, item studio → Subtitle studio,
-  job → Jobs, Find subtitles run → Subtitle studio, review queue → Subtitle studio, lab run → Translation lab,
-  batch-action review → Libraries.
+  bookmark), the button falls back to the parent page: item → its season/show or the Library,
+  job → Jobs, Find subtitles run → Jobs, review queue → Library, lab run → Translation lab,
+  batch-action review → Library.
 - Each page sets its title (`… · Metadatarr`), which names it in that button:
   an episode is `Show S01E02`, a season `Show · Season 1`.
 - Lists keep their state in the URL and remember it for the next visit
-  (`localStorage` `metadatarr.list.{name}`): the subtitle studio
-  `?library=&tab=&q=&sort=&audio=&foreign=&shown=`, missing logos
-  `?library=&type=&bucket=&q=&offset=`, jobs `?state=`. Default values are
-  left out of the URL. Coming back restores the scroll position once the rows
-  are loaded.
+  (`localStorage` `metadatarr.list.{name}`): the Library (below), jobs
+  `?state=`. Default values are left out of the URL. Coming back restores the
+  scroll position once the rows are loaded.
+
+### Library (#257, spec `specs/257-desktop-ui`)
+
+Every film, show, season, episode and collection of every library is in one
+list, `/library`. The browser reads it whole (`GET /api/items`, and
+`GET /api/subtitles` for the subtitle states) and filters, counts and sorts it
+itself, so every count is right for the filters shown.
+
+- **Views** are a set of filters, a sort and columns: *New this week* (films
+  and episodes Plex added in the last 7 days, newest first; the default),
+  *Subtitles to fix*, *Missing logo*, *Unmatched on TMDB* and *Everything*,
+  each with its count, then the user's own ("Save current filters…", kept in
+  the browser, deleted with an undo). Each library of the menu opens
+  *Everything* on that library.
+- **Filters**, each choice with the number of items it would show given the
+  other filters: subtitle state, what is missing (logo, subtitle, subtitle out
+  of sync, text not in the library's language, nothing), library, type, added
+  (today, this week, this month), audio language, TMDB link, logo found,
+  health (score bucket) and failing check. A view opens the ones about it. The
+  search matches the title, the original title, the show and the audio language.
+- **Subtitle states**, one name per state everywhere, explained by "What do
+  these mean?" with what to do next: No subtitle, Out of sync, Score under
+  the AI checks minimum, Not measured, In progress, Waiting for review, No
+  reference, Forced only, Not needed (ignored, or skipped by the audio
+  setting), In sync. *Subtitles to fix* leaves out the last three and what is
+  already heard in the library's language.
+- **Logo found** (what TMDB, fanart.tv or Plex has for an item without a Plex
+  `clearLogo`; seasons and episodes have none of their own):
+
+  | Value | Meaning |
+  |---|---|
+  | `in_language` | a logo in the library's target language, or one without text, which fits any language |
+  | `other_language` | logos exist, none known to be usable in the target language (a Plex logo, language unknown, counts here) |
+  | `none_on_tmdb` | linked to TMDB, and neither TMDB, fanart.tv nor Plex has a logo |
+  | `not_linked` | no logo found, and not linked to TMDB (or no TMDB data yet): match it first |
+
+  An item not linked to TMDB can still have one: fanart.tv finds shows by
+  their TVDB ID, and Plex offers its agents' logos. The logos themselves are
+  chosen in the item's artwork dialog (below).
+- **Table** (768 px and up): columns depend on the view and can be chosen
+  (kept in the browser); a header sorts, again to reverse. Several episodes of
+  a season are one line that opens on them; a show opens on its seasons, a
+  season on its episodes. An item with several files (#117) says so.
+- **Details panel:** a click opens the item beside the list with the content
+  of its page and "Open full page"; Esc closes it. Ctrl/⌘ or middle click
+  opens the page in a new tab. The opened item is in the URL (`?item=`).
+- **Phone** (under 768 px): the title opens the views, buttons open one filter
+  each in a bottom sheet, a row shows its states and opens the item page, and
+  "Select" turns taps into ticks with the actions at the bottom.
+- **Selection:** tick rows (Shift-click for a range). The buttons count the
+  items that need them: "Get subtitles for N…", "Add N logos…", "Translate N
+  texts…", "Confirm N matches…"; the rest is under "More" (see "Batch
+  actions" and "Subtitle studio").
+- **Import files…** asks for the show and season, then opens the import (#253).
+  **Scan** reads the library shown, or all, from Plex again.
+- The state is in the URL (`?view=&state=&missing=&library=&type=&added=&audio=&link=&logo=&score=&check=&sort=&q=`),
+  only what differs from the view. The former lists redirect to it: `/logos`,
+  `/subtitles`, `/subtitles/all`, `/libraries/{key}`.
 
 ### Batch actions (#59)
 
 Lists are where the work happens: select rows, pick one action, review, one
 confirmation; it runs in the background.
 
-- **Library table:** a checkbox per row (and one for the page) and, while rows
-  are selected, a sticky action bar: *Confirm TMDB match* (TMDB's best search
-  result, for rows waiting for a match), *Best logo*, *Best poster*, *Best
-  backdrop* (`checks.BestArtwork`: TMDB's best for the target language; for
-  logos TMDB, fanart.tv and Plex's offers ranked together, as in the
-  missing-logo view), *AI title / summary / tagline* (one AI draft per item,
-  billed by OpenRouter: the bar asks first, in the page). A "Missing logo"
-  quick filter (`failing=has_logo`) lists the items to select for *Best logo*.
-- **Subtitle studio:** selecting rows shows the same sticky bar: *Re-check*
-  (`POST /api/subtitles/recheck` `{"keys": [...]}`: the rows are measured
-  again in the background, one at a time, only reading from Plex and never a
-  whole file; `GET /api/subtitles` lists them in `measuring` until done, and
-  the overview refreshes every 3 s meanwhile), *Find subtitles (N)…*,
-  *Translate with AI…* (#46) and *Delete external subtitles…*. Drafts are not
-  applied from a list: *Review N drafts* (selected rows *Ready to apply*) and
-  "Review the drafts" on that tab open the review queue (#136).
+- **Library selection:** *Confirm N matches* (TMDB's best search result, for
+  items waiting for a match), *Add N logos*, *Best logo*, *Best poster*, *Best
+  background* (`checks.BestArtwork`: TMDB's best for the target language; for
+  logos TMDB, fanart.tv and Plex's offers ranked together: the target language
+  first, then logos without text, then Plex's (language unknown), then other
+  languages; within a language TMDB before fanart.tv, then votes or likes, then
+  width), and the AI texts (one draft per item for a title, summary or tagline,
+  billed by OpenRouter: a dialog asks first).
+- **Subtitles of the selection:** *Get subtitles*, *Translate with AI* (#46),
+  *Check the lines with AI*, *Measure the sync again* (`POST
+  /api/subtitles/recheck` `{"keys": [...]}`: the rows are measured again in the
+  background, one at a time, only reading from Plex and never a whole file;
+  `GET /api/subtitles` lists them in `measuring` until done, and the list
+  refreshes every 3 s meanwhile), *No subtitle needed* (#195), *Delete external
+  subtitles*. Drafts are applied from the review queue (#136).
 - **Review page** (`/bulk`): `POST /api/bulk` `{"action":
   "match|logo|poster|background|ai_text", "field": "summary|tagline|title"
   (ai_text), "keys": [...]}` (1 to 1000) prepares each row in the background,
@@ -520,70 +563,11 @@ confirmation; it runs in the background.
   value). The replayed routes run in-process under the batch action's own
   session, not the clicking browser's cookie, so a resume needs no browser.
 
-### Missing-logo view (first use case)
-The **Missing logos** page (also linked from the home page) lists every movie,
-show and collection that has no Plex `clearLogo`. Seasons are excluded. Each
-item falls in exactly one bucket:
-
-| Bucket | Meaning |
-|---|---|
-| **In your language** | TMDB or fanart.tv has a logo in the library's target language, or a logo without text, which fits any language |
-| **Other languages only** | logos exist, none of them known to be usable in the target language (a Plex logo, language unknown, counts here) |
-| **No logo anywhere** | linked to TMDB, and neither TMDB, fanart.tv nor Plex has a logo (API value `none_on_tmdb`) |
-| **Not linked** | no logo found, and not linked to TMDB (or no TMDB data yet): match it first |
-
-An item not linked to TMDB can still be fixable: fanart.tv finds shows by
-their TVDB ID, and Plex offers its agents' logos. "Fixable" = the first two
-buckets, and it is the default tab.
-
-- Filters: library (with missing/fixable counts per library), type, title.
-  Bucket tabs show counts for the current filters.
-- Each item shows its **Plex poster** (through a session-protected proxy,
-  `GET /api/items/{key}/poster`, so the Plex token never reaches the browser;
-  only stored poster paths can be fetched) and links to TMDB and fanart.tv.
-- **Logo candidates** from every provider (up to 12; a link to the item detail
-  for the rest): the target language first, then textless logos, then Plex
-  logos (language unknown), then other languages. Within a language, TMDB
-  logos come before fanart.tv ones (TMDB votes and fanart.tv likes are not
-  comparable), then by votes or likes, then width. Each shows its language
-  ("language unknown" for Plex), a source badge (TMDB, fanart.tv, Plex), its
-  size ("size unknown" for Plex) and its vote (★) or likes (♥); clicking it opens the
-  preview dialog below. The preview background can be switched between dark and
-  light (many logos are white) and the choice is remembered in the browser.
-- Clicking a candidate opens a preview dialog (large logo on the chosen
-  background, language, size, full-size link) with **Apply to Plex**; the item
-  then leaves the list. Logos can also be applied from the item detail, or to
-  many items at once with *Best logo* (Batch actions, above).
-
-### Library overview and item detail
+### Overview and item detail
 - **Dashboard (home):** for each library, its average health, item counts, last
   scan, "Scan", and its 3 most frequently failing checks. Each check links to
-  the library filtered on it (`/libraries/{key}?failing=<check>`). It also has
+  the library filtered on it (`/library?view=all&library={key}&check=<check>`). It also has
   a missing-logo summary card.
-- **Library page** (#38): a metadata completion matrix.
-  - **Tabs per item type:** Films | Collections (movie libraries), Shows |
-    Seasons | Episodes | Collections (TV libraries), each with its count.
-    Episodes are listed by show, season and episode number, titled
-    "Show · S01E05 · Title"; the title filter also matches the show.
-  - **Table** (≥ 768 px): poster thumbnail, title (year), score, one column per
-    enabled check that applies to the tab's type (✓ pass, ✗ fail, – n/a, told
-    apart by icon and label, not only colour), and "Open in TMDB" (TMDB
-    wordmark) or the link status when not linked, and "Open in Plex" (Plex Web
-    on app.plex.tv, by the server's machine ID). The page uses the full window
-    width so the columns fit; only the page scrolls vertically. Sticky header and title
-    column. Clicking the Title or Score header sorts, again to reverse.
-  - **Cards** (< 768 px): the same data, with pass/fail chips (n/a hidden).
-  - **Filters:** link status, completion bucket (100 %, 80–99 %, 50–79 %,
-    < 50 %, no score) with counts for the tab, failing check, title.
-  - Clicking a row or card (or Enter/Space) opens the **item detail page**
-    below (Ctrl/⌘ or middle click: in a new tab). Browser Back, or the item
-    page's "← Back", returns to the list as it was, scroll position included.
-  - Tab, filters, sort, search and page are kept in the URL
-    (`?tab=&link=&score=&failing=&sort=&q=&offset=`). Old `?item=` links
-    redirect to the item page.
-  - The browser also remembers that list state and the scroll position per
-    library (`localStorage`, `metadatarr.library.{key}`). Opening a library
-    without URL params (or reloading it) restores them; a URL with params wins.
 - **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side.
   A show lists its seasons (with missing-episode counts), a season its
   episodes and missing episodes (§8), an episode is titled "S01E05 · Title"
@@ -720,29 +704,11 @@ from Plex's own search or OpenSubtitles.com (#108). External
 (sidecar/downloaded) and embedded (#110) text tracks are the reference, or
 the source of an **AI translation** (#20).
 
-- **One list** (nav "Subtitles", `/subtitles`, #96, #157 storyboard 10a): every
-  movie and episode in one list with **filters** ("Needs attention" by default:
-  no subtitle, out of sync, not measured; then *No subtitle*, *Out of sync*,
-  *Not measured*, *In progress*, *Waiting for review*, *In sync*, *No
-  reference*, *Forced only*, *Ignored* (#195) and *All*, each with its count; a filter
-  with nothing in it is hidden), a library, audio language and search filter,
-  and a bar of the rows in sync. It replaces the former To do list and All
-  tracks: `/subtitles/all` redirects to it, its tab becoming the filter. One
-  row per show (its episodes in the filter) or movie, worst first, with its
-  state badge and **Open item →** (a show: **Open show →**); a ready row's
-  badge opens the review queue, a running one its job; "N waiting for review ·
-  Review" leads to the review queue. A show's row opens in place on its
-  episodes (#115: code, title, state; each opens the item). An item Plex holds more than once (#117:
-  two Media, e.g. 2160p and 1080p; the scan records each file's resolution and
-  subtitle languages in `items.versions`, returned as `versions` when there are
-  two or more) shows a small "2 versions · 2160p" badge, each file's external
-  tracks on hover ("French ×2"). Ticked rows (Shift-click for a range)
-  share a bar where each button starts one job: "Find subtitles…", "✦ Translate
-  with AI…", "Re-check" and "Delete external subtitles…" (below); the plan
-  leaves out the rows it can't act on. **Find subtitles** is the one name of the
-  batch (#136, storyboard 04: no more "Auto download", "batch fix" or "Download
-  with AI checks"); it starts from this bar or the item studio's
-  header, all opening the same plan. **The plan** sheet (#115,
+- **One list:** the Library (above). A row waiting for review leads to the
+  review queue, a running one to its job. The scan records each file's
+  resolution and subtitle languages in `items.versions` (#117), returned as
+  `versions` when an item has two files or more. "Get subtitles" is the name of
+  the batch on the list, "Find subtitles" on the item page and the jobs. **The plan** sheet (#115,
   storyboard 03b, 04b) lists its steps (Plex's subtitle search, then OpenSubtitles.com
   when Plex has nothing; files named for another episode skipped; the best one
   re-timed; ✦ the AI check) and says that a file scoring 85 or more goes to Plex
@@ -795,70 +761,43 @@ the source of an **AI translation** (#20).
   corrections mapped onto the draft's lines, lyrics left out, its bible), tabs
   *Flagged and fixed*, *Fixed by the review* and *Whole file* with each line
   editable, the bible, and Validate · write to Plex or Reject.
-- **Row states** (the list's filters; formerly the All tracks table, `/subtitles/all`): every movie and
-  episode (#21: grouped by show and season, episodes always by number; the
-  sort orders the movies, the search also matches the show; a season row
-  shows "N of M episodes", "Show all M" adds the episodes the tab or search
-  hides, and ▾ collapses the season), with its subtitle status in the library's language:
-  *No subtitle* (the scan saw no subtitle in that language; only a warning,
-  left out of "Needs attention", when an audio track is in that language; a
-  check there records whether a new subtitle has a reference to be timed
-  against, and the row says when it has none), *Not measured yet*,
-  *Out of sync* (sync quality below `subtitle_sync_threshold`), *In sync*,
-  *No reference* (no readable text subtitle in another language: the
-  external subtitle can't be measured, or, for a row with no subtitle,
-  `missing_no_ref`, shown "No subtitle, no reference", a new one can't be
-  timed, checked or translated; add one in Plex), *Validated* (#73: no
-  reference, but the checked track was validated, automatically by Plex sync
-  and the character names, or by hand, see "Plex sync"; shown in the *In sync*
-  tab, out of *No reference*). *No subtitle* keeps only
-  the rows with a reference, which Find subtitles and AI translation
-  can fix; those two bar actions leave the others out, *Forced only* or *Measure failed*, plus two tabs for
-  the work in flight (#57): *In progress* (an AI translation is running, shown
-  as its step and requests done, e.g. "AI translate 3/10", or Find subtitles
-  still has to search it; the badge opens the job) and *Ready to apply* (a
-  draft from an AI translation or Find subtitles not uploaded yet, with its
-  sync score; the row opens that draft in the studio). The server computes
-  each row's `state` and `work` (`GET /api/subtitles`): a running job wins
-  over a ready draft, which wins over a batch skip (whose reason is shown
-  under the badge). Only the newest AI translation of a row counts, and a
-  draft made before the item's last applied subtitle is superseded (not
-  ready any more); the row also says when Metadatarr last applied a subtitle
-  (`applied_at`). While rows are in progress or being measured, the overview
-  refreshes every 15 s. The selected tab's meaning is written under the tabs. Each row lists the movie's **audio** languages and the
+- **Row states** (`GET /api/subtitles`, one row per film and episode, #21): the
+  subtitle status in the library's language, as the Library names it.
+  *No subtitle*: the scan saw none in that language (`missing`; `missing_audio`
+  when an audio track is in that language, a warning only; a check records
+  whether a new one has a reference to be timed against, else it is
+  `missing_no_ref`, shown *No reference*, which Get subtitles and AI translation
+  leave out). *Not measured* (`unchecked`, or `error` after a failed measure).
+  *Out of sync* (`desync`: sync quality below `subtitle_sync_threshold`).
+  *In sync* (`synced`, or `validated`, #73: no reference, but the track was
+  validated by Plex sync and the character names, or by hand, see "Plex sync").
+  *No reference* (`no_reference`: no readable text subtitle in another
+  language, so the external subtitle can't be measured). *Forced only*. Work in
+  flight (#57): *In progress* (a running AI translation with its lines done, or
+  a search still to do) and *Waiting for review* (`ready`: a draft not uploaded
+  yet). The server computes each row's `state` and `work`: a running job wins
+  over a ready draft, which wins over a batch skip. Only the newest AI
+  translation of a row counts, and a draft made before the item's last applied
+  subtitle is superseded (not ready any more). While rows are in progress the
+  list refreshes every 10 s. Each row has the item's **audio** languages and the
   languages of its full (not forced) **embedded** and **external** subtitle
-  tracks, which the scan records (#131), shown as flags (the language's main
-  country; the code when there is none, the name on hover): the scored track is highlighted, the
-  reference it is compared with outlined, at most four per list (library
-  language and reference first, "+N" for the rest); the row names the
-  reference with its **format** as a tag (`SRT`, `ASS`, `PGS`, …; PGS
-  highlighted: timing only, #67), for a measured subtitle and for a missing
-  one with a reference (`reference_codec` on the check). Sync quality is
-  always measured for the library language. "Needs attention" (missing with a reference,
-  out of sync, unchecked, failed; not *No reference*, which waits for a text
-  subtitle to be added in Plex) is the default tab; "worst first" sorts missing, then by
-  score. An **embedded** library-language subtitle (text or image) is muxed
-  with the video, so it counts as **100 %** with no read (#131). Otherwise the
-  external track is scored; forced tracks are skipped (they cover little
+  tracks, which the scan records (#131). Sync quality is always measured for the
+  library language. An **embedded** library-language subtitle (text or image) is
+  muxed with the video, so it counts as **100 %** with no read (#131). Otherwise
+  the external track is scored; forced tracks are skipped (they cover little
   speech by design) and the selected track is preferred.
   Sync is **measured in the background** (#57), one item at a time, for the
   rows never measured (and the *No subtitle* rows not yet known to have a
   reference), each once per scan of the item; it looks again every 2 minutes
   when idle (`Deps.SyncMeasureIdle`). It only reads, and never reads a whole
   file: an embedded reference the file's index doesn't list stays *Not
-  measured yet* until a "Re-check" click on the row (which may read the whole
-  file, §7). Each measure reads the subtitle and its reference from Plex
-  and stores the score as is, the score after auto-alignment and the fit
-  (`subtitle_sync`, one row per item). Saving a subtitle from the studio
-  measures the item's sync again (#131: the selected external track, else the
-  newest, i.e. the one just saved; the check is dropped if Plex can't serve it yet); a check that found no subtitle is ignored once a
-  scan sees one. A click on a row opens the studio (#130), whose back button
-  then returns to the overview (see Navigation). A *No subtitle* row offers "Find a subtitle"
-  (opens the studio) instead of "Re-check" (#37). The overview is as wide as
-  the library page; each row shows the poster (an episode its **show's**
-  poster); below `md` the rows are cards (poster, title, sync badge and its
-  explanation, the flags on one line, a
-  full-width action; the score after auto-alignment is not shown, #115) and the tabs a `<select>`.
+  measured* until "Measure the sync again" (which may read the whole file, §7).
+  Each measure reads the subtitle and its reference from Plex and stores the
+  score as is, the score after auto-alignment and the fit (`subtitle_sync`, one
+  row per item). Saving a subtitle from the studio measures the item's sync
+  again (#131: the selected external track, else the newest, i.e. the one just
+  saved; the check is dropped if Plex can't serve it yet); a check that found no
+  subtitle is ignored once a scan sees one.
 - **Reference:** the item's text tracks, external ones read live from Plex,
   embedded ones out of the file (§7, cached), and Matroska PGS tracks for
   their timing (#67), only when no text track is readable. The picker and a
@@ -880,8 +819,8 @@ the source of an **AI translation** (#20).
   file at a time: the studio and the sync check answer `409` with the
   progress until it is done, and the track list shows it.
 - **Import a season's subtitle files** (#253, `specs/253-import-subtitle-files/`, storyboard
-  page 20): "Import subtitle files…" on a show page, a season page and each season line of
-  an opened show on `/subtitles` takes several files, a folder or one `.zip` chosen in the
+  page 20): "Import subtitle files…" on a show page, a season page and the Library's
+  "Import files…" (which asks for the season) takes several files, a folder or one `.zip` chosen in the
   browser (`.srt`/`.ass`/`.ssa`/`.vtt`, 2 MB each, 200 files and 30 MB at most) and keeps
   them as a preview (`subtitle_imports`, 24 h). `POST /api/items/{key}/subtitles/import`
   matches each file to an episode (`internal/subtitles/importmatch.go`: `S01E02`, `1x02`,

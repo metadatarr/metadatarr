@@ -134,7 +134,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 		for _, im := range recent {
 			d := im.Data
 			j := otherJob{Kind: "import_subtitles", Title: fmt.Sprintf("Import subtitles · %s", d.ShowTitle), State: ai.JobReady,
-				Href: "/subtitles?import=" + im.ID, UpdatedAt: im.UpdatedAt, Items: len(d.Results)}
+				Href: "/library?import=" + im.ID, UpdatedAt: im.UpdatedAt, Items: len(d.Results)}
 			done, failed := 0, 0
 			for _, r := range d.Results {
 				switch r.Status {

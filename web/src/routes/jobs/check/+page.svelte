@@ -68,7 +68,7 @@
 {#if !loaded}
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !job}
-	<p class="mt-6 card-sticker p-6 text-center">No AI check yet: tick rows in the <a href="/subtitles" class="underline">subtitle list</a>, then <b>✦ Check with AI…</b></p>
+	<p class="mt-6 card-sticker p-6 text-center">No AI check yet: tick items in the <a href="/library?view=subtitles" class="underline">Library</a>, then More, <b>Check the lines with AI…</b></p>
 {:else}
 	<p class="mt-1 text-sm text-muted">{n} item{n === 1 ? '' : 's'}{n === 1 ? ' · a batch of 1' : ''} · started {new Date(job.started_at).toLocaleString()} · {usd(cost)}</p>
 	<JobSteps {steps} />
@@ -107,7 +107,7 @@
 				</tbody>
 			</table>
 		</div>
-		<p class="mt-2 text-sm text-muted">Nothing is written to Plex. Rows under {min} show in the list's Needs attention filter.</p>
+		<p class="mt-2 text-sm text-muted">Nothing is written to Plex. Items under {min} show in the Library under Subtitles to fix.</p>
 	{/if}
 {/if}
 </Screen>

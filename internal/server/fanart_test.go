@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -37,45 +38,36 @@ func TestFanartLogos(t *testing.T) {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
 
-	var rep struct {
-		Items []struct {
-			RatingKey string `json:"rating_key"`
-			Bucket    string `json:"bucket"`
-			Fanart    *struct {
-				URL string `json:"url"`
+	if got := e.logos(); !reflect.DeepEqual(got, map[string]string{"101": "in_language", "201": "in_language"}) {
+		t.Fatalf("logos = %v", got)
+	}
+	var before struct {
+		Item struct {
+			Fanart struct {
+				Logos []struct {
+					Lang string `json:"lang"`
+					URL  string `json:"url"`
+				} `json:"logos"`
 			} `json:"fanart"`
-			Logos []struct {
-				Source string `json:"source"`
-				Lang   string `json:"lang"`
-				URL    string `json:"url"`
-			} `json:"logos"`
-		} `json:"items"`
+		} `json:"item"`
 	}
-	e.do(http.MethodGet, "/api/logos", "").decode(t, &rep)
-	if len(rep.Items) != 2 {
-		t.Fatalf("items = %+v", rep.Items)
-	}
-	for _, it := range rep.Items {
-		if it.Bucket != "in_language" || it.Fanart == nil || it.Logos[0].Source != "fanart" {
-			t.Errorf("item %s = %+v", it.RatingKey, it)
-		}
-	}
-	matrix := rep.Items[1] // sorted by title: Kaamelott, Matrix
-	if matrix.RatingKey != "101" || len(matrix.Logos) != 2 || matrix.Logos[0].Lang != "fr" || matrix.Logos[1].Source != "tmdb" {
-		t.Fatalf("matrix = %+v", matrix)
+	e.do(http.MethodGet, "/api/items/101", "").decode(t, &before)
+	logos := before.Item.Fanart.Logos
+	if len(logos) != 1 || logos[0].Lang != "fr" {
+		t.Fatalf("matrix logos = %+v", logos)
 	}
 
 	// Apply the fanart.tv logo; arbitrary URLs are refused.
 	for _, body := range []string{
 		`{"kind":"logo","source":"fanart","url":"https://evil.example/x.png"}`,
-		`{"kind":"poster","source":"fanart","url":"` + matrix.Logos[0].URL + `"}`,
-		`{"kind":"logo","source":"other","url":"` + matrix.Logos[0].URL + `"}`,
+		`{"kind":"poster","source":"fanart","url":"` + logos[0].URL + `"}`,
+		`{"kind":"logo","source":"other","url":"` + logos[0].URL + `"}`,
 	} {
 		if r := e.do(http.MethodPut, "/api/items/101/artwork", body); r.Code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", body, r.Code)
 		}
 	}
-	r := e.do(http.MethodPut, "/api/items/101/artwork", `{"kind":"logo","source":"fanart","url":"`+matrix.Logos[0].URL+`"}`)
+	r := e.do(http.MethodPut, "/api/items/101/artwork", `{"kind":"logo","source":"fanart","url":"`+logos[0].URL+`"}`)
 	if r.Code != http.StatusOK {
 		t.Fatalf("apply = %d %s", r.Code, r.Body)
 	}
@@ -240,13 +232,7 @@ func TestFanartCollectionLogos(t *testing.T) {
 		len(fa.Logos) != 1 || fa.Logos[0].Lang != "fr" {
 		t.Fatalf("fanart = %+v", d.Item.Fanart)
 	}
-	var rep struct {
-		Items []struct {
-			Bucket string `json:"bucket"`
-		} `json:"items"`
-	}
-	e.do(http.MethodGet, "/api/logos?type=collection", "").decode(t, &rep)
-	if len(rep.Items) != 1 || rep.Items[0].Bucket != "in_language" {
-		t.Errorf("missing logos = %+v", rep.Items)
+	if got := e.logos()["901"]; got != "in_language" {
+		t.Errorf("collection logo = %q", got)
 	}
 }

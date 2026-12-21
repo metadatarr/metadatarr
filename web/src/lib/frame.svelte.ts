@@ -28,8 +28,9 @@ export const frame = $state<{
 	listed: string; // the status bar's left side
 	collapsed: boolean;
 	dark: boolean;
+	busy: boolean; // a page's own bar replaces the phone tabs (selecting rows)
 }>({
-	status: null, failed: false, version: null, openNotes: null, listed: '', collapsed: savedCollapsed(),
+	status: null, failed: false, version: null, openNotes: null, listed: '', collapsed: savedCollapsed(), busy: false,
 	dark: document.documentElement.dataset.theme === 'dark' // set by app.html before first paint
 });
 
@@ -64,7 +65,7 @@ export function setTheme(theme: 'dark' | 'light') {
 // The five main destinations: the side menu, and the bottom tabs on a phone.
 export const destinations = [
 	{ href: '/', label: 'Overview', icon: 'overview' },
-	{ href: '/subtitles', label: 'Library', icon: 'library' },
+	{ href: '/library', label: 'Library', icon: 'library' },
 	{ href: '/subtitles/review', label: 'Review', icon: 'review' },
 	{ href: '/jobs', label: 'Jobs', icon: 'jobs' },
 	{ href: '/settings', label: 'Settings', icon: 'settings' }
@@ -76,7 +77,7 @@ export function destinationOf(path: string): string {
 	if (path === '/subtitles/review') return path;
 	if (['/jobs', '/bulk', '/subtitles/batch'].some((p) => path.startsWith(p))) return '/jobs';
 	if (path.startsWith('/settings')) return '/settings';
-	return '/subtitles';
+	return '/library';
 }
 // With jobs running, Jobs opens on them (not on the filter of the last visit).
 export const destinationHref = (href: string) => (href === '/jobs' && frame.status?.running ? '/jobs?state=running' : href);

@@ -1,21 +1,20 @@
 <script lang="ts">
 	import Screen from '#lib/components/Screen.svelte';
-	import { api, type LogoReport } from '#lib/api.ts';
+	import { api, type ListItem, type LogoBucket } from '#lib/api.ts';
 	import Libraries from '#lib/components/Libraries.svelte';
 	import { session } from '#lib/session.svelte.ts';
 
 	const server = $derived(session.me?.server);
 
-	let logos = $state<LogoReport['counts'] | null>(null);
-	const missing = $derived(
-		logos ? logos.in_language + logos.other_language + logos.none_on_tmdb + logos.not_linked : 0
-	);
-	const fixable = $derived(logos ? logos.in_language + logos.other_language : 0);
+	let logos = $state<LogoBucket[]>([]);
+	const missing = $derived(logos.length);
+	const inLanguage = $derived(logos.filter((l) => l === 'in_language').length);
+	const fixable = $derived(inLanguage + logos.filter((l) => l === 'other_language').length);
 
 	function loadLogos() {
-		api<LogoReport>('GET', '/api/logos?limit=1')
-			.then((r) => (logos = r.counts))
-			.catch(() => (logos = null));
+		api<{ items: ListItem[] }>('GET', '/api/items')
+			.then((r) => (logos = r.items.flatMap((it) => it.logo ?? [])))
+			.catch(() => (logos = []));
 	}
 </script>
 
@@ -23,10 +22,10 @@
 
 <Screen title="Overview" sub={server ? `Plex · ${server.name}` : ''}>
 {#if missing > 0}
-	<a href="/logos" class="mt-4 block card-sticker bg-sun p-4 text-on-fill hover:brightness-105">
+	<a href="/library?view=logos" class="mt-4 block card-sticker bg-sun p-4 text-on-fill hover:brightness-105">
 		<div class="font-semibold">{missing} item{missing === 1 ? '' : 's'} without a logo</div>
 		<div class="mt-1 text-sm">
-			{fixable} can be fixed from TMDB ({logos?.in_language} in your language) →
+			{fixable} can be fixed from TMDB ({inLanguage} in your language) →
 		</div>
 	</a>
 {/if}

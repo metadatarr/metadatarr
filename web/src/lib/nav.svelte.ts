@@ -67,41 +67,47 @@ export const previous = (): Entry | null => stack.entries[stack.pos - 1] ?? null
 
 type Value = string | number | boolean;
 
-// A list's state (filters, tab, search…) kept in the URL and remembered for the
-// next visit. Initial values come from the URL, else from the last visit.
-export function listParams(store: string) {
-	const key = `metadatarr.list.${store}`;
-	let initial = new URLSearchParams(location.search);
-	if (![...initial.keys()].length) {
-		try {
-			initial = new URLSearchParams(localStorage.getItem(key) ?? '');
-		} catch {
-			// storage unavailable: start from the defaults
-		}
+// A list's state is kept in the URL and remembered for the next visit.
+const listKey = (store: string) => `metadatarr.list.${store}`;
+export function savedQuery(store: string): URLSearchParams {
+	try {
+		return new URLSearchParams(localStorage.getItem(listKey(store)) ?? '');
+	} catch {
+		return new URLSearchParams(); // storage unavailable: start from the defaults
 	}
+}
+// Called from $effects: untrack so reading page.url doesn't re-run them.
+export const saveQuery = (store: string, qs: URLSearchParams, remembered = qs) =>
+	untrack(() => {
+		const s = qs.toString();
+		if (s !== page.url.searchParams.toString()) {
+			try {
+				replaceState(s ? `?${s}` : page.url.pathname, page.state);
+			} catch {
+				// router not ready yet (first render): the next save will update the URL
+			}
+		}
+		try {
+			localStorage.setItem(listKey(store), remembered.toString());
+		} catch {
+			// storage unavailable: the URL still holds the state
+		}
+	});
+
+// The same for a list whose filters are plain values: initial ones come from
+// the URL, else from the last visit.
+export function listParams(store: string) {
+	const url = new URLSearchParams(location.search);
+	const initial = url.size ? url : savedQuery(store);
 	return {
 		get: (k: string, fallback = '') => initial.get(k) ?? fallback,
-		// Called from $effects: untrack so reading page.url doesn't re-run them.
-		save: (values: Record<string, Value>, defaults: Record<string, Value> = {}) =>
-			untrack(() => {
-				const qs = new URLSearchParams();
-				for (const [k, v] of Object.entries(values)) {
-					if (v === '' || v === false || v === defaults[k]) continue;
-					qs.set(k, v === true ? '1' : String(v));
-				}
-				const s = qs.toString();
-				if (s !== page.url.searchParams.toString()) {
-					try {
-						replaceState(s ? `?${s}` : page.url.pathname, page.state);
-					} catch {
-						// router not ready yet (first render): the next save will update the URL
-					}
-				}
-				try {
-					localStorage.setItem(key, s);
-				} catch {
-					// storage unavailable: the URL still holds the state
-				}
-			})
+		save: (values: Record<string, Value>, defaults: Record<string, Value> = {}) => {
+			const qs = new URLSearchParams();
+			for (const [k, v] of Object.entries(values)) {
+				if (v === '' || v === false || v === defaults[k]) continue;
+				qs.set(k, v === true ? '1' : String(v));
+			}
+			saveQuery(store, qs);
+		}
 	};
 }

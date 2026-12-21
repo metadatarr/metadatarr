@@ -23,26 +23,26 @@ The number is the build step that owns the line.
 
 Library page:
 
-- [ ] Language used by the checks: override, set, back to the library's
-- [ ] Types: films, shows, seasons, episodes, collections
-- [ ] Filters: TMDB link state, score range, failing check, missing logo, title search
-- [ ] Sort (added, title, score, both ways); pages of 100; state in the URL and remembered per library
-- [ ] Per check result of each row, low-resolution warning, sharper image marker; Plex and TMDB links
-- [ ] Select rows, the whole page; batch: confirm TMDB match, best logo, best poster, best backdrop, AI text of a field (asks first)
+- [x] Language used by the checks: override, set, back to the library's
+- [x] Types: films, shows, seasons, episodes, collections
+- [x] Filters: TMDB link state, score range, failing check, missing logo, title search
+- [x] Sort (added, title, score, both ways); pages of 100; state in the URL and remembered per library
+- [x] Per check result of each row, low-resolution warning, sharper image marker; Plex and TMDB links
+- [x] Select rows, the whole page; batch: confirm TMDB match, best logo, best poster, best backdrop, AI text of a field (asks first)
 
 Missing logos:
 
-- [ ] Filters: library, type, title, bucket (in language, other language, none, not linked)
-- [ ] Logos per item, light or dark ground, preview full size, apply to Plex after a confirmation, match link
+- [x] Filters: library, type, title, bucket (in language, other language, none, not linked)
+- [x] Logos per item, light or dark ground, preview full size, apply to Plex after a confirmation, match link
 
 Subtitles:
 
-- [ ] States with counts: all, needs attention, no subtitle, out of sync, not measured, score too low, forced only, in progress, waiting for review, in sync, validated, no reference, ignored
-- [ ] Filters: library, audio language, title or show; share in sync
-- [ ] Shows open on seasons and episodes, status bar per show, several versions of a file
-- [ ] Select rows, a range with Shift; Find subtitles…, Translate with AI…, Check with AI…, Re-check, Delete external subtitles…
-- [ ] Ignore a show or movie (asks first, undo), stop ignoring; rows skipped by the audio setting
-- [ ] Import a season's subtitle files; re-check running in the background; link to the last Find subtitles run
+- [x] States with counts: all, needs attention, no subtitle, out of sync, not measured, score too low, forced only, in progress, waiting for review, in sync, validated, no reference, ignored
+- [x] Filters: library, audio language, title or show; share in sync
+- [x] Shows open on seasons and episodes, status bar per show, several versions of a file
+- [x] Select rows, a range with Shift; Find subtitles…, Translate with AI…, Check with AI…, Re-check, Delete external subtitles…
+- [x] Ignore a show or movie (asks first, undo), stop ignoring; rows skipped by the audio setting
+- [x] Import a season's subtitle files; re-check running in the background; link to the last Find subtitles run
 
 ## Item page (4)
 

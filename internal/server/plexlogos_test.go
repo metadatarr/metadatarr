@@ -23,25 +23,26 @@ func TestPlexLogos(t *testing.T) {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
 
-	var rep struct {
-		Items []struct {
-			RatingKey string `json:"rating_key"`
-			Bucket    string `json:"bucket"`
-			Logos     []struct {
+	if got := e.logos()["102"]; got != "other_language" {
+		t.Errorf("logo = %q", got)
+	}
+	var d struct {
+		Item struct {
+			PlexLogos []struct {
 				Source      string `json:"source"`
 				ID          string `json:"id"`
 				PreviewURL  string `json:"preview_url"`
 				LangUnknown bool   `json:"lang_unknown"`
-			} `json:"logos"`
-		} `json:"items"`
+			} `json:"plex_logos"`
+		} `json:"item"`
 	}
-	e.do(http.MethodGet, "/api/logos?bucket=fixable", "").decode(t, &rep)
-	if len(rep.Items) != 1 || rep.Items[0].RatingKey != "102" || len(rep.Items[0].Logos) != 2 {
-		t.Fatalf("report = %+v", rep)
+	e.do(http.MethodGet, "/api/items/102", "").decode(t, &d)
+	if len(d.Item.PlexLogos) != 2 {
+		t.Fatalf("plex logos = %+v", d.Item.PlexLogos)
 	}
-	c := rep.Items[0].Logos[0]
-	if c.Source != "plex" || c.ID != agent.RatingKey || !c.LangUnknown || rep.Items[0].Bucket != "other_language" {
-		t.Errorf("plex candidate = %+v (bucket %s)", c, rep.Items[0].Bucket)
+	c := d.Item.PlexLogos[0]
+	if c.Source != "plex" || c.ID != agent.RatingKey || !c.LangUnknown {
+		t.Errorf("plex candidate = %+v", c)
 	}
 
 	// Image proxy: only the item's own options, through the transcoder as PNG.
@@ -77,15 +78,15 @@ func TestPlexLogos(t *testing.T) {
 	if r.Code != http.StatusOK {
 		t.Fatalf("apply = %d %s", r.Code, r.Body)
 	}
-	var d struct {
+	var after struct {
 		Item struct {
 			HasLogo   bool  `json:"has_logo"`
 			PlexLogos []any `json:"plex_logos"`
 		} `json:"item"`
 	}
-	r.decode(t, &d)
-	if !d.Item.HasLogo || len(d.Item.PlexLogos) != 0 {
-		t.Errorf("after apply: %+v", d.Item)
+	r.decode(t, &after)
+	if !after.Item.HasLogo || len(after.Item.PlexLogos) != 0 {
+		t.Errorf("after apply: %+v", after.Item)
 	}
 	want := []string{
 		"PUT /library/metadata/102/clearLogo?url=metadata%3A%2F%2FclearLogos%2Fa",

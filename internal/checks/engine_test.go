@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/metadatarr/metadatarr/internal/store/storetest"
@@ -183,7 +184,7 @@ func TestTargetLanguageOverride(t *testing.T) {
 		t.Errorf("after override to en: %v", r)
 	}
 	s, err := e.e.LibrarySummary(e.ctx, "1")
-	if err != nil || s.TargetLanguage != "en" || s.EffectiveLanguage != "en" || s.LibraryLanguage != "fr-FR" {
+	if err != nil || s.TargetLanguage != "en" || s.EffectiveLanguage != "en" {
 		t.Errorf("summary = %+v, %v", s, err)
 	}
 	if err := e.e.SetTargetLanguage(e.ctx, "1", ""); err != nil {
@@ -200,84 +201,45 @@ func TestTargetLanguageOverride(t *testing.T) {
 	}
 }
 
-func TestItemsFiltersAndSummary(t *testing.T) {
+func TestListAndSummary(t *testing.T) {
 	e := newEnv(t)
 	e.seed(t)
+	e.exec(t, `UPDATE items SET plex_added_at = 50, plex_updated_at = 60, original_title = 'Matrix' WHERE rating_key = '102'`)
+	e.exec(t, `UPDATE items SET original_title = title WHERE rating_key = '101'`)
 	if err := e.e.Recompute(e.ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	keys := func(items []Item) []string {
-		out := []string{}
-		for _, it := range items {
-			out = append(out, it.RatingKey)
-		}
-		return out
+	items, err := e.e.List(e.ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	tests := []struct {
-		name  string
-		f     Filter
-		want  []string
-		total int
-	}{
-		{"library by title", Filter{Library: "1"}, []string{"103", "101", "102"}, 3},
-		{"worst first", Filter{Library: "1", Sort: "score"}, []string{"103", "102", "101"}, 3},
-		{"best first", Filter{Library: "1", Sort: "-score"}, []string{"101", "102", "103"}, 3},
-		{"title reversed", Filter{Library: "1", Sort: "-title"}, []string{"102", "101", "103"}, 3},
-		{"score 80-99", Filter{Library: "1", Score: "high"}, []string{"101"}, 1},
-		{"score under 50", Filter{Library: "1", Score: "low", Sort: "-score"}, []string{"102", "103"}, 2},
-		{"score 100", Filter{Library: "1", Score: "full"}, []string{}, 0},
-		{"movies only", Filter{Library: "1", Type: "movie"}, []string{"103", "101", "102"}, 3},
-		{"failing has_logo", Filter{Failing: []string{"has_logo"}}, []string{"103", "201", "102"}, 3},
-		{"failing two checks", Filter{Library: "1", Failing: []string{"has_logo", "title_in_target_lang"}}, []string{"102"}, 1},
-		{"linked", Filter{Library: "1", Link: "linked"}, []string{"101", "102"}, 2},
-		{"pending", Filter{Library: "1", Link: "pending"}, []string{"103"}, 1},
-		{"like escaped", Filter{Query: "%_"}, []string{"103"}, 1},
-		{"seasons with parent title", Filter{Type: "season", Query: "dark"}, []string{"2011"}, 1},
-		{"paging", Filter{Library: "1", Limit: 1, Offset: 1}, []string{"101"}, 3},
+	byKey := map[string]ListItem{}
+	for _, it := range items {
+		byKey[it.RatingKey] = it
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			items, total, err := e.e.Items(e.ctx, tt.f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := keys(items); !reflect.DeepEqual(got, tt.want) || total != tt.total {
-				t.Errorf("got %v (total %d), want %v (total %d)", got, total, tt.want, tt.total)
-			}
-		})
+	if len(items) != 5 || items[0].RatingKey != "102" {
+		t.Fatalf("list = %+v, want 5 items, the newest first", items)
 	}
-
-	items, _, _ := e.e.Items(e.ctx, Filter{Library: "1", Link: "linked"})
-	if items[0].Link.URL != "https://www.themoviedb.org/movie/603" || items[0].Score == nil {
-		t.Errorf("item = %+v", items[0])
+	if it := byKey["102"]; it.AddedAt != 50 || it.UpdatedAt != 60 || it.OriginalTitle != "Matrix" || it.Link != "linked" ||
+		it.Score == nil || len(it.Failing) == 0 || it.Failing[0] != "has_background" {
+		t.Errorf("102 = %+v (failing in catalog order)", it)
 	}
-	if f := items[1].Failing; len(f) == 0 || f[0] != "has_background" {
-		t.Errorf("failing not in catalog order: %v", f)
+	if it := byKey["101"]; it.OriginalTitle != "" || !reflect.DeepEqual(it.Failing, []string{"has_tagline"}) || it.Logo != "" {
+		t.Errorf("101 = %+v", it)
 	}
-	if r := items[0].Results; r["has_logo"] != Pass || r["has_tagline"] != Fail || r["audio_original_lang"] != "" {
-		t.Errorf("results = %v", r)
+	if it := byKey["103"]; it.Link != "pending" {
+		t.Errorf("103 = %+v", it)
 	}
-	seasons, _, _ := e.e.Items(e.ctx, Filter{Type: "season"})
-	if seasons[0].ParentTitle != "Dark" || seasons[0].SeasonIndex != 1 {
-		t.Errorf("season = %+v", seasons[0])
-	}
-
-	for _, f := range []Filter{{Type: "trailer"}, {Link: "bogus"}, {Failing: []string{"nope"}}, {Sort: "random"}, {Score: "50"}} {
-		if _, _, err := e.e.Items(e.ctx, f); !errors.Is(err, ErrInvalidFilter) {
-			t.Errorf("Items(%+v) err = %v", f, err)
-		}
+	if it := byKey["2011"]; it.ParentKey != "201" || it.SeasonIndex != 1 || it.Type != "season" {
+		t.Errorf("season = %+v", it)
 	}
 
 	s, err := e.e.LibrarySummary(e.ctx, "1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.EffectiveLanguage != "fr" || s.Links["linked"] != 2 || s.Links["pending"] != 1 || s.Scored != 3 ||
-		s.AverageScore == nil || s.Failing["has_logo"] != 2 {
+	if s.EffectiveLanguage != "fr" || s.AverageScore == nil || s.Failing["has_logo"] != 2 {
 		t.Errorf("summary = %+v", s)
-	}
-	if m := s.Types["movie"]; m.Count != 3 || m.Links["linked"] != 2 || m.Scores["high"] != 1 || m.Scores["low"] != 2 {
-		t.Errorf("movie counts = %+v", m)
 	}
 	if _, err := e.e.LibrarySummary(e.ctx, "9"); !errors.Is(err, ErrLibraryNotFound) {
 		t.Errorf("unknown library err = %v", err)
@@ -349,30 +311,12 @@ func TestEpisodes(t *testing.T) {
 		t.Errorf("episode 2 results = %v", r)
 	}
 
-	// Listed by show, season and episode number.
-	items, total, err := e.e.Items(e.ctx, Filter{Library: "2", Type: "episode"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, it := range items {
-		got = append(got, it.RatingKey)
-		if it.ParentTitle != "Dark" {
-			t.Errorf("%s parent title = %q, want the show", it.RatingKey, it.ParentTitle)
-		}
-	}
-	if total != 3 || !reflect.DeepEqual(got, []string{"20101", "20111", "20112"}) {
-		t.Errorf("episodes = %v (%d)", got, total)
-	}
-	if items, _, _ := e.e.Items(e.ctx, Filter{Type: "episode", Query: "dark"}); len(items) != 3 {
-		t.Errorf("search by show title found %d episodes", len(items))
-	}
-
 	d, err := e.e.Detail(e.ctx, "2011")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Episodes) != 2 || d.MissingCount != 1 || len(d.MissingEpisodes) != 1 ||
+	if len(d.Episodes) != 2 || d.Episodes[0].RatingKey != "20111" ||
+		!slices.Contains(d.Episodes[0].Failing, "generic_title") || d.MissingCount != 1 || len(d.MissingEpisodes) != 1 ||
 		d.MissingEpisodes[0] != (MissingEpisode{Season: 1, Number: 3, Title: "Passé et présent", AirDate: "2017-12-01"}) {
 		t.Errorf("season: %d episodes, missing %+v", len(d.Episodes), d.MissingEpisodes)
 	}

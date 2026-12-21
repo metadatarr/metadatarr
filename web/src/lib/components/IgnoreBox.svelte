@@ -55,7 +55,7 @@
 			{/if}
 		</div>
 		{#if info.ignored}
-			<p class="mt-2">Ignored since {shortDate(info.ignored_at)}. {type === 'show' ? 'Its episodes, and new ones, are' : 'It is'} out of Needs attention,
+			<p class="mt-2">Ignored since {shortDate(info.ignored_at)}. {type === 'show' ? 'Its episodes, and new ones, are' : 'It is'} out of Subtitles to fix,
 				Find subtitles and the AI jobs. Its subtitles in Plex are kept as they are.</p>
 		{:else}
 			<p class="mt-2 text-muted">Ignore it if it needs no {language} subtitle, for example when you already hear it in {language}.</p>
@@ -70,6 +70,6 @@
 {/if}
 
 {#if asking}
-	<IgnoreDialog keys={[itemKey]} {title} shows={type === 'show' ? 1 : 0} movies={type === 'movie' ? 1 : 0} episodes={0}
+	<IgnoreDialog keys={[itemKey]} {title} shows={type === 'show' ? 1 : 0} movies={type === 'movie' ? 1 : 0}
 		ondone={() => { asking = false; load(itemKey); }} onclose={() => (asking = false)} />
 {/if}

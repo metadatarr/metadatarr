@@ -5,8 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/metadatarr/metadatarr/internal/checks"
 )
@@ -44,47 +42,19 @@ func (s *Server) handleConfigureChecks(w http.ResponseWriter, r *http.Request) {
 	s.handleListChecks(w, r)
 }
 
-// handleItems lists items with their TMDB link, score and failing checks.
-// Query: library, type, link, failing (comma-separated), q, score (bucket),
-// sort (title, score, -title, -score), limit, offset.
+// handleItems lists every item of every library, for the Library page.
 func (s *Server) handleItems(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	f := checks.Filter{
-		Library: q.Get("library"), Type: q.Get("type"), Link: q.Get("link"),
-		Query: q.Get("q"), Score: q.Get("score"), Sort: q.Get("sort"),
-	}
-	if v := q.Get("failing"); v != "" {
-		f.Failing = strings.Split(v, ",")
-	}
-	f.Limit, _ = strconv.Atoi(q.Get("limit"))
-	f.Offset, _ = strconv.Atoi(q.Get("offset"))
-	items, total, err := s.checks.Items(r.Context(), f)
-	switch {
-	case errors.Is(err, checks.ErrInvalidFilter):
-		writeError(w, http.StatusBadRequest, err.Error())
-	case err != nil:
+	items, err := s.checks.List(r.Context())
+	if err != nil {
 		slog.Error("list items", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not list items")
-	default:
-		writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+		return
 	}
-}
-
-func (s *Server) handleLibrarySummary(w http.ResponseWriter, r *http.Request) {
-	sum, err := s.checks.LibrarySummary(r.Context(), r.PathValue("key"))
-	switch {
-	case errors.Is(err, checks.ErrLibraryNotFound):
-		writeError(w, http.StatusNotFound, "library not found")
-	case err != nil:
-		slog.Error("library summary", "err", err)
-		writeError(w, http.StatusInternalServerError, "could not read the library summary")
-	default:
-		writeJSON(w, http.StatusOK, map[string]any{"summary": sum})
-	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 // handleTargetLanguage sets {"language": "fr"} ("" resets to the library's
-// own language) and recomputes the library.
+// own language), recomputes the library and answers with the libraries.
 func (s *Server) handleTargetLanguage(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
 	var body struct {
@@ -108,7 +78,7 @@ func (s *Server) handleTargetLanguage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not save the language")
 		return
 	}
-	s.handleLibrarySummary(w, r)
+	s.handleLibraries(w, r)
 }
 
 // recomputeItem refreshes the checks of an item (and its seasons) after a

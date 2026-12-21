@@ -73,8 +73,8 @@ type Resolution struct {
 	MinHeight int  `json:"min_height"`
 	Low       bool `json:"low"`     // smaller than the minimum size: may look pixelated
 	Sharper   int  `json:"sharper"` // TMDB / fanart.tv images that meet the minimum size
-	// Suggestion is the best-ranked image that meets the minimum size (item
-	// detail only, when Low).
+	// Suggestion is the best-ranked image that meets the minimum size (when
+	// Low).
 	Suggestion *LogoCandidate `json:"suggestion,omitempty"`
 }
 
@@ -96,10 +96,9 @@ func imageCandidates(kind string, tmdbImgs []tmdb.Image, fanartLogos []LogoCandi
 }
 
 // resolutions describes the item's measured images for the enabled
-// resolution checks. With suggest, a low-resolution image gets the best
-// sharper candidate.
+// resolution checks. A low-resolution image gets the best sharper candidate.
 func resolutions(sizes map[string]plex.Size, minSizes map[string]plex.Size, tmdbImgs []tmdb.Image,
-	fanartLogos []LogoCandidate, target string, suggest bool) map[string]Resolution {
+	fanartLogos []LogoCandidate, target string) map[string]Resolution {
 	out := map[string]Resolution{}
 	for kind, min := range minSizes {
 		size, ok := sizes[kind]
@@ -112,7 +111,7 @@ func resolutions(sizes map[string]plex.Size, minSizes map[string]plex.Size, tmdb
 				continue
 			}
 			r.Sharper++
-			if suggest && r.Low && r.Suggestion == nil {
+			if r.Low && r.Suggestion == nil {
 				c := c
 				r.Suggestion = &c
 			}

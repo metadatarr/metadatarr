@@ -213,7 +213,7 @@
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !shown.length}
 	<p class="mt-6 card-sticker p-6 text-center">
-		No job here yet. Start one from the <a href="/subtitles" class="underline">subtitle list</a>, an item page, or a library's table.
+		No job here yet. Tick items in the <a href="/library" class="underline">Library</a>, or start one from an item.
 	</p>
 {:else}
 	<div class="mt-4 overflow-x-auto card-sticker">

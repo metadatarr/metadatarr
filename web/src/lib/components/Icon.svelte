@@ -10,6 +10,16 @@
 		settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
 		menu: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
 		signout: '<path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4M6 12h10"/>',
+		search: '<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>',
+		columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>',
+		upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v5h16v-5"/>',
+		scan: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 3v4h-4"/>',
+		more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+		close: '<path d="M6 6l12 12M18 6L6 18"/>',
+		plus: '<path d="M12 5v14M5 12h14"/>',
+		down: '<path d="M6 9l6 6 6-6"/>',
+		right: '<path d="M9 6l6 6-6 6"/>',
+		filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
 		back: '<path d="M15 5l-7 7 7 7"/>'
 	};
 	export type IconName = keyof typeof paths;

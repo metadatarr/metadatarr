@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,8 +44,13 @@ func TestDevHarness(t *testing.T) {
 		}
 		return s
 	}
+	// Added over the last ten days, the first ones today (#262: "New this week").
+	added := func(key string) int64 {
+		n, _ := strconv.Atoi(key[len(key)-2:])
+		return time.Now().Add(-time.Duration(n) * 22 * time.Hour).Unix()
+	}
 	movie := func(key, title string, year int, streams ...plex.Stream) plex.Metadata {
-		return plex.Metadata{RatingKey: key, Type: "movie", Title: title, Year: year,
+		return plex.Metadata{RatingKey: key, Type: "movie", Title: title, Year: year, AddedAt: added(key),
 			Media: []plex.Media{{Part: []plex.Part{{ID: 500, Stream: streams}}}}}
 	}
 	// Alien has Plex's voice-activity analysis (#114): its French track can be re-timed.
@@ -134,7 +140,7 @@ func TestDevHarness(t *testing.T) {
 		plex.Metadata{RatingKey: "2011", Type: "season", Title: "Saison 1", Index: 1},
 		plex.Metadata{RatingKey: "2012", Type: "season", Title: "Saison 2", Index: 2})
 	episode := func(key string, season, n int, title, summary string, thumb bool, audio ...string) plex.Metadata {
-		m := plex.Metadata{RatingKey: key, Type: "episode", Title: title, Summary: summary, Index: n, ParentIndex: season}
+		m := plex.Metadata{RatingKey: key, Type: "episode", Title: title, Summary: summary, Index: n, ParentIndex: season, AddedAt: time.Now().Add(-time.Duration(3-season) * 60 * time.Hour).Unix()}
 		if thumb {
 			m.Thumb = "/library/metadata/" + key + "/thumb/1"
 		}
