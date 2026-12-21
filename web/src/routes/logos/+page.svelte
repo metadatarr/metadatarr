@@ -1,7 +1,8 @@
 <script lang="ts">
+	import LibraryViews from '#lib/components/LibraryViews.svelte';
+	import Screen from '#lib/components/Screen.svelte';
 	import { untrack } from 'svelte';
-	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
-	import Mascot from '#lib/components/Mascot.svelte';
+	import { listParams } from '#lib/nav.svelte.ts';
 	import { api, candLang, candSize, logoBody, sourceLabel, type LogoBucket, type LogoCandidate, type LogoItem, type LogoReport } from '#lib/api.ts';
 
 	const PAGE = 50;
@@ -18,7 +19,6 @@
 	let bucket = $state<'' | 'fixable' | LogoBucket>(savedBucket === 'all' ? '' : (savedBucket as 'fixable' | LogoBucket));
 	let query = $state(params.get('q'));
 	let offset = $state(Math.max(0, Number(params.get('offset')) || 0));
-	const restoreScroll = keepScroll('logos-scroll');
 
 	// Logo previews: many logos are white, others dark. Remember the choice.
 	const BG_KEY = 'metadatarr.logoBg';
@@ -70,7 +70,6 @@
 		} finally {
 			loading = false;
 		}
-		restoreScroll();
 	}
 
 	function refilter() {
@@ -92,7 +91,7 @@
 	function go(delta: number) {
 		offset = Math.max(0, offset + delta);
 		load();
-		window.scrollTo({ top: 0 });
+		document.querySelector('[data-scroll]')?.scrollTo(0, 0);
 	}
 
 	const isTarget = (it: LogoItem, c: LogoCandidate) => !c.lang_unknown && c.lang !== '' && c.lang === it.target_language;
@@ -140,7 +139,8 @@
 
 <svelte:head><title>Missing logos · Metadatarr</title></svelte:head>
 
-<h1 class="text-3xl font-bold">Missing logos</h1>
+<Screen title="Missing logos">
+<LibraryViews />
 <p class="mt-2 max-w-2xl text-muted">
 	Movies, shows and collections without a logo in Plex, and the logos TMDB, fanart.tv and Plex's own
 	agents have for them. Logos in your library's language (or without text) are shown first; Plex does
@@ -185,7 +185,6 @@
 
 {#if report && !loading && report.items.length === 0}
 	<div class="mt-8 card-sticker p-6 text-center">
-		<Mascot mood="happy" class="mx-auto h-16 w-16" />
 		<p class='mt-2 text-lg font-semibold'>{all === 0 ? 'Every item has a logo' : 'Nothing in this group'}</p>
 		<p class='text-sm text-muted'>{all === 0 ? 'Nothing left to fix.' : 'Pick another tab to see more items.'}</p>
 	</div>
@@ -196,9 +195,9 @@
 		<li class="flex gap-4 card-sticker p-3">
 			{#if it.has_poster}
 				<img src="/api/items/{it.rating_key}/image/poster?w=120&v={encodeURIComponent(it.scanned_at)}" alt="" loading="lazy" width="60" height="90"
-					class="h-[90px] w-[60px] shrink-0 rounded-lg border-2 border-line bg-paper object-cover" />
+					class="h-[90px] w-[60px] shrink-0 rounded-lg border border-line bg-paper object-cover" />
 			{:else}
-				<div class="h-[90px] w-[60px] shrink-0 rounded-lg border-2 border-line bg-paper"></div>
+				<div class="h-[90px] w-[60px] shrink-0 rounded-lg border border-line bg-paper"></div>
 			{/if}
 			<div class="min-w-0 flex-1">
 				<div class="flex flex-wrap items-center gap-2">
@@ -223,7 +222,7 @@
 					<div class="mt-2 flex gap-2 overflow-x-auto pb-1">
 						{#each it.logos as logo (logo.url)}
 							<button type="button" onclick={() => open(it, logo)}
-								class="group shrink-0 rounded-xl border-2 p-1.5 text-left {isTarget(it, logo)
+								class="group shrink-0 rounded-xl border p-1.5 text-left {isTarget(it, logo)
 									? 'border-ok'
 									: 'border-line'}" title="Preview and apply">
 								<div class="flex h-14 w-40 items-center justify-center rounded {lightBg ? 'bg-white' : 'bg-night'}">
@@ -292,10 +291,11 @@
 				<button class="btn-sticker bg-card px-3 py-1 text-ink" onclick={toggleBg}>Background: {lightBg ? 'light' : 'dark'}</button>
 				<span class="ml-auto text-xs text-muted">The logo is locked in Plex so a refresh keeps it.</span>
 				<button class="btn-sticker bg-card px-3 py-1 text-ink" disabled={applying} onclick={() => dialog?.close()}>Cancel</button>
-				<button class="btn-sticker bg-grass px-3 py-1" disabled={applying} onclick={apply}>
+				<button class="btn-sticker px-3 py-1" disabled={applying} onclick={apply}>
 					{applying ? 'Applying…' : 'Apply to Plex'}
 				</button>
 			</div>
 		</div>
 	{/if}
 </dialog>
+</Screen>

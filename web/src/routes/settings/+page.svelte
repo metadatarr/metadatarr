@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { frame, setTheme } from '#lib/frame.svelte.ts';
+	import { logout, session } from '#lib/session.svelte.ts';
+	import Screen from '#lib/components/Screen.svelte';
 	import { api, type AICase, type AIModel, type AIStatus, type Setting } from '#lib/api.ts';
 	import ChecksSettings from '#lib/components/ChecksSettings.svelte';
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
@@ -259,8 +262,7 @@
 
 <svelte:head><title>Settings · Metadatarr</title></svelte:head>
 
-<h1 class="text-3xl font-bold">Settings</h1>
-
+<Screen title="Settings">
 {#if error}
 	<p role="alert" class="mt-4 text-sm text-danger">{error}</p>
 	<button class="text-link underline" onclick={load}>Retry</button>
@@ -539,7 +541,7 @@
 			</details>
 
 			<h3 class="mt-8 font-semibold">Subtitle translation</h3>
-			<a href="/settings/presets" class="mt-2 flex items-center gap-3 rounded-xl border-[3px] border-line bg-card p-3 text-sm shadow-sticker-sm hover:-translate-y-0.5">
+			<a href="/settings/presets" class="mt-2 flex items-center gap-3 rounded-xl border border-line bg-card p-3 text-sm shadow-sticker-sm hover:brightness-110">
 				<span class="flex-1"><b>AI translation presets</b>
 					<span class="block text-xs text-muted">The models, reasoning and review of each translation, as named presets (Low cost, Balanced, Best quality…). One is the default; a show or a film can have its own.</span></span>
 				<span aria-hidden="true">→</span>
@@ -562,13 +564,13 @@
 				<p class="mt-1 text-xs text-muted">Score = sync and the AI's confidence that the lines are the same (70 to 100). Below it, the file waits in Review.</p>
 			{/if}
 
-			<p class="mt-6 rounded-xl border-2 border-line/30 p-3 text-sm">
+			<p class="mt-6 rounded-xl border border-line p-3 text-sm">
 				<b>Not sure which mix?</b>
 				<span class="block text-xs text-muted">The translation lab runs up to 4 mixes on the same lines of one episode and compares quality against price, without changing these settings.</span>
 				<a href="/settings/lab" class="mt-1 inline-block font-semibold underline">Open the lab →</a>
 			</p>
 			{#if replacedList.length}
-				<div class="mt-3 rounded-xl border-2 border-warn/40 p-3 text-xs">
+				<div class="mt-3 rounded-xl border border-warn/40 p-3 text-xs">
 					<p>OpenRouter no longer lists these models, so a working one is used instead:</p>
 					<ul class="mt-1 list-disc pl-5">
 						{#each replacedList as r (r.label)}<li>{r.label}: <span class="font-mono">{r.from}</span> → <span class="font-mono">{r.to || 'the model it inherits'}</span></li>{/each}
@@ -651,7 +653,24 @@
 		{@render managed(logSetting)}
 		{@render outcome('log_level')}
 	</section>
+
+	<section class="mt-6 max-w-2xl card-sticker p-5">
+		<h2 class="text-lg font-semibold">Account and appearance</h2>
+		<label class="mt-3 block text-sm" for="theme">Theme</label>
+		<select id="theme" class="input-sticker mt-1 px-3 py-2 text-sm" value={frame.dark ? 'dark' : 'light'}
+			onchange={(e) => setTheme(e.currentTarget.value === 'dark' ? 'dark' : 'light')}>
+			<option value="dark">Dark</option>
+			<option value="light">Light</option>
+		</select>
+		<p class="mt-4 text-sm text-muted">Signed in with Plex{session.me?.user ? ` as ${session.me.user.username}` : ''}{frame.version ? ` · Metadatarr ${frame.version}` : ''}</p>
+		<div class="mt-2 flex flex-wrap gap-2">
+			{#if frame.openNotes}<button type="button" class="btn-sticker bg-card px-3 py-1.5 text-sm" onclick={frame.openNotes}>What's new</button>{/if}
+			<a class="btn-sticker bg-card px-3 py-1.5 text-sm" href="https://github.com/metadatarr/metadatarr" target="_blank" rel="noopener">Metadatarr on GitHub</a>
+			<button type="button" class="btn-sticker bg-card px-3 py-1.5 text-sm" onclick={logout}>Sign out</button>
+		</div>
+	</section>
 	</fieldset>
 {:else if !error}
 	<p class="mt-6 text-muted">Loading…</p>
 {/if}
+</Screen>

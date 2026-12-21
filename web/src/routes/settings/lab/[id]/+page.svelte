@@ -1,5 +1,5 @@
 <script lang="ts">
-	import BackLink from '#lib/components/BackLink.svelte';
+	import Screen from '#lib/components/Screen.svelte';
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import { api, aiSteps, usd, type LabResult, type LabRunDetail } from '#lib/api.ts';
@@ -74,10 +74,7 @@
 
 <svelte:head><title>Lab run #{page.params.id} · Metadatarr</title></svelte:head>
 
-<BackLink href="/settings/lab" label="Translation lab" />
-<h1 class="mt-2 text-3xl font-bold">
-	<a href="/settings" class="text-muted hover:underline">Settings</a> / <a href="/settings/lab" class="text-muted hover:underline">Translation lab</a> / #{page.params.id}
-</h1>
+<Screen title="Lab run #{page.params.id}" back={{ href: '/settings/lab', label: 'Translation lab' }} wide>
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
 {#if notice}<p class="mt-4 text-sm" role="status">✅ {notice}</p>{/if}
 
@@ -99,52 +96,52 @@
 				</tr>
 			</thead>
 			<tbody>
-				<tr class="border-t border-line/20"><th class="text-xs text-muted">models</th>
+				<tr class="border-t border-line"><th class="text-xs text-muted">models</th>
 					{#each data.results as r (r.name)}
 						<td class="text-xs">{#each r.steps as s (s.step)}<span class="block"><b>{s.step}</b> <span class="font-mono">{s.model}</span>{s.reasoning ? ` · ${s.reasoning}` : ''}</span>{/each}</td>
 					{/each}
 				</tr>
-				<tr class="border-t border-line/20"><th class="text-xs text-muted">state</th>
+				<tr class="border-t border-line"><th class="text-xs text-muted">state</th>
 					{#each data.results as r (r.name)}
 						<td>{stateLabel(r)}{#if r.job}<a href="/jobs/{r.job.id}" class="ml-2 text-xs underline">job #{r.job.id}</a>{/if}</td>
 					{/each}
 				</tr>
-				<tr class="border-t border-line/20"><th class="text-xs text-muted">cost: estimate / real</th>
+				<tr class="border-t border-line"><th class="text-xs text-muted">cost: estimate / real</th>
 					{#each data.results as r (r.name)}
 						<td><span class="font-mono">{usd(r.estimate)} / <b>{usd(r.job?.cost ?? 0)}</b></span>
 							<span class="block text-xs text-muted">{#each r.steps as s (s.step)}{s.step} {s.reused ? 'reused' : `${usd(s.estimate)} / ${usd(s.cost)}`} · {/each}</span>
 						</td>
 					{/each}
 				</tr>
-				<tr class="border-t border-line/20"><th class="text-xs text-muted">tokens in (cached) / out</th>
+				<tr class="border-t border-line"><th class="text-xs text-muted">tokens in (cached) / out</th>
 					{#each data.results as r (r.name)}
 						<td class="font-mono">{k(sum(r, 'prompt_tokens'))} ({pct(sum(r, 'cached_tokens'), sum(r, 'prompt_tokens'))}) / {k(sum(r, 'output_tokens'))}</td>
 					{/each}
 				</tr>
-				<tr class="border-t border-line/20"><th class="text-xs text-muted">reasoning tokens</th>
+				<tr class="border-t border-line"><th class="text-xs text-muted">reasoning tokens</th>
 					{#each data.results as r (r.name)}<td class="font-mono">{k(sum(r, 'reasoning_tokens'))}</td>{/each}
 				</tr>
-				<tr class="border-t border-line/20"><th class="text-xs text-muted">retries / shifted chunks</th>
+				<tr class="border-t border-line"><th class="text-xs text-muted">retries / shifted chunks</th>
 					{#each data.results as r (r.name)}<td class="font-mono">{r.retries} / {r.shifted}</td>{/each}
 				</tr>
-				<tr class="border-t border-line/20"><th class="text-xs text-muted">flags after translate → end</th>
+				<tr class="border-t border-line"><th class="text-xs text-muted">flags after translate → end</th>
 					{#each data.results as r (r.name)}
 						<td class="font-mono">{r.flags_translate < 0 ? '—' : r.flags_translate} → {r.flags_end < 0 || r.job?.state !== 'ready' ? '—' : r.flags_end}</td>
 					{/each}
 				</tr>
-				<tr class="border-t border-line/20"><th class="text-xs text-muted">corrections</th>
+				<tr class="border-t border-line"><th class="text-xs text-muted">corrections</th>
 					{#each data.results as r (r.name)}
 						<td><b>{r.corrections}</b>
 							{#if r.reasons.length}<span class="block text-xs text-muted">{r.reasons.slice(0, 6).map((x) => `${x.reason} ${x.count}`).join(' · ')}</span>{/if}
 						</td>
 					{/each}
 				</tr>
-				<tr class="border-t border-line/20"><th class="text-xs text-muted" title="Character n-gram F-score against the human subtitle, 0–100: a guide, several good translations exist">score vs human (chrF)</th>
+				<tr class="border-t border-line"><th class="text-xs text-muted" title="Character n-gram F-score against the human subtitle, 0–100: a guide, several good translations exist">score vs human (chrF)</th>
 					{#each data.results as r (r.name)}
 						<td class="font-mono {r.chrf >= 0 && r.chrf === best ? 'font-bold' : ''}">{r.chrf < 0 ? '—' : r.chrf.toFixed(1)}{r.chrf >= 0 && r.chrf === best ? ' ★' : ''}</td>
 					{/each}
 				</tr>
-				<tr class="border-t border-line/20"><th></th>
+				<tr class="border-t border-line"><th></th>
 					{#each data.results as r (r.name)}
 						<td>{#if r.job}<button class="btn-sticker bg-card px-2 py-1 text-xs text-ink" onclick={() => useInSettings(r)}>Use {r.name} in Settings</button>{/if}</td>
 					{/each}
@@ -164,10 +161,10 @@
 			</thead>
 			<tbody>
 				{#each cues.filter((c) => !onlyDiff || c.differ) as c (c.n)}
-					<tr class="border-t border-line/20">
+					<tr class="border-t border-line">
 						<td class="font-mono text-xs text-muted">{c.n}</td>
 						<td class="whitespace-pre-line text-muted">{c.src}</td>
-						{#each c.texts as t, i (i)}<td class="whitespace-pre-line {c.differ && t !== c.texts[0] ? 'bg-sun/20' : ''}">{t}</td>{/each}
+						{#each c.texts as t, i (i)}<td class="whitespace-pre-line {c.differ && t !== c.texts[0] ? 'bg-select' : ''}">{t}</td>{/each}
 						{#if run.human_id}<td class="whitespace-pre-line italic">{c.human || '—'}</td>{/if}
 					</tr>
 				{/each}
@@ -175,3 +172,4 @@
 		</table>
 	</div>
 {/if}
+</Screen>

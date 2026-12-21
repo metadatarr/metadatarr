@@ -1,17 +1,18 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, type Release, type ReleaseNotes, type VersionInfo } from '#lib/api.ts';
+	import { frame } from '#lib/frame.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import GitHubMark from '#lib/components/GitHubMark.svelte';
 
-	// Header version badge (GitHub link + version) and the "What's new" modal.
-	// The modal opens by itself the first time a signed-in user opens a version
-	// newer than the last one this browser saw; the version button reopens it.
+	// The "What's new" modal. It opens by itself the first time a signed-in user
+	// opens a version newer than the last one this browser saw; the version in the
+	// side menu and in Settings reopens it (frame.openNotes).
 
 	const SEEN_KEY = 'metadatarr.seenVersion';
 	const REPO = 'https://github.com/metadatarr/metadatarr';
 
-	let version = $state<string | null>(null);
+	const version = $derived(frame.version);
 	let releases = $state<Release[]>([]);
 	let since = $state<string | null>(null);
 	let loading = $state(false);
@@ -45,8 +46,8 @@
 
 	$effect(() => {
 		api<VersionInfo>('GET', '/api/version')
-			.then((v) => (version = v.version))
-			.catch(() => (version = null));
+			.then((v) => (frame.version = v.version))
+			.catch(() => (frame.version = null));
 	});
 
 	// First visit of a new version: show what changed since the last one seen.
@@ -87,6 +88,10 @@
 		}
 	}
 
+	$effect(() => {
+		frame.openNotes = isRelease && ready ? openAll : null;
+	});
+
 	const sectionColor = (title: string) => {
 		const t = title.toLowerCase();
 		if (t.includes('breaking')) return 'bg-sun';
@@ -99,30 +104,14 @@
 	const linkTitle = { pr: 'Pull request', issue: 'Closes issue', commit: 'Commit' } as Record<string, string>;
 </script>
 
-{#if version}
-	<span class="inline-flex items-center overflow-hidden rounded-full border-2 border-line bg-card text-ink">
-		<!-- Hidden on a phone, where the header row has no room for it. -->
-		<a href={releaseUrl} target="_blank" rel="noopener" class="hidden px-2 py-1 hover:bg-sun sm:block"
-			title="Metadatarr on GitHub" aria-label="Metadatarr on GitHub">
-			<GitHubMark />
-		</a>
-		{#if isRelease && ready}
-			<button class="border-line px-2 py-0.5 sm:border-l-2 font-medium hover:bg-sun" onclick={openAll}
-				title="What's new">v{version}</button>
-		{:else}
-			<span class="border-line px-2 py-0.5 font-medium sm:border-l-2">{isRelease ? `v${version}` : version}</span>
-		{/if}
-	</span>
-{/if}
-
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <dialog bind:this={dialog} aria-labelledby="release-notes-title" onclose={markSeen}
 	onclick={(e) => e.target === dialog && dialog?.close()}
 	class="m-auto max-h-[min(48rem,calc(100vh-2rem))] w-[min(44rem,calc(100vw-2rem))] card-sticker bg-paper p-0 text-ink whitespace-normal backdrop:bg-night/60">
-	<div class="sticky top-0 flex flex-wrap items-center gap-3 border-b-3 border-line bg-sun px-4 py-3 text-on-fill">
+	<div class="sticky top-0 flex flex-wrap items-center gap-3 border-b border-line bg-card px-4 py-3 text-ink">
 		<h2 id="release-notes-title" class="text-xl font-semibold">What's new</h2>
 		<a href={releaseUrl} target="_blank" rel="noopener" title="Release v{version} on GitHub"
-			class="inline-flex items-center gap-1.5 rounded-full border-2 border-line bg-card px-2.5 py-0.5 text-sm font-semibold text-ink hover:underline">
+			class="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-0.5 text-sm font-semibold text-ink hover:underline">
 			<GitHubMark />
 			v{version}
 		</a>
@@ -157,7 +146,7 @@
 									<span>{c.text}</span>
 									{#each c.links ?? [] as l (l.url)}
 										<a href={l.url} target="_blank" rel="noopener" title={linkTitle[l.kind]}
-											class="rounded-md border border-line/40 px-1 font-mono text-xs text-link hover:underline">{linkLabel(l)}</a>
+											class="rounded-md border border-line px-1 font-mono text-xs text-link hover:underline">{linkLabel(l)}</a>
 									{/each}
 								</li>
 							{/each}

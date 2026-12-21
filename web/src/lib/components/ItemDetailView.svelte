@@ -238,7 +238,7 @@
 
 <div class="mt-2 flex flex-wrap items-start justify-between gap-4">
 	<div>
-		<h1 class="text-3xl font-bold">
+		<h2 class="text-3xl">
 			{#if item.type === 'season'}
 				{item.title || `Season ${item.season_index}`}
 			{:else if item.type === 'episode'}
@@ -247,7 +247,7 @@
 				{item.title}
 			{/if}
 			{#if item.year}<span class="font-normal text-muted">({item.year})</span>{/if}
-		</h1>
+		</h2>
 		<p class="mt-1 text-sm text-muted">
 			{typeLabel[item.type]} · checked in <span class="font-medium text-ink">{item.target_language || 'no language'}</span>
 		</p>
@@ -258,10 +258,10 @@
 </div>
 
 {#if tabbed}
-	<div bind:this={tabsEl} class="tabs-scroll mt-6 flex flex-nowrap gap-1.5 overflow-x-auto border-b-[3px] border-line pl-1.5 whitespace-nowrap" role="tablist" aria-label="Item sections">
+	<div bind:this={tabsEl} class="tabs-scroll mt-6 flex flex-nowrap gap-1.5 overflow-x-auto border-b border-line pl-1.5 whitespace-nowrap" role="tablist" aria-label="Item sections">
 		{#each tabs as t (t.value)}
 			<button type="button" role="tab" aria-selected={tab === t.value}
-				class="-mb-[3px] shrink-0 rounded-t-xl border-[3px] border-b-0 border-line px-4 py-1.5 font-semibold {tab === t.value ? 'bg-card' : 'bg-paper text-muted hover:text-ink'}"
+				class="-mb-px shrink-0 rounded-t-xl border border-b-0 border-line px-4 py-1.5 font-semibold {tab === t.value ? 'bg-card' : 'bg-paper text-muted hover:text-ink'}"
 				onclick={() => setTab(t.value)}>{t.label}</button>
 		{/each}
 	</div>
@@ -307,7 +307,7 @@
 			<h3 class="font-semibold">Subtitle files</h3>
 			<p class="text-sm text-muted">Have the subtitles of {item.type === 'season' ? 'this season' : 'this show'} as files? Match them to the episodes and add them to Plex: they become the reference to translate from.</p>
 		</div>
-		<button type="button" class="btn-sticker bg-sun px-3 py-1.5 font-semibold text-ink" onclick={() => (importing = true)}>Import subtitle files…</button>
+		<button type="button" class="btn-sticker px-3 py-1.5 font-semibold text-ink" onclick={() => (importing = true)}>Import subtitle files…</button>
 	</section>
 	{#if importing}<ImportSubtitleFiles scopeKey={item.rating_key} scopeTitle={item.title} onclose={() => (importing = false)} />{/if}
 	<IgnoreBox itemKey={item.rating_key} type={item.type} title={item.title} lang={item.target_language} />
@@ -330,10 +330,10 @@
 			{@const size = a.plexKind === 'square' ? undefined : item.image_sizes?.[a.plexKind]}
 			<div class={a.width}>
 				<h3 class="text-sm text-muted">{a.label}</h3>
-				<button class="mt-1.5 block w-full rounded transition hover:-translate-y-0.5" onclick={() => (openArt = a)}
+				<button class="mt-1.5 block w-full rounded transition hover:brightness-110" onclick={() => (openArt = a)}
 					aria-label="Choose the {a.label.toLowerCase()}">
 					{#if a.has && a.preview === false}
-						<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-ok p-2 text-center text-xs text-ok">
+						<div class="{a.box} flex w-full items-center justify-center rounded border border-dashed border-ok p-2 text-center text-xs text-ok">
 							in Plex · rescan to preview
 						</div>
 					{:else if a.has}
@@ -342,7 +342,7 @@
 							alt="Plex {a.label.toLowerCase()}" loading="lazy"
 							class="{a.box} w-full rounded object-contain {a.plexKind === 'logo' ? 'bg-black p-2' : 'bg-paper'}" />
 					{:else}
-						<div class="{a.box} flex w-full items-center justify-center rounded border-2 border-dashed border-danger text-xs text-danger">
+						<div class="{a.box} flex w-full items-center justify-center rounded border border-dashed border-danger text-xs text-danger">
 							missing in Plex · choose one
 						</div>
 						{#if a.plexKind === 'logo' && item.plex_logos?.length}
@@ -353,12 +353,12 @@
 					{/if}
 				</button>
 				{#if a.has && res?.low}
-					<div class="mt-1.5 rounded-md border-2 border-sun bg-sun/30 p-2 text-xs text-warn" role="note">
+					<div class="mt-1.5 rounded-md border border-sun bg-warn-soft p-2 text-xs text-warn" role="note">
 						<p><span aria-hidden="true">⚠</span> {sizeText(res)}, below {minText(res)}: may look pixelated.</p>
 						{#if res.suggestion}
 							{@const sg = res.suggestion}
 							<p class="mt-1 text-ink">Suggested: {sourceLabel[sg.source]}, {sg.lang || 'no text'}, {sizeText(sg)}.</p>
-							<button class="mt-1 btn-sticker bg-grass px-2 py-0.5 text-xs" disabled={busy}
+							<button class="mt-1 btn-sticker px-2 py-0.5 text-xs" disabled={busy}
 								onclick={() => applySuggestion(a, sg)}>Use the suggestion</button>
 						{:else}
 							<p class="mt-1 text-ink">No sharper image on TMDB{a.plexKind === 'logo' ? ' or fanart.tv' : ''}.</p>
@@ -394,12 +394,12 @@
 <dialog bind:this={editDialog} aria-labelledby="edit-title"
 	onclick={(e) => e.target === editDialog && !busy && editDialog.close()}
 	class="m-auto max-h-[calc(100vh-2rem)] w-[min(60rem,calc(100vw-2rem))] card-sticker bg-paper p-0 text-ink backdrop:bg-night/60">
-	<div class="sticky top-0 z-10 flex items-center gap-2 border-b-3 border-line bg-sun px-4 py-2 text-on-fill">
+	<div class="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-card px-4 py-2 text-ink">
 		<h2 id="edit-title" class="text-lg font-semibold">Edit text</h2>
 		<button class="ml-auto btn-sticker bg-card px-2.5 py-0.5 text-ink" disabled={busy} onclick={() => editDialog.close()}>Cancel</button>
-		<button class="btn-sticker bg-grass px-2.5 py-0.5" disabled={busy} onclick={saveText}>Save to Plex</button>
+		<button class="btn-sticker px-2.5 py-0.5" disabled={busy} onclick={saveText}>Save to Plex</button>
 	</div>
-	<div class="divide-y-2 divide-line px-4">
+	<div class="divide-y divide-line px-4">
 		{#each textRows as row (row.label)}
 			<div class="grid gap-2 py-3 sm:grid-cols-2 sm:gap-4">
 				<div>
@@ -541,7 +541,7 @@
 		{#if item.seasons.length === 0}
 			<p class="mt-2 text-sm text-muted">No season scanned.</p>
 		{:else}
-			<ul class="mt-3 card-sticker divide-y-2 divide-line overflow-hidden">
+			<ul class="mt-3 card-sticker divide-y divide-line overflow-hidden">
 				{#each item.seasons as s (s.rating_key)}
 					<li>
 						<a href="/items/{s.rating_key}" class="flex items-center gap-3 p-3 hover:bg-paper">
@@ -567,7 +567,7 @@
 		{#if item.episodes.length === 0}
 			<p class="mt-2 text-sm text-muted">No episode scanned.</p>
 		{:else}
-			<ul class="mt-3 card-sticker divide-y-2 divide-line overflow-hidden">
+			<ul class="mt-3 card-sticker divide-y divide-line overflow-hidden">
 				{#each item.episodes as ep (ep.rating_key)}
 					<li>
 						<a href="/items/{ep.rating_key}" class="flex items-center gap-3 p-3 hover:bg-paper">
@@ -586,7 +586,7 @@
 		{#if item.missing_episodes?.length}
 			<h3 class="mt-4 font-semibold">Missing from Plex</h3>
 			<p class="mt-1 text-xs text-muted">Aired episodes TMDB has for this season and Plex doesn't.</p>
-			<ul class="mt-2 card-sticker divide-y-2 divide-line overflow-hidden text-sm">
+			<ul class="mt-2 card-sticker divide-y divide-line overflow-hidden text-sm">
 				{#each item.missing_episodes as m (m.number)}
 					<li class="flex items-center gap-3 p-3">
 						<span class="w-14 shrink-0 text-xs text-muted">{episodeCode({ season_index: m.season, episode_index: m.number })}</span>
@@ -634,7 +634,7 @@
 			<p class="mt-2 text-sm text-muted">This changes the item in Plex and locks the field, so a Plex metadata refresh keeps it.</p>
 			<div class="mt-4 flex justify-end gap-2">
 				<button class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => answer(false)}>Cancel</button>
-				<button class="btn-sticker bg-grass px-3 py-1" onclick={() => answer(true)}>Save to Plex</button>
+				<button class="btn-sticker px-3 py-1" onclick={() => answer(true)}>Save to Plex</button>
 			</div>
 		</div>
 	{/if}

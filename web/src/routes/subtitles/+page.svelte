@@ -1,6 +1,8 @@
 <script lang="ts">
+	import LibraryViews from '#lib/components/LibraryViews.svelte';
+	import Screen from '#lib/components/Screen.svelte';
 	import { onDestroy } from 'svelte';
-	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
+	import { listParams } from '#lib/nav.svelte.ts';
 	import PlanSheet, { type PlanItem, type PlanMode } from '#lib/components/PlanSheet.svelte';
 	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
 	import ImportSubtitleFiles from '#lib/components/ImportSubtitleFiles.svelte';
@@ -54,7 +56,6 @@
 	let audio = $state(params.get('audio'));
 	let limit = $state(100);
 	$effect(() => params.save({ f: filter, library, q: query.trim(), audio }, { f: 'attention' }));
-	const restoreScroll = keepScroll('subtitle-list-scroll');
 
 	async function load() {
 		try {
@@ -73,7 +74,6 @@
 		} finally {
 			loading = false;
 		}
-		restoreScroll();
 	}
 	load();
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,7 +103,6 @@
 	});
 	const langs = $derived([...new Set(inLibrary.map((r) => r.lang))]);
 	const count = (f: Filter) => inLibrary.filter((r) => inFilter(r, f)).length;
-	const waiting = $derived(inLibrary.filter((r) => r.state === 'ready').length);
 	const running = $derived(inLibrary.filter((r) => r.state === 'in_progress').length);
 
 	// One row per show (its episodes in the filter) or movie, worst first.
@@ -153,7 +152,7 @@
 		no_reference: { label: 'No reference', cls: 'bg-paper' },
 		forced_only: { label: 'Forced only', cls: 'bg-paper' },
 		in_progress: { label: 'In progress', cls: 'bg-sky' },
-		ready: { label: 'Waiting for review', cls: 'bg-sun' }
+		ready: { label: 'Waiting for review', cls: 'bg-wait' }
 	};
 	function badge(r: SubtitleOverviewRow): { text: string; cls: string } {
 		if (r.ai_check && (r.state === 'synced' || r.state === 'validated' || r.state === 'desync'))
@@ -406,33 +405,27 @@
 
 <svelte:head><title>Subtitles · Metadatarr</title></svelte:head>
 
-<div class="flex flex-wrap items-end justify-between gap-4">
-	<div>
-		<h1 class="text-3xl font-semibold">Subtitles</h1>
-		{#if !loading}
-			<div class="mt-2 flex flex-wrap items-center gap-3 text-sm">
-				<span class="text-muted">Every movie and episode{langs.length === 1 ? `, ${langName(langs[0])}` : ''} · {counted} items{#if ignoredCount}{' '}·
-					<button type="button" class="text-ink underline" onclick={() => setFilter('ignored')}>⊘ {ignoredCount} ignored</button>{/if}</span>
-				<div class="h-3 w-40 overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-valuemin="0"
-					aria-valuemax={counted} aria-valuenow={inSync} aria-label="In sync">
-					<div class="flex h-full">
-						{#each summary as p (p.key)}
-							{#if p.n}<div class="h-full {p.cls} {p.key === 'ok' ? '' : 'border-l-2 border-line'}" style="width:{(p.n / counted) * 100}%;min-width:5px"></div>{/if}
-						{/each}
-					</div>
+<Screen title="Subtitles" wide listed={loading ? 'Subtitles' : `${counted} items${selected.size ? ` · ${picked.length} selected` : ''}`}>
+{#snippet actions()}
+		{#if running}<a href="/jobs" class="text-sm underline max-md:hidden">{running} in progress</a>{/if}
+		{#if batch?.items.length}<a href="/subtitles/batch" class="text-sm underline">Last Find subtitles run</a>{/if}
+		{/snippet}
+<LibraryViews />
+	{#if !loading}
+		<div class="mt-3 flex flex-wrap items-center gap-3 text-sm">
+			<span class="text-muted">Every movie and episode{langs.length === 1 ? `, ${langName(langs[0])}` : ''} · {counted} items{#if ignoredCount}{' '}·
+				<button type="button" class="text-ink underline" onclick={() => setFilter('ignored')}>⊘ {ignoredCount} ignored</button>{/if}</span>
+			<div class="h-3 w-40 overflow-hidden rounded-full border border-line bg-card" role="progressbar" aria-valuemin="0"
+				aria-valuemax={counted} aria-valuenow={inSync} aria-label="In sync">
+				<div class="flex h-full">
+					{#each summary as p (p.key)}
+						{#if p.n}<div class="h-full {p.cls} {p.key === 'ok' ? '' : 'border-l border-line'}" style="width:{(p.n / counted) * 100}%;min-width:5px"></div>{/if}
+					{/each}
 				</div>
-				<span class="text-muted">{inSync} in sync</span>
 			</div>
-		{/if}
-	</div>
-	<div class="flex flex-wrap items-center gap-3 text-sm">
-		{#if running}<a href="/jobs" class="underline">{running} in progress</a>{/if}
-		{#if batch?.items.length}<a href="/subtitles/batch" class="underline">Last Find subtitles run</a>{/if}
-		{#if waiting}
-			<a href="/subtitles/review" class="btn-sticker px-4 py-1.5 font-semibold">{waiting} waiting for review · Review</a>
-		{/if}
-	</div>
-</div>
+			<span class="text-muted">{inSync} in sync</span>
+		</div>
+	{/if}
 
 {#if error}<p class="mt-4 text-danger" role="alert">{error}</p>{/if}
 
@@ -442,7 +435,7 @@
 			{@const n = count(f.value)}
 			{#if n || f.value === 'all' || f.value === 'attention' || f.value === filter}
 				<button type="button" role="tab" aria-selected={filter === f.value} title={f.hint}
-					class="rounded-full border-2 border-line px-3 py-0.5 font-semibold {filter === f.value ? 'bg-ink text-paper' : 'bg-card'}"
+					class="rounded-full border border-line px-3 py-0.5 font-semibold {filter === f.value ? 'bg-select text-ink' : 'bg-card'}"
 					onclick={() => setFilter(f.value)}>{f.label} <span class="opacity-70">{n}</span></button>
 			{/if}
 		{/each}
@@ -487,7 +480,7 @@
 				{@const bar = g.show && filter !== 'ignored' ? showBar(g.rows[0].show_key ?? '') : null}
 				{@const opened = g.show && open.has(g.key)}
 				{@const r0 = g.rows[0]}
-				<li class="border-b border-line/20 last:border-b-0 {selected.has(g.key) ? 'bg-sun/15' : ''}">
+				<li class="border-b border-line last:border-b-0 {selected.has(g.key) ? 'bg-select' : ''}">
 					<!-- On a phone the badge and the button go to a second line, under the title. -->
 					<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 sm:flex-nowrap">
 						<input type="checkbox" aria-label="Select {g.title}" checked={selected.has(g.key)} onclick={(e) => pick(i, e)} />
@@ -496,14 +489,14 @@
 								onclick={() => toggleOpen(g.key)}>{opened ? '▾' : '▸'}</button>
 						{:else}<span class="w-4"></span>{/if}
 						<img src="/api/items/{g.show ? r0.show_key : r0.rating_key}/image/poster?w=80" alt="" loading="lazy" width="32" height="48"
-							class="h-12 w-8 rounded border-2 border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
+							class="h-12 w-8 rounded border border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
 						<div class="min-w-0 flex-1">
 							{#if g.show}
 								<button type="button" class="text-left font-semibold hover:underline" onclick={() => toggleOpen(g.key)}>{g.title}</button>
 							{:else}
 								<a href={itemHref(r0)} class="font-semibold hover:underline">{g.title}</a>
 								{@const vs = r0.versions ?? []}
-								{#if vs.length > 1}<span class="ml-1 rounded-full border border-line bg-sky/40 px-2 text-xs" title={vs.map((v) => `${v.resolution || 'version'}: ${tracksOf(v.external)}`).join('\n')}>{vs.length} versions · {vs.map((v) => v.resolution).filter(Boolean).join(' / ')}</span>{/if}
+								{#if vs.length > 1}<span class="ml-1 rounded-full border border-line bg-run-soft px-2 text-xs" title={vs.map((v) => `${v.resolution || 'version'}: ${tracksOf(v.external)}`).join('\n')}>{vs.length} versions · {vs.map((v) => v.resolution).filter(Boolean).join(' / ')}</span>{/if}
 							{/if}
 							{#if !library && libraries.length > 1}<span class="ml-1 text-xs text-muted">{r0.library_title}</span>{/if}
 							<span class="block truncate text-sm text-muted">{groupDetail(g)}</span>
@@ -513,9 +506,9 @@
 								{#if bar}
 									<button type="button" class="flex min-w-0 flex-1 items-center gap-2 text-xs sm:w-72 sm:flex-none" title={bar.aria}
 										aria-expanded={opened} onclick={() => toggleOpen(g.key)}>
-										<span class="flex h-3 min-w-0 flex-1 overflow-hidden rounded-full border-2 border-line bg-paper" role="img" aria-label={bar.aria}>
+										<span class="flex h-3 min-w-0 flex-1 overflow-hidden rounded-full border border-line bg-paper" role="img" aria-label={bar.aria}>
 											{#each bar.parts as p, pi (p.key)}
-												{#if p.n}<span class="h-full {p.cls} {pi && bar.parts.slice(0, pi).some((x) => x.n) ? 'border-l-2 border-line' : ''}" style="flex:{p.n} 1 0;min-width:5px"></span>{/if}
+												{#if p.n}<span class="h-full {p.cls} {pi && bar.parts.slice(0, pi).some((x) => x.n) ? 'border-l border-line' : ''}" style="flex:{p.n} 1 0;min-width:5px"></span>{/if}
 											{/each}
 										</span>
 										<span class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-semibold text-ink sm:w-28"><span class="inline-block size-2.5 rounded-full border border-line {bar.dot}"></span>{bar.label}</span>
@@ -531,17 +524,17 @@
 						</div>
 					</div>
 					{#if opened}
-						<ul class="border-t border-line/20 bg-paper/50 pb-1" aria-label="Episodes of {g.title}">
+						<ul class="border-t border-line bg-paper/50 pb-1" aria-label="Episodes of {g.title}">
 							{#each g.rows.toSorted((a, b) => (a.season_index ?? 0) - (b.season_index ?? 0) || (a.episode_index ?? 0) - (b.episode_index ?? 0)) as r, ri (r.rating_key)}
 								{@const st = badge(r)}
 								{#if ri === 0 || g.rows.toSorted(bySeason)[ri - 1].season_index !== r.season_index}
 									{@const sr = g.rows.filter((x) => x.season_index === r.season_index)}
 									{@const lacking = sr.filter((x) => ['no_reference', 'missing_no_ref', 'missing'].includes(x.state)).length}
 									<!-- A season line with its shortcut to import subtitle files (#253, storyboard 20g) -->
-									<li class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/20 bg-card/60 py-1.5 pr-4 pl-10 text-sm font-semibold first:border-t-0 sm:pl-[5.75rem]">
+									<li class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-card/60 py-1.5 pr-4 pl-10 text-sm font-semibold first:border-t-0 sm:pl-[5.75rem]">
 										<span>Season {r.season_index} · {sr.length} episode{sr.length === 1 ? '' : 's'}{lacking ? ` · ${lacking} with no reference` : ''}</span>
 										{#if r.season_key}
-											<button type="button" class="ml-auto rounded-full border-2 border-line px-3 py-0.5 text-xs {lacking ? 'bg-sun text-ink' : 'bg-card font-normal underline'}"
+											<button type="button" class="ml-auto rounded-full border border-line px-3 py-0.5 text-xs {lacking ? 'bg-sun text-ink' : 'bg-card font-normal underline'}"
 												onclick={() => (importing = { key: r.season_key ?? '', title: `${g.title} · season ${r.season_index}` })}>⇪ Import subtitle files…</button>
 										{/if}
 									</li>
@@ -550,7 +543,7 @@
 								<li class="flex items-center gap-3 py-1.5 pr-4 pl-10 text-sm sm:pl-[5.75rem]">
 									<span class="w-16 shrink-0 font-mono text-xs text-muted">{episodeCode(r)}</span>
 									<a href={itemHref(r)} class="min-w-0 flex-1 truncate hover:underline">{r.title}
-										{#if vs.length > 1}<span class="ml-2 rounded-full border border-line bg-sky/40 px-2 text-xs" title="Plex holds {vs.length} files of this episode">{vs.length} versions{vs[0].resolution ? ` · ${vs[0].resolution}` : ''}</span>{/if}</a>
+										{#if vs.length > 1}<span class="ml-2 rounded-full border border-line bg-run-soft px-2 text-xs" title="Plex holds {vs.length} files of this episode">{vs.length} versions{vs[0].resolution ? ` · ${vs[0].resolution}` : ''}</span>{/if}</a>
 									<span class="hidden w-56 truncate text-xs text-muted sm:block" title={detail(r)}>{detail(r)}</span>
 									<a href={badgeHref(r)} class="badge-sticker whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {st.cls}">{st.text}</a>
 								</li>
@@ -561,7 +554,7 @@
 			{/each}
 		</ul>
 		{#if selected.size && filter === 'ignored'}
-			<div class="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-b-[inherit] bg-ink px-4 py-2.5 text-sm text-paper" role="toolbar" aria-label="Selected">
+			<div class="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-b-[inherit] bg-select px-4 py-2.5 text-sm text-ink" role="toolbar" aria-label="Selected">
 				<b class="mr-1">{picked.length} selected{picked.some((g) => g.show) ? ` · ${unit(pickedItems.length, picked.every((g) => g.show))}` : ''}</b>
 				{#if pickedIgnored.length}
 					<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={stopIgnoring}>Stop ignoring{pickedIgnored.length < picked.length ? ` ${pickedIgnored.length}` : ''}</button>
@@ -574,7 +567,7 @@
 				<button type="button" class="px-2 underline" onclick={() => (selected = new Set())}>Clear</button>
 			</div>
 		{:else if selected.size}
-			<div class="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-b-[inherit] bg-ink px-4 py-2.5 text-sm text-paper" role="toolbar" aria-label="Selected">
+			<div class="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-b-[inherit] bg-select px-4 py-2.5 text-sm text-ink" role="toolbar" aria-label="Selected">
 				<b class="mr-1">{picked.length} selected · {unit(pickedItems.length, picked.every((g) => g.show))} · each button starts one job</b>
 				<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={() => openPlan('ai_checks')}>Find subtitles…</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => openPlan('translate')}>✦ Translate with AI…</button>
@@ -604,7 +597,7 @@
 	<IgnoreDialog {...ignoring} ondone={ignored} onclose={() => (ignoring = null)} />
 {/if}
 {#if undo || status}
-	<div role="status" class="fixed right-4 bottom-4 left-4 z-30 flex items-center gap-4 rounded-2xl bg-ink px-4 py-3 text-paper shadow-[4px_4px_0_var(--color-sun)] sm:left-auto">
+	<div role="status" class="sticky bottom-4 z-30 mt-4 flex w-fit items-center gap-4 rounded-2xl border border-line bg-select px-4 py-3 text-ink shadow-lg">
 		<span class="flex-1">{undo?.text ?? status}</span>
 		{#if undo}<button type="button" class="font-semibold text-sun underline" onclick={undoIgnore}>Undo</button>{/if}
 	</div>
@@ -613,3 +606,4 @@
 	<DeleteExternalDialog keys={deleting.keys} lang={deleting.lang} unit={deleting.unit}
 		ondone={() => { selected = new Set(); load(); }} onclose={() => (deleting = null)} />
 {/if}
+</Screen>

@@ -1,8 +1,8 @@
 <script lang="ts">
-	import BackLink from '#lib/components/BackLink.svelte';
+	import Screen from '#lib/components/Screen.svelte';
 	import { page } from '$app/state';
-	import { goto, replaceState, snapshot } from '$app/navigation';
-	import { tick, untrack } from 'svelte';
+	import { goto, replaceState } from '$app/navigation';
+	import { untrack } from 'svelte';
 	import {
 		api,
 		episodeCode,
@@ -34,32 +34,22 @@
 
 	// Filters, sort, tab and page live in the URL (deep links, reload, Back
 	// from an item page lands on the same list). The browser also remembers
-	// them per library, with the scroll position, so opening the library again
-	// without URL params lands on the same list.
-	type Saved = { qs: string; y: number };
+	// them per library, so opening the library again without URL params lands
+	// on the same list.
 	const storeKey = () => `metadatarr.library.${key}`;
-	function readSaved(): Saved | null {
+	function readSaved(): string {
 		try {
 			const v = JSON.parse(localStorage.getItem(storeKey()) ?? 'null');
-			return typeof v?.qs === 'string' ? { qs: v.qs, y: Number(v.y) || 0 } : null;
+			return typeof v?.qs === 'string' ? v.qs : '';
 		} catch {
-			return null; // storage unavailable or corrupt: start fresh
-		}
-	}
-	function writeSaved(v: Saved) {
-		try {
-			localStorage.setItem(storeKey(), JSON.stringify(v));
-		} catch {
-			// storage unavailable: the list state lasts for this page only
+			return ''; // storage unavailable or corrupt: start fresh
 		}
 	}
 	const saved = readSaved();
 	const urlQs = page.url.searchParams.toString();
 	// A URL with params (deep link, reload) wins over the saved state.
-	const restored = !urlQs && !!saved?.qs;
-	const qp = restored ? new URLSearchParams(saved!.qs) : page.url.searchParams;
-	let listQs = restored ? saved!.qs : urlQs;
-	let savedY = saved && (restored || saved.qs === urlQs) ? saved.y : 0;
+	const restored = !urlQs && !!saved;
+	const qp = restored ? new URLSearchParams(saved) : page.url.searchParams;
 	let kind = $state<Kind | ''>((qp.get('tab') as Kind) ?? '');
 	let status = $state<'' | LinkStatus>((qp.get('link') as LinkStatus) ?? '');
 	let bucket = $state<'' | ScoreBucket>((qp.get('score') as ScoreBucket) ?? '');
@@ -67,16 +57,6 @@
 	let sort = $state<Sort>((qp.get('sort') as Sort) ?? 'added');
 	let query = $state(qp.get('q') ?? '');
 	let offset = $state(Math.max(0, Number(qp.get('offset')) || 0));
-
-	// Back from an item page: SvelteKit restores the scroll position before the
-	// list has loaded, so remember it and scroll once the first load is done.
-	// The saved position is the fallback when there is no snapshot.
-	let restoreY: number | null = savedY || null;
-	snapshot<number>({
-		id: 'library-scroll',
-		capture: () => window.scrollY,
-		restore: (y) => (restoreY = y)
-	});
 
 	let error = $state<string | null>(null);
 	let loading = $state(true);
@@ -136,12 +116,12 @@
 		subtitle_target_lang: 'Subtitles'
 	};
 	const cell = {
-		pass: { icon: '✓', cls: 'bg-grass/35 text-ok', word: 'yes' },
-		fail: { icon: '✗', cls: 'bg-cherry/35 text-danger', word: 'missing' },
+		pass: { icon: '✓', cls: 'bg-ok-soft text-ok', word: 'yes' },
+		fail: { icon: '✗', cls: 'bg-danger-soft text-danger', word: 'missing' },
 		na: { icon: '–', cls: 'text-muted', word: 'does not apply' }
 	};
 	// A failing warning check (low-resolution image) is shown as a warning.
-	const warn = { icon: '⚠', cls: 'bg-sun/45 text-warn', word: 'may look pixelated' };
+	const warn = { icon: '⚠', cls: 'bg-warn-soft text-warn', word: 'may look pixelated' };
 	const result = (it: HealthItem, c: CheckView) => {
 		const r = it.results[c.id] ?? 'na';
 		return r === 'fail' && c.severity === 'warning' ? warn : cell[r];
@@ -183,19 +163,11 @@
 		set('offset', offset ? String(offset) : '');
 		const qs = params.toString();
 		replaceState(qs ? `?${qs}` : page.url.pathname, {});
-		listQs = qs;
-		writeSaved({ qs, y: savedY });
-	}
-
-	// Remember the scroll position, but not while a load resizes the page.
-	let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-	function onScroll() {
-		if (loading || restoreY !== null) return;
-		clearTimeout(scrollTimer);
-		scrollTimer = setTimeout(() => {
-			savedY = window.scrollY;
-			writeSaved({ qs: listQs, y: savedY });
-		}, 150);
+		try {
+			localStorage.setItem(storeKey(), JSON.stringify({ qs }));
+		} catch {
+			// storage unavailable: the list state lasts for this page only
+		}
 	}
 
 	// Batch actions (#59): select rows of this page, pick an action; the review page
@@ -245,12 +217,6 @@
 			error = (e as Error).message;
 		} finally {
 			loading = false;
-		}
-		if (restoreY !== null) {
-			const y = restoreY;
-			restoreY = null;
-			await tick();
-			window.scrollTo(0, y);
 		}
 	}
 
@@ -367,10 +333,8 @@
 	});
 </script>
 
-<svelte:window onscroll={onScroll} />
-
 {#snippet poster(it: HealthItem, cls: string)}
-	<div class="{cls} shrink-0 overflow-hidden rounded border-2 border-line bg-paper">
+	<div class="{cls} shrink-0 overflow-hidden rounded border border-line bg-paper">
 		<img src="/api/items/{it.rating_key}/image/poster?w=80&v={encodeURIComponent(it.scanned_at)}" alt="" loading="lazy" onerror={hideBroken}
 			class="h-full w-full object-cover" />
 	</div>
@@ -389,14 +353,8 @@
 
 <svelte:head><title>{library?.title ?? 'Library'} · Metadatarr</title></svelte:head>
 
-<BackLink href="/" label="Libraries" />
-<div class="mt-2 flex flex-wrap items-end justify-between gap-4">
-	<div>
-		<h1 class="text-3xl font-bold">{library?.title ?? 'Library'}</h1>
-		{#if library}
-			<p class="mt-1 text-sm text-muted">{library.type === 'movie' ? 'Movies' : 'TV shows'}</p>
-		{/if}
-	</div>
+<Screen title={library?.title ?? 'Library'} back={{ href: '/', label: 'Overview' }} sub={library ? (library.type === 'movie' ? 'Movies' : 'TV shows') : ''} wide>
+{#snippet actions()}
 	{#if summary}
 		<div class="flex items-center gap-3">
 			<span class="text-sm text-muted">Average health</span>
@@ -405,8 +363,7 @@
 			</span>
 		</div>
 	{/if}
-</div>
-
+{/snippet}
 {#if summary}
 	<div class="mt-4 flex flex-wrap items-center gap-2 text-sm">
 		<span class="text-muted">Language checks use</span>
@@ -427,10 +384,10 @@
 {/if}
 
 <!-- Item type tabs -->
-<div class="mt-6 flex flex-wrap gap-1 border-b-3 border-line" role="tablist" aria-label="Item type">
+<div class="mt-6 flex flex-wrap gap-1 border-b border-line" role="tablist" aria-label="Item type">
 	{#each kindTabs as t (t.value)}
 		<button role="tab" aria-selected={kind === t.value}
-			class="-mb-[3px] rounded-t-xl border-3 px-4 py-1.5 font-semibold {kind === t.value
+			class="-mb-px rounded-t-xl border px-4 py-1.5 font-semibold {kind === t.value
 				? 'border-line border-b-paper bg-paper'
 				: 'border-transparent text-muted hover:text-ink'}"
 			onclick={() => setKind(t.value)}>
@@ -507,28 +464,28 @@
 			<thead class="sticky top-0 z-20 bg-card text-xs">
 				<tr>
 					<th scope="col" aria-sort={ariaSort('title')}
-						class="sticky left-0 z-30 border-b-2 border-line bg-card px-3 py-2 text-left">
+						class="sticky left-0 z-30 border-b border-line bg-card px-3 py-2 text-left">
 						<input type="checkbox" class="mr-2 align-middle" aria-label="Select every row of this page" checked={allSelected}
 							onchange={(e) => select(pageKeys, e.currentTarget.checked)} />
 						<button class="font-semibold hover:text-link" onclick={() => toggleSort('title')}>Title {arrow('title')}</button>
 					</th>
-					<th scope="col" aria-sort={ariaSort('score')} class="border-b-2 border-line px-2 py-2">
+					<th scope="col" aria-sort={ariaSort('score')} class="border-b border-line px-2 py-2">
 						<button class="font-semibold whitespace-nowrap hover:text-link" onclick={() => toggleSort('score')}>Score {arrow('score')}</button>
 					</th>
 					{#each columns as c (c.id)}
-						<th scope="col" title={c.description} class="w-16 border-b-2 border-line px-1 py-2 font-medium leading-tight">
+						<th scope="col" title={c.description} class="w-16 border-b border-line px-1 py-2 font-medium leading-tight">
 							{short[c.id] ?? c.name}
 						</th>
 					{/each}
-					<th scope="col" class="border-b-2 border-line px-3 py-2"><span class="sr-only">Links</span></th>
+					<th scope="col" class="border-b border-line px-3 py-2"><span class="sr-only">Links</span></th>
 				</tr>
 			</thead>
 			<tbody>
 				{#each items as it (it.rating_key)}
 					<tr tabindex="0" aria-label="{itemTitle(it)}: open details"
-						class="group cursor-pointer hover:bg-sun/20 focus-visible:bg-sun/20"
+						class="group cursor-pointer hover:bg-subtle focus-visible:bg-subtle"
 						onclick={(e) => openItem(it.rating_key, e)} onauxclick={(e) => e.button === 1 && openItem(it.rating_key, e)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
-						<td class="sticky left-0 z-10 border-b border-line/20 bg-card px-3 py-1.5 group-hover:bg-[color-mix(in_srgb,var(--color-sun)_20%,var(--color-card))]">
+						<td class="sticky left-0 z-10 border-b border-line bg-card px-3 py-1.5 group-hover:bg-subtle">
 							<div class="flex min-w-56 items-center gap-3">
 								<input type="checkbox" aria-label="Select {itemTitle(it)}" checked={selected.has(it.rating_key)}
 									onchange={(e) => select([it.rating_key], e.currentTarget.checked)} />
@@ -539,7 +496,7 @@
 								</div>
 							</div>
 						</td>
-						<td class="border-b border-line/20 px-2 text-center">
+						<td class="border-b border-line px-2 text-center">
 							<span class="inline-block w-12 rounded-full px-1.5 py-0.5 text-xs font-semibold {scoreClass(it.score)}">
 								{scoreText(it.score)}
 							</span>
@@ -547,7 +504,7 @@
 						{#each columns as c (c.id)}
 							{@const r = result(it, c)}
 							{@const res = lowRes(it, c)}
-							<td class="border-b border-line/20 p-1 text-center">
+							<td class="border-b border-line p-1 text-center">
 								<span class="flex min-h-7 w-full flex-col items-center justify-center rounded-md text-base leading-none font-bold {r.cls}"
 									title={hint(it, c)} aria-label={hint(it, c)}>
 									{r.icon}
@@ -557,7 +514,7 @@
 								</span>
 							</td>
 						{/each}
-						<td class="border-b border-line/20 px-3">{@render links(it)}</td>
+						<td class="border-b border-line px-3">{@render links(it)}</td>
 					</tr>
 				{/each}
 			</tbody>
@@ -569,7 +526,7 @@
 		{#each items as it (it.rating_key)}
 			<li>
 				<div role="button" tabindex="0" aria-label="{itemTitle(it)}: open details"
-					class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-sun/20"
+					class="flex cursor-pointer gap-3 card-sticker p-3 hover:bg-subtle"
 					onclick={(e) => openItem(it.rating_key, e)} onauxclick={(e) => e.button === 1 && openItem(it.rating_key, e)} onkeydown={(e) => onRowKey(e, it.rating_key)}>
 					<input type="checkbox" class="self-start" aria-label="Select {itemTitle(it)}" checked={selected.has(it.rating_key)}
 						onchange={(e) => select([it.rating_key], e.currentTarget.checked)} />
@@ -628,7 +585,7 @@
 			<option value="tagline">AI tagline</option>
 		</select>
 		{#if aiField}
-			<span class="flex flex-wrap items-center gap-2 rounded-xl bg-sun/30 px-2 py-1">
+			<span class="flex flex-wrap items-center gap-2 rounded-xl bg-warn-soft px-2 py-1">
 				Ask the AI model for a {aiField} for {selected.size} item{selected.size === 1 ? '' : 's'}: one request each, billed by OpenRouter.
 				<button type="button" class="btn-sticker px-2 py-0.5 font-semibold" onclick={() => startBulk('ai_text', aiField)}>Ask AI</button>
 				<button type="button" class="rounded px-1 text-muted underline" onclick={() => (aiField = '')}>Cancel</button>
@@ -638,3 +595,4 @@
 		<button type="button" class="ml-auto rounded-xl px-2.5 py-1 text-muted hover:bg-paper" onclick={() => (selected = new Set())}>Clear</button>
 	</div>
 {/if}
+</Screen>

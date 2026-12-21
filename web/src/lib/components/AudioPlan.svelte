@@ -85,7 +85,7 @@
 	</div>
 	<ol class="mt-2 flex flex-wrap gap-x-1 gap-y-1 text-xs" aria-label="Steps">
 		{#each ['Plan', '✦ Listen', '✦ Correct', ...(est?.same_language ? [] : ['Translate']), '✦ AI checks', 'Write'] as s, i (s)}
-			<li class="rounded-full border-2 border-line px-2 py-0.5 {i === 0 ? 'bg-sky' : 'bg-paper'}">{s}</li>
+			<li class="rounded-full border border-line px-2 py-0.5 {i === 0 ? 'bg-sky' : 'bg-paper'}">{s}</li>
 		{/each}
 	</ol>
 	{#if error}<p class="mt-2 text-danger" role="alert">{error}</p>{/if}
@@ -114,7 +114,7 @@
 				<label class="mt-1 flex items-center gap-2"><input type="checkbox" bind:checked={makeAudio} disabled={busy} /> {langName(est.audio.language)} subtitle (what is said)</label>
 			{/if}
 		</fieldset>
-		<ul class="mt-3 divide-y divide-line/20 border-y-2 border-line text-xs" aria-label="Cost">
+		<ul class="mt-3 divide-y divide-line border-y border-line text-xs" aria-label="Cost">
 			{#each est.estimate.steps as st (st.step)}
 				<li class="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
 					<span><b>{stepLabel[st.step] ?? st.step}</b> <span class="font-mono text-muted [overflow-wrap:anywhere]">{st.model}</span>
@@ -124,7 +124,7 @@
 			{/each}
 			<li class="flex justify-between py-1.5 font-semibold"><span>Total</span><span>about {usd(cost)}</span></li>
 		</ul>
-		<p class="mt-2 rounded-lg bg-sun/30 p-2 text-xs">
+		<p class="mt-2 rounded-lg bg-warn-soft p-2 text-xs">
 			Each subtitle whose AI checks score is {checksMin.value ?? 85} or more goes to Plex, marked “Made from the audio by AI”.
 			The others wait in Review.
 		</p>

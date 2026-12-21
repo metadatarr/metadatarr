@@ -766,7 +766,7 @@
 				<div class="mt-1 flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Versions">
 					<span class="text-muted">{versions.length} versions:</span>
 					{#each versions as v, k (k)}
-						<button type="button" class="max-w-96 truncate rounded-full border-2 border-line px-2 py-0.5 {version === k ? 'bg-sun text-on-fill' : 'bg-card'}"
+						<button type="button" class="max-w-96 truncate rounded-full border border-line px-2 py-0.5 {version === k ? 'bg-select text-ink' : 'bg-card'}"
 							aria-pressed={version === k} title={v.file} onclick={() => (versionPick = k)}>{v.resolution || `Version ${k + 1}`} · {v.file}</button>
 					{/each}
 				</div>
@@ -774,7 +774,7 @@
 			{#each versions.length > 1 ? [] : info.files as f (f)}
 				<p class="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted">
 					<span class="truncate font-mono" title={f}>{f}</span>
-					<button type="button" class="shrink-0 rounded border border-line/40 px-1 hover:text-ink" onclick={() => copy(f)}
+					<button type="button" class="shrink-0 rounded border border-line px-1 hover:text-ink" onclick={() => copy(f)}
 						aria-label="Copy the file name" title="Copy the file name">{copied === f ? '✓ Copied' : '⧉ Copy'}</button>
 				</p>
 			{/each}
@@ -793,7 +793,7 @@
 			{#if hasRef}
 				<div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
 					<label for="ref">New subtitle in <b>{langName(lang)}</b>, timed against</label>
-					<select id="ref" bind:value={refChoice} class="rounded border-2 border-line bg-card px-2 py-1">
+					<select id="ref" bind:value={refChoice} class="rounded border border-line bg-card px-2 py-1">
 						{#each readable as s (s.id)}
 							<option value={s.id}>{s.language || '??'} · {subFormat(s.codec)}{s.timing_only ? ' (timing only)' : s.ai_text ? ' (read by AI)' : ''} · {s.title || s.codec}{s.forced ? ' · forced' : ''}{s.hearing_impaired ? ' · SDH' : ''}{s.kind === 'embedded' ? ' · embedded' : ''}{s.reading !== undefined ? ` · reading the file ${s.reading} %` : ''}</option>
 						{/each}
@@ -857,10 +857,10 @@
 
 	<!-- The tracks as tabs (#121, storyboard 03c): the open tab is the subtitle the editor below shows -->
 	<section class="mt-4" aria-label="{langName(lang)} subtitles">
-		<div role="tablist" aria-label="{langName(lang)} subtitle tracks" class="flex flex-wrap items-end gap-1 border-b-2 border-line">
+		<div role="tablist" aria-label="{langName(lang)} subtitle tracks" class="flex flex-wrap items-end gap-1 border-b border-line">
 			{#each tabTracks as s (s.id)}
 				<button type="button" role="tab" aria-selected={chosen === s.id} disabled={busy}
-					class="-mb-0.5 rounded-t-xl border-2 border-line px-3 py-1.5 text-left text-sm {chosen === s.id ? 'border-b-card bg-card' : 'bg-paper hover:bg-sun/20'}"
+					class="-mb-px rounded-t-xl border border-line px-3 py-1.5 text-left text-sm {chosen === s.id ? 'border-b-card bg-card' : 'bg-paper hover:bg-subtle'}"
 					title="{s.title || s.codec}{s.selected ? ' · selected in Plex' : ''}" onclick={() => pick(s)}>
 					<b>{s.selected ? '▶ ' : ''}{chipName(s)} ·
 						<span class={s.id in scores ? (scores[s.id] < (info?.threshold ?? 80) ? 'text-danger' : 'text-ok') : 'opacity-70'}>{chipScore(s)}</span></b>
@@ -869,7 +869,7 @@
 			{/each}
 			{#each looseDrafts as d (d.id)}
 				<button type="button" role="tab" aria-selected={view?.draft.id === d.id} disabled={busy}
-					class="-mb-0.5 rounded-t-xl border-2 border-dashed border-line px-3 py-1.5 text-left text-sm {view?.draft.id === d.id ? 'border-b-card bg-card' : 'bg-paper hover:bg-sun/20'}"
+					class="-mb-px rounded-t-xl border border-dashed border-line px-3 py-1.5 text-left text-sm {view?.draft.id === d.id ? 'border-b-card bg-card' : 'bg-paper hover:bg-subtle'}"
 					title="Draft, not in Plex yet: {d.source}" onclick={() => (view?.draft.id === d.id ? flush().then(() => (view = null)) : open(d.id))}>
 					<b>{d.source.startsWith('AI translation') ? '✦ ' : '✎ '}{langName(lang)} · draft</b>
 					<span class="block max-w-56 truncate text-xs text-muted">{d.source}</span>
@@ -880,7 +880,7 @@
 			{/if}
 		</div>
 		{#if openTrack || openDraft}
-			<div role="tabpanel" class="flex flex-wrap items-center gap-2 rounded-b-xl border-2 border-t-0 border-line bg-card px-3 py-2 text-sm">
+			<div role="tabpanel" class="flex flex-wrap items-center gap-2 rounded-b-xl border border-t-0 border-line bg-card px-3 py-2 text-sm">
 				{#if openTrack}
 					<span>Sync <b>{chipScore(openTrack)}</b> · {openTrack.selected ? 'in Plex, selected' : 'in Plex'} · {origin(openTrack).label}</span>
 					<span class="flex-1"></span>
@@ -911,7 +911,7 @@
 			</div>
 		{/if}
 		{#if next}
-			<p class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-sun/30 p-2 text-sm" role="status">
+			<p class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-warn-soft p-2 text-sm" role="status">
 				{view?.length ? 'Its length doesn\'t match the film.' : 'Poor sync with this one.'}
 				<button type="button" class="btn-sticker px-2 py-0.5 text-xs" disabled={busy} onclick={() => tryCandidate(tried + 1)}>Try the next one: {next.release || next.id}</button>
 			</p>
@@ -919,7 +919,7 @@
 	</section>
 
 	{#each unchecked as { s, d } (s.id)}
-		<section class="mt-4 card-sticker bg-sky/20 p-4" aria-label="Written by AI checks">
+		<section class="mt-4 card-sticker bg-run-soft p-4" aria-label="Written by AI checks">
 			<div class="flex flex-wrap items-center gap-3">
 				<span class="badge-sticker rounded-full bg-sky px-2.5 py-0.5 text-sm font-semibold">✦ Written by AI checks · {d.ai_score}</span>
 				<span class="text-sm text-muted">Not checked by you yet</span>
@@ -939,7 +939,7 @@
 			<ul class="mt-2 flex flex-col gap-1">
 				{#each streams as s (s.id)}
 					{@const o = origin(s)}
-					<li class="flex flex-wrap items-center gap-3 border-t border-line/15 pt-1">
+					<li class="flex flex-wrap items-center gap-3 border-t border-line pt-1">
 						<b class="w-24">{langName(s.language)}</b>
 						<span class="min-w-0 flex-1 basis-48 truncate">{draftOf(s)?.source || s.title || s.codec.toUpperCase()}
 							<span class="text-xs text-muted">· {s.kind === 'external' ? 'external' : 'in the file'}{s.selected ? ' · selected in Plex' : ''}{s.id === info?.reference_id ? ' · the reference' : ''}</span></span>
@@ -954,7 +954,7 @@
 	<dialog bind:this={uploadDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-label="Upload your own file">
 		<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => uploadDialog?.close()}>✕</button>
 		<label
-			class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-3 border-dashed border-line p-5 text-center text-sm {dragOver ? 'bg-sun/30' : 'bg-card'}"
+			class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line p-5 text-center text-sm {dragOver ? 'bg-select' : 'bg-card'}"
 			ondragover={(e) => (e.preventDefault(), (dragOver = true))}
 			ondragleave={() => (dragOver = false)}
 			ondrop={(e) => (e.preventDefault(), (dragOver = false), upload(e.dataTransfer?.files[0]))}
@@ -975,9 +975,9 @@
 				{/if}
 			</div>
 			<div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="How to search">
-				<button type="button" class="badge-sticker rounded-full px-3 py-0.5 {findMode === 'auto' ? 'bg-sun font-semibold text-on-fill' : 'bg-card'}" aria-pressed={findMode === 'auto'}
+				<button type="button" class="badge-sticker rounded-full px-3 py-0.5 {findMode === 'auto' ? 'bg-select font-semibold' : 'bg-card'}" aria-pressed={findMode === 'auto'}
 					onclick={() => openFind('auto')}>Automatic search{found ? ` (${found.candidates.length})` : ''}</button>
-				<button type="button" class="badge-sticker rounded-full px-3 py-0.5 {findMode === 'hand' ? 'bg-sun font-semibold text-on-fill' : 'bg-card'}" aria-pressed={findMode === 'hand'}
+				<button type="button" class="badge-sticker rounded-full px-3 py-0.5 {findMode === 'hand' ? 'bg-select font-semibold' : 'bg-card'}" aria-pressed={findMode === 'hand'}
 					onclick={() => openFind('hand')}>Search by hand</button>
 				{#if findMode === 'auto'}
 					<button type="button" class="btn-sticker px-2 py-0.5 text-xs" onclick={search} disabled={searching || busy}>
@@ -986,7 +986,7 @@
 				{/if}
 			</div>
 			{#if findMode === 'hand'}
-				<form class="mt-2 grid grid-cols-2 gap-2 rounded-xl border-2 border-line bg-paper p-3 sm:grid-cols-[1fr_5rem_5rem_auto] sm:items-end" onsubmit={searchByHand}>
+				<form class="mt-2 grid grid-cols-2 gap-2 rounded-xl border border-line bg-paper p-3 sm:grid-cols-[1fr_5rem_5rem_auto] sm:items-end" onsubmit={searchByHand}>
 					<label class="col-span-2 flex flex-col gap-1 text-xs sm:col-span-1">Words to search (title, release name…)
 						<input class="input-sticker px-2 py-1 text-base" bind:value={handQ} maxlength="200" required /></label>
 					{#if item?.type === 'episode'}
@@ -1008,7 +1008,7 @@
 						<thead class="text-muted"><tr><th class="py-1">Release</th><th>Source</th><th>Name says</th><th>Hash</th><th>fps</th><th>Downloads / score</th><th></th></tr></thead>
 						<tbody>
 							{#each list.candidates as c, i (c.source + c.id)}
-								<tr class="border-t border-line/20 {tried === i ? 'bg-sun/15 font-semibold' : ''} {c.name_check === 'other' && !c.hash_match ? 'text-muted' : ''}">
+								<tr class="border-t border-line {tried === i ? 'bg-select font-semibold' : ''} {c.name_check === 'other' && !c.hash_match ? 'text-muted' : ''}">
 									<td class="max-w-[20rem] truncate py-1 font-mono" title={c.release}>{c.release || '—'}{c.hearing_impaired ? ' · SDH' : ''}{c.machine_made ? ' · machine translated' : ''}</td>
 									<td>{c.source === 'plex' ? `Plex${c.provider ? ` (${c.provider})` : ''}` : 'OpenSubtitles.com'}</td>
 									<td class="whitespace-nowrap {c.name_check === 'other' ? 'text-danger' : c.name_check === 'same' ? 'text-ok' : ''}">{c.name_check === 'same' ? `✓ ${c.name_says}` : c.name_check === 'other' ? `✗ ${c.name_says}` : '—'}</td>
@@ -1050,7 +1050,7 @@
 					</button>
 				{:else}
 					{#if estimate?.merged_from}
-						<p class="mt-2 rounded-lg bg-sun/30 p-2 text-xs" role="status">
+						<p class="mt-2 rounded-lg bg-warn-soft p-2 text-xs" role="status">
 							⚠ The reference is live roll-up captions (a new cue for every word): its {estimate.merged_from.toLocaleString()} cues
 							are merged into {(estimateFor.cues + estimate.lyrics).toLocaleString()} whole lines before translating, so each line is sent once.
 						</p>
@@ -1065,7 +1065,7 @@
 						<p class="mt-2">Already translated by these models: <b>no cost</b>.</p>
 					{:else}
 						<!-- On a phone the steps stack, one block each, so no column is cut (#189) -->
-						<ul class="mt-2 divide-y divide-line/20 border-b-2 border-line text-xs sm:hidden">
+						<ul class="mt-2 divide-y divide-line border-b border-line text-xs sm:hidden">
 							{#each estimateFor.steps as st (st.step)}
 								<li class="py-1.5">
 									<p><b>{st.step}</b> <span class="font-mono [overflow-wrap:anywhere]">{st.model}{st.reasoning ? ` · reasoning ${st.reasoning}` : ''}</span></p>
@@ -1087,7 +1087,7 @@
 							</thead>
 							<tbody>
 								{#each estimateFor.steps as st (st.step)}
-									<tr class="border-t border-line/20">
+									<tr class="border-t border-line">
 										<td class="py-1 font-semibold">{st.step}</td>
 										<td class="max-w-[16rem] truncate font-mono" title={st.model}>{st.model}{st.reasoning ? ` · reasoning ${st.reasoning}` : ''}</td>
 										{#if st.reused}
@@ -1100,7 +1100,7 @@
 										{/if}
 									</tr>
 								{/each}
-								<tr class="border-t-2 border-line font-semibold">
+								<tr class="border-t border-line font-semibold">
 									<td class="py-1" colspan="4">Total{estimateFor.steps.every((st) => st.reused || st.calibrated) ? ' (✓ calibrated on past jobs, reasoning included)' : ' (✓ = calibrated on past jobs; the others leave out reasoning)'}</td>
 									<td class="text-right">{usd(estimateFor.cost)}</td>
 									<td class="text-right">{usd(estimateFor.batch_cost)}</td>
@@ -1213,7 +1213,7 @@
 			<div class="sticky top-0 z-10 mt-3 flex flex-wrap items-center gap-2 card-sticker p-2 text-sm">
 				<span class="font-semibold">Line {selected + 1}</span>
 				<label class="flex items-center gap-1">Shift this and every later line by
-					<input class="w-20 rounded border-2 border-line bg-card px-1" inputmode="decimal" placeholder="+1.5" bind:value={shiftBy}
+					<input class="w-20 rounded border border-line bg-card px-1" inputmode="decimal" placeholder="+1.5" bind:value={shiftBy}
 						onkeydown={(e) => e.key === 'Enter' && shiftAfter()} /> s</label>
 				<button type="button" class="btn-sticker px-2 py-0.5" onclick={shiftAfter} disabled={!shiftBy}>Shift</button>
 				<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={() => snap(selected!)} disabled={!fresh || report!.cues[selected].match < 0}>Snap to reference</button>
@@ -1223,10 +1223,10 @@
 		<!-- Side-by-side line list: the lines in the timeline's window -->
 		<section class="mt-3" aria-label="Lines">
 			<div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
-				<div class="flex overflow-hidden rounded-lg border-2 border-line" role="group" aria-label="Lines shown">
-					<button type="button" class="px-2 py-0.5 {filter === 'all' ? 'bg-sun text-on-fill' : 'bg-card'}" aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>All {inWin.length.toLocaleString()}</button>
-					<button type="button" class="border-l-2 border-line px-2 py-0.5 {filter === 'warn' ? 'bg-sun text-on-fill' : 'bg-card'}" aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>⚠ Warnings {warned.length.toLocaleString()}</button>
-					<button type="button" class="border-l-2 border-line px-2 py-0.5 {filter === 'error' ? 'bg-sun text-on-fill' : 'bg-card'}" aria-pressed={filter === 'error'} onclick={() => (filter = 'error')}>✕ Errors {errored.length.toLocaleString()}</button>
+				<div class="flex overflow-hidden rounded-lg border border-line" role="group" aria-label="Lines shown">
+					<button type="button" class="px-2 py-0.5 {filter === 'all' ? 'bg-select text-ink' : 'bg-card'}" aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>All {inWin.length.toLocaleString()}</button>
+					<button type="button" class="border-l border-line px-2 py-0.5 {filter === 'warn' ? 'bg-select text-ink' : 'bg-card'}" aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>⚠ Warnings {warned.length.toLocaleString()}</button>
+					<button type="button" class="border-l border-line px-2 py-0.5 {filter === 'error' ? 'bg-select text-ink' : 'bg-card'}" aria-pressed={filter === 'error'} onclick={() => (filter = 'error')}>✕ Errors {errored.length.toLocaleString()}</button>
 				</div>
 				<span class="text-xs text-muted" aria-live="polite">
 					{inWin.length.toLocaleString()} line{inWin.length === 1 ? '' : 's'} {win.whole ? 'in the whole film' : `between ${clock(win.start)} and ${clock(win.end)}`}
@@ -1248,13 +1248,13 @@
 					{@const issues = issuesOf(i)}
 					{@const rc = refCue(i)}
 					<li id="cue-{i}" style="content-visibility:auto;contain-intrinsic-size:auto 5rem"
-						class="grid grid-cols-1 gap-2 rounded-lg border-2 p-2 text-sm md:grid-cols-[3rem_9rem_1fr_1fr_8rem] {selected === i ? 'border-ink bg-sun/15' : 'border-line/20 bg-card'}">
+						class="grid grid-cols-1 gap-2 rounded-lg border p-2 text-sm md:grid-cols-[3rem_9rem_1fr_1fr_8rem] {selected === i ? 'border-accent bg-select' : 'border-line bg-card'}">
 						<button type="button" class="text-left font-mono text-muted" onclick={() => (selected = i)} aria-label="Select line {i + 1}">{i + 1}</button>
 						<div>
 							<div class="flex gap-1 md:flex-col">
-								<input aria-label="Line {i + 1} start" class="w-full rounded border border-line/40 bg-paper px-1 font-mono text-xs" value={stamp(c.start)}
+								<input aria-label="Line {i + 1} start" class="w-full rounded border border-line bg-paper px-1 font-mono text-xs" value={stamp(c.start)}
 									onchange={(e) => setTime(i, 'start', e.currentTarget.value, e.currentTarget)} onfocus={() => (selected = i)} />
-								<input aria-label="Line {i + 1} end" class="w-full rounded border border-line/40 bg-paper px-1 font-mono text-xs" value={stamp(c.end)}
+								<input aria-label="Line {i + 1} end" class="w-full rounded border border-line bg-paper px-1 font-mono text-xs" value={stamp(c.end)}
 									onchange={(e) => setTime(i, 'end', e.currentTarget.value, e.currentTarget)} onfocus={() => (selected = i)} />
 							</div>
 							{#if c.orig && c.orig.start !== c.start}
@@ -1267,7 +1267,7 @@
 							<p class="whitespace-pre-line text-muted"><span class="text-xs md:hidden">Reference: </span>{refText(i).replace(/<[^>]+>/g, '') || '—'}</p>
 						{/if}
 						<div>
-							<textarea aria-label="Line {i + 1} text" rows={Math.max(2, c.text.split('\n').length)} class="w-full rounded border border-line/40 bg-paper px-1"
+							<textarea aria-label="Line {i + 1} text" rows={Math.max(2, c.text.split('\n').length)} class="w-full rounded border border-line bg-paper px-1"
 								value={c.text} onchange={(e) => at(i, { text: e.currentTarget.value })} onfocus={() => (selected = i)}></textarea>
 							{#if issues.length}
 								<ul class="mt-1 flex flex-wrap gap-1">

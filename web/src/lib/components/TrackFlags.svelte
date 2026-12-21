@@ -33,7 +33,7 @@
 		{@const isScored = scored && l === lang}
 		{@const ref = l === refLang}
 		<span class="rounded border px-1 py-0.5
-			{isScored ? 'border-line bg-sun font-bold text-on-fill' : ref ? 'border-dashed border-current' : 'border-transparent'}
+			{isScored ? 'border-line bg-select font-bold' : ref ? 'border-dashed border-current' : 'border-transparent'}
 			{(isScored || ref || l === lang) && !dim.includes(l) ? '' : dim.includes(l) ? 'opacity-35 grayscale' : 'opacity-60'}"
 			title="{langName(l)} ({l}){isScored ? ' · scored track' : ref ? ' · reference track the score compares with' : ''}{notes[l] ? ` · ${notes[l]}` : ''}">{flag(l)}</span>
 	{:else}<span class="text-muted">—</span>{/each}

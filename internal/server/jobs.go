@@ -339,25 +339,6 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "others": others, "plans": s.planRows(ctx), "running": running, "spent_month": spent, "balance": balance})
 }
 
-// handleActiveJobs counts the running jobs (the nav bar's badge).
-func (s *Server) handleActiveJobs(w http.ResponseWriter, r *http.Request) {
-	running := runningOthers(s.otherJobs(r.Context(), ""))
-	if s.ai != nil {
-		n, _, err := s.ai.JobCounts(r.Context(), time.Now())
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "could not read the jobs")
-			return
-		}
-		running += n
-		for _, p := range s.planRows(r.Context()) {
-			if p.State == subtitles.PlanPricing || p.State == subtitles.PlanStarting {
-				running++
-			}
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]int{"running": running})
-}
-
 func jobID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {

@@ -1,119 +1,213 @@
 @import 'tailwindcss';
-/* Self-hosted font (bundled by Vite, no external request). */
-@import '@fontsource/fredoka/latin-400.css';
-@import '@fontsource/fredoka/latin-500.css';
-@import '@fontsource/fredoka/latin-600.css';
-@import '@fontsource/fredoka/latin-ext-400.css';
-@import '@fontsource/fredoka/latin-ext-500.css';
-@import '@fontsource/fredoka/latin-ext-600.css';
+/* Self-hosted fonts (bundled by Vite, no external request). */
+@import '@fontsource/ibm-plex-sans/latin-400.css';
+@import '@fontsource/ibm-plex-sans/latin-500.css';
+@import '@fontsource/ibm-plex-sans/latin-600.css';
+@import '@fontsource/ibm-plex-sans/latin-ext-400.css';
+@import '@fontsource/ibm-plex-sans/latin-ext-500.css';
+@import '@fontsource/ibm-plex-sans/latin-ext-600.css';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
+@import '@fontsource/ibm-plex-mono/latin-500.css';
 
-/* Cartoon "sticker" theme (#39). ink = theme text, line = outlines, on-fill = text on sun/grass/cherry/sky fills. */
+/* The desktop look (#257). Color is status only (ok, warn, danger, run, wait,
+   neutral); accent is the main button, ticks and links; a selected row is grey. */
 @theme {
-	--font-sans: 'Fredoka', ui-rounded, system-ui, sans-serif;
-	--color-ink: #1b1b2f;
-	--color-line: #1b1b2f;
-	--color-on-fill: #1b1b2f;
-	--color-night: #1b1b2f;
-	--color-paper: #fff8e7;
+	--font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+	--font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+	--text-xs: 0.75rem;
+	--text-sm: 0.8125rem;
+	--text-base: 0.875rem;
+	--text-lg: 0.9375rem;
+	--text-xl: 1.0625rem;
+	--text-2xl: 1.25rem;
+	--text-3xl: 1.375rem;
+	--radius-lg: 8px;
+	--radius-xl: 10px;
+	--radius-2xl: 12px;
+
+	--color-paper: #f4f5f7;
+	--color-menu: #fafbfc;
 	--color-card: #ffffff;
-	--color-sun: #ffc93c;
-	--color-grass: #4cd08a;
-	--color-cherry: #ff6b6b;
-	--color-sky: #6ec6ff;
-	--color-muted: #55526a;
-	/* Text-only colors, readable on paper and card (WCAG AA). */
-	--color-link: #1d5fa8;
-	--color-danger: #b4232a;
-	--color-ok: #1a6e43;
-	--color-warn: #7a4e00;
-	--shadow-sticker: 4px 4px 0 var(--color-line);
-	--shadow-sticker-sm: 3px 3px 0 var(--color-line);
+	--color-field: #ffffff;
+	--color-line: #d5d9df;
+	--color-subtle: #eceef2;
+	--color-select: #dfe4ec;
+	--color-ink: #1b1e23;
+	--color-muted: #565e69;
+	--color-night: #0b0c0e;
+	--color-accent: #f5b83d;
+	--color-on-accent: #1a1300;
+	--color-link: #7f5200;
+	/* Status: text on its soft background. */
+	--color-ok: #17603a;
+	--color-ok-soft: #d7f1e0;
+	--color-warn: #8a3b0c;
+	--color-warn-soft: #fde2d1;
+	--color-danger: #9d1f1a;
+	--color-danger-soft: #fbdcd9;
+	--color-run: #1b4f91;
+	--color-run-soft: #d7e7fb;
+	--color-wait: #5a35a0;
+	--color-wait-soft: #e8defb;
+	--color-neutral: #434a54;
+	--color-neutral-soft: #e4e7ec;
+	/* Fills of bars and graphs, with on-fill as their text. */
+	--color-on-fill: #1a1300;
+	--color-sun: #f0935f;
+	--color-grass: #4bb877;
+	--color-cherry: #ec7a70;
+	--color-sky: #6aa9ee;
+	--shadow-sticker: none;
+	--shadow-sticker-sm: none;
 }
 
-/* Dark paper: same stickers, black outlines, cream text. */
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--color-ink: #fff8e7;
-	--color-line: #000000;
-	--color-paper: #1e1d33;
-	--color-card: #2c2a48;
-	--color-muted: #c9c5e0;
-	--color-link: #8cc8ff;
-	--color-danger: #ff9b9b;
-	--color-ok: #7ee2ad;
-	--color-warn: #ffd56b;
+	--color-paper: #0b0c0e;
+	--color-menu: #131518;
+	--color-card: #17191d;
+	--color-field: #0b0c0e;
+	--color-line: #292d33;
+	--color-subtle: #23272e;
+	--color-select: #2a303a;
+	--color-ink: #e8eaed;
+	--color-muted: #9ba3ae;
+	--color-link: #f5b83d;
+	--color-ok: #8fe0a8;
+	--color-ok-soft: #143823;
+	--color-warn: #ffb48a;
+	--color-warn-soft: #4a2814;
+	--color-danger: #ffb4ab;
+	--color-danger-soft: #4a1c1a;
+	--color-run: #9ecbff;
+	--color-run-soft: #16304f;
+	--color-wait: #d0b8ff;
+	--color-wait-soft: #33264d;
+	--color-neutral: #c9ced6;
+	--color-neutral-soft: #2a2f37;
+	--color-sun: #ffb48a;
+	--color-grass: #8fe0a8;
+	--color-cherry: #ff9d92;
+	--color-sky: #9ecbff;
 }
 
+/* The *-sticker utilities keep their names until the screens that use them are
+   rebuilt (#257, step 9 removes them). */
 @utility card-sticker {
 	background: var(--color-card);
-	border: 3px solid var(--color-line);
-	border-radius: 1rem;
-	box-shadow: var(--shadow-sticker);
+	border: 1px solid var(--color-line);
+	border-radius: 10px;
 }
 
 @utility btn-sticker {
 	font-weight: 600;
-	color: var(--color-on-fill);
-	background: var(--color-sun);
-	border: 3px solid var(--color-line);
-	border-radius: 0.75rem;
-	box-shadow: var(--shadow-sticker-sm);
+	color: var(--color-on-accent);
+	background: var(--color-accent);
+	border: 1px solid transparent;
+	border-radius: 8px;
 	cursor: pointer;
-	transition:
-		transform 0.08s,
-		box-shadow 0.08s;
-	&:active:not(:disabled) {
-		transform: translate(2px, 2px);
-		box-shadow: 1px 1px 0 var(--color-line);
+	&:hover:not(:disabled) {
+		filter: brightness(1.08);
 	}
 	&:disabled {
 		opacity: 0.5;
-		box-shadow: none;
 		cursor: not-allowed;
 	}
 }
 
 @utility badge-sticker {
-	border: 2px solid var(--color-line);
-	border-radius: 9999px;
-	color: var(--color-on-fill);
-	font-weight: 500;
-}
-/* A badge on the paper or card color follows the theme text (on-fill stays dark in dark mode). */
-.badge-sticker.bg-paper,
-.badge-sticker.bg-card {
-	color: var(--color-ink);
+	border-radius: 4px;
+	color: var(--color-neutral);
+	background: var(--color-neutral-soft);
+	font-weight: 600;
 }
 
 @utility tab-sticker {
-	border: 2px solid var(--color-line);
-	border-radius: 9999px;
+	border: 1px solid var(--color-line);
+	border-radius: 8px;
 	background: var(--color-card);
 	color: var(--color-ink);
 	&[aria-selected='true'],
 	&[aria-pressed='true'] {
-		background: var(--color-sun);
-		color: var(--color-on-fill);
+		background: var(--color-select);
 		font-weight: 600;
-		box-shadow: var(--shadow-sticker-sm);
 	}
 }
 
 @utility input-sticker {
-	border: 3px solid var(--color-line);
-	border-radius: 0.75rem;
-	background: var(--color-card);
+	border: 1px solid var(--color-line);
+	border-radius: 8px;
+	background: var(--color-field);
 	color: var(--color-ink);
+	&::placeholder {
+		color: var(--color-muted);
+	}
+}
+
+/* Unlayered, so that these win over the bg-* and text-* utilities beside them:
+   a secondary button has a border, a status is colored text on a soft background. */
+.btn-sticker.bg-card,
+.btn-sticker.bg-paper,
+.btn-sticker.text-xs {
+	color: var(--color-ink);
+	background: var(--color-card);
+	border-color: var(--color-line);
+}
+.btn-sticker.bg-cherry,
+.btn-sticker.bg-danger {
+	color: var(--color-danger);
+	background: var(--color-danger-soft);
+}
+.badge-sticker:is(.bg-paper, .bg-card) {
+	color: var(--color-neutral);
+	background: var(--color-neutral-soft);
+}
+:is(.badge-sticker, .card-sticker).bg-grass {
+	color: var(--color-ok);
+	background: var(--color-ok-soft);
+}
+:is(.badge-sticker, .card-sticker).bg-sun {
+	color: var(--color-warn);
+	background: var(--color-warn-soft);
+}
+:is(.badge-sticker, .card-sticker).bg-cherry {
+	color: var(--color-danger);
+	background: var(--color-danger-soft);
+}
+:is(.badge-sticker, .card-sticker).bg-sky {
+	color: var(--color-run);
+	background: var(--color-run-soft);
+}
+:is(.badge-sticker, .card-sticker).bg-wait {
+	color: var(--color-wait);
+	background: var(--color-wait-soft);
 }
 
 @layer base {
+	body {
+		font-size: var(--text-base);
+		line-height: 1.5;
+	}
+	input,
+	progress {
+		accent-color: var(--color-accent);
+	}
 	:focus-visible {
-		outline: 3px solid var(--color-sky);
+		outline: 2px solid var(--color-link);
 		outline-offset: 2px;
 	}
 	h1,
 	h2,
 	h3 {
 		font-weight: 600;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		::before,
+		::after {
+			animation-duration: 0.01ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: 0.01ms !important;
+		}
 	}
 }

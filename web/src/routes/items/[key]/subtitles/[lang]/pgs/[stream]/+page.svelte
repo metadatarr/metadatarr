@@ -1,5 +1,5 @@
 <script lang="ts">
-	import BackLink from '#lib/components/BackLink.svelte';
+	import Screen from '#lib/components/Screen.svelte';
 	import { page } from '$app/state';
 	import { api, usd, type ImageLine, type PGSText, subtitlesHref } from '#lib/api.ts';
 	import { langName } from '#lib/flags.ts';
@@ -74,8 +74,7 @@
 
 <svelte:head><title>{title ? `${title} · ` : ''}PGS text · Metadatarr</title></svelte:head>
 
-<BackLink href={subtitlesHref(key, lang)} label="Subtitles" />
-
+<Screen title="Text read by AI" back={{ href: subtitlesHref(key, lang), label: 'Subtitles' }} wide>
 {#if error}<p class="mt-4 text-sm text-danger">{error}</p>{/if}
 
 {#if pgs && pgs.state !== 'ready'}
@@ -86,7 +85,7 @@
 			<p class="text-sm text-muted">
 				Reference · {langName(pgs.text.lang)} · PGS, read by AI · {lines.length.toLocaleString()} lines · {usd(pgs.text.cost)} · {pgs.text.model.split('/').pop()}
 			</p>
-			<h1 class="text-3xl font-bold">{title}: {langName(pgs.text.lang)} text is ready</h1>
+			<h2 class="text-2xl">{title}: {langName(pgs.text.lang)} text is ready</h2>
 		</div>
 		<div class="flex flex-wrap gap-2">
 			<button type="button" class="btn-sticker bg-card px-3 py-1.5 text-sm text-ink" onclick={download}>Download .srt</button>
@@ -95,22 +94,22 @@
 	</div>
 
 	<div class="mt-4 flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Lines shown">
-		<button type="button" class="rounded-full border-2 border-line px-3 py-0.5 {filter === 'unsure' ? 'bg-cherry/30 font-semibold' : 'bg-card'}"
+		<button type="button" class="rounded-full border border-line px-3 py-0.5 {filter === 'unsure' ? 'bg-danger-soft font-semibold' : 'bg-card'}"
 			aria-pressed={filter === 'unsure'} onclick={() => (filter = 'unsure')}>{pgs.unsure ?? 0} to look at</button>
-		<button type="button" class="rounded-full border-2 border-line px-3 py-0.5 {filter === 'all' ? 'bg-sun font-semibold text-on-fill' : 'bg-card'}"
+		<button type="button" class="rounded-full border border-line px-3 py-0.5 {filter === 'all' ? 'bg-select font-semibold' : 'bg-card'}"
 			aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>All {lines.length.toLocaleString()}</button>
 		<span class="text-muted">The model marks a caption it can't read for sure. Fixing one is optional: the reference is used as it is.</span>
 	</div>
 
 	<div class="mt-3 overflow-hidden card-sticker">
-		<div class="hidden grid-cols-[5rem_minmax(0,20rem)_minmax(0,1fr)_7rem] gap-4 border-b-2 border-line/20 px-4 py-2 text-xs text-muted md:grid">
+		<div class="hidden grid-cols-[5rem_minmax(0,20rem)_minmax(0,1fr)_7rem] gap-4 border-b border-line px-4 py-2 text-xs text-muted md:grid">
 			<span>Time</span><span>Picture from the file</span><span>Text read</span><span></span>
 		</div>
 		{#each rows.slice(0, shown) as l (l.i)}
-			<div class="grid gap-2 border-b-2 border-line/10 px-4 py-2 md:grid-cols-[5rem_minmax(0,20rem)_minmax(0,1fr)_7rem] md:items-center md:gap-4 {!l.sure ? 'bg-cherry/10' : ''}">
+			<div class="grid gap-2 border-b border-line px-4 py-2 md:grid-cols-[5rem_minmax(0,20rem)_minmax(0,1fr)_7rem] md:items-center md:gap-4 {!l.sure ? 'bg-cherry/10' : ''}">
 				<span class="font-mono text-xs">{time(l.start)}</span>
 				<img src="{base}/pictures/{l.i}" alt="Caption {l.i + 1} as shown in the film" loading="lazy"
-					class="max-h-14 max-w-full justify-self-start rounded border-2 border-line/30 bg-white" />
+					class="max-h-14 max-w-full justify-self-start rounded border border-line bg-white" />
 				<textarea rows="1" style="field-sizing:content" aria-label="Text of caption {l.i + 1}"
 					class="input-sticker w-full resize-y px-2 py-1 font-mono text-sm {l.sure ? 'border-dashed' : ''}"
 					value={edits[l.i] ?? l.text} oninput={(e) => (edits[l.i] = e.currentTarget.value)} onblur={() => save(l)}></textarea>
@@ -127,3 +126,4 @@
 	{/if}
 	<p class="mt-3 text-xs text-muted">The text is kept with the file (a new file in Plex is read again). It is never written to Plex unless you save it as a track yourself.</p>
 {/if}
+</Screen>

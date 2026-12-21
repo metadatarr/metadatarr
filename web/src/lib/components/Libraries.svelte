@@ -126,8 +126,8 @@
 					</span>
 					<span>{scan.done} / {scan.total || '?'}</span>
 				</div>
-				<div class="mt-2 h-[18px] overflow-hidden rounded-full border-3 border-line bg-paper">
-					<div class="h-full border-r-3 border-line bg-[repeating-linear-gradient(45deg,var(--color-sun)_0_10px,#ffb100_10px_20px)] transition-all" style="width: {percent}%"></div>
+				<div class="mt-2 h-[18px] overflow-hidden rounded-full border border-line bg-paper">
+					<div class="h-full border-r border-line bg-sky transition-all" style="width: {percent}%"></div>
 				</div>
 			{:else if scan.status === 'failed'}
 				<span class="text-danger">Last scan failed: {scan.error}</span>
@@ -150,10 +150,10 @@
 			TV libraries from Plex.
 		</p>
 	{:else}
-		<ul class="mt-4 card-sticker divide-y-2 divide-line overflow-hidden">
+		<ul class="mt-4 card-sticker divide-y divide-line overflow-hidden">
 			{#each libraries as l (l.key)}
 				<li class="flex items-center justify-between gap-4 p-4">
-					<span class="flex h-14 w-14 shrink-0 items-center justify-center !border-3 text-center text-sm font-semibold {scoreClass(l.health?.average_score ?? null)}"
+					<span class="flex h-14 w-14 shrink-0 items-center justify-center !border text-center text-sm font-semibold {scoreClass(l.health?.average_score ?? null)}"
 						title="Average health">
 						{l.health?.average_score == null ? '—' : `${Math.round(l.health.average_score)}%`}
 					</span>

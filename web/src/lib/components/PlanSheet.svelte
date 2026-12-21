@@ -136,13 +136,13 @@
 			{#if downloadMode === 'ai_checks' || (aiReady && aiFix)}<li><b>✦ {aiReady && aiFix ? 'Check and fix' : 'Check'}</b>: {aiReady && aiFix ? 'the doubtful lines fixed (split or merged lines, missing or wrong ones), then ' : ''}the AI checks score (right {unit === 'episode' ? 'episode' : 'film'}, sync and confidence).</li>{/if}
 			<li><b>{downloadMode === 'ai_checks' ? 'Write' : 'Review'}</b>: {downloadMode === 'ai_checks' ? `${checksMin.value} or more to Plex, the rest to Review.` : 'every file waits in Review.'}</li>
 		</ol>
-		<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
+		<p class="mt-3 rounded-xl border border-line bg-warn-soft p-3 text-sm">
 			{#if downloadMode === 'ai_checks'}Goes to Plex on its own when the <b>AI checks score is {checksMin.value} or more</b>{aiReady && aiFix ? ', counted on the fixed file' : ''}. Anything lower waits in Review.
 			{:else}Every file waits in Review.{/if}
 			{#if aiReady === false}<span class="block text-xs text-warn">AI is not set up for subtitles: add an OpenRouter key and a subtitle model in <a href="/settings" class="underline">Settings</a> for the AI checks.</span>{/if}
 		</p>
 		{#if aiReady}
-			<fieldset class="mt-3 space-y-2 rounded-xl border-2 border-line p-3 text-sm">
+			<fieldset class="mt-3 space-y-2 rounded-xl border border-line p-3 text-sm">
 				<legend class="px-1 font-semibold">Then</legend>
 				<label class="flex items-start gap-2"><input type="radio" name="plan-then" class="mt-1" value={false} bind:group={reviewAll} />
 					<span><b>Write good matches to Plex</b><span class="block text-xs text-muted">A file scoring {checksMin.value} or more on the AI checks goes to Plex on its own; the others wait in Review.</span></span></label>
@@ -155,7 +155,7 @@
 	{/if}
 
 	{#if mode !== 'translate'}
-	<dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-1 rounded-xl sm:grid-cols-[auto_1fr] border-2 border-line bg-paper p-3 text-sm">
+	<dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-1 rounded-xl sm:grid-cols-[auto_1fr] border border-line bg-paper p-3 text-sm">
 		{#if mode === 'check'}
 			<dt class="text-muted">AI</dt>
 			<dd>one short check per item (about 30 lines) with your subtitle model: usually well under $0.01 each</dd>

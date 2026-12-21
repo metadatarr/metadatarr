@@ -37,7 +37,7 @@ func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow,
 	if v, err := s.settings.Get(ctx, settings.KeySubtitleSkipAudio); err == nil {
 		skipAudio = v == "on"
 	}
-	work, err := s.rowWork(ctx)
+	work, err := s.rowWork(ctx, true)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -71,7 +71,8 @@ func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow,
 
 // rowWork maps "ratingKey/lang" to its work: a running AI job or batch
 // search first, else a draft not applied yet (the newest), else a batch skip.
-func (s *Server) rowWork(ctx context.Context) (map[string]*subtitles.Work, error) {
+// scores false leaves the AI drafts' sync quality out (it reads each draft).
+func (s *Server) rowWork(ctx context.Context, scores bool) (map[string]*subtitles.Work, error) {
 	out := map[string]*subtitles.Work{}
 	set := func(key string, w *subtitles.Work) {
 		if old := out[key]; old == nil || (w.State == subtitles.WorkRunning && old.State != subtitles.WorkRunning) ||
@@ -105,8 +106,12 @@ func (s *Server) rowWork(ctx context.Context) (map[string]*subtitles.Work, error
 					set(key, &subtitles.Work{Kind: subtitles.WorkAI, State: subtitles.WorkRunning, JobID: j.ID,
 						Step: j.Step, Done: j.StepDone, Total: j.StepTotal, Score: -1})
 				} else if unsaved[j.DraftID] {
+					score := -1
+					if scores {
+						score = s.draftScore(ctx, j.RatingKey, j.DraftID)
+					}
 					set(key, &subtitles.Work{Kind: subtitles.WorkAI, State: subtitles.WorkReady, JobID: j.ID,
-						DraftID: j.DraftID, Score: s.draftScore(ctx, j.RatingKey, j.DraftID), CreatedAt: j.CreatedAt})
+						DraftID: j.DraftID, Score: score, CreatedAt: j.CreatedAt})
 				}
 			}
 		}

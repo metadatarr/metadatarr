@@ -1,8 +1,8 @@
 // In-app navigation: a history of the pages visited in this tab (so "Back" can
 // name the previous page) and list state kept in the URL (filters survive Back).
-import { afterNavigate, beforeNavigate, replaceState, snapshot } from '$app/navigation';
+import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
 import { page } from '$app/state';
-import { tick, untrack } from 'svelte';
+import { untrack } from 'svelte';
 
 type Entry = { url: string; title: string };
 type Stack = { pos: number; entries: Entry[] };
@@ -103,19 +103,5 @@ export function listParams(store: string) {
 					// storage unavailable: the URL still holds the state
 				}
 			})
-	};
-}
-
-// Restores a list's scroll position on Back. Call during component init; call
-// the returned function once the rows are loaded (it scrolls once).
-export function keepScroll(id: string) {
-	let y: number | null = null;
-	snapshot({ id, capture: () => scrollY, restore: (v: number) => (y = v) });
-	return async () => {
-		if (y === null) return;
-		const to = y;
-		y = null;
-		await tick();
-		scrollTo(0, to);
 	};
 }

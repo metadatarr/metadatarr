@@ -13,7 +13,7 @@
 	const counts = $derived([
 		{ n: calls.waiting, label: running ? 'waiting' : 'not sent', fill: 'bg-card' },
 		{ n: calls.sending, label: 'sending now', fill: 'bg-sky' },
-		{ n: calls.in_batch, label: 'in a batch', fill: 'bg-sky/40' },
+		{ n: calls.in_batch, label: 'in a batch', fill: 'bg-run-soft' },
 		{ n: calls.done, label: 'answered', fill: 'bg-grass' },
 		{ n: calls.failed, label: 'failed', fill: 'bg-cherry' }
 	]);
@@ -56,7 +56,7 @@
 		<p class="mt-2 text-sm text-muted">{running ? 'No request yet.' : 'No OpenRouter call: a translation made before was reused.'}</p>
 	{:else}
 		{#each running ? slow : [] as b (b.id)}
-			<div role="status" class="mt-3 rounded-xl border-[3px] border-line bg-sun/70 p-3 text-sm text-on-fill">
+			<div role="status" class="mt-3 rounded-xl border border-line bg-warn-soft p-3 text-sm text-ink">
 				<b class="block text-base">Waiting on {b.provider || 'the provider'} for {duration(b.progress_at, now)}</b>
 				OpenRouter has {b.done ? `answered only ${n(b.done)} of the ${n(b.requests)} requests of batch …${b.id.slice(-4)} so far` : `not answered any of the ${n(b.requests)} requests of batch …${b.id.slice(-4)} yet`}.
 				That happens with a busy provider: OpenRouter keeps the batch{b.expires_at ? ` until ${day(b.expires_at, now)}` : ' up to 24 h'}. If it expires, its requests are retried once.
@@ -70,7 +70,7 @@
 			{/each}
 			<span class="ml-auto text-xs text-muted">{n(calls.requests)} request{calls.requests === 1 ? '' : 's'} · {n(calls.done)} answered{calls.retried ? ` · ${calls.retried} retried` : ''}</span>
 		</div>
-		<div class="mt-2 flex h-3 overflow-hidden rounded-full border-2 border-line bg-card" role="img"
+		<div class="mt-2 flex h-3 overflow-hidden rounded-full border border-line bg-card" role="img"
 			aria-label="{n(calls.done)} of {n(calls.requests)} requests answered, {n(calls.in_batch + calls.sending)} out at OpenRouter">
 			<div class="bg-grass" style="width: {pct(calls.done)}%"></div>
 			<div class="bg-sky" style="width: {pct(calls.sending)}%"></div>
@@ -86,7 +86,7 @@
 				</thead>
 				<tbody>
 					{#each calls.steps as s (s.step)}
-						<tr class="border-t border-line/20 {s.how === 'off' ? 'text-muted' : ''}">
+						<tr class="border-t border-line {s.how === 'off' ? 'text-muted' : ''}">
 							<td class="whitespace-nowrap {s.how === 'off' ? '' : 'font-semibold'}">{stepName[s.step]}{s.step === 'prepare' && group ? ' (bibles)' : ''}</td>
 							{#if s.how === 'off'}
 								<td colspan="8">off in this preset</td>
@@ -113,7 +113,7 @@
 		</ul>
 
 		{#if calls.in_flight.length}
-			<div class="mt-3 rounded-xl border-2 border-line p-2 text-sm">
+			<div class="mt-3 rounded-xl border border-line p-2 text-sm">
 				<b>Sending now ({calls.sending})</b>
 				<ul class="mt-1 space-y-0.5 text-xs sm:text-sm">
 					{#each calls.in_flight as f (`${f.job_id}-${f.step}-${f.chunk}-${f.attempt}`)}
@@ -131,14 +131,14 @@
 			<div class="mt-1 space-y-2">
 				{#each shownBatches as b (b.id)}
 					{@const out = Math.max(0, b.requests - b.done - b.failed)}
-					<div class="rounded-xl border-2 border-line p-2 {b.slow ? 'bg-sun/20' : ''}">
+					<div class="rounded-xl border border-line p-2 {b.slow ? 'bg-select' : ''}">
 						<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
 							<span class="font-mono text-xs" title={b.id}>…{b.id.slice(-4)}</span>
 							<span class="badge-sticker rounded-full px-2 text-xs {stateFill(b)}">{state(b)}</span>
 							<span>at <b>{b.provider || 'a provider not known yet'}</b></span>
 							<span class="ml-auto"><b>{n(b.done)}</b> of {n(b.requests)} answered{b.failed ? ` · ${n(b.failed)} failed` : ''}</span>
 						</div>
-						<div class="mt-1 flex h-2.5 overflow-hidden rounded-full border-2 border-line bg-card" aria-hidden="true">
+						<div class="mt-1 flex h-2.5 overflow-hidden rounded-full border border-line bg-card" aria-hidden="true">
 							<div class="bg-grass" style="width: {b.requests ? (b.done * 100) / b.requests : 0}%"></div>
 							{#if !b.finished_at}<div class="bg-[repeating-linear-gradient(45deg,var(--color-sky)_0_6px,transparent_6px_12px)]" style="width: {b.requests ? (out * 100) / b.requests : 0}%"></div>{/if}
 						</div>

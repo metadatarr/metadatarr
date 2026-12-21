@@ -63,10 +63,10 @@
 			</p>
 			<p class="mt-1 text-xs text-muted">Only the caption pictures are sent to OpenRouter. Read once, kept with the file: a second translation costs nothing more to read.</p>
 		</div>
-		<div class="text-sm md:border-l-2 md:border-dashed md:border-line/30 md:pl-4">
+		<div class="text-sm md:border-l md:border-dashed md:border-line md:pl-4">
 			{#if pgs?.state === 'reading' && p}
 				<p class="font-medium">{p.stage === 'pictures' ? 'Cutting the pictures out of the file…' : `Reading ${p.done} / ${p.total} captions…`}</p>
-				<div class="mt-2 h-2 overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+				<div class="mt-2 h-2 overflow-hidden rounded-full border border-line bg-card" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
 					<div class="h-full bg-sun" style="width:{p.stage === 'pictures' ? 5 : pct}%"></div>
 				</div>
 				<p class="mt-1 text-xs text-muted">You can leave this page: it keeps going.</p>

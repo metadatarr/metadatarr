@@ -45,7 +45,7 @@
 			{#if info.ignored}
 				<span class="badge-sticker rounded-full bg-paper px-2.5 py-0.5 text-xs font-semibold">⊘ Ignored</span>
 			{:else}
-				<span class="badge-sticker rounded-full bg-sky/60 px-2.5 py-0.5 text-xs font-semibold">Needed</span>
+				<span class="badge-sticker rounded-full bg-sky px-2.5 py-0.5 text-xs font-semibold">Needed</span>
 			{/if}
 			<span class="flex-1"></span>
 			{#if info.ignored}

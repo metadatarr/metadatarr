@@ -1,6 +1,6 @@
 <script lang="ts">
+	import Screen from '#lib/components/Screen.svelte';
 	import { onDestroy } from 'svelte';
-	import BackLink from '#lib/components/BackLink.svelte';
 	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
 	import { api, subtitlesHref, usd, type CheckJob, type CheckJobItem } from '#lib/api.ts';
 
@@ -56,20 +56,20 @@
 
 <svelte:head><title>✦ AI check · Jobs · Metadatarr</title></svelte:head>
 
-<BackLink href="/jobs" label="Jobs" />
+<Screen title="✦ AI check{!n ? '' : ` · ${n === 1 ? items[0].title : `${n} items`}`}" back={{ href: '/jobs', label: 'Jobs' }} wide>
+{#snippet meta()}{#if job}<span class="badge-sticker rounded-full px-3 py-0.5 text-sm font-semibold {running ? 'bg-sky' : 'bg-grass'}">{running ? 'Running' : 'Done'}</span>{/if}{/snippet}
+{#snippet actions()}
+	{#if job}
+		<button type="button" class="btn-sticker bg-card px-3 py-1 text-sm text-ink"
+			onclick={async () => { await api('DELETE', '/api/subtitles/check'); await load(); }}>{running ? 'Stop and clear' : 'Clear'}</button>
+	{/if}
+{/snippet}
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
 {#if !loaded}
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !job}
 	<p class="mt-6 card-sticker p-6 text-center">No AI check yet: tick rows in the <a href="/subtitles" class="underline">subtitle list</a>, then <b>✦ Check with AI…</b></p>
 {:else}
-	<div class="mt-2 flex flex-wrap items-center gap-3">
-		<h1 class="text-3xl font-bold">✦ AI check · {n === 1 ? items[0].title : `${n} items`}</h1>
-		<span class="badge-sticker rounded-full px-3 py-0.5 text-sm font-semibold {running ? 'bg-sky' : 'bg-grass'}">{running ? 'Running' : 'Done'}</span>
-		<span class="flex-1"></span>
-		<button type="button" class="btn-sticker bg-card px-3 py-1 text-sm text-ink"
-			onclick={async () => { await api('DELETE', '/api/subtitles/check'); await load(); }}>{running ? 'Stop and clear' : 'Clear'}</button>
-	</div>
 	<p class="mt-1 text-sm text-muted">{n} item{n === 1 ? '' : 's'}{n === 1 ? ' · a batch of 1' : ''} · started {new Date(job.started_at).toLocaleString()} · {usd(cost)}</p>
 	<JobSteps {steps} />
 
@@ -96,7 +96,7 @@
 				</thead>
 				<tbody>
 					{#each items as it (it.rating_key)}
-						<tr class="border-t border-line/20">
+						<tr class="border-t border-line">
 							<td class="p-2"><a href={subtitlesHref(it.rating_key, it.lang)} class="font-semibold hover:underline">{it.title}</a></td>
 							<td>{it.check ? `${it.check.sync} %` : ''}</td>
 							<td>{it.check ? `${it.check.verdict.replace('_', ' ')} · ${Math.round(it.check.confidence * 100)} %` : ''}</td>
@@ -110,3 +110,4 @@
 		<p class="mt-2 text-sm text-muted">Nothing is written to Plex. Rows under {min} show in the list's Needs attention filter.</p>
 	{/if}
 {/if}
+</Screen>

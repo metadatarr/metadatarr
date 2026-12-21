@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Screen from '#lib/components/Screen.svelte';
 	import {
 		api,
 		aiSteps,
@@ -175,10 +176,7 @@
 
 <svelte:head><title>Translation lab · Metadatarr</title></svelte:head>
 
-<div class="flex flex-wrap items-end gap-3">
-	<h1 class="text-3xl font-bold"><a href="/settings" class="text-muted hover:underline">Settings</a> / Translation lab</h1>
-	{#if balance !== null}<p class="ml-auto text-sm text-muted">OpenRouter balance <b class="text-ink">{usd(balance)}</b></p>{/if}
-</div>
+<Screen title="Translation lab" back={{ href: '/settings', label: 'Settings' }} sub={balance !== null ? `OpenRouter balance ${usd(balance)}` : ''}>
 <p class="mt-2 max-w-3xl text-muted">
 	Try up to 4 configurations of the AI subtitle translation (a model and reasoning per step) on the same sample of a
 	subtitle, then compare their cost, tokens, retries, flags, corrections and, when the item already has a subtitle in the
@@ -197,7 +195,7 @@
 		<input id="lab-item" type="search" class="mt-1 w-full input-sticker px-3 py-1.5 text-sm" bind:value={query}
 			placeholder={rows ? 'Search a movie or an episode…' : 'Loading…'} disabled={!rows} autocomplete="off" />
 		{#if matches.length}
-			<ul class="mt-1 max-h-64 overflow-y-auto rounded-xl border-2 border-line/30 text-sm">
+			<ul class="mt-1 max-h-64 overflow-y-auto rounded-xl border border-line text-sm">
 				{#each matches as r (r.rating_key)}
 					<li><button class="w-full px-3 py-1.5 text-left hover:bg-paper" onclick={() => pick(r)}>{label(r)}
 						<span class="text-xs text-muted">· subtitles {[...r.embedded, ...r.external].join(', ') || 'none'}</span></button></li>
@@ -277,7 +275,7 @@
 			</thead>
 			<tbody>
 				{#each aiSteps as st (st)}
-					<tr class="border-t border-line/20 align-top">
+					<tr class="border-t border-line align-top">
 						<td class="font-semibold">{st}</td>
 						{#each variants as v (v.name)}
 							<td>
@@ -288,7 +286,7 @@
 									onchange={(e) => setStep(v, st, { model: e.currentTarget.value.trim() })} />
 								{#if open === `${v.name}/${st}` && suggestions.length}
 									<!-- mousedown would blur the input before the click lands -->
-									<ul class="mt-1 max-h-48 overflow-y-auto rounded-xl border-2 border-line/30 bg-card text-xs" role="listbox"
+									<ul class="mt-1 max-h-48 overflow-y-auto rounded-xl border border-line bg-card text-xs" role="listbox"
 										onmousedown={(e) => e.preventDefault()}>
 										{#each suggestions as m (m.id)}
 											<li><button class="w-full px-2 py-1 text-left hover:bg-paper" onclick={() => (setStep(v, st, { model: m.id }), (open = ''))}>
@@ -305,7 +303,7 @@
 					</tr>
 				{/each}
 				{#if est}
-					<tr class="border-t-2 border-line font-semibold">
+					<tr class="border-t border-line font-semibold">
 						<td>estimate</td>
 						{#each est.estimates as e, i (i)}
 							<td>
@@ -324,7 +322,7 @@
 		{#if variants.length < 4}<button class="btn-sticker bg-card px-3 py-1.5 text-sm text-ink" onclick={addVariant}>+ variant</button>{/if}
 		<button class="btn-sticker bg-card px-3 py-1.5 text-sm text-ink" disabled={!item || !info || estimating} onclick={estimate}>
 			{estimating ? 'Estimating…' : 'Estimate (free)'}</button>
-		<button class="btn-sticker bg-sun px-3 py-1.5 text-sm font-semibold text-on-fill" disabled={!est || running} onclick={run}>
+		<button class="btn-sticker px-3 py-1.5 text-sm font-semibold text-on-fill" disabled={!est || running} onclick={run}>
 			{running ? 'Starting…' : `Run ${variants.length} variant${variants.length > 1 ? 's' : ''} ▶`}{est ? ` (${usd(total)})` : ''}</button>
 		{#if est}<span class="text-xs text-muted">✓ = calibrated on past jobs; reasoning tokens are otherwise not counted.</span>{/if}
 	</div>
@@ -340,7 +338,7 @@
 			<thead class="text-xs text-muted"><tr><th class="py-1">#</th><th>Item</th><th>Sample</th><th>Variants</th><th class="text-right">Cost</th><th>Date</th></tr></thead>
 			<tbody>
 				{#each runs as r (r.id)}
-					<tr class="border-t border-line/20">
+					<tr class="border-t border-line">
 						<td class="py-1"><a class="font-mono underline" href="/settings/lab/{r.id}">{r.id}</a></td>
 						<td class="max-w-[20rem] truncate"><a class="font-semibold hover:underline" href="/settings/lab/{r.id}" title={r.title}>{r.title}</a></td>
 						<td class="whitespace-nowrap">{r.lang} · cues {r.from}–{r.to}{r.human_id ? ' · scored' : ''}</td>
@@ -354,3 +352,4 @@
 		</div>
 	{/if}
 </section>
+</Screen>

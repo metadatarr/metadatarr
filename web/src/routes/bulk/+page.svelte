@@ -1,5 +1,5 @@
 <script lang="ts">
-	import BackLink from '#lib/components/BackLink.svelte';
+	import Screen from '#lib/components/Screen.svelte';
 	import { onDestroy } from 'svelte';
 	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
 	import { api, usd, type BulkItem, type BulkJob } from '#lib/api.ts';
@@ -89,8 +89,7 @@
 
 <svelte:head><title>{title} · Metadatarr</title></svelte:head>
 
-<BackLink href="/jobs" label="Jobs" />
-<h1 class="mt-2 text-3xl font-bold">Metadata batch · {title}{items.length ? ` · ${items.length} item${items.length === 1 ? '' : 's'}` : ''}</h1>
+<Screen title="Metadata batch · {title}" back={{ href: '/jobs', label: 'Jobs' }} sub={items.length ? `${items.length} item${items.length === 1 ? '' : 's'}` : ''}>
 <p class="mt-2 max-w-2xl text-muted">
 	Each change is prepared first and shown here. Nothing is written to Plex until you apply the checked rows; it then runs in
 	the background, so you can leave this page.
@@ -107,7 +106,7 @@
 	</p>
 {:else}
 	<JobSteps {steps} />
-	<div class="sticky top-0 z-20 mt-6 flex flex-wrap items-center gap-2 border-b-2 border-line/15 bg-paper py-2 text-sm">
+	<div class="sticky top-0 z-20 mt-6 flex flex-wrap items-center gap-2 border-b border-line bg-paper py-2 text-sm">
 		<span aria-live="polite">
 			{#if job.state === 'preparing'}Preparing {prepared} / {items.length}…
 			{:else if job.state === 'applying'}Applying {applied + failed} / {applied + failed + ready}…
@@ -147,10 +146,10 @@
 				{#if it.image}
 					<div class="flex items-center gap-2">
 						{#if it.before}<img src={it.before} alt="Now" title="Now in Plex" loading="lazy" onerror={hide}
-							class="h-16 max-w-28 rounded border-2 border-line bg-night object-contain opacity-60" />
+							class="h-16 max-w-28 rounded border border-line bg-night object-contain opacity-60" />
 							<span aria-hidden="true">→</span>{/if}
 						{#if it.after}<img src={it.after} alt="New" title="Will be applied" loading="lazy" onerror={hide}
-							class="h-16 max-w-28 rounded border-2 border-line bg-night object-contain" />{/if}
+							class="h-16 max-w-28 rounded border border-line bg-night object-contain" />{/if}
 					</div>
 				{/if}
 				<span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[it.status][0]}">
@@ -173,3 +172,4 @@
 		<button type="button" class="btn-sticker px-3 py-1 font-semibold" onclick={apply}>Write to Plex</button>
 	</div>
 </dialog>
+</Screen>
