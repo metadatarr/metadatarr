@@ -21,13 +21,18 @@ type Item struct {
 	Before string `json:"before,omitempty"`
 	After  string `json:"after,omitempty"`
 	Image  bool   `json:"image,omitempty"`
+	// Lang is an image's language: ISO 639-1, "none" (no text), "" (unknown).
+	Lang string `json:"lang,omitempty"`
+	// Doubt is why the row starts unticked: "" (it does not), or language,
+	// small, title, year.
+	Doubt string `json:"doubt,omitempty"`
 	// The write route replayed on Apply.
 	Method string          `json:"-"`
 	Path   string          `json:"-"`
 	Body   json.RawMessage `json:"-"`
 	// Queued: the user's "Write to Plex" checked this row and it is not
 	// written yet (an interrupted apply carries on with it).
-	Queued bool `json:"-"`
+	Queued bool `json:"queued,omitempty"`
 }
 
 // Job is the one batch action.
@@ -75,12 +80,12 @@ type execer interface {
 }
 
 func saveItem(ctx context.Context, db execer, jobID int64, pos int, it Item) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO bulk_items (job_id, pos, rating_key, title, status, reason, before, after, image, method, path, body, queued)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := db.ExecContext(ctx, `INSERT INTO bulk_items (job_id, pos, rating_key, title, status, reason, before, after, image, lang, doubt, method, path, body, queued)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (job_id, pos) DO UPDATE SET rating_key = excluded.rating_key, title = excluded.title, status = excluded.status,
-			reason = excluded.reason, before = excluded.before, after = excluded.after, image = excluded.image,
+			reason = excluded.reason, before = excluded.before, after = excluded.after, image = excluded.image, lang = excluded.lang, doubt = excluded.doubt,
 			method = excluded.method, path = excluded.path, body = excluded.body, queued = excluded.queued`,
-		jobID, pos, it.Key, it.Title, it.Status, it.Reason, it.Before, it.After, it.Image, it.Method, it.Path, string(it.Body), it.Queued)
+		jobID, pos, it.Key, it.Title, it.Status, it.Reason, it.Before, it.After, it.Image, it.Lang, it.Doubt, it.Method, it.Path, string(it.Body), it.Queued)
 	return err
 }
 
@@ -121,7 +126,7 @@ func (s *Store) Load(ctx context.Context) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT rating_key, title, status, reason, before, after, image, method, path, body, queued
+	rows, err := s.db.QueryContext(ctx, `SELECT rating_key, title, status, reason, before, after, image, lang, doubt, method, path, body, queued
 		FROM bulk_items WHERE job_id = ? ORDER BY pos`, j.ID)
 	if err != nil {
 		return nil, err
@@ -130,7 +135,7 @@ func (s *Store) Load(ctx context.Context) (*Job, error) {
 	for rows.Next() {
 		var it Item
 		var body string
-		if err := rows.Scan(&it.Key, &it.Title, &it.Status, &it.Reason, &it.Before, &it.After, &it.Image, &it.Method, &it.Path, &body, &it.Queued); err != nil {
+		if err := rows.Scan(&it.Key, &it.Title, &it.Status, &it.Reason, &it.Before, &it.After, &it.Image, &it.Lang, &it.Doubt, &it.Method, &it.Path, &body, &it.Queued); err != nil {
 			return nil, err
 		}
 		if body != "" {

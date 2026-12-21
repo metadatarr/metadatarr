@@ -170,12 +170,14 @@ type Work struct {
 	// DraftID and Score (sync quality, -1 = unknown): a ready draft.
 	DraftID string `json:"draft_id,omitempty"`
 	Score   int    `json:"score"`
+	// AIScore is a ready draft's AI checks score (-1 = not scored).
+	AIScore int    `json:"ai_score"`
 	Reason  string `json:"reason,omitempty"`
 	// Until is when a batch fix paused on the download quota resumes (RFC 3339).
 	Until string `json:"until,omitempty"`
 	// CreatedAt is when the work started: a ready draft older than the item's
 	// last applied subtitle is superseded (another draft was applied since).
-	CreatedAt string `json:"-"`
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 // SetState sets the row's State from its work, else from the scan and its sync check.

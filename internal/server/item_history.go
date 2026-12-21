@@ -75,7 +75,7 @@ func (s *Server) itemHistory(ctx context.Context, key string) ([]historyEvent, e
 	if j := s.bulk.job; j != nil {
 		for _, it := range j.Items {
 			if it.Key == key && it.Status == bulkApplied {
-				add(historyEvent{At: j.UpdatedAt, Kind: "bulk", Href: "/bulk", Text: bulkEvent(j, it)})
+				add(historyEvent{At: j.UpdatedAt, Kind: "bulk", Href: "/review/batch", Text: bulkEvent(j, it)})
 			}
 		}
 	}

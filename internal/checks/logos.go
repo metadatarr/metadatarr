@@ -314,6 +314,27 @@ func artworkChoices(d ItemDetail, kind string) []LogoCandidate {
 	return out
 }
 
+// FindArtwork is the item's candidate image of kind that a write request names
+// (its Plex id, fanart.tv URL or TMDB file path), nil when it is not one of them.
+func FindArtwork(d ItemDetail, kind, source, ref string) *LogoCandidate {
+	for _, c := range artworkChoices(d, kind) {
+		if c.Source == source && ref != "" && ref == firstNonEmpty(c.ID, c.FilePath, c.URL) {
+			return &c
+		}
+	}
+	return nil
+}
+
+// TooSmall says whether an image of a known size is under the item's minimum
+// for its kind (the default one when Plex's own image was not measured).
+func TooSmall(d ItemDetail, kind string, width, height int) bool {
+	low := defaultMinSizes[kind]
+	if r, ok := d.Resolution[kind]; ok {
+		low = plex.Size{Width: r.MinWidth, Height: r.MinHeight}
+	}
+	return width > 0 && !meets(plex.Size{Width: width, Height: height}, low)
+}
+
 // BestArtwork is the first of the item's artworkChoices, nil when there is none.
 func BestArtwork(d ItemDetail, kind string) *LogoCandidate {
 	if out := artworkChoices(d, kind); len(out) > 0 {

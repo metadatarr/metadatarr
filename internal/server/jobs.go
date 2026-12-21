@@ -113,13 +113,16 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 	s.checkRun.mu.Unlock()
 	s.bulk.mu.Lock()
 	if job := s.bulk.job; job != nil {
-		name := map[string]string{bulkMatch: "Confirm TMDB matches", bulkLogo: "Best logo", bulkPoster: "Best poster",
-			bulkBackground: "Best backdrop", bulkAIText: "AI " + job.Field}[job.Action]
+		name := map[string]string{bulkMatch: "Confirm matches", bulkLogo: "Add logos", bulkPoster: "Add posters",
+			bulkBackground: "Add backgrounds", bulkAIText: "Translate texts: " + job.Field}[job.Action]
 		j := otherJob{Kind: "bulk", Title: fmt.Sprintf("%s · %d item%s", name, len(job.Items), plural(len(job.Items))),
-			State: ai.JobRunning, Href: "/bulk", UpdatedAt: job.UpdatedAt, Items: len(job.Items)}
-		count := map[string]int{}
+			State: ai.JobRunning, Href: "/review/batch", UpdatedAt: job.UpdatedAt, Items: len(job.Items)}
+		count, queued := map[string]int{}, 0
 		for _, it := range job.Items {
 			count[it.Status]++
+			if it.Queued {
+				queued++
+			}
 		}
 		switch job.State {
 		case bulkPreparing:
@@ -127,7 +130,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 			j.Step = fmt.Sprintf("preparing %d / %d", j.Done, j.Total)
 		case bulkApplying:
 			j.Done = count[bulkApplied] + count[bulkFailed]
-			j.Total = j.Done + count[bulkReady]
+			j.Total = j.Done + queued
 			j.Step = fmt.Sprintf("applying %d / %d", j.Done, j.Total)
 		case bulkReady:
 			j.State, j.Step, j.Waiting = ai.JobReady, fmt.Sprintf("%d change%s to review", count[bulkReady], plural(count[bulkReady])), true

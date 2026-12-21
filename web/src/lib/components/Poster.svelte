@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Thumb from '#lib/components/Thumb.svelte';
 	import type { Row } from '#lib/library.ts';
 
 	// The poster of a line (an episode: its show's), or a plain box without one.
@@ -6,5 +7,4 @@
 	const key = $derived((row.open.type === 'episode' && row.entries[0].show?.rating_key) || row.open.rating_key);
 </script>
 
-<span class="block shrink-0 overflow-hidden bg-subtle {cls}"><img src="/api/items/{key}/image/poster?w={width}&v={encodeURIComponent(row.open.scanned_at)}" alt="" loading="lazy" class="size-full object-cover"
-	onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} /></span>
+<Thumb src="/api/items/{key}/image/poster?w={width}&v={encodeURIComponent(row.open.scanned_at)}" class={cls} />

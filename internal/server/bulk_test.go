@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/metadatarr/metadatarr/internal/checks"
+	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
 
 type bulkResponse struct {
@@ -78,8 +81,25 @@ func TestBulkActions(t *testing.T) {
 		Others []otherJob `json:"others"`
 	}
 	e.do(http.MethodGet, "/api/jobs?state=ready", "").decode(t, &jobs)
-	if len(jobs.Others) != 1 || jobs.Others[0].Kind != "bulk" || jobs.Others[0].Step != "1 change to review" || jobs.Others[0].Href != "/bulk" {
+	if len(jobs.Others) != 1 || jobs.Others[0].Kind != "bulk" || jobs.Others[0].Step != "1 change to review" || jobs.Others[0].Href != "/review/batch" {
 		t.Errorf("jobs others = %+v", jobs.Others)
+	}
+	// "Change…": only one of the item's own images, and nothing is written.
+	for body, want := range map[string]int{
+		`{"id":%d,"image":{"source":"tmdb","file_path":"/other.png"}}`: http.StatusBadRequest,
+		`{"id":%d,"image":{"source":"ai","id":"nope"}}`:                http.StatusBadRequest,
+		`{"id":%d,"text":"words"}`:                                     http.StatusBadRequest,
+		`{"id":%d,"image":{"file_path":"/l.png"}}`:                     http.StatusOK,
+	} {
+		if r := e.do(http.MethodPut, "/api/bulk/items/101", fmt.Sprintf(body, b.Job.ID)); r.Code != want {
+			t.Errorf("change to %s = %d %s, want %d", body, r.Code, r.Body, want)
+		}
+	}
+	if r := e.do(http.MethodPut, "/api/bulk/items/101", `{"id":99,"image":{"file_path":"/l.png"}}`); r.Code != http.StatusConflict {
+		t.Errorf("change another job = %d", r.Code)
+	}
+	if w := e.pms.Writes(); len(w) != 0 {
+		t.Fatalf("changing a row wrote to Plex: %v", w)
 	}
 	if r := e.do(http.MethodPost, "/api/bulk/apply", `{"id":99,"keys":["101"]}`); r.Code != http.StatusConflict {
 		t.Errorf("apply another job = %d", r.Code)
@@ -103,7 +123,7 @@ func TestBulkActions(t *testing.T) {
 	// Confirm a suggested TMDB match.
 	e.do(http.MethodPost, "/api/bulk", `{"action":"match","keys":["102","101"]}`)
 	b = e.waitBulk(bulkReady)
-	if s, reason, _ := b.item(t, "102"); s != bulkReady || reason != "Heat (1995), TMDB #949" {
+	if s, reason, _ := b.item(t, "102"); s != bulkReady || reason != "Heat (1995)" {
 		t.Errorf("102 match = %s %s", s, reason)
 	}
 	if s, _, _ := b.item(t, "101"); s != bulkSkipped {
@@ -215,7 +235,7 @@ func TestBulkSurvivesRestart(t *testing.T) {
 	}
 	restart()
 	b = e.waitBulk(bulkReady)
-	if s, reason, _ := b.item(t, "102"); s != bulkReady || reason != "Heat (1995), TMDB #949" {
+	if s, reason, _ := b.item(t, "102"); s != bulkReady || reason != "Heat (1995)" {
 		t.Errorf("102 kept = %s %s", s, reason)
 	}
 	if s, _, _ := b.item(t, "101"); s != bulkSkipped {
@@ -237,5 +257,26 @@ func TestBulkSurvivesRestart(t *testing.T) {
 	e.do(http.MethodGet, "/api/bulk", "").decode(t, &got)
 	if got.Job != nil {
 		t.Errorf("after clear and a restart: %+v", got.Job)
+	}
+}
+
+func TestBulkDoubts(t *testing.T) {
+	t.Parallel()
+	d := checks.ItemDetail{}
+	d.RatingKey, d.Title, d.Year, d.TargetLanguage = "1", "Le Port", 2019, "fr"
+	image := func(lang string, unknown bool, w, h int) string {
+		var it bulkItem
+		setBulkImage(&it, d, "logo", &checks.LogoCandidate{Source: checks.SourceTMDB, FilePath: "/a.png", Language: lang, LangUnknown: unknown, Width: w, Height: h})
+		return it.Lang + "/" + it.Doubt
+	}
+	for _, c := range [][2]string{
+		{image("fr", false, 1000, 300), "fr/"}, {image("en", false, 1000, 300), "en/language"}, {image("", false, 1000, 300), "none/"},
+		{image("", true, 0, 0), "/"}, {image("fr", false, 300, 90), "fr/small"},
+		{matchDoubt(d, tmdb.Result{Title: "The Harbour", OriginalName: "Le port", Year: 2020}), ""},
+		{matchDoubt(d, tmdb.Result{Title: "Le Port", Year: 2001}), "year"}, {matchDoubt(d, tmdb.Result{Title: "Port", Year: 2019}), "title"},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("doubt = %q, want %q", c[0], c[1])
+		}
 	}
 }

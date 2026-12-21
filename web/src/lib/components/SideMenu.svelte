@@ -27,7 +27,7 @@
 				class="{item} py-[7px] {on ? 'bg-subtle font-semibold' : 'font-medium'}">
 				<Icon name={d.icon} class={on ? 'text-link' : 'text-muted'} />
 				<span class={narrow ? 'sr-only' : ''}>{d.label}</span>
-				{#if d.href === '/subtitles/review' && frame.status?.review}
+				{#if d.href === '/review' && frame.status?.review}
 					<span class="ml-auto text-xs font-normal text-muted {narrow ? 'sr-only' : ''}">{frame.status.review}<span class="sr-only"> to check</span></span>
 				{:else if d.href === '/jobs' && frame.failed}
 					<span class="ml-auto text-xs font-normal text-muted" title="Job status unavailable"><span aria-hidden="true">?</span><span class="sr-only">Job status unavailable</span></span>

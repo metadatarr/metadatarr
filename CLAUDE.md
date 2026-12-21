@@ -29,13 +29,13 @@ of missing subtitles (`internal/server/subtitle_batch.go`) only prepares drafts 
 background (read-only for Plex), except when started with Plex search (#65, its own confirmed
 click): Plex downloads results onto the item, a file already in sync stays (uploaded as the item's own
 track when Plex's copy is transient), any other is dropped by Plex or deleted
-again (`DELETE /library/streams/{id}`) and only its aligned draft is kept; its review list applies them through that same save
-route, after the user's "Apply" click. Batch actions from the lists
+again (`DELETE /library/streams/{id}`) and only its aligned draft is kept; Review writes them through that same save
+route, after the user's "Write to Plex" click. Batch actions from the lists
 (`internal/server/bulk.go`: library table selection)
 prepare their changes in the background without writing (AI text actions ask the model),
-then, after the review page's "Write to Plex" confirmation, replay those same item
-routes (artwork, fields, TMDB link) for the checked rows; subtitle drafts are applied from the
-review queue through the save route (#136). Scans and the
+then, after a click on "Write N … to Plex" on `/review/batch`, replay those same item
+routes (artwork, fields, TMDB link) for the checked rows; subtitle drafts are written from
+Review through the save route (#136). Scans and the
 background sync measure stay read-only. One batch writes without a review per file (#84, #94,
 spec §8 "AI checks score"): a Find subtitles run set to "Write good matches to Plex"
 (`internal/server/subtitle_batch.go`, `mode: "ai_checks"`) uploads each subtitle scoring 85 or

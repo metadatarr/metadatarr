@@ -200,6 +200,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/bulk", s.requireSession(s.handleGetBulk))
 	mux.HandleFunc("POST /api/bulk", s.requireSession(s.handleStartBulk))
 	mux.HandleFunc("POST /api/bulk/apply", s.requireSession(s.handleApplyBulk))
+	mux.HandleFunc("PUT /api/bulk/items/{key}", s.requireSession(s.handleEditBulkItem))
 	mux.HandleFunc("DELETE /api/bulk", s.requireSession(s.handleClearBulk))
 	mux.HandleFunc("GET /api/subtitles", s.requireSession(s.handleSubtitleOverview))
 	mux.HandleFunc("GET /api/subtitles/check", s.requireSession(s.handleGetCheckJob))

@@ -60,11 +60,11 @@ Subtitles:
 
 ## Batch metadata and Review (5)
 
-- [ ] Batch: preparing, tick or untick rows, AI cost, stop, clear, write after a confirmation, result per row
-- [ ] Review queue: downloads then translations, one at a time, count of applied and rejected, previous, skip
-- [ ] Draft review: file facts, sync, AI score, lines to check with reasons, edit a line, OK as is, undo, whole file, find a line
-- [ ] AI check of the draft, "check and fix" with price, undo all AI fixes
-- [ ] Validate, validate anyway below the limit, reject, download .srt, job log link
+- [x] Batch: preparing, tick or untick rows, AI cost, stop, clear, write after a confirmation, result per row
+- [x] Review queue: downloads then translations, one at a time, count of applied and rejected, previous, skip
+- [x] Draft review: file facts, sync, AI score, lines to check with reasons, edit a line, OK as is, undo, whole file, find a line
+- [x] AI check of the draft, "check and fix" with price, undo all AI fixes
+- [x] Validate, validate anyway below the limit, reject, download .srt, job log link
 
 ## Getting subtitles (6)
 

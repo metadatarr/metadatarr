@@ -159,7 +159,7 @@
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={retry}
 					title={fromPlex ? "Searches Plex again for the skipped rows" : "Searches OpenSubtitles.com again for the skipped rows (searching uses no download)"}>Retry skipped ({skipped})</button>
 			{/if}
-			{#if waiting}<a href="/subtitles/review" class="btn-sticker px-3 py-1 font-semibold">Review the {waiting} waiting</a>{/if}
+			{#if waiting}<a href="/review" class="btn-sticker px-3 py-1 font-semibold">Review the {waiting} waiting</a>{/if}
 		</span>
 	</div>
 
