@@ -38,6 +38,6 @@
 	<label class="mt-1 flex min-h-10 items-center gap-3 max-md:min-h-11"><input type="radio" {name} class="size-4 shrink-0" checked={review || !scored} onchange={() => pick(true)} />Let me check {many ? 'them before they go' : 'it before it goes'} to Plex</label>
 	<label class="flex min-h-10 items-center gap-3 max-md:min-h-11 {scored ? '' : 'text-muted'}"><input type="radio" {name} class="size-4 shrink-0" disabled={!scored} checked={!review && scored} onchange={() => pick(false)} />
 		{many ? 'Write good ones to Plex for me' : 'Write it to Plex for me if it is good'} (score of {checksMin.value} or more)</label>
-	{#if !scored}<p class="pl-7 text-sm text-muted">AI gives the score: <a href="/settings" class="text-link underline underline-offset-2">set it up in Settings</a> first.</p>
+	{#if !scored}<p class="pl-7 text-sm text-muted">AI gives the score: <a href="/settings/ai" class="text-link underline underline-offset-2">set it up in Settings</a> first.</p>
 	{:else if !review}<p class="pl-7 text-sm text-muted">{many ? 'The others wait in Review.' : 'If not, it waits in Review.'} You can delete it from Plex later.</p>{/if}
 </fieldset>

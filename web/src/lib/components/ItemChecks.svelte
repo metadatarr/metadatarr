@@ -25,7 +25,7 @@
 </script>
 
 <div class="max-w-[62rem]">
-	<p class="mb-3">{failing ? `${failing} check${failing > 1 ? 's' : ''} to fix.` : 'Every check is good.'} The health is the share of points earned; each check counts for its points. <a href="/settings" class="text-link underline underline-offset-2">Choose the checks</a></p>
+	<p class="mb-3">{failing ? `${failing} check${failing > 1 ? 's' : ''} to fix.` : 'Every check is good.'} The health is the share of points earned; each check counts for its points. <a href="/settings/checks#checks" class="text-link underline underline-offset-2">Choose the checks</a></p>
 	<ul class="panel divide-y divide-line">
 		{#each rows as c (c.id)}
 			<li class="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2">

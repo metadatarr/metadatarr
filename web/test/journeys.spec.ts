@@ -61,6 +61,7 @@ test('scan an empty library, then navigate to settings', async ({ page }) => {
 	await page.route('/api/items', (r) => r.fulfill({ json: { items: [] } }));
 	await page.route('/api/subtitles', (r) => r.fulfill({ json: { items: [], threshold: 80, measuring: [] } }));
 	await page.route('/api/subtitles/check', (r) => r.fulfill({ json: { checks_min: 85 } }));
+	await page.route('/api/ai/presets', (r) => r.fulfill({ json: { presets: [] } }));
 	await page.route('/api/settings', (r) => r.fulfill({ json: { settings: [] } }));
 	await page.route('/api/checks', (r) => r.fulfill({ json: { checks: [] } }));
 	await page.route('/api/webhooks/plex', (r) => r.fulfill({ json: { path: '/test' } }));
@@ -82,7 +83,6 @@ test('scan an empty library, then navigate to settings', async ({ page }) => {
 	await settings.click();
 	await expect(settings).toHaveAttribute('aria-current', 'page');
 	await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Save token' })).toBeDisabled();
 });
 
 test('many logos at once: doubtful ones start unticked, only ticked ones are written', async ({ page }) => {
@@ -151,38 +151,79 @@ test('Review: correct a doubtful line, write the subtitle, then the next one ope
 	expect(calls).toEqual(['PATCH /api/items/1/subtitles/drafts/d1', 'POST /api/items/1/subtitles/drafts/d1/save']);
 });
 
-test('settings preserve unrelated drafts and recover from a failed save', async ({ page }) => {
+test('Settings: find one, save it by itself, set up a service and recover from a failed save', async ({ page }) => {
 	const updates: unknown[] = [];
+	const saved = new Set<string>();
 	await page.route('/api/settings', (r) => {
 		if (r.request().method() === 'PUT') {
-			updates.push(r.request().postDataJSON());
+			const change = r.request().postDataJSON();
+			updates.push(change);
 			if (updates.length === 2) return r.fulfill({ status: 503, json: { error: 'Try again' } });
+			for (const k of Object.keys(change)) saved.add(k);
 		}
-		return r.fulfill({ json: { settings: [{ key: 'log_level', value: updates.length ? 'debug' : 'info' }] } });
+		return r.fulfill({ json: { settings: [
+			{ key: 'log_level', value: saved.has('log_level') ? 'debug' : 'info' },
+			{ key: 'tmdb_token', secret: true, value: null, is_set: saved.has('tmdb_token'), source: saved.has('tmdb_token') ? 'db' : 'default' }
+		] } });
 	});
+	await page.route('/api/tmdb/test', (r) => r.fulfill({ json: { ok: true } }));
+	await page.route('/api/webhooks/plex', (r) => r.fulfill({ json: { path: '/test', queued: 0 } }));
 	await page.route('/api/checks', (r) => r.fulfill({ json: { checks: [] } }));
-	await page.route('/api/libraries', (r) => r.fulfill({ json: { libraries: [] } }));
-	await page.route('/api/webhooks/plex', (r) => r.fulfill({ json: { path: '/test' } }));
+	await page.route('/api/ai/presets', (r) => r.fulfill({ json: { presets: [] } }));
 	await page.goto('/settings');
 	const nav = page.getByRole('navigation', { name: 'Main', exact: true });
 	await expect(nav.getByRole('link')).toHaveCount(5);
 	for (const link of await nav.getByRole('link').all()) await expect(link).toBeInViewport({ ratio: 0.99 });
-	const token = page.locator('#tmdb-token');
+
+	// A choice saves by itself.
+	await page.getByRole('searchbox', { name: 'Find a setting' }).fill('debug');
+	await page.getByRole('link', { name: 'Log level', exact: true }).click();
+	await expect(page).toHaveURL('/settings/system#log_level');
+	await page.getByRole('combobox', { name: 'Log level' }).selectOption('debug');
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+
+	// What was typed stays when the save fails, and while another service is open.
+	await page.goto('/settings/connections');
+	await page.getByRole('button', { name: 'Set up TMDB' }).click();
+	const token = page.getByLabel('API Read Access Token');
 	await token.fill('synthetic-draft');
-	await page.getByRole('link', { name: 'Administration' }).click();
-	await page.locator('#log-level').selectOption('debug');
-	await page.locator('section').filter({ has: page.locator('#log-level') })
-		.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(page.getByText('Log level saved.')).toBeVisible();
+	await page.getByRole('button', { name: 'Set up fanart.tv' }).click();
+	await page.getByRole('button', { name: 'Set up TMDB' }).click();
 	await expect(token).toHaveValue('synthetic-draft');
-	const save = page.getByRole('button', { name: 'Save token' });
+	const save = page.getByRole('button', { name: 'Save', exact: true });
 	await save.click();
 	await expect(page.getByRole('alert')).toContainText('Try again');
 	await expect(token).toHaveValue('synthetic-draft');
 	await save.click();
-	await expect(token).toHaveValue('');
-	await expect(page.getByText('TMDB token saved.')).toBeVisible();
+	await expect(token).toHaveCount(0); // it works: the form closes
+	await expect(page.locator('#tmdb').getByText('Connected')).toBeVisible();
 	expect(updates).toEqual([{ log_level: 'debug' }, { tmdb_token: 'synthetic-draft' }, { tmdb_token: 'synthetic-draft' }]);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+});
+
+test('Translation presets: change a model, and Back returns to the list', async ({ page }) => {
+	const step = (model: string) => ({ model, reasoning: '' });
+	const preset = { id: 1, name: 'Balanced', is_default: true, batch: false, used_by: [], steps: { prepare: step('a/one'), translate: step('a/one'), review: step(''), escalate: step('') } };
+	let put: typeof preset | undefined;
+	await page.route('/api/settings', (r) => r.fulfill({ json: { settings: [] } }));
+	await page.route('/api/subtitles/check', (r) => r.fulfill({ json: { checks_min: 85 } }));
+	await page.route('/api/ai/presets', (r) => r.fulfill({ json: { presets: [preset] } }));
+	await page.route('/api/ai/presets/1', (r) => ((put = r.request().postDataJSON()), r.fulfill({ json: {} })));
+	await page.route('/api/ai/listen-models', (r) => r.fulfill({ json: { models: [] } }));
+	const model = (id: string, name: string) => ({ id, name, pricing: { prompt: '0.000001', completion: '0.000002' } });
+	await page.route('/api/ai/models?case=subtitle_translate', (r) => r.fulfill({ json: { models: [model('a/one', 'Model One'), model('b/two', 'Model Two')] } }));
+	await page.goto('/settings/presets');
+	await page.getByRole('button', { name: 'Edit Balanced' }).click();
+	await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Balanced');
+	await page.goBack();
+	await page.getByRole('button', { name: 'Edit Balanced' }).click();
+	await page.getByRole('button', { name: /^Translate, model/ }).click();
+	const list = page.getByRole('dialog');
+	await list.getByRole('searchbox').fill('two');
+	await list.getByRole('button', { name: /Model Two/ }).click();
+	await page.getByRole('button', { name: 'Save the preset' }).click();
+	await expect(page.getByText('Balanced is saved.')).toBeVisible();
+	expect(put?.steps).toMatchObject({ prepare: { model: 'a/one' }, translate: { model: 'b/two' }, review: { model: '' }, escalate: { model: '' } });
 });
 
 test('a failed scan poll keeps progress and recovers without another start', async ({ page }) => {

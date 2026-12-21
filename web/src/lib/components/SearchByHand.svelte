@@ -68,7 +68,7 @@
 	{#if busy === 'Searching…'}<p class="py-6 text-center text-muted" role="status">Searching…</p>
 	{:else if list}
 		{#each Object.entries(list.errors) as [source, why] (source)}<p class="mt-2 text-sm text-warn">{source === 'plex' ? 'Plex' : 'OpenSubtitles.com'} did not answer: {why}</p>{/each}
-		{#if !list.opensubtitles}<p class="mt-2 text-sm text-muted">OpenSubtitles.com is not searched: <a href="/settings" class="text-link underline underline-offset-2">add its key in Settings</a>.</p>{/if}
+		{#if !list.opensubtitles}<p class="mt-2 text-sm text-muted">OpenSubtitles.com is not searched: <a href="/settings/connections#opensubtitles" class="text-link underline underline-offset-2">add its key in Settings</a>.</p>{/if}
 		<p class="mt-4 flex flex-wrap items-center gap-x-3 font-semibold">{list.candidates.length} found{list.query ? ` for “${list.query}”` : ''}
 			{#if list.query}<button type="button" class="font-normal text-link underline underline-offset-2" onclick={() => search()}>Show the first results again</button>{/if}</p>
 		<ul class="mt-2 divide-y divide-line">

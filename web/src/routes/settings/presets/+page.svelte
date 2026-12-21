@@ -1,364 +1,141 @@
 <script lang="ts">
-	import Screen from '#lib/components/Screen.svelte';
-	import { api, aiSteps, usd, type AIModel, type AIPreset, type AIPresetUse, type AIStep, type ListItem } from '#lib/api.ts';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { api, usd, type AIPreset, type ListItem } from '#lib/api.ts';
 	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
-	import { episodeCost, modelShort, modelsLine, presetLine, presetTint, reasoningLine } from '#lib/presets.ts';
+	import Dialog from '#lib/components/Dialog.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import Menu from '#lib/components/Menu.svelte';
+	import PresetEditor from '#lib/components/PresetEditor.svelte';
+	import SettingsScreen from '#lib/components/SettingsScreen.svelte';
+	import StatusChip from '#lib/components/StatusChip.svelte';
+	import { careLine, episodeCost, modelsLine } from '#lib/presets.ts';
 
-	// AI translation presets (#180, storyboard 14a, 14b): named recipes for the
-	// translation steps, one of them the default; a show or a film can be given
-	// another on its page or here. Nothing here calls the AI or writes to Plex.
+	// AI translation presets (#180): which models translate and how carefully.
+	// One is the default; a show or a film can be given another here or on its page.
 	loadChecksMin();
 
-	let presets = $state<AIPreset[] | null>(null);
-	let models = $state<AIModel[] | null>(null);
-	let error = $state<string | null>(null);
-	let notice = $state<string | null>(null);
+	let presets = $state.raw<AIPreset[] | null>(null);
+	let error = $state('');
+	let notice = $state('');
+	let removing = $state.raw<AIPreset | null>(null);
 
 	async function load() {
+		presets = (await api<{ presets: AIPreset[] }>('GET', '/api/ai/presets')).presets;
+	}
+	async function run(fn: () => Promise<unknown>, done = '') {
+		error = '';
+		notice = '';
 		try {
-			presets = (await api<{ presets: AIPreset[] }>('GET', '/api/ai/presets')).presets;
-			error = null;
+			await fn();
+			await load();
+			notice = done;
 		} catch (e) {
 			error = (e as Error).message;
 		}
 	}
-	load();
-	api<{ models: AIModel[] | null }>('GET', '/api/ai/models?case=subtitle_translate')
-		.then((m) => (models = m.models))
-		.catch(() => (models = null));
+	run(async () => {});
 
-	const defaultPreset = $derived(presets?.find((p) => p.is_default));
-	const uses = $derived<AIPresetUse[]>((presets ?? []).flatMap((p) => p.used_by).toSorted((a, b) => a.title.localeCompare(b.title)));
-
-	// The editor (14b): a copy of the preset, saved on "Save preset".
-	type Draft = { id: number; name: string; is_default: boolean; batch: boolean; review: 'off' | 'doubtful' | 'flagged' | 'all'; escalate: boolean;
-		steps: Record<AIStep, { model: string; reasoning: string }>;
-		// From the audio (#239): the speech-to-text model and the ✦ Correct step.
-		listen: string; correct: { model: string; reasoning: string; scope: 'doubtful' | 'all' } };
-	let draft = $state<Draft | null>(null);
-	let saving = $state(false);
-	const stepInfo: Record<AIStep, string> = {
-		prepare: 'The season bible, written once',
-		translate: 'Most of the cost',
-		review: 'Corrections only',
-		escalate: 'Lines that still break a rule'
-	};
-	type ListenModel = { id: string; name: string; per_hour: number };
-	let listenModels = $state<ListenModel[]>([]);
-	api<{ models: ListenModel[] }>('GET', '/api/ai/listen-models').then((r) => (listenModels = r.models ?? [])).catch(() => {});
-	const reasoningLevels = ['', 'none', 'low', 'medium', 'high'];
-	function edit(p: AIPreset | null, copy = false) {
-		const src = p ?? defaultPreset;
-		const steps = Object.fromEntries(aiSteps.map((s) => [s, { model: src?.steps[s]?.model ?? '', reasoning: src?.steps[s]?.reasoning ?? '' }])) as Draft['steps'];
-		// An off step keeps a model to come back to.
-		for (const s of ['review', 'escalate'] as AIStep[]) if (!steps[s].model) steps[s].model = src?.steps.translate?.model ?? '';
-		const c = (src?.steps as Record<string, { model: string; reasoning: string; scope?: string } | undefined> | undefined)?.correct;
-		draft = {
-			listen: (src?.steps as Record<string, { model: string } | undefined> | undefined)?.listen?.model ?? '',
-			correct: { model: c?.model ?? '', reasoning: c?.reasoning ?? '', scope: c?.scope === 'all' ? 'all' : 'doubtful' },
-			id: p && !copy ? p.id : 0,
-			name: p ? (copy ? `${p.name} (copy)` : p.name) : 'New preset',
-			is_default: !!(p && !copy && p.is_default),
-			batch: src?.batch ?? true,
-			review: !src?.steps.review?.model ? 'off' : (src.steps.review.scope ?? 'flagged'),
-			escalate: !!src?.steps.escalate?.model,
-			steps
-		};
-		error = null;
+	const base = $derived(presets?.find((p) => p.is_default));
+	const uses = $derived((presets ?? []).flatMap((p) => p.used_by).toSorted((a, b) => a.title.localeCompare(b.title)));
+	// ?edit= and ?copy= hold the preset being edited, so that Back returns to the list.
+	const editing = $derived.by(() => {
+		const q = page.url.searchParams;
+		const from = presets?.find((p) => p.id === Number(q.get('copy') ?? q.get('edit')));
+		return from && { from, copy: q.has('copy') };
+	});
+	const film = (type: string) => (type === 'movie' ? ' (film)' : '');
+	function edit(from: AIPreset, copy = false) {
+		notice = '';
+		error = '';
+		goto(`?${copy ? 'copy' : 'edit'}=${from.id}`);
 		document.querySelector('[data-scroll]')?.scrollTo(0, 0);
 	}
-	function body(d: Draft) {
-		const steps = Object.fromEntries(aiSteps.map((s) => [s, { ...d.steps[s] }]));
-		if (d.review === 'off') steps.review.model = '';
-		else Object.assign(steps.review, { scope: d.review });
-		if (!d.escalate) steps.escalate.model = '';
-		// listen and correct only when set: an empty model falls back to the defaults (#239).
-		if (d.listen) (steps as Record<string, unknown>).listen = { model: d.listen };
-		if (d.correct.model) (steps as Record<string, unknown>).correct = { ...d.correct };
-		return { name: d.name, is_default: d.is_default, batch: d.batch, steps };
-	}
-	async function save() {
-		if (!draft) return;
-		saving = true;
-		try {
-			if (draft.id) await api('PUT', `/api/ai/presets/${draft.id}`, body(draft));
-			else await api('POST', '/api/ai/presets', body(draft));
-			notice = `${draft.name} saved`;
-			draft = null;
-			await load();
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			saving = false;
-		}
-	}
-	async function makeDefault(p: AIPreset) {
-		try {
-			await api('PUT', `/api/ai/presets/${p.id}`, { ...p, is_default: true });
-			notice = `${p.name} is the default`;
-			await load();
-		} catch (e) {
-			error = (e as Error).message;
-		}
-	}
+	const close = () => goto('/settings/presets', { replaceState: true });
 	async function remove(p: AIPreset) {
-		const n = p.used_by.length;
-		if (!confirm(`Delete ${p.name}?${n ? ` Its ${n} show${n === 1 ? '' : 's'} go back to ${defaultPreset?.name ?? 'the default'}.` : ''}`)) return;
-		try {
-			await api('DELETE', `/api/ai/presets/${p.id}`);
-			notice = `${p.name} deleted`;
-			draft = null;
-			await load();
-		} catch (e) {
-			error = (e as Error).message;
-		}
+		removing = null;
+		await run(() => api('DELETE', `/api/ai/presets/${p.id}`), `${p.name} is deleted.`);
 	}
-	async function assign(key: string, presetID: number) {
-		try {
-			await api('PUT', `/api/items/${key}/ai-preset`, { preset_id: presetID });
-			await load();
-		} catch (e) {
-			error = (e as Error).message;
-		}
-	}
+	const assign = (key: string, preset_id: number) => run(() => api('PUT', `/api/items/${key}/ai-preset`, { preset_id }));
 
-	// "Give a show a preset…": a search of the libraries' shows and films.
+	// "Give a show its own…": the libraries' shows and films, read when asked.
 	let adding = $state(false);
 	let query = $state('');
-	let addPreset = $state(0);
-	let titles = $state.raw<ListItem[]>([]);
-	const found = $derived.by(() => {
-		const q = query.trim().toLowerCase();
-		return q.length < 2 ? [] : titles.filter((x) => `${x.title}\n${x.original_title ?? ''}`.toLowerCase().includes(q)).slice(0, 8);
-	});
-	async function loadTitles() {
-		if (titles.length) return;
-		const r = await api<{ items: ListItem[] }>('GET', '/api/items').catch(() => ({ items: [] }));
-		titles = r.items.filter((x) => x.type === 'show' || x.type === 'movie');
+	let given = $state(0);
+	let titles = $state.raw<ListItem[] | null>(null);
+	const q = $derived(query.trim().toLowerCase());
+	const found = $derived(q.length < 2 ? [] : (titles ?? []).filter((x) => `${x.title}\n${x.original_title ?? ''}`.toLowerCase().includes(q)).slice(0, 8));
+	async function add() {
+		adding = !adding;
+		given ||= presets?.find((p) => !p.is_default)?.id ?? base?.id ?? 0;
+		if (adding && !titles) titles = (await api<{ items: ListItem[] }>('GET', '/api/items').catch(() => ({ items: [] }))).items.filter((x) => x.type === 'show' || x.type === 'movie');
 	}
-
-	const cost = (p: AIPreset) => episodeCost(p);
-	const listed = (id: string) => models?.find((m) => m.id === id || m.id === `${id}:batch`);
-	const modelOptions = $derived((models ?? []).filter((m) => !draft?.batch || m.batch));
-	const saved = $derived(presets?.find((p) => p.id === draft?.id));
-	const pct = (a: number, b: number) => (b > 0 ? Math.round(a / b) : 0);
 </script>
 
-<svelte:head><title>AI translation presets · Settings · Metadatarr</title></svelte:head>
-
-<Screen title="AI translation presets" back={{ href: '/settings', label: 'Settings' }} wide>
-{#if !draft}
-	<div class="mt-2 flex flex-wrap items-end gap-4">
-		<div class="min-w-0 flex-1">
-			<p class="mt-1 max-w-3xl text-sm text-muted">A preset is a whole recipe: the model and reasoning of each step, how much the review reads, and escalation.
-				Give a show a preset to spend less or more on it; every other show uses the default.</p>
-		</div>
-		<button type="button" class="btn-sticker px-4 py-1.5 font-semibold" disabled={!presets} onclick={() => edit(null)}>+ New preset</button>
-	</div>
-	{#if notice}<p class="mt-3 text-sm text-ok" role="status">{notice}</p>{/if}
-	{#if error}<p class="mt-3 text-sm text-danger" role="alert">{error}</p>{/if}
-	{#if !presets}
-		{#if !error}<p class="mt-6 text-muted">Loading…</p>{/if}
+<SettingsScreen title={editing ? (editing.copy ? 'New preset' : editing.from.name) : 'Translation presets'} parent={{ href: '/settings/ai', label: 'AI' }}>
+	{#if editing}
+		<PresetEditor {...editing} {base} oncancel={close} onsaved={(name) => { close(); run(async () => {}, `${name} is saved.`); }} />
 	{:else}
-		<div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-			{#each presets as p (p.id)}
-				{@const c = cost(p)}
-				<article class="flex flex-col overflow-hidden card-sticker {p.is_default ? 'shadow-sticker' : ''}">
-					<div class="flex items-center gap-2 border-b border-line px-4 py-2.5 {presetTint(presets, p.id)}">
-						<h2 class="text-xl font-semibold">{p.name}</h2>
-						<span class="flex-1"></span>
-						{#if p.is_default}<span class="badge-sticker rounded-full bg-sun px-2 py-0.5 text-xs font-semibold">★ Default</span>{/if}
-					</div>
-					<div class="flex flex-1 flex-col gap-1.5 px-4 py-3 text-sm">
-						<p><b class="text-2xl">{c === undefined ? '…' : `~${usd(c)}`}</b> <span class="text-xs text-muted">an episode{p.batch ? ', batch' : ', at once'}</span></p>
-						<p>{modelsLine(p.steps)}</p>
-						<p class="text-muted">{reasoningLine(p.steps)}</p>
-						<p>{presetLine(p)}</p>
-						<p class="mt-auto border-t border-dashed border-line pt-2 text-xs text-muted">
-							{#if p.used_by.length}Used by {p.used_by.length}: {p.used_by.slice(0, 3).map((u) => u.title).join(', ')}{p.used_by.length > 3 ? `, +${p.used_by.length - 3}` : ''}
-							{:else if p.is_default}Used by every show without a preset{:else}Used by no show yet{/if}
-						</p>
-						<div class="flex flex-wrap gap-2 pt-1">
-							<button type="button" class="btn-sticker bg-card px-3 py-1 text-sm text-ink" onclick={() => edit(p)}>Edit</button>
-							<button type="button" class="btn-sticker bg-card px-3 py-1 text-sm text-ink" onclick={() => edit(p, true)}>Duplicate</button>
-							{#if !p.is_default}<button type="button" class="btn-sticker bg-card px-3 py-1 text-sm text-ink" onclick={() => makeDefault(p)}>Make default</button>{/if}
+		<div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2"><p class="min-w-0 flex-1 basis-72 text-muted">A preset says which models translate a subtitle and how carefully. Give a show its own to spend more or less on it.</p>
+			<button type="button" class="btn btn-main" disabled={!base} onclick={() => base && edit(base, true)}>New preset</button></div>
+		{#if notice}<p class="mb-3 text-ok" role="status">{notice}</p>{/if}
+		{#if error}<p class="mb-3 text-danger" role="alert">{error}</p>{/if}
+		{#if !presets}{#if !error}<p class="text-muted">Loading…</p>{/if}
+		{:else}
+			<ul class="panel divide-y divide-line" aria-label="Presets">
+				{#each presets as p (p.id)}
+					{@const cost = episodeCost(p)}
+					<li class="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3">
+						<div class="min-w-0 flex-1 basis-72">
+							<p class="flex flex-wrap items-center gap-2"><b class="text-lg font-semibold">{p.name}</b>{#if p.is_default}<StatusChip tone="neutral" label="Used unless a show has its own" />{/if}</p>
+							<p class="text-sm">{modelsLine(p.steps)}. {careLine(p)}.</p>
+							{#if p.used_by.length}<p class="text-sm text-muted">For {p.used_by.slice(0, 3).map((u) => u.title).join(', ')}{p.used_by.length > 3 ? ` and ${p.used_by.length - 3} more` : ''}</p>{/if}
 						</div>
-					</div>
-				</article>
-			{/each}
-		</div>
-
-		<section class="mt-5 card-sticker p-4">
-			<div class="flex flex-wrap items-center gap-3">
-				<h2 class="text-lg font-semibold">Shows with their own preset</h2>
-				<span class="text-xs text-muted">{uses.length} · the rest use ★ {defaultPreset?.name}</span>
-				<span class="flex-1"></span>
-				<button type="button" class="btn-sticker bg-card px-3 py-1 text-sm text-ink" onclick={() => { adding = !adding; addPreset ||= presets?.find((p) => !p.is_default)?.id ?? 0; }}>
-					{adding ? 'Close' : 'Give a show a preset…'}</button>
-			</div>
-			{#if adding}
-				<div class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-paper p-3 text-sm">
-					<label for="preset-search" class="sr-only">Show or film</label>
-					<input id="preset-search" type="search" class="min-w-0 flex-1 basis-48 input-sticker px-3 py-1.5" placeholder="A show or a film…" bind:value={query} onfocus={loadTitles} />
-					<label for="preset-add" class="sr-only">Preset</label>
-					<select id="preset-add" class="input-sticker px-2 py-1.5" bind:value={addPreset}>
-						{#each presets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-					</select>
-					{#if found.length}
-						<ul class="w-full space-y-1">
-							{#each found as x (x.rating_key)}
-								<li class="flex items-center gap-2"><span class="flex-1">{x.title}{x.type === 'movie' ? ' (film)' : ''}</span>
-									<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" onclick={() => { assign(x.rating_key, addPreset); query = ''; }}>Give it {presets.find((p) => p.id === addPreset)?.name}</button></li>
-							{/each}
-						</ul>
-					{:else if query.trim().length >= 2}<p class="w-full text-xs text-muted">No show or film found.</p>{/if}
-				</div>
-			{/if}
-			{#if uses.length}
-				<ul class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-sm md:grid-cols-2">
-					{#each uses as u (u.rating_key)}
-						<li class="flex items-center gap-3">
-							<a href="/items/{u.rating_key}" class="min-w-0 flex-1 truncate hover:underline">{u.title}{u.type === 'movie' ? ' (film)' : ''}</a>
-							<label for="use-{u.rating_key}" class="sr-only">Preset of {u.title}</label>
-							<select id="use-{u.rating_key}" class="w-48 input-sticker px-2 py-1 text-sm" value={u.preset_id}
-								onchange={(e) => assign(u.rating_key, +e.currentTarget.value)}>
-								<option value={0}>Default (★ {defaultPreset?.name})</option>
-								{#each presets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-							</select>
-						</li>
-					{/each}
-				</ul>
-			{:else}
-				<p class="mt-2 text-sm text-muted">No show has its own preset yet: give one here or on the show's own page.</p>
-			{/if}
-		</section>
-
-		<div class="mt-4 grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
-			<p class="rounded-xl border border-line bg-warn-soft p-3">Balanced started as your settings as they were, so nothing changed until you gave a show another preset.</p>
-			<p class="rounded-xl border border-line bg-card p-3">Write to Plex from an AI checks score of <b>{checksMin.value}</b> (in <a href="/settings" class="underline">Settings</a>) stays one setting for every preset: a cheap translation must pass the same bar, or it waits in Review.</p>
-		</div>
-	{/if}
-{:else}
-	<!-- 14b: edit a preset -->
-	<div class="mt-2 flex flex-col gap-6 lg:flex-row">
-		<div class="flex min-w-0 flex-1 flex-col gap-3">
-			<p class="text-sm text-muted">AI translation presets › {draft.id ? 'Edit' : 'New'}</p>
-			<div class="flex flex-wrap items-end gap-4">
-				<label class="flex flex-col gap-1 text-xs text-muted">Name
-					<input class="w-72 max-w-full input-sticker px-3 py-1.5 text-xl font-semibold text-ink" maxlength="40" bind:value={draft.name} /></label>
-				<label class="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" bind:checked={draft.is_default} disabled={presets?.find((p) => p.id === draft?.id)?.is_default} /> Default for shows without a preset</label>
-			</div>
-			<section class="overflow-hidden card-sticker">
-				{#each aiSteps as s (s)}
-					{@const off = (s === 'review' && draft.review === 'off') || (s === 'escalate' && !draft.escalate)}
-					<div class="grid grid-cols-1 items-center gap-2 border-b border-line px-4 py-2.5 text-sm sm:grid-cols-[5.5rem_minmax(0,1fr)_13rem_10.5rem] {off ? 'opacity-50' : ''}">
-						<b class="capitalize">{s}</b>
-						<span class="text-muted">{off ? 'off' : stepInfo[s]}</span>
-						<label for="model-{s}" class="sr-only">{s} model</label>
-						{#if models === null}
-							<input id="model-{s}" class="input-sticker px-2 py-1 font-mono text-xs" bind:value={draft.steps[s].model} disabled={off} placeholder="vendor/model" />
-						{:else}
-							<select id="model-{s}" class="input-sticker px-2 py-1 text-sm" bind:value={draft.steps[s].model} disabled={off}>
-								{#if s === 'prepare'}<option value="">Off</option>{/if}
-								{#if draft.steps[s].model && !modelOptions.some((m) => m.id === draft?.steps[s].model)}<option value={draft.steps[s].model}>{listed(draft.steps[s].model)?.name ?? modelShort(draft.steps[s].model)}{listed(draft.steps[s].model) ? (draft.batch ? ' (no batch endpoint)' : '') : ' (not listed)'}</option>{/if}
-								{#each modelOptions as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
-							</select>
-						{/if}
-						<label for="reasoning-{s}" class="sr-only">{s} reasoning</label>
-						<select id="reasoning-{s}" class="input-sticker px-2 py-1 text-sm" bind:value={draft.steps[s].reasoning} disabled={off || !draft.steps[s].model}>
-							{#each reasoningLevels as l (l)}<option value={l}>reasoning {l || 'default'}</option>{/each}
-						</select>
-					</div>
+						<p class="text-right max-md:flex-1 max-md:text-left"><b class="font-mono font-semibold">{cost === undefined ? '…' : `about ${usd(cost)}`}</b><span class="block text-sm text-muted">an episode, {p.batch ? 'batch price' : 'at once'}</span></p>
+						<div class="flex gap-2"><button type="button" class="btn" aria-label="Edit {p.name}" onclick={() => edit(p)}>Edit</button>
+							<Menu label="More for {p.name}" class="btn px-2">
+								{#snippet button()}<Icon name="more" />{/snippet}
+								{#snippet children()}
+									{#if !p.is_default}<button type="button" class="block w-full rounded-lg px-3 py-2 text-left hover:bg-subtle" onclick={() => run(() => api('PUT', `/api/ai/presets/${p.id}`, { ...p, is_default: true }), `${p.name} is now the usual one.`)}>Use it for every show</button>{/if}
+									<button type="button" class="block w-full rounded-lg px-3 py-2 text-left hover:bg-subtle" onclick={() => edit(p, true)}>Duplicate</button>
+									{#if !p.is_default}<button type="button" class="block w-full rounded-lg px-3 py-2 text-left text-danger hover:bg-subtle" onclick={() => (removing = p)}>Delete…</button>{/if}
+								{/snippet}
+							</Menu></div>
+					</li>
 				{/each}
-			</section>
-			<section class="overflow-hidden card-sticker" aria-label="From the audio">
-				<div class="grid grid-cols-1 items-center gap-2 border-b border-line px-4 py-2.5 text-sm sm:grid-cols-[5.5rem_minmax(0,1fr)_13rem_10.5rem]">
-					<b>✦ Listen</b><span class="text-muted">Speech to text, for a subtitle made from the audio</span>
-					<select class="input-sticker px-2 py-1 text-sm" bind:value={draft.listen} aria-label="Listen model">
-						<option value="">Default (Whisper large v3)</option>
-						{#each listenModels as m (m.id)}<option value={m.id}>{m.name}{m.per_hour >= 0 ? ` · $${m.per_hour.toFixed(3)} / h` : ''}</option>{/each}
-						{#if draft.listen && !listenModels.some((m) => m.id === draft?.listen)}<option value={draft.listen}>{draft.listen}</option>{/if}
-					</select>
-					<span></span>
-				</div>
-				<div class="grid grid-cols-1 items-center gap-2 px-4 py-2.5 text-sm sm:grid-cols-[5.5rem_minmax(0,1fr)_13rem_10.5rem]">
-					<b>✦ Correct</b><span class="text-muted">Names from the cast and context, then doubtful lines</span>
-					<select class="input-sticker px-2 py-1 text-sm" bind:value={draft.correct.model} aria-label="Correct model">
-						<option value="">Default</option>
-						{#each modelOptions as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
-						{#if draft.correct.model && !modelOptions.some((m) => m.id === draft?.correct.model)}<option value={draft.correct.model}>{modelShort(draft.correct.model)}</option>{/if}
-					</select>
-					<span class="flex gap-1">
-						<select class="input-sticker px-2 py-1 text-sm" bind:value={draft.correct.reasoning} aria-label="Correct reasoning" disabled={!draft.correct.model}>
-							{#each reasoningLevels as l (l)}<option value={l}>reasoning {l || 'default'}</option>{/each}
-						</select>
-						<select class="input-sticker px-2 py-1 text-sm" bind:value={draft.correct.scope} aria-label="Correct reads" disabled={!draft.correct.model}>
-							<option value="doubtful">doubtful lines</option><option value="all">every line</option>
-						</select>
-					</span>
-				</div>
-			</section>
-			<p class="text-xs text-muted">Prepare can be off: no season bible. Reasoning tokens are billed as output.{draft.batch ? ' Only models with a batch endpoint are listed while Batch API is on.' : ''}</p>
-			<fieldset class="flex flex-col gap-2">
-				<legend class="pb-1.5 font-semibold">The review reads</legend>
-				<div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
-					{#each [
-						{ v: 'off', t: 'Nothing', d: 'No review step. Cheapest.' },
-						{ v: 'doubtful', t: 'Doubtful lines', d: 'Missing, untranslated, glossary, too fast to read. No rewording for style.' },
-						{ v: 'flagged', t: 'Flagged lines', d: 'Every flagged line, and 1 in 20.' },
-						{ v: 'all', t: 'Every line', d: 'With the script. Dearest, catches the most.' }
-					] as o (o.v)}
-						<label class="flex items-start gap-2 rounded-xl border border-line bg-card p-2.5 text-sm {draft.review === o.v ? 'outline-3 outline-offset-2 outline-sun' : ''}">
-							<input type="radio" name="review" class="mt-1" value={o.v} bind:group={draft.review} />
-							<span><b>{o.t}</b><span class="block text-xs text-muted">{o.d}</span></span>
-						</label>
-					{/each}
-				</div>
-			</fieldset>
-			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-				<label class="flex items-start gap-2 rounded-xl border border-line bg-card p-2.5 text-sm"><input type="checkbox" class="mt-1" bind:checked={draft.escalate} />
-					<span><b>Escalate</b><span class="block text-xs text-muted">Rewrite lines that still break a rule after the review.</span></span></label>
-				<label class="flex items-start gap-2 rounded-xl border border-line bg-card p-2.5 text-sm"><input type="checkbox" class="mt-1" bind:checked={draft.batch} />
-					<span><b>Batch API</b><span class="block text-xs text-muted">Half price, usually minutes, up to 24 h.</span></span></label>
-			</div>
-			{#if error}<p class="text-sm text-danger" role="alert">{error}</p>{/if}
-			<div class="flex flex-wrap gap-2">
-				<button type="button" class="btn-sticker px-4 py-1.5 font-semibold" disabled={saving || !draft.name.trim() || !draft.steps.translate.model} onclick={save}>{saving ? 'Saving…' : 'Save preset'}</button>
-				<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={() => { draft = null; error = null; }}>Cancel</button>
-				<span class="flex-1"></span>
-				{#if draft.id && !presets?.find((p) => p.id === draft?.id)?.is_default}
-					<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={() => { const p = presets?.find((x) => x.id === draft?.id); if (p) remove(p); }}>Delete preset</button>
+			</ul>
+			<p class="mt-2 text-sm text-muted">Whatever the preset, a translation is only written to Plex for you from <a href="/settings/subtitles#subtitle_ai_checks_min" class="text-link underline underline-offset-2">a score of {checksMin.value}</a>. Not sure which one? <a href="/settings/lab" class="text-link underline underline-offset-2">Compare them in the lab</a>.</p>
+
+			<section class="panel mt-4" aria-labelledby="own-title">
+				<div class="flex flex-wrap items-center gap-3 px-4 py-2.5"><h2 id="own-title" class="flex-1 text-base">Shows and films with their own preset</h2>
+					<button type="button" class="btn" aria-expanded={adding} onclick={add}>{adding ? 'Close' : 'Give a show its own…'}</button></div>
+				{#if adding}
+					<div class="border-t border-line bg-select px-4 py-3">
+						<div class="flex flex-wrap gap-2"><input type="search" class="field min-w-0 flex-1 basis-48" aria-label="Show or film" placeholder="Name of a show or a film…" bind:value={query} />
+							<select class="field max-md:flex-1" aria-label="Preset to give" bind:value={given}>{#each presets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select></div>
+						{#each found as x (x.rating_key)}
+							<div class="mt-2 flex items-center gap-3"><span class="min-w-0 flex-1 truncate">{x.title}{film(x.type)}</span>
+								<button type="button" class="btn" aria-label="Give {x.title} this preset" onclick={() => { assign(x.rating_key, given); query = ''; }}>Give it {presets.find((p) => p.id === given)?.name}</button></div>
+						{:else}{#if q.length > 1}<p class="mt-2 text-sm text-muted">{titles ? 'No show or film by that name.' : 'Reading your libraries…'}</p>{/if}{/each}
+					</div>
 				{/if}
-			</div>
-		</div>
-		<aside class="flex w-full flex-none flex-col gap-3 lg:w-80 lg:pt-7">
-			<section class="card-sticker p-4 text-sm shadow-sticker">
-				<h2 class="font-semibold">What it costs</h2>
-				{#if saved?.estimate}
-					<p class="mt-1"><b class="text-3xl">~{usd(saved.batch ? saved.estimate.batch_cost : saved.estimate.cost)}</b> <span class="text-muted">an episode</span></p>
-					<p class="mt-1">{usd(saved.estimate.cost)} at once, {usd(saved.estimate.batch_cost)} in batch. +{usd(saved.batch ? saved.estimate.bible_batch : saved.estimate.bible)} for the first episode of a season (the bible).</p>
-					{#if defaultPreset?.estimate && saved.id !== defaultPreset.id}
-						{@const r = pct(saved.estimate.cost, defaultPreset.estimate.cost)}
-						{#if r > 1}<p class="mt-1 text-xs text-muted">About ×{r} {defaultPreset.name}.</p>{/if}
-					{/if}
-					<p class="mt-1 text-xs text-muted">For an episode of about 600 lines, calibrated on your last jobs. Saved values: save to price a change.</p>
-				{:else}
-					<p class="mt-1 text-muted">Priced once saved.</p>
-				{/if}
+				{#each uses as u (u.rating_key)}
+					<div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-2.5"><a href="/items/{u.rating_key}" class="min-w-0 flex-1 basis-40 truncate hover:underline">{u.title}{film(u.type)}</a>
+						<select class="field" aria-label="Preset of {u.title}" value={u.preset_id} onchange={(e) => assign(u.rating_key, +e.currentTarget.value)}>
+							<option value={0}>The usual one ({base?.name})</option>{#each presets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select></div>
+				{:else}<p class="border-t border-line px-4 py-3 text-sm text-muted">None yet: {base?.name} translates everything.</p>{/each}
 			</section>
-			{#if saved}
-				<section class="card-sticker p-4 text-sm">
-					<h2 class="font-semibold">Used by {saved.is_default ? 'every show without a preset' : saved.used_by.length}</h2>
-					{#if saved.used_by.length}<p class="mt-1">{saved.used_by.map((u) => u.title).join(' · ')}</p>{/if}
-					<p class="mt-1 text-xs text-muted">A change applies to the next jobs. Jobs already started keep the preset as it was.</p>
-				</section>
-			{/if}
-			<section class="card-sticker p-4 text-sm">
-				<h2 class="font-semibold">Compare before you choose</h2>
-				<p class="mt-1">The translation lab runs up to 4 mixes side by side on one episode: quality against price.</p>
-				<a href="/settings/lab" class="mt-2 inline-block btn-sticker bg-card px-3 py-1 text-ink">Open the lab · ~$0.05</a>
-			</section>
-		</aside>
-	</div>
+		{/if}
+	{/if}
+</SettingsScreen>
+
+{#if removing}
+	{@const p = removing}
+	<Dialog title="Delete {p.name}?" width="md:w-[28rem]" onclose={() => (removing = null)}>
+		<p>{p.used_by.length ? `${p.used_by.map((u) => u.title).join(', ')} will use ${base?.name} again.` : 'No show uses it.'}</p>
+		{#snippet foot()}
+			<button type="button" class="btn" onclick={() => (removing = null)}>Keep it</button>
+			<button type="button" class="btn btn-danger" onclick={() => remove(p)}>Delete the preset</button>
+		{/snippet}
+	</Dialog>
 {/if}
-</Screen>

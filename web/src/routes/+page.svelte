@@ -10,7 +10,7 @@
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import { frame, refreshStatus } from '#lib/frame.svelte.ts';
 	import { jobRows, kindName, type JobRow } from '#lib/jobs.ts';
-	import { addedOf, applyFilters, misses, problemsOf, sortRows, toRows, viewHref, views, type Filters, type Tone } from '#lib/library.ts';
+	import { addedOf, applyFilters, misses, problemsOf, sortRows, toRows, viewHref, views, type Filters } from '#lib/library.ts';
 	import { Scans } from '#lib/scans.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { ago } from '#lib/time.ts';
@@ -91,7 +91,7 @@
 	{/if}
 	{#if scan && !scans.running && (scan.status === 'failed' || scan.message)}
 		<p class="panel mb-3 px-4 py-2.5" role="status">{#if scan.status === 'failed'}<span class="text-danger">The last scan failed: {scan.error}</span>
-			{:else}<span class="text-warn">{scan.message}</span> <a href="/settings" class="text-link underline">Open settings</a>{/if}</p>
+			{:else}<span class="text-warn">{scan.message}</span> <a href="/settings/connections" class="text-link underline">Open settings</a>{/if}</p>
 	{/if}
 
 	<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">

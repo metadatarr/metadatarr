@@ -34,7 +34,7 @@
 	<p>AI reads about 30 lines beside the subtitle in another language, and gives a score: is it the right film, is it on time, does it say the same thing?</p>
 	<p class="mt-2">{items.length === 1 ? 'It shows' : 'They show'} as “Score under {checksMin.value}” when some lines may be wrong. Nothing is written to Plex.</p>
 	<p class="mt-2 text-muted">Usually well under $0.01 each.{items.length > able.length ? ` ${items.length - able.length} of ${items.length} are left out: no subtitle in your language, or nothing to compare it with.` : ''}</p>
-	{#if ready === false}<p class="mt-3 text-warn">AI is not set up for subtitles. <a href="/settings" class="underline underline-offset-2">Open Settings</a></p>{/if}
+	{#if ready === false}<p class="mt-3 text-warn">AI is not set up for subtitles. <a href="/settings/ai" class="underline underline-offset-2">Open Settings</a></p>{/if}
 	{#if error}<p class="mt-3 text-danger" role="alert">{error}</p>{/if}
 	{#snippet foot()}
 		<button type="button" class="btn" onclick={onclose}>Cancel</button>

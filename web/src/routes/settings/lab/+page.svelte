@@ -1,355 +1,197 @@
 <script lang="ts">
-	import Screen from '#lib/components/Screen.svelte';
-	import {
-		api,
-		aiSteps,
-		usd,
-		type AIModel,
-		type AIStep,
-		type AIStepConfig,
-		type LabEstimate,
-		type LabRun,
-		type LabVariant,
-		type Setting,
-		type SubtitleInfo,
-		type SubtitleOverviewRow
-	} from '#lib/api.ts';
-	import { langName } from '#lib/flags.ts';
 	import { goto } from '$app/navigation';
+	import { api, aiSteps, shortDate, usd, type AIModel, type AIPreset, type AIStep, type LabEstimate, type LabRun, type LabVariant, type SubtitleInfo, type SubtitleOverviewRow } from '#lib/api.ts';
+	import { stepNames } from '#lib/calls.ts';
+	import Dialog from '#lib/components/Dialog.svelte';
+	import ModelPicker from '#lib/components/ModelPicker.svelte';
+	import SettingsScreen from '#lib/components/SettingsScreen.svelte';
+	import { langName } from '#lib/flags.ts';
+	import { trackKind } from '#lib/subtitles.ts';
 
-	// Translation lab (#42): 1 to 4 configurations of the AI subtitle translation
-	// tried on the same sample, then compared (on its own page). Settings stay as
-	// they are; nothing is written to Plex.
-	let rows = $state<SubtitleOverviewRow[] | null>(null);
+	// Translation lab (#42): 1 to 4 mixes of models tried on the same lines, then
+	// compared on the run's own page. Nothing is written to Plex.
+	let rows = $state.raw<SubtitleOverviewRow[] | null>(null);
 	let query = $state('');
-	let item = $state<SubtitleOverviewRow | null>(null);
-	let info = $state<SubtitleInfo | null>(null);
+	let item = $state.raw<SubtitleOverviewRow | null>(null);
+	let info = $state.raw<SubtitleInfo | null>(null);
 	let lang = $state('');
 	let reference = $state(0);
 	let human = $state(0);
 	let sample = $state<'middle' | 'range' | 'whole'>('middle');
 	let from = $state(1);
 	let to = $state(100);
-	let newBible = $state(false);
+	let fresh = $state(false);
 	let mode = $state<'batch' | 'now'>('batch');
-	let variants = $state<LabVariant[]>([]);
-	let models = $state<AIModel[]>([]);
-	let est = $state<LabEstimate | null>(null);
-	let estimating = $state(false);
-	let running = $state(false);
-	let error = $state<string | null>(null);
-	let runs = $state<LabRun[]>([]);
-	let balance = $state<number | null>(null);
+	let mixes = $state<LabVariant[]>([]);
+	let models = $state.raw<AIModel[] | null | undefined>(undefined);
+	let presets = $state.raw<AIPreset[]>([]);
+	let runs = $state.raw<LabRun[]>([]);
+	let est = $state.raw<LabEstimate | null>(null);
+	let busy = $state<'' | 'price' | 'run'>('');
+	let asking = $state(false);
+	let error = $state('');
 
 	const names = ['A', 'B', 'C', 'D'];
-	const reasoningLevels = ['', 'none', 'low', 'medium', 'high'];
-
-	// Variant A starts from Settings, as the job would resolve them: a step's
-	// model, else the subtitle model, else the translation model; off = no model.
-	function fromSettings(list: Setting[]): LabVariant {
-		const v = (k: string) => list.find((s) => s.key === k)?.value ?? '';
-		const steps: Partial<Record<AIStep, AIStepConfig>> = {};
-		for (const st of aiSteps) {
-			const m = v(`ai_model_subtitle_${st}`);
-			const model = m === 'off' ? '' : m || v('ai_model_subtitle') || v('ai_model_translate');
-			const r = v(`ai_reasoning_subtitle_${st}`);
-			steps[st] = { model, reasoning: r === 'default' ? '' : r };
-		}
-		return { name: 'A', steps };
-	}
+	const thinking = [['', 'Usual thinking'], ['none', 'No thinking'], ['low', 'Thinks a little'], ['medium', 'Thinks more'], ['high', 'Thinks the most']];
+	const stepsOf = (p?: AIPreset) => Object.fromEntries(aiSteps.map((s) => [s, { ...(p?.steps[s] ?? { model: '', reasoning: '' }) }])) as LabVariant['steps'];
 
 	$effect(() => {
-		(async () => {
-			try {
-				const [ov, set, ms, list, jobs] = await Promise.all([
-					api<{ items: SubtitleOverviewRow[] }>('GET', '/api/subtitles'),
-					api<{ settings: Setting[] }>('GET', '/api/settings'),
-					api<{ models: AIModel[] | null }>('GET', '/api/ai/models?case=subtitle_translate').catch(() => ({ models: [] })),
-					api<{ runs: LabRun[] }>('GET', '/api/lab/runs'),
-					api<{ balance: number | null }>('GET', '/api/jobs?state=running').catch(() => ({ balance: null }))
-				]);
-				rows = ov.items;
-				variants = [fromSettings(set.settings)];
-				models = ms.models ?? [];
-				runs = list.runs;
-				balance = jobs.balance;
-			} catch (e) {
-				error = (e as Error).message;
-			}
-		})();
+		api<{ models: AIModel[] | null }>('GET', '/api/ai/models?case=subtitle_translate').then((r) => (models = r.models)).catch(() => (models = null));
+		Promise.all([api<{ items: SubtitleOverviewRow[] }>('GET', '/api/subtitles'), api<{ presets: AIPreset[] }>('GET', '/api/ai/presets'), api<{ runs: LabRun[] }>('GET', '/api/lab/runs')])
+			.then(([o, p, r]) => {
+				rows = o.items;
+				presets = p.presets;
+				runs = r.runs;
+				mixes = [{ name: 'A', steps: stepsOf(presets.find((x) => x.is_default)) }];
+			})
+			.catch((e) => (error = e.message));
 	});
 
-	const matches = $derived.by(() => {
-		const q = query.trim().toLowerCase();
-		if (!rows || q.length < 2) return [];
-		return rows.filter((r) => `${r.show_title ?? ''} ${r.title}`.toLowerCase().includes(q)).slice(0, 12);
-	});
-	const label = (r: SubtitleOverviewRow) =>
-		r.show_title ? `${r.show_title} — S${String(r.season_index).padStart(2, '0')}E${String(r.episode_index).padStart(2, '0')} ${r.title}` : `${r.title}${r.year ? ` (${r.year})` : ''}`;
+	const q = $derived(query.trim().toLowerCase());
+	const matches = $derived(!rows || q.length < 2 ? [] : rows.filter((r) => `${r.show_title ?? ''} ${r.title}`.toLowerCase().includes(q)).slice(0, 12));
+	const nameOf = (r: SubtitleOverviewRow) => (r.show_title ? `${r.show_title}, season ${r.season_index} episode ${r.episode_index}, ${r.title}` : `${r.title}${r.year ? ` (${r.year})` : ''}`);
+	const stale = () => (est = null); // a change needs a new price
 
-	async function pick(r: SubtitleOverviewRow) {
+	async function pick(r: SubtitleOverviewRow, target = r.lang) {
 		item = r;
 		query = '';
-		lang = r.lang;
+		lang = target;
 		info = null;
-		est = null;
-		error = null;
+		stale();
+		error = '';
 		try {
-			info = await api<SubtitleInfo>('GET', `/api/items/${r.rating_key}/subtitles?lang=${r.lang}`);
+			info = await api<SubtitleInfo>('GET', `/api/items/${r.rating_key}/subtitles?lang=${target}`);
 			reference = info.reference_id;
-			human = 0;
+			human = info.streams.find((s) => s.readable && s.language === target)?.id ?? 0;
 		} catch (e) {
 			error = (e as Error).message;
 		}
 	}
-	const refs = $derived(info?.streams.filter((s) => s.readable && s.language !== lang) ?? []);
+	const sources = $derived(info?.streams.filter((s) => s.readable && s.language !== lang) ?? []);
 	const humans = $derived(info?.streams.filter((s) => s.readable && s.language === lang) ?? []);
-	const streamLabel = (s: SubtitleInfo['streams'][number]) =>
-		`#${s.id} ${langName(s.language) || s.language}${s.title ? ` · ${s.title}` : ''} (${s.kind})${s.forced ? ' forced' : ''}`;
+	const body = () => ({ lang, reference, human, new_bible: fresh, mode, whole: sample === 'whole', from: sample === 'range' ? from : 0, to: sample === 'range' ? to : 0, variants: mixes.map((v) => ({ name: v.name, steps: v.steps })) });
 
-	function body() {
-		return {
-			lang,
-			reference,
-			human,
-			new_bible: newBible,
-			mode,
-			whole: sample === 'whole',
-			from: sample === 'range' ? from : 0,
-			to: sample === 'range' ? to : 0,
-			variants: variants.map((v) => ({ name: v.name, steps: v.steps }))
-		};
-	}
-	async function estimate() {
+	async function price() {
 		if (!item) return;
-		estimating = true;
-		error = null;
+		busy = 'price';
+		error = '';
 		try {
 			est = await api<LabEstimate>('POST', `/api/items/${item.rating_key}/lab/estimate`, body());
 			if (sample !== 'range') [from, to] = [est.from, est.to];
 		} catch (e) {
-			est = null;
+			stale();
 			error = (e as Error).message;
 		} finally {
-			estimating = false;
+			busy = '';
 		}
 	}
-	const total = $derived(est ? est.estimates.reduce((a, e) => a + (mode === 'batch' ? e.batch_cost : e.cost), 0) : 0);
+	const costOf = (i: number) => (est?.estimates[i] ? (mode === 'batch' ? est.estimates[i].batch_cost : est.estimates[i].cost) : 0);
+	const total = $derived(mixes.reduce((n, _, i) => n + costOf(i), 0));
+	const count = $derived(`${mixes.length} mix${mixes.length > 1 ? 'es' : ''}`);
 
 	async function run() {
 		if (!item || !est) return;
-		if (!confirm(`Run ${variants.length} variant${variants.length > 1 ? 's' : ''} on cues ${est.from}–${est.to}? Estimated ${usd(total)} on OpenRouter (reasoning tokens not always counted).`)) return;
-		running = true;
-		error = null;
+		asking = false;
+		busy = 'run';
+		error = '';
 		try {
 			const r = await api<{ run: LabRun }>('POST', `/api/items/${item.rating_key}/lab/runs`, body());
 			await goto(`/settings/lab/${r.run.id}`);
 		} catch (e) {
 			error = (e as Error).message;
 		} finally {
-			running = false;
+			busy = '';
 		}
 	}
-
-	function addVariant() {
-		const last = variants[variants.length - 1];
-		const name = names.find((n) => !variants.some((v) => v.name === n)) ?? 'E';
-		variants.push({ name, steps: JSON.parse(JSON.stringify(last.steps)) });
-		est = null;
+	function add() {
+		const name = names.find((n) => !mixes.some((v) => v.name === n));
+		if (name) mixes.push({ name, steps: $state.snapshot(mixes[mixes.length - 1].steps) });
+		stale();
 	}
-	function setStep(v: LabVariant, st: AIStep, patch: Partial<AIStepConfig>) {
-		v.steps[st] = { model: v.steps[st]?.model ?? '', reasoning: v.steps[st]?.reasoning ?? '', ...patch };
-		est = null;
+	function set(v: LabVariant, s: AIStep, patch: { model?: string; reasoning?: string }) {
+		v.steps[s] = { ...(v.steps[s] ?? { model: '', reasoning: '' }), ...patch };
+		stale();
 	}
-	// Model suggestions under the focused model input (a <datalist> doesn't show in every browser).
-	let batchOnly = $state(false);
-	let open = $state(''); // "<variant>/<step>" of the focused model input
-	let typed = $state('');
-	const suggestions = $derived.by(() => {
-		const q = typed.trim().toLowerCase();
-		return models
-			.filter((m) => (!batchOnly || m.batch) && (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)))
-			.slice(0, 50);
-	});
-	const stateIcon: Record<string, string> = { running: '◐', ready: '✅', failed: '❌', cancelled: '⏹', gone: '—' };
+	function stateOf(r: LabRun): string {
+		const n = (s: string) => r.states?.filter((x) => x === s).length ?? 0;
+		return n('running') ? `${n('running')} still running` : n('failed') ? `${n('failed')} failed` : '';
+	}
 </script>
 
-<svelte:head><title>Translation lab · Metadatarr</title></svelte:head>
+<SettingsScreen title="Translation lab" parent={{ href: '/settings/ai', label: 'AI' }}>
+	<p class="mb-4 max-w-3xl text-muted">Try up to 4 mixes of models on the same lines of one film or episode, then compare their price and their text. Nothing goes to Plex, and your presets stay as they are.</p>
+	{#if error}<p class="mb-3 text-danger" role="alert">{error}</p>{/if}
 
-<Screen title="Translation lab" back={{ href: '/settings', label: 'Settings' }} sub={balance !== null ? `OpenRouter balance ${usd(balance)}` : ''}>
-<p class="mt-2 max-w-3xl text-muted">
-	Try up to 4 configurations of the AI subtitle translation (a model and reasoning per step) on the same sample of a
-	subtitle, then compare their cost, tokens, retries, flags, corrections and, when the item already has a subtitle in the
-	target language, how close each one is to it (chrF). Settings don't change until you pick a variant; nothing is written
-	to Plex. Each variant runs as a job, listed on the Jobs page.
-</p>
-
-{#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
-
-<section class="mt-6 max-w-4xl card-sticker p-5">
-	<h2 class="text-lg font-semibold">1. What to test</h2>
-	<label class="mt-3 block text-sm font-medium" for="lab-item">Item</label>
-	{#if item}
-		<p class="mt-1 text-sm"><b>{label(item)}</b> <button class="ml-2 text-xs underline" onclick={() => ((item = null), (info = null), (est = null))}>change</button></p>
-	{:else}
-		<input id="lab-item" type="search" class="mt-1 w-full input-sticker px-3 py-1.5 text-sm" bind:value={query}
-			placeholder={rows ? 'Search a movie or an episode…' : 'Loading…'} disabled={!rows} autocomplete="off" />
-		{#if matches.length}
-			<ul class="mt-1 max-h-64 overflow-y-auto rounded-xl border border-line text-sm">
-				{#each matches as r (r.rating_key)}
-					<li><button class="w-full px-3 py-1.5 text-left hover:bg-paper" onclick={() => pick(r)}>{label(r)}
-						<span class="text-xs text-muted">· subtitles {[...r.embedded, ...r.external].join(', ') || 'none'}</span></button></li>
-				{/each}
-			</ul>
-		{/if}
-	{/if}
-
-	{#if item && info}
-		<div class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-			<label class="block">Reference (translated from)
-				<select class="mt-1 w-full input-sticker px-2 py-1.5" bind:value={reference} onchange={() => (est = null)}>
-					{#each refs as s (s.id)}<option value={s.id}>{streamLabel(s)}</option>{/each}
-				</select>
-			</label>
-			<label class="block">Target language
-				<input class="mt-1 w-full input-sticker px-2 py-1.5 font-mono" bind:value={lang} maxlength="2" onchange={() => pick({ ...item!, lang })} />
-			</label>
-			<label class="block">Human subtitle to score against (chrF)
-				<select class="mt-1 w-full input-sticker px-2 py-1.5" bind:value={human} onchange={() => (est = null)}>
-					<option value={0}>none</option>
-					{#each humans as s (s.id)}<option value={s.id}>{streamLabel(s)}</option>{/each}
-				</select>
-				{#if !humans.length}<span class="text-xs text-muted">No readable {langName(lang) || lang} track in Plex: no score, only flags and corrections.</span>{/if}
-				{#if est && est.human_lines >= 0}
-					<span class="text-xs {est.human_lines < (est.to - est.from + 1) / 2 ? 'text-danger' : 'text-muted'}">
-						Aligned with the reference: a human line for {est.human_lines} of the {est.to - est.from + 1} sample cues.</span>
-				{/if}
-			</label>
-			<fieldset class="block">
-				<legend>Sample</legend>
-				<label class="mr-3"><input type="radio" bind:group={sample} value="middle" onchange={() => (est = null)} /> 100 cues from the middle</label>
-				<label class="mr-3"><input type="radio" bind:group={sample} value="range" onchange={() => (est = null)} /> cues</label>
-				{#if sample === 'range'}
-					<input type="number" min="1" class="w-20 input-sticker px-2 py-0.5" bind:value={from} onchange={() => (est = null)} aria-label="First cue" />
-					to <input type="number" min="1" class="w-20 input-sticker px-2 py-0.5" bind:value={to} onchange={() => (est = null)} aria-label="Last cue" />
-				{/if}
-				<label class="block"><input type="radio" bind:group={sample} value="whole" onchange={() => (est = null)} /> the whole subtitle</label>
-				{#if est}<span class="text-xs text-muted">cues {est.from}–{est.to} of {est.total}</span>{/if}
-			</fieldset>
-			<fieldset>
-				<legend>Bible</legend>
-				<label class="mr-3"><input type="radio" bind:group={newBible} value={false} onchange={() => (est = null)} /> reuse the stored one</label>
-				<label><input type="radio" bind:group={newBible} value={true} onchange={() => (est = null)} /> make a new one (of the sample)</label>
-			</fieldset>
-			<fieldset>
-				<legend>Mode</legend>
-				<label class="mr-3"><input type="radio" bind:group={mode} value="batch" /> batch (about −50 %, usually minutes)</label>
-				<label><input type="radio" bind:group={mode} value="now" /> now</label>
-			</fieldset>
+	<section class="panel" aria-labelledby="what-title">
+		<h2 id="what-title" class="border-b border-line px-4 py-2.5 text-base">1. What to translate</h2>
+		<div class="px-4 py-3">
+			{#if item}<p><b class="font-semibold">{nameOf(item)}</b> <button type="button" class="ml-2 text-link underline underline-offset-2" onclick={() => ((item = null), (info = null), stale())}>Change</button></p>
+			{:else}
+				<input type="search" class="field w-full" aria-label="Film or episode" placeholder={rows ? 'Name of a film or a show…' : 'Reading your libraries…'} disabled={!rows} bind:value={query} />
+				{#if matches.length}<ul class="mt-2 max-h-72 overflow-y-auto">{#each matches as r (r.rating_key)}<li><button type="button" class="min-h-9 w-full rounded-lg px-3 py-1.5 text-left hover:bg-subtle max-md:min-h-11" onclick={() => pick(r)}>{nameOf(r)}</button></li>{/each}</ul>
+				{:else if rows && q.length > 1}<p class="mt-2 text-sm text-muted">Nothing by that name.</p>{/if}
+			{/if}
+			{#if item && !info && !error}<p class="mt-3 text-muted">Reading its subtitles…</p>{/if}
+			{#if item && info}
+				<div class="mt-4 grid gap-x-6 gap-y-4 md:grid-cols-2">
+					<label class="block text-sm text-muted">Translate from<select class="field mt-1 block w-full text-ink" bind:value={reference} onchange={stale}>{#each sources as s (s.id)}<option value={s.id}>{langName(s.language) || s.language}, {trackKind(s)}</option>{/each}</select></label>
+					<label class="block text-sm text-muted">Into (language code)<input class="field mt-1 block w-24 text-ink" maxlength="2" value={lang} onchange={(e) => item && pick(item, e.currentTarget.value.trim().toLowerCase())} /></label>
+					<fieldset><legend class="text-sm text-muted">How much</legend>
+						{#each [['middle', '100 lines from the middle'], ['range', 'Some lines'], ['whole', 'The whole subtitle']] as [v, l] (v)}<label class="flex min-h-9 items-center gap-2.5 max-md:min-h-11"><input type="radio" name="sample" value={v} bind:group={sample} onchange={stale} />{l}</label>{/each}
+						{#if sample === 'range'}<p class="flex items-center gap-2 pl-7">From <input type="number" min="1" class="field w-20" aria-label="First line" bind:value={from} onchange={stale} /> to <input type="number" min="1" class="field w-20" aria-label="Last line" bind:value={to} onchange={stale} /></p>{/if}
+					</fieldset>
+					<fieldset><legend class="text-sm text-muted">When</legend>
+						<label class="flex min-h-9 items-center gap-2.5 max-md:min-h-11"><input type="radio" name="mode" value="batch" bind:group={mode} />At the batch price: half, usually minutes</label>
+						<label class="flex min-h-9 items-center gap-2.5 max-md:min-h-11"><input type="radio" name="mode" value="now" bind:group={mode} />Now, at the full price</label>
+						<label class="flex min-h-9 items-center gap-2.5 max-md:min-h-11"><input type="checkbox" bind:checked={fresh} onchange={stale} />Learn the names and tone again, from these lines</label>
+					</fieldset>
+					<label class="block text-sm text-muted md:col-span-2">Compare with a subtitle you trust<select class="field mt-1 block w-full max-w-md text-ink" bind:value={human} onchange={stale}><option value={0}>None</option>{#each humans as s (s.id)}<option value={s.id}>{langName(s.language) || s.language}, {trackKind(s)}</option>{/each}</select>
+						<span class="mt-1 block {est && est.human_lines >= 0 && est.human_lines < (est.to - est.from + 1) / 2 ? 'text-warn' : ''}">{#if !humans.length}Plex has no {langName(lang) || lang} subtitle for it, so the mixes are not scored.{:else if est && est.human_lines >= 0}It has a line for {est.human_lines} of the {est.to - est.from + 1} lines.{:else}Each mix is scored on how close it comes.{/if}</span></label>
+				</div>
+			{/if}
 		</div>
-	{/if}
-</section>
+	</section>
 
-<section class="mt-6 card-sticker p-5">
-	<div class="flex flex-wrap items-center gap-2">
-		<h2 class="text-lg font-semibold">2. Variants</h2>
-		<span class="text-xs text-muted">A starts from Settings. An empty model turns the step off (translate can't be).</span>
-		{#if models.some((m) => m.batch)}
-			<label class="ml-auto flex items-center gap-1 text-xs text-muted" title="Suggest only models that can run through OpenRouter's Batch API">
-				<input type="checkbox" bind:checked={batchOnly} /> Batch only
-			</label>
-		{/if}
-	</div>
-	<div class="mt-3 overflow-x-auto">
-		<table class="w-full text-left text-sm [&_td]:p-1.5 [&_th]:p-1.5">
-			<thead class="text-xs text-muted">
-				<tr>
-					<th>Step</th>
-					{#each variants as v, i (v.name)}
-						<th class="min-w-[15rem]">
-							<span class="text-base font-semibold text-ink">{v.name}{i === 0 ? ' (Settings)' : ''}</span>
-							{#if variants.length > 1}<button class="ml-2 text-xs underline" onclick={() => (variants.splice(i, 1), (est = null))}>remove</button>{/if}
-						</th>
+	<h2 class="mt-6 text-lg">2. The mixes</h2>
+	<div class="mt-2 grid gap-4 md:grid-cols-2">
+		{#each mixes as v, i (v.name)}
+			<section class="panel min-w-0" aria-label="Mix {v.name}">
+				<div class="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2"><h3 class="text-lg">{v.name}</h3>
+					{#if est}<span class="font-mono text-sm">{usd(costOf(i))}</span>{/if}
+					<select class="field ml-auto" aria-label="Fill {v.name} from a preset" value="" onchange={(e) => { v.steps = stepsOf(presets.find((p) => p.id === +e.currentTarget.value)); e.currentTarget.value = ''; stale(); }}><option value="">Fill from…</option>{#each presets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select>
+					{#if mixes.length > 1}<button type="button" class="btn" aria-label="Remove {v.name}" onclick={() => (mixes.splice(i, 1), stale())}>Remove</button>{/if}</div>
+				<div class="space-y-3 px-4 py-3">
+					{#each aiSteps as s (s)}
+						<div><p class="text-sm text-muted">{stepNames[s]}</p>
+							<div class="mt-1 flex flex-wrap gap-2"><ModelPicker class="min-w-0 flex-1 basis-40" value={v.steps[s]?.model ?? ''} {models} label="{v.name}, {stepNames[s].toLowerCase()}" none={s === 'translate' ? undefined : { value: '', label: 'Off' }} onpick={(m) => set(v, s, { model: m })} />
+								<select class="field" aria-label="{v.name}, {stepNames[s].toLowerCase()}, thinking" value={v.steps[s]?.reasoning ?? ''} disabled={!v.steps[s]?.model} onchange={(e) => set(v, s, { reasoning: e.currentTarget.value })}>{#each thinking as [k, l] (k)}<option value={k}>{l}</option>{/each}</select></div></div>
 					{/each}
-				</tr>
-			</thead>
-			<tbody>
-				{#each aiSteps as st (st)}
-					<tr class="border-t border-line align-top">
-						<td class="font-semibold">{st}</td>
-						{#each variants as v (v.name)}
-							<td>
-								<input class="w-full input-sticker px-2 py-1 font-mono text-xs" aria-label="{v.name} {st} model" autocomplete="off"
-									value={v.steps[st]?.model ?? ''} placeholder={st === 'translate' ? 'required' : 'off'}
-									onfocus={() => ((open = `${v.name}/${st}`), (typed = ''))} onblur={() => (open = '')}
-									oninput={(e) => (typed = e.currentTarget.value)} onkeydown={(e) => e.key === 'Escape' && (open = '')}
-									onchange={(e) => setStep(v, st, { model: e.currentTarget.value.trim() })} />
-								{#if open === `${v.name}/${st}` && suggestions.length}
-									<!-- mousedown would blur the input before the click lands -->
-									<ul class="mt-1 max-h-48 overflow-y-auto rounded-xl border border-line bg-card text-xs" role="listbox"
-										onmousedown={(e) => e.preventDefault()}>
-										{#each suggestions as m (m.id)}
-											<li><button class="w-full px-2 py-1 text-left hover:bg-paper" onclick={() => (setStep(v, st, { model: m.id }), (open = ''))}>
-												{m.name}<span class="block font-mono text-muted">{m.id}{m.batch ? ' · batch' : ''}</span></button></li>
-										{/each}
-									</ul>
-								{/if}
-								<select class="mt-1 input-sticker px-2 py-0.5 text-xs" aria-label="{v.name} {st} reasoning"
-									value={v.steps[st]?.reasoning ?? ''} onchange={(e) => setStep(v, st, { reasoning: e.currentTarget.value })}>
-									{#each reasoningLevels as l (l)}<option value={l}>reasoning {l || 'default'}</option>{/each}
-								</select>
-							</td>
-						{/each}
-					</tr>
-				{/each}
-				{#if est}
-					<tr class="border-t border-line font-semibold">
-						<td>estimate</td>
-						{#each est.estimates as e, i (i)}
-							<td>
-								{usd(mode === 'batch' ? e.batch_cost : e.cost)}
-								<span class="block text-xs font-normal text-muted">
-									{#each e.steps as s (s.step)}{s.step} {s.reused ? 'reused' : usd(mode === 'batch' ? s.batch_cost : s.cost)}{s.calibrated ? ' ✓' : ''} · {/each}
-								</span>
-							</td>
-						{/each}
-					</tr>
-				{/if}
-			</tbody>
-		</table>
+				</div>
+			</section>
+		{/each}
 	</div>
-	<div class="mt-3 flex flex-wrap items-center gap-2">
-		{#if variants.length < 4}<button class="btn-sticker bg-card px-3 py-1.5 text-sm text-ink" onclick={addVariant}>+ variant</button>{/if}
-		<button class="btn-sticker bg-card px-3 py-1.5 text-sm text-ink" disabled={!item || !info || estimating} onclick={estimate}>
-			{estimating ? 'Estimating…' : 'Estimate (free)'}</button>
-		<button class="btn-sticker px-3 py-1.5 text-sm font-semibold text-on-fill" disabled={!est || running} onclick={run}>
-			{running ? 'Starting…' : `Run ${variants.length} variant${variants.length > 1 ? 's' : ''} ▶`}{est ? ` (${usd(total)})` : ''}</button>
-		{#if est}<span class="text-xs text-muted">✓ = calibrated on past jobs; reasoning tokens are otherwise not counted.</span>{/if}
+	<div class="mt-4 flex flex-wrap items-center gap-2">
+		{#if est}<button type="button" class="btn btn-main" disabled={!!busy} onclick={() => (asking = true)}>{busy === 'run' ? 'Starting…' : `Run ${count}, about ${usd(total)}`}</button>
+		{:else}<button type="button" class="btn btn-main" disabled={!info || !!busy} onclick={price}>{busy === 'price' ? 'Counting…' : 'See the price'}</button>{/if}
+		{#if mixes.length && mixes.length < 4}<button type="button" class="btn" onclick={add}>Add a mix</button>{/if}
+		<span class="text-sm text-muted">{item ? (est ? `Lines ${est.from} to ${est.to} of ${est.total}.` : 'Seeing the price is free.') : 'Choose a film or an episode first.'}</span>
 	</div>
-</section>
 
-<section class="mt-6 card-sticker p-5">
-	<h2 class="text-lg font-semibold">Past runs</h2>
-	{#if !runs.length}
-		<p class="mt-2 text-sm text-muted">No lab run yet.</p>
-	{:else}
-		<div class="mt-2 overflow-x-auto">
-		<table class="mt-2 w-full text-left text-sm [&_td]:px-2 [&_th]:px-2">
-			<thead class="text-xs text-muted"><tr><th class="py-1">#</th><th>Item</th><th>Sample</th><th>Variants</th><th class="text-right">Cost</th><th>Date</th></tr></thead>
-			<tbody>
-				{#each runs as r (r.id)}
-					<tr class="border-t border-line">
-						<td class="py-1"><a class="font-mono underline" href="/settings/lab/{r.id}">{r.id}</a></td>
-						<td class="max-w-[20rem] truncate"><a class="font-semibold hover:underline" href="/settings/lab/{r.id}" title={r.title}>{r.title}</a></td>
-						<td class="whitespace-nowrap">{r.lang} · cues {r.from}–{r.to}{r.human_id ? ' · scored' : ''}</td>
-						<td class="whitespace-nowrap">{#each r.variants as v, i (v.name)}<span title={r.states?.[i]}>{v.name} {stateIcon[r.states?.[i] ?? 'gone']} </span>{/each}</td>
-						<td class="text-right font-mono">{usd((r.costs ?? []).reduce((a, c) => a + c, 0))}</td>
-						<td class="whitespace-nowrap text-xs text-muted">{new Date(r.created_at).toLocaleString()}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-		</div>
-	{/if}
-</section>
-</Screen>
+	<section class="panel mt-6 divide-y divide-line" aria-labelledby="past-title">
+		<h2 id="past-title" class="px-4 py-2.5 text-base">Past runs</h2>
+		{#each runs as r (r.id)}
+			<a href="/settings/lab/{r.id}" class="flex flex-wrap items-center gap-x-4 gap-y-0.5 px-4 py-2.5 hover:bg-subtle"><span class="min-w-0 flex-1 basis-60"><b class="font-semibold">{r.title}</b><span class="block text-sm text-muted">{r.variants.length} mix{r.variants.length > 1 ? 'es' : ''}, lines {r.from} to {r.to}, {langName(r.lang) || r.lang}</span></span>
+				<span class="text-sm text-warn">{stateOf(r)}</span><span class="font-mono text-sm">{usd((r.costs ?? []).reduce((a, c) => a + c, 0))}</span><span class="text-sm text-muted">{shortDate(r.created_at)}</span></a>
+		{:else}<p class="px-4 py-3 text-sm text-muted">None yet.</p>{/each}
+	</section>
+</SettingsScreen>
+
+{#if asking && est}
+	<Dialog title="Run {count}?" width="md:w-[28rem]" onclose={() => (asking = false)}>
+		<p>Lines {est.from} to {est.to} are translated {mixes.length > 1 ? `${mixes.length} times` : 'once'}, for about <b class="font-semibold">{usd(total)}</b> on OpenRouter. Thinking can add to it.</p>
+		{#snippet foot()}
+			<button type="button" class="btn" onclick={() => (asking = false)}>Cancel</button>
+			<button type="button" class="btn btn-main" onclick={run}>Run, about {usd(total)}</button>
+		{/snippet}
+	</Dialog>
+{/if}
