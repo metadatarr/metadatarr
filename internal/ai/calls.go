@@ -223,7 +223,7 @@ func (s *Service) CallsOfJobs(ctx context.Context, batch string, jobs []Job) (Jo
 	return s.calls(ctx, jobs, `job_id IN (SELECT id FROM ai_jobs WHERE batch = ?)`, batch)
 }
 
-var callSteps = []string{StepPrepare, StepTranslate, StepReview, StepEscalate}
+var callSteps = []string{StepListen, StepCorrect, StepPrepare, StepTranslate, StepReview, StepEscalate}
 
 func stepIndex(step string) int {
 	if step == StepReady {
@@ -267,6 +267,9 @@ func (s *Service) calls(ctx context.Context, jobs []Job, where string, arg any) 
 	for _, step := range callSteps {
 		st := StepCalls{Step: step}
 		rs := byStep[step]
+		if len(rs) == 0 && (step == StepListen || step == StepCorrect) && !slices.ContainsFunc(jobs, func(j Job) bool { return j.Steps[step].Model != "" }) {
+			continue // a job from a track has neither
+		}
 		st.CallCounts, _ = count(rs, flying)
 		models := map[string]int{}
 		open := false

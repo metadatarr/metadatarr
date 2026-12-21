@@ -4,6 +4,7 @@ package plextest
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -205,6 +206,12 @@ type PMS struct {
 	Clips []string
 	// ClipStops lists the clip sessions stopped (#148).
 	ClipStops []string
+	// AudioStreams lists the audioStreamID of each transcode started (#239), "" when none.
+	AudioStreams []string
+	// SegmentTS is what every segment of a transcode holds (default: a text stub);
+	// Segments is how many segments the media playlist lists (default 2).
+	SegmentTS []byte
+	Segments  int
 	// liveClips are the clip sessions started and not stopped: like a real
 	// Plex (#148), a start while one is alive answers HTTP 400 until a
 	// decision call is made for the new session.
@@ -277,6 +284,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 		_, ok := p.byKey[strings.TrimPrefix(q.Get("path"), "/library/metadata/")]
 		if ok {
 			p.Clips = append(p.Clips, q.Get("offset"))
+			p.AudioStreams = append(p.AudioStreams, q.Get("audioStreamID"))
 		}
 		p.mu.Unlock()
 		if !ok || q.Get("session") == "" {
@@ -323,14 +331,24 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 		}
 	}))
 	mux.HandleFunc("GET /video/:/transcode/universal/session/{session}/base/{file}", p.auth(func(w http.ResponseWriter, r *http.Request) {
-		switch r.PathValue("file") {
-		case "index.m3u8":
+		file := r.PathValue("file")
+		p.mu.Lock()
+		n, data := cmp.Or(p.Segments, 2), p.SegmentTS
+		p.mu.Unlock()
+		switch {
+		case file == "index.m3u8":
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-			_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n00000.ts\n#EXTINF:4,\n/video/:/transcode/universal/session/%s/base/00001.ts?X-Plex-Token=%s\n#EXT-X-ENDLIST\n",
-				r.PathValue("session"), p.Token)
-		case "00000.ts", "00001.ts":
+			_, _ = fmt.Fprint(w, "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n00000.ts\n")
+			for i := 1; i < n; i++ {
+				_, _ = fmt.Fprintf(w, "#EXTINF:4,\n/video/:/transcode/universal/session/%s/base/%05d.ts?X-Plex-Token=%s\n", r.PathValue("session"), i, p.Token)
+			}
+			_, _ = fmt.Fprint(w, "#EXT-X-ENDLIST\n")
+		case strings.HasSuffix(file, ".ts"):
 			w.Header().Set("Content-Type", "video/mp2t")
-			_, _ = w.Write([]byte("TS segment"))
+			if data == nil {
+				data = []byte("TS segment")
+			}
+			_, _ = w.Write(data)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1101,4 +1119,38 @@ func (p *PMS) partFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.ServeContent(w, r, r.PathValue("file"), time.Time{}, bytes.NewReader(data))
+}
+
+// AudioTS wraps audio in an MPEG-TS segment as Plex's transcoder writes one
+// (a PAT, a PMT with one MP3 stream, and the audio in PES packets), for
+// PMS.SegmentTS (#239).
+func AudioTS(audio []byte) []byte {
+	packet := func(pid int, pusi bool, payload []byte) []byte {
+		b := bytes.Repeat([]byte{0xFF}, 188)
+		b[0], b[1], b[2] = 0x47, byte(pid>>8)&0x1F, byte(pid)
+		if pusi {
+			b[1] |= 0x40
+		}
+		if pad := 184 - len(payload); pad > 0 { // stuffing in an adaptation field
+			b[3], b[4] = 0x30, byte(pad-1)
+			if pad > 1 {
+				b[5] = 0
+			}
+			copy(b[4+pad:], payload)
+			return b
+		}
+		b[3] = 0x10
+		copy(b[4:], payload)
+		return b
+	}
+	pat := []byte{0, 0, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xE1, 0x00, 0, 0, 0, 0}
+	pmt := []byte{0, 2, 0xB0, 18, 0, 1, 0xC1, 0, 0, 0xE1, 0x01, 0xF0, 0, 0x03, 0xE1, 0x01, 0xF0, 0, 0, 0, 0, 0}
+	out := append(packet(0, true, pat), packet(0x100, true, pmt)...)
+	pes := append([]byte{0, 0, 1, 0xC0, 0, 0, 0x80, 0, 0}, audio...)
+	for first := true; len(pes) > 0; first = false {
+		n := min(len(pes), 184)
+		out = append(out, packet(0x101, first, pes[:n])...)
+		pes = pes[n:]
+	}
+	return out
 }

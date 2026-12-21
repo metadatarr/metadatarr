@@ -65,6 +65,9 @@ type JobInput struct {
 	// BibleKey names the bible this job shares: "show:<key>:season:<n>" for
 	// the episodes of a season (#90), "item:<key>" for a film.
 	BibleKey string `json:"bible_key"`
+	// Audio is set for a job made from the video's audio (#239): its Texts
+	// are heard and corrected first, by the steps Listen and ✦ Correct.
+	Audio *AudioInput `json:"audio,omitempty"`
 }
 
 // LogLine is one event of a job.
@@ -186,6 +189,8 @@ type jobWorker struct {
 	// sends them again.
 	mu       sync.Mutex
 	inFlight map[int64]time.Time
+	// listening holds the jobs being heard (#239), one film at a time.
+	listening map[int64]bool
 }
 
 // steps returns the configured model and reasoning of each step.
@@ -367,6 +372,14 @@ func (s *Service) CreateJob(ctx context.Context, nj NewJob) (Job, error) {
 	if steps == nil {
 		steps = cfg.steps()
 	}
+	if nj.Input.Audio != nil {
+		return s.createAudioJob(ctx, nj, steps)
+	}
+	if steps[StepListen].Model != "" || steps[StepCorrect].Model != "" { // a job from a track doesn't listen
+		steps = maps.Clone(steps)
+		delete(steps, StepListen)
+		delete(steps, StepCorrect)
+	}
 	e, err := s.EstimateSteps(ctx, nj.Input, steps, nj.NewBible)
 	if err != nil {
 		return Job{}, err
@@ -504,6 +517,10 @@ func (s *Service) listJobs(ctx context.Context, q string, args ...any) ([]Job, e
 }
 
 func (s *Service) stepProgress(ctx context.Context, j *Job) error {
+	if j.Step == StepListen && j.Input.Audio != nil {
+		s.listenProgress(ctx, j)
+		return nil
+	}
 	return s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(state = 'done'), 0), COUNT(*) FROM ai_job_requests
 		WHERE id IN (SELECT MAX(id) FROM ai_job_requests WHERE job_id = ? AND step = ? GROUP BY chunk)`,
 		j.ID, j.Step).Scan(&j.StepDone, &j.StepTotal)
@@ -668,7 +685,7 @@ func (s *Service) RetryJob(ctx context.Context, id int64) (Job, error) {
 		specs[sp.chunk] = sp
 	}
 	for _, r := range latest {
-		if r.State == reqFailed {
+		if r.State == reqFailed && j.Step != StepListen { // a chunk not heard is heard again by the worker
 			if err := s.insertRequest(ctx, j, specs[r.Chunk], 1); err != nil {
 				return j, err
 			}
@@ -780,6 +797,8 @@ func (s *Service) buildStep(j Job) []spec {
 	n := len(src)
 	var specs []spec
 	switch j.Step {
+	case StepCorrect:
+		specs = correctSpecs(j)
 	case StepPrepare:
 		specs = append(specs, spec{user: prepareMessage(j.Input.Work), maxTokens: 16000 + room(j.Steps[StepPrepare])})
 	case StepTranslate:
@@ -878,6 +897,7 @@ func (s *Service) TickJobs(ctx context.Context) error {
 	} else if err != nil {
 		return err
 	}
+	s.startListening(ctx)
 	for range 50 { // a "now" job goes through its steps in one tick
 		moved, err := s.advanceJobs(ctx)
 		if err != nil {
@@ -930,6 +950,9 @@ func (s *Service) advanceJobs(ctx context.Context) (bool, error) {
 func (s *Service) advance(ctx context.Context, j *Job) (bool, error) {
 	if j.Step == StepReady {
 		return true, s.finish(ctx, j)
+	}
+	if j.Step == StepListen {
+		return false, nil // heard in a goroutine of its own (listenJob)
 	}
 	latest, err := s.latest(ctx, *j)
 	if err != nil {
@@ -1031,7 +1054,7 @@ func (s *Service) waitsForBible(ctx context.Context, j *Job) (bool, error) {
 
 // nextStep moves past the current step to the next one with a model.
 func (s *Service) nextStep(j *Job) {
-	order := []string{StepPrepare, StepTranslate, StepReview, StepEscalate, StepReady}
+	order := []string{StepListen, StepCorrect, StepPrepare, StepTranslate, StepReview, StepEscalate, StepReady}
 	for _, st := range order[slices.Index(order, j.Step)+1:] {
 		if st == StepReady || j.Steps[st].Model != "" {
 			j.Step = st
@@ -1046,6 +1069,8 @@ func (s *Service) apply(ctx context.Context, j *Job, rows []JobRequest) {
 	set := func(n int, t string) { j.Texts[us[n-1]] = t }
 	_, out, _ := j.unitTexts()
 	switch j.Step {
+	case StepCorrect:
+		s.applyCorrect(j, rows)
 	case StepPrepare:
 		j.Bible, _ = parseBible(rows[0].Answer)
 		if j.Kind == JobKindLab { // a test's bible (often of a sample) stays in the test
@@ -1155,8 +1180,10 @@ func (s *Service) finish(ctx context.Context, j *Job) error {
 	if note != "" {
 		j.logf(s.now(), "%s", note)
 	}
-	if err := s.saveTranslation(ctx, j.Input.Work, modelsKey(j.Steps), j.Texts, j.Cost); err != nil {
-		return err
+	if j.Input.Audio == nil { // what is heard is this film's only: nothing to reuse
+		if err := s.saveTranslation(ctx, j.Input.Work, modelsKey(j.Steps), j.Texts, j.Cost); err != nil {
+			return err
+		}
 	}
 	return s.saveJob(ctx, j)
 }
@@ -1192,15 +1219,17 @@ func chatRequest(prefix string, r JobRequest, structured bool) ChatRequest {
 // before #197 put in a batch is sent directly too; its batch answer, if it
 // ever comes, is ignored (only submitted requests take one).
 func (s *Service) pendingRows(ctx context.Context, mode string) ([]JobRequest, map[int64]string, error) {
-	where := `r.state = 'pending' AND r.step != ? AND r.job_id IN (SELECT id FROM ai_jobs WHERE state = 'running' AND mode = ?)`
+	// The bible and the correction of a transcript are sent directly in a batch job too;
+	// a chunk to hear (listen) is the job worker's own.
+	where := `r.state = 'pending' AND r.step NOT IN (?, ?, ?) AND r.job_id IN (SELECT id FROM ai_jobs WHERE state = 'running' AND mode = ?)`
 	if mode == ModeNow {
-		where = `r.job_id IN (SELECT id FROM ai_jobs WHERE state = 'running' AND (mode = ? OR mode = ?)) AND
-			((r.state = 'pending' AND (r.step = ? OR r.job_id IN (SELECT id FROM ai_jobs WHERE mode = ?)))
-			OR (r.state = 'submitted' AND r.step = ?))`
+		where = `r.job_id IN (SELECT id FROM ai_jobs WHERE state = 'running' AND (mode = ? OR mode = ?)) AND r.step != '` + StepListen + `' AND
+			((r.state = 'pending' AND (r.step IN (?, ?) OR r.job_id IN (SELECT id FROM ai_jobs WHERE mode = ?)))
+			OR (r.state = 'submitted' AND r.step IN (?, ?)))`
 	}
-	args := []any{StepPrepare, ModeBatch}
+	args := []any{StepPrepare, StepCorrect, StepListen, ModeBatch}
 	if mode == ModeNow {
-		args = []any{ModeNow, ModeBatch, StepPrepare, ModeNow, StepPrepare}
+		args = []any{ModeNow, ModeBatch, StepPrepare, StepCorrect, ModeNow, StepPrepare, StepCorrect}
 	}
 	rows, err := s.requests(ctx, where, args...)
 	if err != nil {
@@ -1214,6 +1243,9 @@ func (s *Service) pendingRows(ctx context.Context, mode string) ([]JobRequest, m
 				return nil, nil, err
 			}
 			prefixes[r.jobID] = subtitlePrefix(j.Input.Work, j.Input.Texts, units(j.Input.Texts))
+			if r.Step == StepCorrect {
+				prefixes[r.jobID] = correctRules(j.Input.Work)
+			}
 		}
 	}
 	return rows, prefixes, nil
@@ -1314,6 +1346,8 @@ func validate(r JobRequest, res ChatResult, src []string) string {
 		return "empty answer"
 	}
 	switch r.Step {
+	case StepCorrect:
+		return validateCorrect(r, text)
 	case StepPrepare:
 		if _, err := parseBible(text); err != nil {
 			return err.Error()

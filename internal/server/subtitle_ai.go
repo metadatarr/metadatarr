@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/checks"
@@ -186,6 +187,10 @@ func (s *Server) handleSubtitleTranslateEstimate(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
+	if r.URL.Query().Get("source") == ai.SourceAudio {
+		s.handleAudioEstimate(w, r, st)
+		return
+	}
 	lang := cmp.Or(r.URL.Query().Get("lang"), st.item.TargetLanguage)
 	refID, err := strconv.Atoi(cmp.Or(r.URL.Query().Get("reference"), "0"))
 	if !langParam.MatchString(lang) || err != nil {
@@ -263,6 +268,10 @@ type jobPayload struct {
 	// AutoWrite (#119): the finished translation goes to Plex on its own when
 	// its AI checks score (scoreTranslation, #158) reaches aiChecksMin.
 	AutoWrite bool `json:"auto_write,omitempty"`
+	// Source is "audio" for a job made from the video's audio (#239): its
+	// drafts are made from the job's heard lines, not from Reference and Cues.
+	Source string `json:"source,omitempty"`
+	FilmMS int    `json:"film_ms,omitempty"`
 }
 
 // handleSubtitleTranslate starts a translation job of the reference into
@@ -286,6 +295,11 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 		Batch string `json:"batch"`
 		// Preset picked in the plan for this job (#180); 0 = the item's.
 		Preset int64 `json:"preset"`
+		// Source "audio" (#239): a job made from the video's audio.
+		Source      string   `json:"source"`
+		AudioStream int      `json:"audio_stream"`
+		Version     int      `json:"version"`
+		Outputs     []string `json:"outputs"`
 	}
 	err := json.NewDecoder(r.Body).Decode(&body)
 	modeGiven := body.Mode != ""
@@ -296,6 +310,15 @@ func (s *Server) handleSubtitleTranslate(w http.ResponseWriter, r *http.Request)
 	}
 	st, ok := s.aiStudio(w, r)
 	if !ok {
+		return
+	}
+	if body.Source == ai.SourceAudio {
+		mode := ""
+		if modeGiven {
+			mode = body.Mode
+		}
+		s.handleAudioStart(w, r, st, audioBody{Lang: body.Lang, Mode: mode, AutoWrite: body.AutoWrite, Batch: body.Batch,
+			Preset: body.Preset, AudioStream: body.AudioStream, Version: body.Version, Outputs: body.Outputs})
 		return
 	}
 	ctx := r.Context()
@@ -370,6 +393,9 @@ func jobTitle(d checks.ItemDetail) string {
 // on the reference's timing, lyrics kept as they are (ai.Service.OnJobReady).
 func (s *Server) jobDraft(ctx context.Context, j ai.Job) (string, string, error) {
 	var p jobPayload
+	if err := json.Unmarshal(j.Payload, &p); err == nil && p.Source == ai.SourceAudio && j.Input.Audio != nil {
+		return s.audioDrafts(ctx, j, p)
+	}
 	if err := json.Unmarshal(j.Payload, &p); err != nil || len(p.Lyrics) != len(p.Cues) {
 		return "", "", fmt.Errorf("job %d has no source cues", j.ID)
 	}
@@ -647,6 +673,12 @@ func (s *Server) handleSubtitleDraftReview(w http.ResponseWriter, r *http.Reques
 	}
 	var p jobPayload
 	_ = json.Unmarshal(j.Payload, &p)
+	if p.Source == ai.SourceAudio { // the lines of the job are the draft's cues, one for one
+		p.Cues, p.Lyrics = make([]subtitles.Cue, len(j.Input.Texts)), make([]bool, len(j.Input.Texts))
+		for i, t := range j.Input.Texts {
+			p.Lyrics[i] = !strings.ContainsFunc(t, unicode.IsLetter) // lines with no word are not sent to the model
+		}
+	}
 	cueOf := []int{} // sent line n (1-based) -> cue index
 	for i := range p.Cues {
 		if i >= len(p.Lyrics) || !p.Lyrics[i] {
@@ -693,6 +725,12 @@ func (s *Server) handleSubtitleDraftReview(w http.ResponseWriter, r *http.Reques
 			lyrics++
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"job_id": j.ID, "cost": j.Cost, "models": models, "bible": j.Bible,
-		"bible_key": j.Input.BibleKey, "flags": flags, "corrections": fixes, "lyrics": lyrics})
+	out := map[string]any{"job_id": j.ID, "cost": j.Cost, "models": models, "bible": j.Bible,
+		"bible_key": j.Input.BibleKey, "flags": flags, "corrections": fixes, "lyrics": lyrics}
+	if ar := reviewOfAudio(j); ar != nil {
+		out["audio"] = ar
+		// Fixes of the Correct step belong to what is said, not to the translation's lines: they are in audio.heard.
+		out["corrections"] = slices.DeleteFunc(fixes, func(f fix) bool { return f.Step == ai.StepCorrect })
+	}
+	writeJSON(w, http.StatusOK, out)
 }

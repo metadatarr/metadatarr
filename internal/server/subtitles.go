@@ -698,7 +698,7 @@ func (s *Server) handleSubtitleFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	name := subtitleName(st.fileTitle(), d.Lang, false, false, strings.HasPrefix(d.Source, aiSourcePrefix))
+	name := subtitleName(st.fileTitle(), d.Lang, false, false, aiDraftSource(d.Source))
 	w.Header().Set("Content-Type", "application/x-subrip; charset=utf-8")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	_, _ = w.Write(subtitles.FormatSRT(d.Cues))
@@ -737,7 +737,7 @@ func (s *Server) handleSaveSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "sync quality "+strconv.Itoa(rep.Score)+" % is below "+strconv.Itoa(st.threshold)+" %: confirm to save anyway")
 		return
 	}
-	name := subtitleName(st.fileTitle(), d.Lang, body.Forced, body.HearingImpaired, strings.HasPrefix(d.Source, aiSourcePrefix))
+	name := subtitleName(st.fileTitle(), d.Lang, body.Forced, body.HearingImpaired, aiDraftSource(d.Source))
 	s.writeToPlex(w, r, func(pms *plex.PMS) error {
 		return s.uploadDraft(r.Context(), pms, st, &d, name, body.Select, subtitles.WrittenByYou, d.AIScore)
 	})

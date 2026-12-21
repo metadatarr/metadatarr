@@ -4,6 +4,7 @@ package aitest
 
 import (
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -80,6 +81,18 @@ type Fake struct {
 	// Credits is the account's balance (GET /credits).
 	Credits ai.Credits
 	credits int // reads of the balance
+	// Transcribe answers a speech-to-text request (POST /audio/transcriptions);
+	// Transcriptions are the requests received (the audio itself is dropped).
+	Transcribe     func(model, format, language string, audio []byte) ai.Transcription
+	Transcriptions []Transcription
+	// STTModels is the transcription model list (GET /models?output_modalities=transcription).
+	STTModels []ai.Model
+}
+
+// Transcription is a speech-to-text request the fake received.
+type Transcription struct {
+	Model, Format, Language string
+	Bytes                   int
 }
 
 // New starts a fake accepting apiKey; it is closed when the test ends.
@@ -144,6 +157,31 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/models" && r.URL.Query().Get("output_modalities") == "transcription":
+		writeJSON(w, http.StatusOK, map[string]any{"data": f.STTModels})
+	case r.Method == http.MethodPost && r.URL.Path == "/audio/transcriptions":
+		var req struct {
+			Model      string `json:"model"`
+			Language   string `json:"language"`
+			InputAudio struct {
+				Data   string `json:"data"`
+				Format string `json:"format"`
+			} `json:"input_audio"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "bad json"}})
+			return
+		}
+		audio, _ := base64.StdEncoding.DecodeString(req.InputAudio.Data)
+		f.Transcriptions = append(f.Transcriptions, Transcription{req.Model, req.InputAudio.Format, req.Language, len(audio)})
+		var t ai.Transcription
+		if f.Transcribe != nil {
+			f.mu.Unlock()
+			t = f.Transcribe(req.Model, req.InputAudio.Format, req.Language, audio)
+			f.mu.Lock()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"text": t.Text, "duration": t.Duration, "segments": t.Segments, "words": t.Words,
+			"usage": map[string]any{"seconds": t.Duration, "cost": t.Usage.Cost}})
 	case r.Method == http.MethodGet && (r.URL.Path == "/models" || r.URL.Path == "/key"):
 		if f.NoModelList {
 			http.NotFound(w, r)
