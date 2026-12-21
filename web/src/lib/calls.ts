@@ -1,4 +1,4 @@
-// The state of a job's OpenRouter calls (#199, storyboard 16): types of the
+// The state of a job's OpenRouter calls (#199): types of the
 // API's "calls" fields and how they read.
 
 export type CallCounts = { waiting: number; sending: number; in_batch: number; done: number; failed: number; retried: number };
@@ -65,49 +65,16 @@ export function day(at: string | undefined, now: string): string {
 	return days === 0 ? clock(at, true) : days === 1 ? `tomorrow ${clock(at, true)}` : d.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 }
 
-export const sumCounts = (cs: (CallCounts | undefined)[]): CallCounts & { requests: number } =>
-	cs.reduce<CallCounts & { requests: number }>(
-		(a, c) => {
-			if (!c) return a;
-			a.waiting += c.waiting;
-			a.sending += c.sending;
-			a.in_batch += c.in_batch;
-			a.done += c.done;
-			a.failed += c.failed;
-			a.retried += c.retried;
-			a.requests += (c as CallSummary).requests ?? 0;
-			return a;
-		},
-		{ waiting: 0, sending: 0, in_batch: 0, done: 0, failed: 0, retried: 0, requests: 0 }
-	);
-
-// slowest is the open batch waiting longest without an answer, if slow.
-export function slowest(open: OpenBatch[]): OpenBatch | undefined {
-	return open.filter((b) => b.slow).toSorted((a, b) => a.progress_at.localeCompare(b.progress_at))[0];
+/** One line on a running job's calls: what waits, or which provider is slow. */
+export function listLine(sums: (CallSummary | undefined)[]): string {
+	const open = new Map(sums.flatMap((c) => c?.open ?? []).map((b) => [b.id, b]));
+	const slow = [...open.values()].filter((b) => b.slow).toSorted((a, b) => a.progress_at.localeCompare(b.progress_at))[0];
+	if (slow) return `Waiting for ${slow.provider || 'the AI provider'} for ${duration(slow.progress_at, new Date().toISOString())}`;
+	const [requests, done] = [sums.reduce((n, c) => n + (c?.requests ?? 0), 0), sums.reduce((n, c) => n + (c?.done ?? 0), 0)];
+	return requests ? `${done.toLocaleString()} of ${requests.toLocaleString()} parts are back` : '';
 }
 
-// listLine is the Jobs list line of a job's calls (storyboard 16d); warn when a
-// provider is slow.
-export function listLine(sums: (CallSummary | undefined)[], running: boolean, started: string, ended: string): { text: string; warn: boolean } | null {
-	const c = sumCounts(sums);
-	if (!c.requests) return running ? null : { text: 'No OpenRouter call', warn: false };
-	const open = new Map<string, OpenBatch>();
-	for (const s of sums) for (const b of s?.open ?? []) open.set(b.id, b);
-	const now = new Date().toISOString();
-	const slow = slowest([...open.values()]);
-	const answered = `${c.done.toLocaleString()} of ${c.requests.toLocaleString()} answered`;
-	if (slow) return { text: `⚠ Waiting on ${slow.provider || 'the provider'} for ${duration(slow.progress_at, now)} · ${answered}`, warn: true };
-	if (!running) {
-		const all = c.done === c.requests - c.retried;
-		return { text: `${c.requests.toLocaleString()} requests · ${all ? 'all answered' : answered} · ${duration(started, ended)}`, warn: false };
-	}
-	const parts: string[] = [];
-	if (c.in_batch) {
-		const providers = [...new Set([...open.values()].map((b) => b.provider).filter(Boolean))];
-		parts.push(`${c.in_batch.toLocaleString()} request${c.in_batch === 1 ? '' : 's'} in ${open.size || 1} batch${open.size > 1 ? 'es' : ''}${providers.length === 1 ? ` at ${providers[0]}` : ''}`);
-	}
-	if (c.sending) parts.push(`${c.sending} sending now`);
-	if (c.waiting) parts.push(`${c.waiting.toLocaleString()} waiting`);
-	parts.push(answered);
-	return { text: `OpenRouter: ${parts.join(' · ')}`, warn: false };
-}
+// The steps of an AI job, in plain words.
+export const stepNames: Record<StepCalls['step'], string> = {
+	listen: 'Listen to the audio', correct: 'Correct what was heard', prepare: 'Learn the names and tone', translate: 'Translate', review: 'Fix doubtful lines', escalate: 'Look again at the hardest lines'
+};

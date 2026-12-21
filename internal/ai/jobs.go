@@ -444,7 +444,7 @@ func (s *Service) firstStep(ctx context.Context, j *Job) string {
 	}
 	if b, err := s.bibleFor(ctx, j.Input, m); err == nil && b != "" {
 		j.Bible = b
-		j.logf(s.now(), "prepare: reused the bible made for %s", bibleLabel(j.Input.BibleKey))
+		j.logf(s.now(), "prepare: names and tone known from %s, no request", bibleLabel(j.Input.BibleKey))
 		return StepTranslate
 	}
 	return StepPrepare
@@ -974,7 +974,7 @@ func (s *Service) advance(ctx context.Context, j *Job) (bool, error) {
 			return false, err
 		} else if b != "" {
 			j.Bible, j.Step = b, StepTranslate
-			j.logf(s.now(), "prepare: reused the bible made for %s", bibleLabel(j.Input.BibleKey))
+			j.logf(s.now(), "prepare: names and tone known from %s, no request", bibleLabel(j.Input.BibleKey))
 			j.uncapitalize(s.now())
 			return true, s.saveJob(ctx, j)
 		}
@@ -1092,7 +1092,7 @@ func (s *Service) apply(ctx context.Context, j *Job, rows []JobRequest) {
 		}
 		var b Bible
 		_ = json.Unmarshal([]byte(j.Bible), &b)
-		j.logf(s.now(), "prepare: bible with %d characters, %d address rules, %d glossary terms", len(b.Characters), len(b.Address), len(b.Glossary))
+		j.logf(s.now(), "prepare: %d characters, %d rules for who says tu or vous, %d words to keep the same", len(b.Characters), len(b.Address), len(b.Glossary))
 		j.uncapitalize(s.now())
 	case StepTranslate:
 		missing := 0

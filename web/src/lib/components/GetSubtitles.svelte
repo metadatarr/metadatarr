@@ -120,7 +120,7 @@
 		} catch (e) {
 			if ((e as ApiError).status !== 409 || !(e as Error).message.includes('already running')) throw e;
 		}
-		goto('/subtitles/batch');
+		goto('/jobs/find');
 	});
 	async function listen() {
 		const job = await audio!.start(checkAll);

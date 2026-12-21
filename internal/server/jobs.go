@@ -52,9 +52,16 @@ type otherJob struct {
 func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 	out := []otherJob{}
 	if b, err := s.subtitles.GetBatch(ctx); err == nil && b.State != "" {
-		j := otherJob{Kind: "find_subtitles", Title: fmt.Sprintf("Find subtitles · %d item%s", len(b.Items), plural(len(b.Items))),
-			State: ai.JobRunning, Href: "/subtitles/batch", UpdatedAt: b.StartedAt, Items: len(b.Items)}
-		done, drafts, skipped, kept := 0, 0, 0, 0
+		j := otherJob{Kind: "find_subtitles", Title: fmt.Sprintf("%d item%s", len(b.Items), plural(len(b.Items))),
+			State: ai.JobRunning, Href: "/jobs/find", UpdatedAt: b.StartedAt, Items: len(b.Items)}
+		if len(b.Items) == 1 {
+			it := b.Items[0]
+			j.Title = it.Title
+			if it.Type == "episode" {
+				j.Title = fmt.Sprintf("%s S%02dE%02d", it.ShowTitle, it.SeasonIndex, it.EpisodeIndex)
+			}
+		}
+		done, drafts, skipped, inPlex := 0, 0, 0, 0
 		for _, it := range b.Items {
 			if it.Status != subtitles.BatchPending {
 				done++
@@ -62,22 +69,28 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 			if it.DraftID != "" && it.SavedAt == "" {
 				drafts++
 			}
-			switch it.Status {
-			case subtitles.BatchSkipped:
+			switch {
+			case it.Status == subtitles.BatchSkipped:
 				skipped++
-			case subtitles.BatchKept:
-				kept++
+			case it.Status == subtitles.BatchKept || it.Status == subtitles.BatchWritten || it.SavedAt != "":
+				inPlex++
 			}
 		}
 		j.Done, j.Total = done, len(b.Items)
 		switch b.State {
 		case subtitles.BatchPaused:
-			j.Step, j.Until = fmt.Sprintf("waiting for the download quota (%d / %d)", done, len(b.Items)), b.PausedUntil
+			j.Step, j.Until = fmt.Sprintf("paused at %d / %d", done, len(b.Items)), b.PausedUntil
 		case subtitles.BatchDone:
-			j.State, j.Step, j.Waiting = ai.JobReady, fmt.Sprintf("%d draft%s to apply, %d skipped", drafts, plural(drafts), skipped), drafts > 0
-			if kept > 0 {
-				j.Step = fmt.Sprintf("%d kept in Plex, ", kept) + j.Step
+			var parts []string
+			for _, p := range []struct {
+				n    int
+				what string
+			}{{inPlex, "in Plex"}, {drafts, "to check"}, {skipped, "not found"}} {
+				if p.n > 0 {
+					parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))
+				}
 			}
+			j.State, j.Step, j.Waiting = ai.JobReady, strings.Join(parts, ", "), drafts > 0
 		default:
 			j.Step = fmt.Sprintf("searching %d / %d", done, len(b.Items))
 		}
@@ -85,7 +98,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 	}
 	s.checkRun.mu.Lock()
 	if job := s.checkRun.job; job != nil {
-		j := otherJob{Kind: "ai_check", Title: fmt.Sprintf("✦ AI check · %d item%s", len(job.Items), plural(len(job.Items))),
+		j := otherJob{Kind: "ai_check", Title: fmt.Sprintf("%d item%s", len(job.Items), plural(len(job.Items))),
 			State: ai.JobRunning, Href: "/jobs/check", UpdatedAt: job.UpdatedAt, Items: len(job.Items)}
 		count := map[string]int{}
 		var scores []int
@@ -102,11 +115,14 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 			j.State, j.Step = ai.JobReady, fmt.Sprintf("%d scored", count[checkDone])
 			if len(scores) > 0 {
 				slices.Sort(scores)
-				j.Step += fmt.Sprintf(" · median score %d", scores[len(scores)/2])
+				j.Step += fmt.Sprintf(", median score %d", scores[len(scores)/2])
 			}
 			if n := count[checkSkipped] + count[checkFailed]; n > 0 {
-				j.Step += fmt.Sprintf(" · %d not checked", n)
+				j.Step += fmt.Sprintf(", %d not checked", n)
 			}
+		}
+		if len(job.Items) == 1 {
+			j.Title = job.Items[0].Title
 		}
 		out = append(out, j)
 	}
@@ -114,8 +130,8 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 	s.bulk.mu.Lock()
 	if job := s.bulk.job; job != nil {
 		name := map[string]string{bulkMatch: "Confirm matches", bulkLogo: "Add logos", bulkPoster: "Add posters",
-			bulkBackground: "Add backgrounds", bulkAIText: "Translate texts: " + job.Field}[job.Action]
-		j := otherJob{Kind: "bulk", Title: fmt.Sprintf("%s · %d item%s", name, len(job.Items), plural(len(job.Items))),
+			bulkBackground: "Add backgrounds", bulkAIText: "Translate each " + job.Field}[job.Action]
+		j := otherJob{Kind: "bulk", Title: fmt.Sprintf("%s, %d item%s", name, len(job.Items), plural(len(job.Items))),
 			State: ai.JobRunning, Href: "/review/batch", UpdatedAt: job.UpdatedAt, Items: len(job.Items)}
 		count, queued := map[string]int{}, 0
 		for _, it := range job.Items {
@@ -133,9 +149,9 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 			j.Total = j.Done + queued
 			j.Step = fmt.Sprintf("applying %d / %d", j.Done, j.Total)
 		case bulkReady:
-			j.State, j.Step, j.Waiting = ai.JobReady, fmt.Sprintf("%d change%s to review", count[bulkReady], plural(count[bulkReady])), true
+			j.State, j.Step, j.Waiting = ai.JobReady, fmt.Sprintf("%d change%s to check", count[bulkReady], plural(count[bulkReady])), true
 		default:
-			j.State, j.Step = ai.JobReady, fmt.Sprintf("%d applied, %d failed", count[bulkApplied], count[bulkFailed])
+			j.State, j.Step = ai.JobReady, fmt.Sprintf("%d written, %d failed", count[bulkApplied], count[bulkFailed])
 		}
 		out = append(out, j)
 	}
@@ -143,7 +159,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 	if recent, err := s.subtitles.Imports().Recent(ctx); err == nil {
 		for _, im := range recent {
 			d := im.Data
-			j := otherJob{Kind: "import_subtitles", Title: fmt.Sprintf("Import subtitles · %s", d.ShowTitle), State: ai.JobReady,
+			j := otherJob{Kind: "import_subtitles", Title: fmt.Sprintf("%s, %d file%s", d.ShowTitle, len(d.Results), plural(len(d.Results))), State: ai.JobReady,
 				Href: "/library?import=" + im.ID, UpdatedAt: im.UpdatedAt, Items: len(d.Results)}
 			done, failed := 0, 0
 			for _, r := range d.Results {
