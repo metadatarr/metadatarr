@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -60,5 +61,55 @@ func TestOpenFailsOnUnwritableDir(t *testing.T) {
 	_, err := Open(context.Background(), filepath.Join(t.TempDir(), "missing", "dir", FileName))
 	if err == nil {
 		t.Fatal("expected an error for a non-existent directory")
+	}
+}
+
+// Transactions that read and then write wait for one another (#266).
+func TestConcurrentReadThenWrite(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(ctx, `CREATE TABLE n (v INTEGER); INSERT INTO n VALUES (0)`); err != nil {
+		t.Fatal(err)
+	}
+	add := func() error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		var v int
+		if err := tx.QueryRowContext(ctx, `SELECT v FROM n`).Scan(&v); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE n SET v = ?`, v+1); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	const workers, each = 4, 25
+	errs := make(chan error, workers*each)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range each {
+				errs <- add()
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var v int
+	if err := db.QueryRowContext(ctx, `SELECT v FROM n`).Scan(&v); err != nil || v != workers*each {
+		t.Fatalf("v = %d, %v, want %d", v, err, workers*each)
 	}
 }
