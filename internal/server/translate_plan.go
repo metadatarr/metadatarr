@@ -264,7 +264,7 @@ func (s *Server) startPlan(ctx context.Context, p subtitles.Plan) {
 		if ctx.Err() != nil {
 			return
 		}
-		if it.Status != subtitles.ItemPriced && !(it.Status == subtitles.ItemPGS && opts.ReadPGS) {
+		if it.Status != subtitles.ItemPriced && (it.Status != subtitles.ItemPGS || !opts.ReadPGS) {
 			continue
 		}
 		if err := s.startPlanItem(ctx, p, it, opts); err != nil {
