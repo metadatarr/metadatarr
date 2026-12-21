@@ -85,6 +85,22 @@ make run    # build and start the server on :8787
 cd web && npm run dev   # hot-reload UI (proxies /api to :8787)
 ```
 
+### Browser tests
+
+From `web/`, run these commands to exercise the production build on desktop
+and phone layouts. Playwright starts a local preview on port 4173. The tests
+supply synthetic API responses, so no Go server or provider account is needed.
+
+```bash
+npm ci
+npx playwright install --with-deps --only-shell chromium
+npm run build
+npm run test:browser
+```
+
+With a compatible system Chromium, skip the browser install and use
+`CHROMIUM_PATH=/usr/bin/chromium npm run test:browser`. Rebuild after UI changes.
+
 Contributions follow the workflow in [CLAUDE.md](CLAUDE.md): an issue first,
 Conventional Commits, and CI passing. Releases are automated with semantic-release.
 

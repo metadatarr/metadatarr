@@ -49,6 +49,8 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:browser
 
   docker:
     name: Docker (multi-arch build)
