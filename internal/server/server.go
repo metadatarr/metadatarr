@@ -121,6 +121,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	}
 	if s.ai != nil {
 		s.ai.OnJobReady = s.jobDraft
+		s.ai.Audio = s.readAudio
 		s.bg.Go(func() { s.ai.RunJobs(s.bg.Context()) })
 		s.startPlanRunner(s.bg.Context())
 		if held := s.heldByFailedCheck(s.bg.Context()); len(held) > 0 {
@@ -224,6 +225,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("PATCH /api/subtitles/translate/plans/{id}", s.requireSession(s.handlePatchPlan))
 	mux.HandleFunc("POST /api/subtitles/translate/plans/{id}/start", s.requireSession(s.handleStartPlan))
 	mux.HandleFunc("DELETE /api/subtitles/translate/plans/{id}", s.requireSession(s.handleDiscardPlan))
+	mux.HandleFunc("GET /api/ai/listen-models", s.requireSession(s.handleListenModels))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/translate", s.requireSession(s.handleSubtitleTranslateEstimate))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/translate", s.requireSession(s.handleSubtitleTranslate))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/match", s.requireSession(s.handleSubtitleMatch))

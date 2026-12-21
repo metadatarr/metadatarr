@@ -100,8 +100,11 @@ type Service struct {
 	// PollInterval is how often the job worker polls OpenRouter batches.
 	PollInterval time.Duration
 	jobs         jobWorker
-	warnMu       sync.Mutex
-	warned       map[string]bool // case|model pairs already logged as replaced
+	// Audio reads a video's audio for a job made from it (#239); the server sets it.
+	Audio  AudioReader
+	listen listenModels
+	warnMu sync.Mutex
+	warned map[string]bool // case|model pairs already logged as replaced
 }
 
 // NewService returns a Service using the real API.

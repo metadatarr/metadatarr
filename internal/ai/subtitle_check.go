@@ -122,3 +122,61 @@ func (s *Service) CheckSubtitle(ctx context.Context, from, to string, pairs []Ch
 	}
 	return Verdict{Cost: cost}, &AnswerError{"the model's AI check answer was invalid twice: try again or pick another model"}
 }
+
+// CheckDialogue asks the subtitle model whether lines made from a video's
+// audio read as the dialogue of that work (#239, spec FR-008): a sample of
+// lines with the title, the synopsis and the character names. A wrong film,
+// a transcript of noise or a wrong language is "wrong_file"; names or lines
+// that look misheard, "partial".
+func (s *Service) CheckDialogue(ctx context.Context, w SubtitleWork, lang string, lines []string) (Verdict, error) {
+	c, model, err := s.subtitleClient(ctx)
+	if err != nil {
+		return Verdict{}, err
+	}
+	clip := func(t string) string {
+		t = strings.ReplaceAll(t, "\n", " ")
+		if r := []rune(t); len(r) > 90 {
+			t = string(r[:90])
+		}
+		return t
+	}
+	var b strings.Builder
+	title := w.Title
+	if w.ShowTitle != "" {
+		title = fmt.Sprintf("%s, season %d episode %d, %q", w.ShowTitle, w.Season, w.Episode, w.Title)
+	}
+	fmt.Fprintf(&b, "Subtitle check. These lines were made by speech recognition from the audio of %s", title)
+	if w.Year > 0 {
+		fmt.Fprintf(&b, " (%d)", w.Year)
+	}
+	fmt.Fprintf(&b, ", spoken in %q.\n", lang)
+	if w.Synopsis != "" {
+		fmt.Fprintf(&b, "Synopsis: %s\n", clip(w.Synopsis))
+	}
+	if len(w.Characters) > 0 {
+		fmt.Fprintf(&b, "Characters: %s\n", strings.Join(w.Characters[:min(len(w.Characters), 25)], ", "))
+	}
+	b.WriteString("Do they read as the dialogue of this work: right language, sensible sentences, the right names? " +
+		`Answer JSON only: {"verdict":"match|partial|wrong_file","confidence":0-1,"reason":"one short sentence in English"}` + "\n")
+	for i, l := range lines {
+		fmt.Fprintf(&b, "%d|%s\n", i, clip(l))
+	}
+	req := ChatRequest{Model: model, Temperature: ptr(0.0), MaxTokens: 150, Reasoning: &Reasoning{Effort: "none"},
+		Messages: []Message{{Role: "user", Content: b.String()}}}
+	cost := 0.0
+	for range 2 {
+		res, err := c.Chat(ctx, req)
+		if err != nil {
+			return Verdict{Cost: cost}, err
+		}
+		cost += res.Cost
+		if v, ok := parseVerdict(res.Text, len(lines)); ok {
+			v.Model, v.Cost = cmp.Or(res.Model, model), cost
+			return v, nil
+		}
+		if res.FinishReason == "length" || res.FinishReason == "max_tokens" {
+			req.MaxTokens = checkRetryTokens
+		}
+	}
+	return Verdict{Cost: cost}, &AnswerError{"the model's AI check answer was invalid twice: try again or pick another model"}
+}

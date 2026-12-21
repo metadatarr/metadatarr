@@ -86,6 +86,8 @@ type Stream struct {
 	Transient string `json:"transient"`
 	// Index is the track's position in the media file (0-based, as ffprobe numbers streams).
 	Index int `json:"index"`
+	// Channels is an audio track's channel count (#239).
+	Channels int `json:"channels"`
 }
 
 // StreamSubtitle is the streamType of subtitle tracks.
@@ -515,6 +517,30 @@ func (p *PMS) ClipStop(ctx context.Context, session string) error {
 		return err
 	}
 	return resp.Body.Close()
+}
+
+// AudioPlaylist opens Plex's HLS stream of an item's version from its start,
+// for its audio only (#239): the video at the smallest size Plex takes, and
+// the audio stream audioStreamID (0: the one Plex would play). The stream is
+// asked for in the request, so the user's own audio selection does not change.
+// It writes nothing to the library. The caller closes the body.
+func (p *PMS) AudioPlaylist(ctx context.Context, ratingKey string, mediaIndex, audioStreamID int, session string) (*http.Response, error) {
+	q := clipQuery(ratingKey, mediaIndex, 0, session)
+	q.Set("videoResolution", "320x180")
+	q.Set("maxVideoBitrate", "200")
+	q.Set("fastSeek", "0")
+	if audioStreamID > 0 {
+		q.Set("audioStreamID", strconv.Itoa(audioStreamID))
+	}
+	return p.open(ctx, "/video/:/transcode/universal/start.m3u8", q, "*/*")
+}
+
+// TranscodeFile opens a playlist or segment of a transcode session by its
+// path under /video/:/transcode/universal/ (a query, the token included, is
+// dropped: the client adds its own). The caller closes the body.
+func (p *PMS) TranscodeFile(ctx context.Context, rel string) (*http.Response, error) {
+	rel, _, _ = strings.Cut(rel, "?")
+	return p.open(ctx, "/video/:/transcode/universal/"+strings.TrimPrefix(rel, "/"), url.Values{}, "*/*")
 }
 
 func clipQuery(ratingKey string, mediaIndex, offset int, session string) url.Values {

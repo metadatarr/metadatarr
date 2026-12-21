@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -95,8 +96,52 @@ func (p *Preset) validate() error {
 	if steps[StepTranslate].Model == "" {
 		return &SetupError{"the translate step needs a model"}
 	}
+	// Subtitles from the audio (#239): the speech-to-text model, and the correction.
+	// A preset that doesn't name them gets the defaults (audioDefaults) when it is read.
+	if l, ok := p.Steps[StepListen]; ok {
+		steps[StepListen] = StepConfig{Model: strings.TrimSpace(l.Model)}
+	}
+	if c, ok := p.Steps[StepCorrect]; ok {
+		c.Model = strings.TrimSpace(c.Model)
+		if c.Model == ModelOff {
+			c.Model = ""
+		}
+		if c.Reasoning == "default" {
+			c.Reasoning = ""
+		}
+		if !slices.Contains(reasoningLevels, c.Reasoning) {
+			return &SetupError{"correct: reasoning must be default, none, low, medium or high"}
+		}
+		if c.Scope = cmp.Or(c.Scope, ReviewDoubtful); c.Scope != ReviewDoubtful && c.Scope != ReviewAll {
+			return &SetupError{"the correction reads the doubtful lines or all lines"}
+		}
+		if c.Model == "" {
+			c.Reasoning = ""
+		}
+		steps[StepCorrect] = c
+	}
 	p.Steps = steps
 	return nil
+}
+
+// audioDefaults gives a preset saved before #239 its Listen and Correct steps:
+// Whisper large v3, and a correction of the names and the doubtful lines
+// (Best quality: Scribe v2, and every line).
+func (p *Preset) audioDefaults() {
+	if _, ok := p.Steps[StepListen]; !ok || p.Steps[StepListen].Model == "" {
+		model := DefaultListenModel
+		if p.Name == PresetBestQuality {
+			model = "elevenlabs/scribe-v2"
+		}
+		p.Steps[StepListen] = StepConfig{Model: model}
+	}
+	if _, ok := p.Steps[StepCorrect]; !ok {
+		c := StepConfig{Model: presetCheapModel, Reasoning: "low", Scope: ReviewDoubtful}
+		if p.Name == PresetBestQuality {
+			c = StepConfig{Model: settings.DefaultAIModelSubtitleStrong, Reasoning: "low", Scope: ReviewAll}
+		}
+		p.Steps[StepCorrect] = c
+	}
 }
 
 // EnsurePresets creates the starting presets when there are none: Balanced
@@ -208,7 +253,12 @@ func scanPreset(sc interface{ Scan(...any) error }) (Preset, error) {
 		return p, err
 	}
 	p.UsedBy = []PresetUse{}
-	return p, json.Unmarshal([]byte(steps), &p.Steps)
+	err := json.Unmarshal([]byte(steps), &p.Steps)
+	if p.Steps == nil {
+		p.Steps = map[string]StepConfig{}
+	}
+	p.audioDefaults()
+	return p, err
 }
 
 // Preset returns one preset (ErrNoPreset when there is none with that id).
@@ -374,7 +424,14 @@ func (s *Service) PresetSteps(ctx context.Context, p Preset) (map[string]StepCon
 	}
 	cfg.ReviewScope = p.Steps[StepReview].Scope
 	s.fallback(ctx, &cfg)
-	return cfg.steps(), nil
+	out := cfg.steps()
+	out[StepListen] = p.Steps[StepListen]
+	cor := p.Steps[StepCorrect]
+	if models, _, err := s.Models(ctx, false); err == nil && cor.Model != "" && !slices.ContainsFunc(models, func(m Model) bool { return m.ID == cor.Model }) {
+		cor.Model = out[StepTranslate].Model // a model the endpoint no longer lists
+	}
+	out[StepCorrect] = cor
+	return out, nil
 }
 
 // PresetEstimate is what a preset costs for a typical episode (#180).

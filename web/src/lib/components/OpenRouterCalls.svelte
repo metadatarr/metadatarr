@@ -23,7 +23,7 @@
 	const openBatches = $derived(calls.batches.filter((b) => !b.finished_at));
 	// A finished job folds its batches into one line (16c).
 	const shownBatches = $derived(running ? calls.batches : []);
-	const stepName: Record<StepCalls['step'], string> = { prepare: 'Prepare', translate: 'Translate', review: 'Review', escalate: 'Escalate' };
+	const stepName: Record<StepCalls['step'], string> = { listen: '✦ Listen', correct: '✦ Correct', prepare: 'Prepare', translate: 'Translate', review: 'Review', escalate: 'Escalate' };
 	const how = (s: StepCalls) => ({ direct: 'direct', batch: 'Batch API', reused: 'reused', off: '', '': '—' })[s.how];
 	const n = (v: number) => v.toLocaleString();
 	function time(s: StepCalls): string {

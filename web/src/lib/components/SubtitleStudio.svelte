@@ -2,7 +2,7 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import { api, ApiError, episodeCode, usd, type AIJob, type AIJobDetail, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
+	import { api, ApiError, episodeCode, isAISource, usd, type AIJob, type AIJobDetail, type AIStatus, type Cue, type ItemDetail, type SubtitleAIEstimate, type SubtitleCandidates, type SubtitleDraft, type SubtitleDraftView, type SubtitleInfo, type SubtitleStream} from '#lib/api.ts';
 	import { flag, langName, subFormat } from '#lib/flags.ts';
 	import SubFormat from '#lib/components/SubFormat.svelte';
 	import SyncView from '#lib/components/SyncView.svelte';
@@ -11,6 +11,7 @@
 	import PgsTextCard from '#lib/components/PgsTextCard.svelte';
 	import TrackFlags from '#lib/components/TrackFlags.svelte';
 	import PlanSheet from '#lib/components/PlanSheet.svelte';
+	import AudioPlan from '#lib/components/AudioPlan.svelte';
 
 	// Subtitle studio (#105): a target-language subtitle aligned against a
 	// reference track already in Plex, checked and edited line by line, then
@@ -257,7 +258,7 @@
 				? `${m.mismatches} of ${m.checked} sampled lines don't say what the reference says (flagged below): wrong film or release? (${usd(m.cost)})`
 				: `All ${m.checked} sampled lines say what the reference says (${usd(m.cost)}).`;
 		});
-	const isAIDraft = $derived(!!view?.draft.source.startsWith('AI translation'));
+	const isAIDraft = $derived(!!view && isAISource(view.draft.source));
 
 	async function realign() {
 		if (!view) return;
@@ -541,6 +542,8 @@
 	let uploadDialog = $state<HTMLDialogElement>();
 	let findDialog = $state<HTMLDialogElement>();
 	let aiDialog = $state<HTMLDialogElement>();
+	let audioDialog = $state<HTMLDialogElement>(); // subtitles from the audio (#239)
+	let audioOpen = $state(false);
 	// A source's dialog closes once what it made is open in the studio.
 	let lastDraft = '';
 	$effect(() => {
@@ -744,6 +747,10 @@
 					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => aiDialog?.showModal()}>
 						✦ {job?.state === 'running' ? `Translating… (job #${job.id})` : 'Translate…'}
 					</button>
+				{/if}
+				{#if aiOn}
+					<button type="button" class="btn-sticker {textRef ? 'bg-card text-ink' : 'font-semibold'} px-3 py-1" onclick={() => { audioOpen = true; audioDialog?.showModal(); }}
+						title={textRef ? 'Listen to the audio and write the subtitle from what is said' : 'No subtitle to translate: Metadatarr can listen to the audio'}>✦ From the audio…</button>
 				{/if}
 				{#if aiOn && hasRef && hasLangSub}
 					<button type="button" class="btn-sticker bg-card text-ink px-3 py-1" onclick={() => (checkPlan = true)}
@@ -1022,6 +1029,13 @@
 				{:else}<p class="mt-1 text-muted">No subtitle found in {langName(lang)}{list.query ? ` for "${list.query}"` : ''}.</p>{/if}
 			{/if}
 	</dialog>
+
+	{#if aiOn}
+		<dialog bind:this={audioDialog} class="relative m-auto w-[min(40rem,94vw)] card-sticker p-4 text-ink backdrop:bg-night/60" aria-labelledby="audio-title" onclose={() => (audioOpen = false)}>
+			<button type="button" class="absolute top-2 right-3 text-lg text-muted hover:text-ink" aria-label="Close" onclick={() => audioDialog?.close()}>✕</button>
+			{#if audioOpen}<AudioPlan itemKey={key} {lang} title={planLabel} onclose={() => audioDialog?.close()} />{/if}
+		</dialog>
+	{/if}
 
 	{#if aiOn && textRef}
 		<dialog bind:this={aiDialog} class="relative m-auto w-[min(56rem,94vw)] card-sticker p-4 text-sm text-ink backdrop:bg-night/60" aria-labelledby="ai-title">

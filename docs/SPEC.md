@@ -864,6 +864,33 @@ the source of an **AI translation** (#20).
   don't list its subtitle blocks is read whole, once, in the background, one
   file at a time: the studio and the sync check answer `409` with the
   progress until it is done, and the track list shows it.
+- **Subtitles from the audio** (#239, `specs/239-subtitles-from-audio/`, storyboard
+  page 19): "✦ From the audio…" in the Subtitles tab of a movie or an episode (never a
+  batch) makes the subtitle from what is said, in the library's language and, when it
+  differs, in the audio's. It is a source of the AI translation job with two more steps:
+  **Listen** (Plex's transcoder gives the audio as HLS, the track chosen with
+  `audioStreamID` so the item's own selection is untouched; Metadatarr demuxes the
+  MPEG-TS in Go, sends 5-minute pieces with a one-segment overlap to a speech-to-text
+  model on OpenRouter, `POST /api/v1/audio/transcriptions`, default
+  `openai/whisper-large-v3`, word timestamps; nothing is kept at the provider) and
+  **✦ Correct** (names pass from the title, overview, TMDB cast and the season bible;
+  a reasoning pass only on doubtful lines, or on every line with the preset's scope
+  "all"; lines the speech made up are dropped). Speech checks flag a line that has a
+  high no-speech probability, a low log-probability, a high compression ratio,
+  repeated or filler text or more than 20 characters a second. Then Translate (skipped
+  when the audio is already in the target language), the AI checks and the write.
+  The **score** is the same formula and the same minimum (`subtitle_ai_checks_min`):
+  the timing share is the percentage of lines no check doubted and Correct left
+  alone, the AI part reads the subtitle against the transcript. Each subtitle at or
+  above the minimum is written to Plex without review (the plan's Start, which says
+  so, is the confirmation; "Send every one to Review instead" turns that off) and
+  is marked "Made from the audio by AI"; the others wait in Review, which shows
+  heard / after Correct / translated and the dropped lines. Presets carry a
+  `listen` model and a `correct` step (model, reasoning, scope); "Best quality" uses
+  `elevenlabs/scribe-v2` and corrects every line. Routes: `GET .../translate?source=audio`
+  (the estimate: tracks, minutes, per-step cost), `POST .../translate` with
+  `source: "audio"`, `GET /api/ai/listen-models`. No migration: the job's audio input
+  lives in its JSON.
 - **AI translation** (#20, #40: "✨ Translate with AI", shown when an
   OpenRouter key is set) runs as a **job** (see "Jobs" below), in steps, the
   way a human translator works. The model only sees cue texts by number;

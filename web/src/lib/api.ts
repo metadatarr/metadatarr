@@ -550,9 +550,9 @@ export type AIJob = {
 	kind: 'subtitle_translation' | 'subtitle_lab'; // a lab test translates a sample and makes no draft
 	mode: 'now' | 'batch';
 	state: 'running' | 'ready' | 'failed' | 'cancelled';
-	step: AIStep | 'ready';
+	step: AIStep | 'listen' | 'correct' | 'ready';
 	title: string;
-	steps: Partial<Record<AIStep, { model: string; reasoning: string; scope?: string }>>;
+	steps: Partial<Record<AIStep | 'listen' | 'correct', { model: string; reasoning: string; scope?: string }>>;
 	estimate: number;
 	cost: number; // spent: reported, or the batch's cost shared out
 	est_cost: number; // the same requests at the listed prices
@@ -579,6 +579,36 @@ export type AIJob = {
 	corrections: { n: number; step: AIStep; before: string; after: string; why: string }[] | null;
 	log: { at: string; msg: string }[] | null;
 	calls?: CallSummary; // where its OpenRouter requests are (#199), Jobs list only
+	audio?: AIJobAudio; // a subtitle made from the audio (#239)
+};
+// What a job made from the audio heard and corrected (#239, storyboard 19).
+// A draft made by an AI job: translated from a track, or made from the audio (#239).
+export const isAISource = (source: string) => source.startsWith('AI translation') || source.startsWith('AI from the audio');
+export type AIJobAudio = {
+	lang: string;
+	stream: number;
+	seconds: number;
+	outputs: ('target' | 'audio')[];
+	lines: number;
+	doubtful: number;
+	flags: Record<string, number>;
+	name_fixes: Record<string, string> | null;
+	fixed: number;
+	dropped: number;
+	timing: number;
+};
+export type AudioTrack = { id: number; language: string; codec?: string; channels?: number; title?: string; default?: boolean };
+export type AudioEstimate = {
+	estimate: {
+		cues: number; sent: number; wordless: number; steps: (Omit<AIStepEstimate, 'step'> & { step: string })[];
+		cost: number; batch_cost: number; cached: boolean; lines: number; minutes: number; translated: boolean;
+	};
+	audio: { tracks: AudioTrack[]; stream: number; language: string; original_language: string; seconds: number; version: number };
+	outputs: ('target' | 'audio')[];
+	lang: string;
+	same_language: boolean;
+	mode: 'now' | 'batch';
+	preset?: SubtitleAIEstimate['preset'];
 };
 export type AIJobRequest = {
 	id: number;

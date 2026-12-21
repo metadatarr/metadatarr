@@ -4,7 +4,7 @@
 	import SyncView from '#lib/components/SyncView.svelte';
 	import ClipDialog from '#lib/components/ClipDialog.svelte';
 	import { langName } from '#lib/flags.ts';
-	import { api, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFix, type SubtitleFixEstimate, type SubtitleInfo, subtitlesHref } from '#lib/api.ts';
+	import { api, isAISource, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFix, type SubtitleFixEstimate, type SubtitleInfo, subtitlesHref } from '#lib/api.ts';
 
 	// One draft under review (#98, storyboard 01c and 01d), shared by the review
 	// queue and an AI job's page while it waits in review (#138, storyboard 05b).
@@ -46,6 +46,15 @@
 		flags: { cue: number; issues: string[] }[];
 		corrections: { cue: number; step: string; before: string; after: string; why: string }[];
 		lyrics: number;
+		// A subtitle made from the audio (#239): what was heard, what ✦ Correct made of it.
+		audio?: {
+			heard: { cue: number; heard: string; corrected: string; why: string }[];
+			dropped: { start: number; end: number; text: string }[];
+			listen_model: string;
+			timing: number;
+			lang: string;
+			flags: { cue: number; issues: string[] }[];
+		};
 	};
 
 	let view = $state<SubtitleDraftView | null>(null);
@@ -53,7 +62,7 @@
 	let error = $state<string | null>(null);
 	let busy = $state('');
 
-	const isAI = $derived(!!view?.draft.source.startsWith('AI translation'));
+	const isAI = $derived(!!view && isAISource(view.draft.source));
 	const lang = $derived(langName(code));
 	const base = $derived(`/api/items/${ratingKey}/subtitles`);
 
@@ -73,7 +82,7 @@
 			view = v;
 			await tick();
 			if (!doubtful) tab = 'all';
-			if (v.draft.source.startsWith('AI translation')) {
+			if (isAISource(v.draft.source)) {
 				ai = await api<AIReview>('GET', `/api/items/${key}/subtitles/drafts/${id}/ai`).catch(() => null);
 			} else {
 				loadFixOffer();
@@ -389,6 +398,32 @@
 					onretime={retime} onwatch={watch} />
 			</div>
 		{/if}
+	{/if}
+
+	{#if ai?.audio}
+		<!-- Made from the audio (#239, storyboard 19e): what was heard, what ✦ Correct made of it -->
+		<details class="mt-4 card-sticker p-3 text-sm" open>
+			<summary class="cursor-pointer font-semibold">✦ From the audio · {ai.audio.heard.length} lines changed by ✦ Correct{ai.audio.dropped.length ? `, ${ai.audio.dropped.length} dropped` : ''} · timing {ai.audio.timing} %</summary>
+			<p class="mt-1 text-xs text-muted">Heard by {ai.audio.listen_model.split('/').at(-1)} in {langName(ai.audio.lang)}, then corrected from the work's names and context. {ai.audio.flags.length} lines were doubted by the speech checks.</p>
+			{#if ai.audio.heard.length}
+				<ul class="mt-2 divide-y divide-line/20">
+					{#each ai.audio.heard as h (h.cue)}
+						<li class="grid gap-1 py-1.5 sm:grid-cols-[3rem_1fr_1fr_1fr]">
+							<span class="text-xs text-muted">#{h.cue + 1}</span>
+							<span><span class="block text-xs text-muted">Heard</span><span class="whitespace-pre-line">{h.heard}</span></span>
+							<span><span class="block text-xs text-muted">After ✦ Correct</span><span class="whitespace-pre-line font-semibold">{h.corrected}</span>{#if h.why}<span class="block text-xs text-muted">{h.why}</span>{/if}</span>
+							<span><span class="block text-xs text-muted">{lang}</span><span class="whitespace-pre-line">{view.draft.cues[h.cue]?.text ?? ''}</span></span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if ai.audio.dropped.length}
+				<p class="mt-2 text-xs font-semibold">Dropped by ✦ Correct (not in the subtitle)</p>
+				<ul class="mt-1 text-xs">
+					{#each ai.audio.dropped as d (d.start)}<li><span class="text-muted">{clock(d.start)}</span> {d.text}</li>{/each}
+				</ul>
+			{/if}
+		</details>
 	{/if}
 
 	<div class="mt-4 grid gap-4 lg:grid-cols-[1fr_18rem]">
