@@ -1,6 +1,10 @@
 # #228 Preserve settings drafts and recover status
 
-**Storyboard** · [Proposed screens](storyboard.md), approval pending.
+**Storyboard** · [Approved screens](storyboard.md).
+
+## Clarifications
+
+The maintainer approved the combined storyboard for #224, #228 and #230 before UI implementation with “Approve all three UI storyboards”.
 
 1. An administrator editing several settings can save one without losing
    unrelated drafts. A failed save keeps the input. Each save shows local

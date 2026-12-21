@@ -6,7 +6,7 @@
 
 	let settings = $state<Setting[] | null>(null);
 	let error = $state<string | null>(null);
-	let saved = $state<string | null>(null);
+	let feedback = $state<{ key: string; message: string; state: 'saving' | 'ok' | 'failed' }>();
 
 	let token = $state('');
 	let logLevel = $state('info');
@@ -35,16 +35,17 @@
 	}
 
 	async function saveFanart(changes: Record<string, string | null>, label: string) {
-		await save(changes, label);
-		apiKey = '';
-		clientKey = '';
+		if (!await save(changes, label)) return;
+		if ('fanart_api_key' in changes) apiKey = '';
+		if ('fanart_client_key' in changes) clientKey = '';
+		fanartResult = null;
 	}
 
 	// OpenSubtitles.com (subtitle studio and Find subtitles).
 	let osValues = $state<Record<string, string>>({});
 	async function saveOS(changes: Record<string, string | null>, label: string) {
-		await save(changes, label);
-		osValues = {};
+		if (!await save(changes, label)) return;
+		for (const key of Object.keys(changes)) delete osValues[key];
 		osResult = null;
 	}
 	let osTesting = $state(false);
@@ -159,9 +160,9 @@
 
 	async function saveAI(changes: Record<string, string | null>, label: string) {
 		const reload = 'openrouter_api_key' in changes || 'openrouter_base_url' in changes;
-		await save(changes, label);
-		orKey = '';
-		syncAI();
+		if (!await save(changes, label)) return;
+		if ('openrouter_api_key' in changes) orKey = '';
+		if ('openrouter_base_url' in changes) baseURL = aiBaseURL?.value ?? '';
 		if (reload && find('openrouter_api_key')?.is_set) loadModels();
 		loadAIStatus();
 	}
@@ -190,10 +191,11 @@
 	function saveArtLangs() {
 		const changes = Object.fromEntries(artKinds.filter((k) => !find(k.key)?.read_only)
 			.map((k) => [k.key, normLangs(artLangs[k.key] ?? '') || null]));
-		save(changes, 'Artwork languages saved');
+		save(changes, 'Artwork languages saved', 'artwork');
 	}
 
 	async function load() {
+		error = null;
 		try {
 			settings = (await api<{ settings: Setting[] }>('GET', '/api/settings')).settings;
 			logLevel = settings.find((s) => s.key === 'log_level')?.value ?? 'info';
@@ -220,15 +222,20 @@
 		}
 	}
 
-	async function save(changes: Record<string, string | null>, label: string) {
-		error = null;
-		saved = null;
+	async function save(changes: Record<string, string | null>, label: string, key = Object.keys(changes)[0]) {
+		if (!key || feedback?.state === 'saving') return false;
+		feedback = { key, message: 'Saving…', state: 'saving' };
 		try {
 			settings = (await api<{ settings: Setting[] }>('PUT', '/api/settings', changes)).settings;
-			saved = label;
-			token = '';
+			feedback = { key, message: label + '.', state: 'ok' };
+			if ('tmdb_token' in changes) {
+				token = '';
+				testResult = null;
+			}
+			return true;
 		} catch (e) {
-			error = (e as Error).message;
+			feedback = { key, message: 'Couldn’t save. ' + (e as Error).message, state: 'failed' };
+			return false;
 		}
 	}
 
@@ -237,15 +244,31 @@
 	});
 </script>
 
+{#snippet outcome(key: string)}
+	{#if feedback?.key === key}
+		<p class="mt-2 text-sm {feedback.state === 'failed' ? 'text-danger' : feedback.state === 'ok' ? 'text-ok' : 'text-muted'}"
+			role={feedback.state === 'failed' ? 'alert' : 'status'}>{feedback.message}</p>
+	{/if}
+{/snippet}
+
 <svelte:head><title>Settings · Metadatarr</title></svelte:head>
 
 <h1 class="text-3xl font-bold">Settings</h1>
 
 {#if error}
-	<p class="mt-4 text-sm text-danger">{error}</p>
+	<p role="alert" class="mt-4 text-sm text-danger">{error}</p>
+	<button class="text-link underline" onclick={load}>Retry</button>
 {/if}
 
 {#if settings}
+	<nav aria-label="Settings sections" class="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm font-medium text-link underline">
+		<a href="#providers">Providers</a>
+		<a href="#preferences">Preferences</a>
+		<a href="#administration">Administration</a>
+	</nav>
+	<fieldset disabled={feedback?.state === 'saving'} class="min-w-0">
+	<legend class="sr-only">Application settings</legend>
+	<h2 id="providers" class="mt-8 text-2xl font-semibold">Providers</h2>
 	<section class="mt-8 max-w-2xl card-sticker p-5">
 		<h2 class="text-lg font-semibold">TMDB</h2>
 		<p class="mt-1 text-sm text-muted">
@@ -297,6 +320,7 @@
 			</div>
 		{/if}
 
+		{@render outcome('tmdb_token')}
 		{#if testResult}
 			<p class="mt-3 text-sm {testResult.ok ? 'text-ok' : 'text-danger'}">
 				{testResult.ok ? 'Token works.' : testResult.error}
@@ -334,6 +358,7 @@
 					{/if}
 				</div>
 			{/if}
+			{@render outcome(f.key)}
 		{/each}
 
 		<button class="mt-4 btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
@@ -379,6 +404,7 @@
 					{/if}
 				</div>
 			{/if}
+			{@render outcome(f.key)}
 		{/each}
 
 		<button class="mt-4 btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
@@ -429,6 +455,7 @@
 			onclick={testAI} disabled={aiTesting || (!orKey && !aiKey?.is_set)}>
 			{aiTesting ? 'Testing…' : orKey ? 'Test this key' : 'Test saved key'}
 		</button>
+		{@render outcome('openrouter_api_key')}
 		{#if aiResult}
 			<p class="mt-3 text-sm {aiResult.ok ? 'text-ok' : 'text-danger'}">
 				{aiResult.ok ? 'Key works.' : aiResult.error}
@@ -461,8 +488,10 @@
 			</div>
 			<p class="mt-1 text-xs text-muted">OpenRouter charges each web search on top of the model; more results cost more.</p>
 
-			<div class="mt-6 flex flex-wrap items-center gap-2">
-				<h3 class="font-semibold">AI models</h3>
+			{@render outcome(aiWeb?.read_only ? 'ai_web_max_results' : 'ai_web_search')}
+			<details class="mt-6">
+				<summary class="cursor-pointer font-semibold">AI models</summary>
+			<div class="flex flex-wrap items-center gap-2">
 				<button class="ml-auto rounded-xl px-2 py-1 text-xs text-link hover:bg-paper" disabled={refreshing}
 					onclick={() => loadModels(true)}>{refreshing ? 'Refreshing…' : 'Refresh list'}</button>
 			</div>
@@ -478,6 +507,7 @@
 				{#if st}
 					<ModelPicker setting={st} label={c.label} help={c.help} models={models[c.key]} emptyLabel={c.empty} emptyValue={c.emptyValue}
 						onsave={(v) => saveAI({ [c.setting]: v }, `${c.label} model saved`)} />
+					{@render outcome(c.setting)}
 					{@const rs = c.reasoning ? find(c.reasoning) : undefined}
 					{#if c.reasoning && rs}
 						<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
@@ -490,11 +520,14 @@
 								<button class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={!reasoning[rs.key] || reasoning[rs.key] === rs.value}
 									onclick={() => saveAI({ [rs.key]: reasoning[rs.key] }, `${c.label} reasoning saved`)}>Save</button>
 							{/if}
+							{@render outcome(rs.key)}
 							<span class="text-xs text-muted">Reasoning tokens are billed as output.</span>
 						</div>
 					{/if}
 				{/if}
 			{/each}
+
+			</details>
 
 			<h3 class="mt-8 font-semibold">Subtitle translation</h3>
 			<a href="/settings/presets" class="mt-2 flex items-center gap-3 rounded-xl border-[3px] border-line bg-card p-3 text-sm shadow-sticker-sm hover:-translate-y-0.5">
@@ -515,6 +548,7 @@
 							onclick={() => saveAI({ subtitle_ai_checks_min: String(checksMin) }, 'AI checks score saved')}>Save</button>
 					{/if}
 				</div>
+				{@render outcome('subtitle_ai_checks_min')}
 				<p class="mt-1 text-xs text-muted">Score = sync and the AI's confidence that the lines are the same (70 to 100). Below it, the file waits in Review.</p>
 			{/if}
 
@@ -546,10 +580,12 @@
 							onclick={() => saveAI({ openrouter_base_url: baseURL || null }, 'Endpoint saved')}>Save</button>
 					{/if}
 				</div>
+				{@render outcome('openrouter_base_url')}
 			</details>
 		{/if}
 	</section>
 
+	<h2 id="preferences" class="mt-8 text-2xl font-semibold">Preferences</h2>
 	{#if skipAudioSetting}
 		<section class="mt-6 max-w-2xl card-sticker p-5">
 			<h2 class="text-lg font-semibold">Subtitle studio</h2>
@@ -560,6 +596,7 @@
 					<span class="block text-xs text-muted">No need to look for subtitles when you can already hear the language. These videos leave the list's Needs attention filter and Find subtitles. They stay in the list under Ignored. Only videos that would need attention are skipped; a subtitle already in sync stays as it is. A video with several audio tracks counts if one of them is in that language.</span>
 					{#if skipAudioSetting.read_only}<span class="block text-xs text-muted">Set by {skipAudioSetting.env}.</span>{/if}</span>
 			</label>
+			{@render outcome('subtitle_skip_audio')}
 		</section>
 	{/if}
 
@@ -577,8 +614,12 @@
 			{/each}
 		</div>
 		<button class="mt-3 btn-sticker bg-card text-ink px-3 py-1.5 text-sm" onclick={saveArtLangs}>Save</button>
+		{@render outcome('artwork')}
 	</section>
 
+	<ChecksSettings />
+
+	<h2 id="administration" class="mt-8 text-2xl font-semibold">Administration</h2>
 	<PlexWebhook />
 
 	<section class="mt-6 max-w-2xl card-sticker p-5">
@@ -596,13 +637,9 @@
 					onclick={() => save({ log_level: logLevel }, 'Log level saved')}>Save</button>
 			{/if}
 		</div>
+		{@render outcome('log_level')}
 	</section>
-
-	{#if saved}
-		<p class="mt-4 text-sm text-ok">{saved}.</p>
-	{/if}
-
-	<ChecksSettings />
+	</fieldset>
 {:else if !error}
 	<p class="mt-6 text-muted">Loading…</p>
 {/if}
