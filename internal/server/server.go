@@ -93,6 +93,8 @@ type Server struct {
 	// checkRun is the ✦ AI check job (#157).
 	checkRun checkRunner
 	recheck  recheckQueue
+	// frame caches the slow parts of the status the UI polls (#260).
+	frame statusCache
 	// mux serves the API; batch actions replay its write routes.
 	mux      *http.ServeMux
 	opensubs *opensubtitles.Service
@@ -256,7 +258,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("GET /api/lab/runs", s.requireSession(s.handleLabRuns))
 	mux.HandleFunc("GET /api/lab/runs/{id}", s.requireSession(s.handleLabRunDetail))
 	mux.HandleFunc("GET /api/jobs", s.requireSession(s.handleJobs))
-	mux.HandleFunc("GET /api/jobs/active", s.requireSession(s.handleActiveJobs))
+	mux.HandleFunc("GET /api/status", s.requireSession(s.handleStatus))
 	mux.HandleFunc("GET /api/jobs/{id}", s.requireSession(s.handleJob))
 	mux.HandleFunc("GET /api/jobs/batch/{batch}", s.requireSession(s.handleJobGroup))
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.requireSession(s.handleCancelJob))

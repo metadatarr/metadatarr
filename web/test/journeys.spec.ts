@@ -13,7 +13,7 @@ const test = base.extend({
 			if (url.origin === baseURL && req.method() === 'GET') {
 				switch (url.pathname) {
 					case '/api/version': return route.fulfill({ json: { version: 'dev' } });
-					case '/api/jobs/active': return route.fulfill({ json: { running: 0 } });
+					case '/api/status': return route.fulfill({ json: { running: 0, review: 0, spent_month: 0, balance: null, scan: null, libraries: [] } });
 					case '/api/auth/me': return route.fulfill({ json: { authenticated: true, setup_required: false } });
 				}
 				if (!url.pathname.startsWith('/api/')) return route.continue();
@@ -160,4 +160,40 @@ test('a failed scan poll keeps progress and recovers without another start', asy
 	await expect(page.getByRole('button', { name: 'Scan all' })).toBeDisabled();
 	await expect(page.getByText('2 / 3', { exact: true })).toBeVisible({ timeout: 10000 });
 	await expect(page.getByRole('button', { name: 'Refresh status' })).toHaveCount(0);
+});
+
+test('a long list keeps its place on Back, inside the frame', async ({ page }) => {
+	const library: Library = { key: '7', title: 'Family films', type: 'movie', language: 'en', scanned_at: '2026-01-02T00:00:00Z', counts: { movie: 60 } };
+	await page.route('/api/status', (r) => r.fulfill({ json: {
+		running: 2, review: 3, spent_month: 0.5, balance: 7.5, scan: null, libraries: [{ key: '7', title: library.title, type: 'movie', count: 60 }]
+	} }));
+	await page.route('/api/libraries', (r) => r.fulfill({ json: { libraries: [library] } }));
+	await page.route('/api/libraries/7/summary', (r) => r.fulfill({ json: { summary: {
+		library_language: 'en', target_language: '', effective_language: 'en', links: {}, average_score: 50, scored: 60, failing: {}, types: {}
+	} } }));
+	await page.route('/api/checks', (r) => r.fulfill({ json: { checks: [] } }));
+	await page.route('/api/items?*', async (r) => {
+		await new Promise((done) => setTimeout(done, 200)); // slower than the page itself
+		return r.fulfill({ json: { total: 60, items: Array.from({ length: 60 }, (_, i) => ({
+			rating_key: String(i), type: 'movie', title: `Film ${i}`, year: 2000, library_key: '7', scanned_at: '', score: 50, failing: [], results: {},
+			link: { status: 'pending', source: '' }
+		})) } });
+	});
+	await page.route('/api/items/*/image/**', (r) => r.fulfill({ status: 404, body: '' }));
+	await page.route('/api/jobs*', (r) => r.fulfill({ json: { jobs: [], others: [], plans: [], running: 2, spent_month: 0.5, balance: 7.5 } }));
+
+	await page.goto('/libraries/7');
+	const nav = page.getByRole('navigation', { name: 'Main', exact: true });
+	await expect(nav.getByRole('link', { name: /Review/ })).toContainText('3');
+	await expect(page.getByText('Film 59').filter({ visible: true })).toBeVisible();
+	const scroller = page.locator('[data-scroll]');
+	await scroller.evaluate((e) => e.scrollTo(0, 900));
+	await nav.getByRole('link', { name: /Jobs/ }).click();
+	await expect(page.getByRole('heading', { name: 'Jobs', exact: true })).toBeVisible();
+	expect(await scroller.evaluate((e) => e.scrollTop)).toBe(0);
+	await page.goBack();
+	await expect(page.getByText('Film 59').filter({ visible: true })).toBeVisible();
+	await expect.poll(() => scroller.evaluate((e) => e.scrollTop)).toBe(900);
+	// The frame never scrolls sideways.
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 });

@@ -53,7 +53,7 @@ export function episodeCost(p: AIPreset): number | undefined {
 }
 
 // A colour per preset, by its place in the list (the storyboard's blue, yellow, purple, …).
-const tints = ['bg-sky/40', 'bg-sun/40', 'bg-cherry/25', 'bg-grass/30'];
+const tints = ['bg-run-soft', 'bg-warn-soft', 'bg-danger-soft', 'bg-ok-soft'];
 export function presetTint(presets: AIPreset[], id: number): string {
 	const i = presets.findIndex((p) => p.id === id);
 	return tints[(i < 0 ? 0 : i) % tints.length];

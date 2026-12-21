@@ -1,7 +1,7 @@
 <script lang="ts">
+	import Screen from '#lib/components/Screen.svelte';
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
-	import BackLink from '#lib/components/BackLink.svelte';
 	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
 	import OpenRouterCalls from '#lib/components/OpenRouterCalls.svelte';
 	import TranslatePlan from '#lib/components/TranslatePlan.svelte';
@@ -82,7 +82,7 @@
 		for (const j of jobs ?? []) if (j.preset) m.set(j.preset, (m.get(j.preset) ?? 0) + 1);
 		return [...m.entries()];
 	});
-	const tints = ['bg-sky/40', 'bg-sun/40', 'bg-cherry/25', 'bg-grass/30'];
+	const tints = ['bg-run-soft', 'bg-warn-soft', 'bg-danger-soft', 'bg-ok-soft'];
 	const tint = (name: string) => tints[Math.max(0, presetCounts.findIndex(([n]) => n === name)) % tints.length];
 	function values(j: AIJob): string {
 		const parts = (['prepare', 'translate', 'review', 'escalate'] as const)
@@ -102,10 +102,10 @@
 
 <svelte:head><title>✦ AI translation · Jobs · Metadatarr</title></svelte:head>
 
-<BackLink href="/jobs" label="Jobs" />
+<Screen title="✦ AI translation{planned ? ' · plan' : jobs?.length ? ` #${jobs[0].id}` : ''}" back={{ href: '/jobs', label: 'Jobs' }} sub={!planned && jobs?.length ? `${n} items` : ''} wide>
+{#snippet meta()}{#if !planned && jobs?.length}<span class="badge-sticker rounded-full px-3 py-0.5 text-sm font-semibold {running ? 'bg-sky' : review ? 'bg-wait' : failed ? 'bg-cherry' : 'bg-grass'}">{status}</span>{/if}{/snippet}
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
 {#if planned}
-	<h1 class="mt-2 text-3xl font-bold">✦ AI translation · plan</h1>
 	<p class="mt-1 text-sm text-muted">Priced by the server in the background: you can leave this page. Nothing is sent to the AI or written to Plex before Start.</p>
 	<JobSteps steps={[{ label: 'Plan', note: 'models and cost', state: 'running' }, { label: 'Translate', note: 'not started', state: 'waiting' },
 		{ label: '✦ AI checks', note: 'not started', state: 'waiting' }, { label: 'Write / Review', note: 'not started', state: 'waiting' }]} />
@@ -117,10 +117,6 @@
 {:else if !jobs.length}
 	<p class="mt-6 card-sticker p-6">This job has no translation (any more). <a href="/jobs" class="underline">All jobs</a></p>
 {:else}
-	<div class="mt-2 flex flex-wrap items-center gap-3">
-		<h1 class="text-3xl font-bold">#{jobs[0].id} ✦ AI translation · {n} items</h1>
-		<span class="badge-sticker rounded-full px-3 py-0.5 text-sm font-semibold {running ? 'bg-sky' : review ? 'bg-sun' : failed ? 'bg-cherry' : 'bg-grass'}">{status}</span>
-	</div>
 	<p class="mt-1 text-sm text-muted">{jobs[0].lang.toUpperCase()} · started {new Date(jobs[0].created_at).toLocaleString()}{#if running && calls}{' '}· running {duration(jobs[0].created_at, calls.now)}{/if} · {usd(cost)} so far of ~{usd(estimated)} estimated</p>
 	{#if presetCounts.length}
 		<p class="mt-2 flex flex-wrap items-center gap-2 text-sm"><span>Presets:</span>
@@ -135,7 +131,7 @@
 			</thead>
 			<tbody>
 				{#each jobs as j (j.id)}
-					<tr class="border-t border-line/20">
+					<tr class="border-t border-line">
 						<td class="p-2"><a href={subtitlesHref(j.rating_key, j.lang, j.outcome === 'in_review' ? j.draft_id : undefined)} class="font-semibold hover:underline">{j.title || j.rating_key}</a></td>
 						<td>{#if j.preset}<button type="button" class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {tint(j.preset)}"
 							title="Show the values it ran with" onclick={() => (shownPreset = shownPreset?.id === j.id ? null : j)}>{j.preset}</button>{/if}</td>
@@ -160,3 +156,4 @@
 			<a href="/subtitles/review" class="btn-sticker px-4 py-1.5 font-semibold">Review the {review} waiting</a></p>
 	{/if}
 {/if}
+</Screen>

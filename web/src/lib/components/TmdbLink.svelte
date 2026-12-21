@@ -8,7 +8,7 @@
 </script>
 
 <a {href} target="_blank" rel="noopener" title="Open in TMDB" aria-label="Open in TMDB" onclick={(e) => e.stopPropagation()}
-	class="inline-flex h-6 shrink-0 items-center rounded-lg border-2 border-line bg-[#0d253f] px-2 hover:brightness-125">
+	class="inline-flex h-6 shrink-0 items-center rounded-lg border border-line bg-[#0d253f] px-2 hover:brightness-125">
 	<svg viewBox="0 0 70 20" class="h-3" aria-hidden="true">
 		<defs>
 			<linearGradient id={gid} x1="0" x2="1">

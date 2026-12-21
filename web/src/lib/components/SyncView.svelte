@@ -216,10 +216,10 @@
 		<span class="text-muted">{span === 0 ? 'whole film' : `${clock(start)} – ${clock(start + shown)}`}</span>
 		<span class="text-xs text-muted">drag across the film or the lines to zoom in · double-click to zoom out</span>
 		<span class="ml-auto flex gap-1">
-			<button type="button" class="btn-sticker px-2 py-0.5" onclick={() => pan(-0.5)} aria-label="Move left">◀</button>
-			<button type="button" class="btn-sticker px-2 py-0.5" onclick={() => zoom(0.5)} aria-label="Zoom in">＋</button>
-			<button type="button" class="btn-sticker px-2 py-0.5" onclick={() => zoom(2)} aria-label="Zoom out">－</button>
-			<button type="button" class="btn-sticker px-2 py-0.5" onclick={() => pan(0.5)} aria-label="Move right">▶</button>
+			<button type="button" class="btn-sticker bg-card px-2 py-0.5" onclick={() => pan(-0.5)} aria-label="Move left">◀</button>
+			<button type="button" class="btn-sticker bg-card px-2 py-0.5" onclick={() => zoom(0.5)} aria-label="Zoom in">＋</button>
+			<button type="button" class="btn-sticker bg-card px-2 py-0.5" onclick={() => zoom(2)} aria-label="Zoom out">－</button>
+			<button type="button" class="btn-sticker bg-card px-2 py-0.5" onclick={() => pan(0.5)} aria-label="Move right">▶</button>
 			<button type="button" class="btn-sticker bg-card text-ink px-2 py-0.5" onclick={() => ((span = 0), (view0 = 0))}>Whole film</button>
 		</span>
 	</div>

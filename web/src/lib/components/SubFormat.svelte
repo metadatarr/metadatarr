@@ -8,6 +8,6 @@
 </script>
 
 {#if codec}
-	<span class="rounded border px-1 font-mono text-[10px] leading-4 {image ? 'border-sun bg-sun/20 text-ink' : 'border-line/60'}"
+	<span class="rounded border px-1 font-mono text-[10px] leading-4 {image ? 'border-sun bg-warn-soft text-ink' : 'border-line'}"
 		title={image ? 'PGS image subtitle: used for its timing only (no text)' : `${name} text subtitle`}>{name}</span>
 {/if}

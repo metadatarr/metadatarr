@@ -444,7 +444,7 @@
 			<summary class="cursor-pointer font-semibold">✦ From the audio · {ai.audio.heard.length} lines changed by ✦ Correct{ai.audio.dropped.length ? `, ${ai.audio.dropped.length} dropped` : ''} · timing {ai.audio.timing} %</summary>
 			<p class="mt-1 text-xs text-muted">Heard by {ai.audio.listen_model.split('/').at(-1)} in {langName(ai.audio.lang)}, then corrected from the work's names and context. {ai.audio.flags.length} lines were doubted by the speech checks.</p>
 			{#if ai.audio.heard.length}
-				<ul class="mt-2 divide-y divide-line/20">
+				<ul class="mt-2 divide-y divide-line">
 					{#each ai.audio.heard as h (h.cue)}
 						<li class="grid gap-1 py-1.5 sm:grid-cols-[3rem_1fr_1fr_1fr]">
 							<span class="text-xs text-muted">#{h.cue + 1}</span>
@@ -466,7 +466,7 @@
 
 	<div class="mt-4 grid gap-4 lg:grid-cols-[1fr_18rem]">
 		<section class="card-sticker min-w-0 p-0">
-			<div class="flex flex-wrap items-center gap-2 border-b-2 border-line p-3" role="tablist" aria-label="Lines">
+			<div class="flex flex-wrap items-center gap-2 border-b border-line p-3" role="tablist" aria-label="Lines">
 				<button role="tab" aria-selected={tab === 'doubt'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'doubt')}>
 					{isAI ? 'Flagged and fixed' : fixRan ? 'Still doubtful' : 'Doubtful'} {doubtful}</button>
 				{#if fixRan}
@@ -480,7 +480,7 @@
 				<button role="tab" aria-selected={tab === 'all'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'all')}>
 					Whole file · reference vs {lang} {view.draft.cues.length}</button>
 				<span class="flex-1"></span>
-				<input bind:value={find} type="search" placeholder="Find a line" aria-label="Find a line" class="w-48 rounded-lg border-2 border-line bg-card px-2 py-0.5 text-sm" />
+				<input bind:value={find} type="search" placeholder="Find a line" aria-label="Find a line" class="w-48 rounded-lg border border-line bg-card px-2 py-0.5 text-sm" />
 			</div>
 			<div class="max-h-[calc(100vh-9rem)] min-h-[60vh] overflow-y-auto">
 				<table class="w-full text-sm">
@@ -490,13 +490,13 @@
 					<tbody>
 						{#each found as l, k (`${l.cue}-${l.t}-${k}`)}
 							<tr id={l.cue >= 0 ? `line-${l.cue}` : undefined} onclick={() => l.cue >= 0 && (selected = l.cue)}
-								class="border-t border-line/15 align-top max-sm:grid max-sm:grid-cols-[4.5rem_minmax(0,1fr)] {selected === l.cue && l.cue >= 0 ? 'outline-2 outline-ink' : ''}
-								{l.kind === 'fixed' ? 'bg-sky/20' : l.kind === 'flagged' ? 'bg-cherry/15' : l.kind === 'doubt' ? 'bg-cherry/10' : ''}">
+								class="border-t border-line align-top max-sm:grid max-sm:grid-cols-[4.5rem_minmax(0,1fr)] {selected === l.cue && l.cue >= 0 ? 'outline-2 outline-ink' : ''}
+								{l.kind === 'fixed' ? 'bg-run-soft' : l.kind === 'flagged' ? 'bg-cherry/15' : l.kind === 'doubt' ? 'bg-cherry/10' : ''}">
 								<td class="p-2 font-mono text-xs text-muted">{clock(l.t)}</td>
 								<td class="p-2 whitespace-pre-line"><span class="block text-xs text-muted sm:hidden">Reference</span>{l.ref}</td>
 								<td class="p-2 whitespace-pre-line max-sm:col-span-2 max-sm:pt-0"><span class="block text-xs text-muted sm:hidden">{lang}{isAI ? ' (AI)' : ''}</span>
 									{#if isAI && l.cue >= 0}
-										<textarea class="w-full resize-y rounded border border-line/30 bg-transparent p-1" rows={Math.max(1, l.sub.split('\n').length)}
+										<textarea class="w-full resize-y rounded border border-line bg-transparent p-1" rows={Math.max(1, l.sub.split('\n').length)}
 											value={l.sub} aria-label="Line at {clock(l.t)}" onchange={(e) => edit(l.cue, (e.currentTarget as HTMLTextAreaElement).value)}></textarea>
 									{:else}{l.sub || '—'}{/if}
 								</td>
@@ -551,7 +551,7 @@
 				{/if}
 				<button type="button" class="btn-sticker bg-card px-4 py-2 text-ink" disabled={!!busy} onclick={() => (confirmReject = true)}>Reject…</button>
 				{#if poor}
-					<button type="button" class="rounded-xl border-2 border-dashed border-line px-4 py-2 text-sm" disabled={!!busy} onclick={() => validate(true)}>Validate anyway · write to Plex</button>
+					<button type="button" class="rounded-xl border border-dashed border-line px-4 py-2 text-sm" disabled={!!busy} onclick={() => validate(true)}>Validate anyway · write to Plex</button>
 				{/if}
 			{:else}
 				{#if selected !== null && view.draft.cues[selected]}

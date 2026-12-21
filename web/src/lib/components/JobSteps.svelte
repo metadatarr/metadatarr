@@ -11,7 +11,7 @@
 
 <ol class="mt-4 grid gap-2 sm:auto-cols-fr sm:grid-flow-col" aria-label="Steps">
 	{#each steps as s, i (i)}
-		<li class="rounded-xl border-[3px] border-line px-3 py-2 {fill[s.state]}" aria-current={s.state === 'running' || s.state === 'slow' ? 'step' : undefined}>
+		<li class="rounded-xl border border-line px-3 py-2 {fill[s.state]}" aria-current={s.state === 'running' || s.state === 'slow' ? 'step' : undefined}>
 			<b class="block">{i + 1} {s.label}</b>
 			<span class="text-sm">{s.note}</span>
 		</li>

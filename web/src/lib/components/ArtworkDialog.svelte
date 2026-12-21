@@ -298,7 +298,7 @@
 <dialog bind:this={dialog} aria-labelledby="art-title" {onclose}
 	onclick={(e) => e.target === dialog && !logoBusy && dialog?.close()}
 	class="m-auto max-h-[calc(100vh-2rem)] flex-col open:flex w-[min(64rem,calc(100vw-2rem))] card-sticker bg-paper p-0 text-ink backdrop:bg-night/60">
-	<div class="sticky top-0 z-10 flex items-center gap-3 border-b-3 border-line bg-sun px-4 py-2 text-on-fill">
+	<div class="sticky top-0 z-10 flex items-center gap-3 border-b border-line bg-card px-4 py-2 text-ink">
 		<h2 id="art-title" class="text-lg font-semibold">{art.label}</h2>
 		<button class="ml-auto btn-sticker bg-card px-2.5 py-0.5 text-ink" aria-label="Close" onclick={() => dialog?.close()}>✕</button>
 	</div>
@@ -363,7 +363,7 @@
 						<button class="rounded-lg px-2 py-1 text-danger hover:bg-card" onclick={() => deleteAILogo(l)}>Delete</button>
 					{/if}
 					{#if selected.body}
-						<button class="btn-sticker bg-grass px-3 py-1" disabled={busy} onclick={() => apply(selected)}>Use in Plex</button>
+						<button class="btn-sticker px-3 py-1" disabled={busy} onclick={() => apply(selected)}>Use in Plex</button>
 					{/if}
 				</span>
 			</div>
@@ -376,7 +376,7 @@
 				</p>
 			{/if}
 		{:else}
-			<p class="rounded-xl border-2 border-dashed border-line p-6 text-center text-sm text-muted">
+			<p class="rounded-xl border border-dashed border-line p-6 text-center text-sm text-muted">
 				{art.has ? 'In Plex, rescan to preview.' : 'Missing in Plex.'}
 				{art.plexKind === 'square' ? ' TMDB has no square image.' : !item.tmdb ? ' Link the item to TMDB to see candidates.' : ''}
 			</p>
@@ -384,7 +384,7 @@
 		{#if writeError}<p class="text-sm text-danger" role="alert">{writeError}</p>{/if}
 	</div>
 
-	<div class="min-h-0 flex-1 space-y-3 overflow-y-auto border-t-3 border-line p-4 pt-3">
+	<div class="min-h-0 flex-1 space-y-3 overflow-y-auto border-t border-line p-4 pt-3">
 		{#if groups.length}
 			<div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Providers">
 				{#each groups as g (g.id)}
@@ -413,7 +413,7 @@
 							<button data-cand={c.id} class="group relative block w-full cursor-zoom-in" aria-pressed={c.id === selected?.id} title="View full size" onclick={() => zoom(c)}>
 								{@render zoomIcon('right-1.5 top-1.5 size-7')}
 								<img use:lazy={c.thumb} alt="{sourceName[c.source]} {label}" style={isLogo && logoBg === 'checker' ? checker : undefined}
-									class="{art.box} w-full rounded border-3 object-contain {thumbBg}
+									class="{art.box} w-full rounded border object-contain {thumbBg}
 										{c.id === selected?.id ? 'border-sun' : c.mark ? 'border-ok' : c.ai ? 'border-dashed border-link' : 'border-line'}" />
 							</button>
 							<div class="mt-1 text-xs text-muted">
@@ -435,7 +435,7 @@
 		{/if}
 
 		{#if tab?.id === 'ai'}
-			<div class="rounded-xl border-2 border-dashed border-link p-3 text-sm">
+			<div class="rounded-xl border border-dashed border-link p-3 text-sm">
 				<h3 class="font-medium">✨ New logo with AI</h3>
 				<p class="mt-0.5 text-xs text-muted">
 					Select a logo in another tab to upscale it or make a {lang} version. Made by AI: compare with the reference before using one, an image model can change letters or details.
@@ -456,7 +456,7 @@
 					<p class="mt-2 text-xs text-danger" role="alert">✨ {logoError}</p>
 					{#if logoPreview}
 						<figure class="mt-1">
-							<img src={logoPreview} alt="What the model returned" class="max-h-40 max-w-full rounded border-2 border-dashed border-danger" />
+							<img src={logoPreview} alt="What the model returned" class="max-h-40 max-w-full rounded border border-dashed border-danger" />
 							<figcaption class="text-xs text-muted">What the model returned (not saved).</figcaption>
 						</figure>
 					{/if}

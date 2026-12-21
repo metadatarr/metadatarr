@@ -435,8 +435,23 @@ others, but the UI shows a failure as ⚠ rather than ✗.
 
 ### Navigation
 
-- The main links wrap on small screens. Keyboard users can skip to the main
-  content. A question mark on Jobs means the count is temporarily unavailable.
+- The app looks like a desktop application (#257) and fills the window; the
+  content scrolls, not the page. On a computer: a side menu that collapses
+  (Overview, Library, Review with what waits, Jobs with what runs, Settings,
+  then the libraries), a top bar with the page's title and actions, and a
+  status bar (what is listed, last scan, running jobs, OpenRouter balance,
+  spend this month). Under 768 px: the title on top and five bottom tabs.
+- The menu and the status bar read `GET /api/status` (`running`, `review`,
+  `spent_month`, `balance`, `scan`, `libraries`) on each page change and every
+  15 s while the tab is visible. The balance is read from OpenRouter at most
+  every 5 minutes. A question mark on Jobs means the count is unavailable.
+- Review counts the subtitle drafts waiting, plus the metadata batch when it
+  is ready to be written. Until they become one list, Library shows Subtitles
+  and Missing logos as two tabs.
+- Color is status only: green good, orange needs work, red missing or failed,
+  blue running, violet waiting for review, grey neutral. Amber is for the main
+  button, ticks and links. Both themes meet WCAG AA contrast; Settings holds
+  the theme, else the system's is used. Keyboard users can skip to the content.
 - Settings has links to Providers, Preferences and Administration. AI models
   expand on demand. Save feedback appears at the affected setting. Unrelated
   edits survive a save and failed requests leave the draft available for retry.
@@ -445,7 +460,7 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   Neither retry path starts a new scan. Scan buttons stay disabled while
   status is unknown or a scan is in progress.
 
-- Every page below the top level has one "← …" button, named after the page
+- Every page below the top level has one back button, named (tooltip, screen reader) after the page
   you came from in this tab (e.g. "← Movies", "← Subtitle studio") and going
   back with `history.back()`, so that page returns as it was (filters, page,
   scroll). The in-app history of the tab is kept in `sessionStorage`
@@ -1459,7 +1474,7 @@ the source of an **AI translation** (#20).
 ### Jobs (#40)
 
 A page in the nav bar, **Jobs** (`/jobs`), with a badge counting the
-running jobs (`GET /api/jobs/active` → `{"running"}`, polled every 15 s).
+running jobs (`running` of `GET /api/status`, see Navigation).
 **One row per job, never per file** (#157, storyboard 10d–10e): a job is one
 of four kinds, each with its own steps, shown as boxes on its page and listed
 by the plan sheet that starts it: a **metadata batch** (Prepare, reads only ·

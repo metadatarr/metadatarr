@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Mascot from '#lib/components/Mascot.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import { api, ApiError } from '#lib/api.ts';
 	import { refreshSession } from '#lib/session.svelte.ts';
 
@@ -45,7 +45,7 @@
 </script>
 
 <div class="mx-auto mt-16 max-w-md card-sticker p-8 text-center">
-	<Mascot class="mx-auto mb-3 h-16 w-16" />
+	<Icon name="brand" size={44} class="mx-auto mb-3 text-link" />
 	<h1 class="text-2xl font-bold">Welcome to Metadatarr</h1>
 	<p class="mt-3 text-sm text-muted">
 		{#if setupRequired}

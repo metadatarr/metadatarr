@@ -40,9 +40,9 @@
 	};
 	const tone: Record<SubtitleBatchResult['outcome'], string> = {
 		not_tried: 'bg-paper text-ink',
-		failed: 'bg-cherry/30 text-ink',
-		tried: 'bg-cherry/30 text-ink',
-		rejected: 'bg-cherry/30 text-ink',
+		failed: 'bg-danger-soft text-ink',
+		tried: 'bg-danger-soft text-ink',
+		rejected: 'bg-danger-soft text-ink',
 		best: 'bg-grass',
 		kept: 'bg-grass',
 		written: 'bg-grass'
@@ -50,16 +50,16 @@
 	const tryHref = (r: SubtitleBatchResult) => subtitlesHref(item.rating_key, item.lang, undefined, { try: `${r.source}:${r.id}` });
 </script>
 
-<div class="mt-2 border-t-2 border-dashed border-line/30 pt-2">
+<div class="mt-2 border-t border-dashed border-line pt-2">
 	{#if error}<p class="text-danger" role="alert">{error}</p>
 	{:else if !results}<p class="text-muted">Loading the results…</p>
 	{:else if !results.length}<p class="text-muted">No search result{item.searched ? ` (${item.searched})` : ''}.</p>
 	{:else}
 		<div class="flex flex-wrap gap-2 text-xs" role="group" aria-label="Show results">
-			<button type="button" class="badge-sticker rounded-full px-2 py-0.5 {filter === 'all' ? 'bg-sun font-semibold text-on-fill' : 'bg-card'}" aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>All {results.length}</button>
-			<button type="button" class="badge-sticker rounded-full px-2 py-0.5 {filter === 'tried' ? 'bg-sun font-semibold text-on-fill' : 'bg-card'}" aria-pressed={filter === 'tried'} onclick={() => (filter = 'tried')}>Tried {tried.length}</button>
+			<button type="button" class="badge-sticker rounded-full px-2 py-0.5 {filter === 'all' ? 'bg-select font-semibold' : 'bg-card'}" aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>All {results.length}</button>
+			<button type="button" class="badge-sticker rounded-full px-2 py-0.5 {filter === 'tried' ? 'bg-select font-semibold' : 'bg-card'}" aria-pressed={filter === 'tried'} onclick={() => (filter = 'tried')}>Tried {tried.length}</button>
 			{#each kinds as k (k)}
-				<button type="button" class="badge-sticker rounded-full px-2 py-0.5 {filter === k ? 'bg-sun font-semibold text-on-fill' : 'bg-card'}" aria-pressed={filter === k} onclick={() => (filter = k)}>
+				<button type="button" class="badge-sticker rounded-full px-2 py-0.5 {filter === k ? 'bg-select font-semibold' : 'bg-card'}" aria-pressed={filter === k} onclick={() => (filter = k)}>
 					Not tried: {k} {results.filter((r) => r.outcome === 'not_tried' && kind(r) === k).length}
 				</button>
 			{/each}
@@ -69,7 +69,7 @@
 				<thead class="text-muted"><tr><th class="py-1 pr-2">Release</th><th class="pr-2">Source</th><th class="pr-2">What happened</th><th class="pr-2">Why</th><th></th></tr></thead>
 				<tbody>
 					{#each visible as r (r.source + r.id)}
-						<tr class="border-t border-line/20">
+						<tr class="border-t border-line">
 							<td class="max-w-[24rem] truncate py-1 pr-2 font-mono" title={r.release}>{r.release || '—'}</td>
 							<td class="pr-2 whitespace-nowrap">{r.source === 'plex' ? 'Plex' : 'OpenSubtitles.com'}</td>
 							<td class="pr-2"><span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 font-semibold {tone[r.outcome]}">{label[r.outcome]}{r.score && r.outcome !== 'not_tried' && r.outcome !== 'failed' ? ` · ${r.score} %` : ''}</span></td>

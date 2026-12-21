@@ -82,7 +82,7 @@
 					<th class="pb-2 font-normal">Weight</th>
 				</tr>
 			</thead>
-			<tbody class="divide-y-2 divide-line">
+			<tbody class="divide-y divide-line">
 				{#each checks as c (c.id)}
 					<tr class="align-top">
 						<td class="py-2 pr-3">

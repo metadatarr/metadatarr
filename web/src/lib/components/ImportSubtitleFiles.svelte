@@ -136,7 +136,7 @@
 		(view?.translate_items ?? []).map((x) => ({ rating_key: x.rating_key, lang: x.lang, state: 'missing' as const, label: `${scopeTitle || view?.show_title} ${x.label}` }))
 	);
 	const rowClass = (s: Row['status']) =>
-		s === 'conflict' || s === 'unreadable' ? 'bg-cherry/20' : s === 'held' || s === 'unmatched' ? 'bg-sun/25' : s === 'skipped' ? 'opacity-60' : '';
+		s === 'conflict' || s === 'unreadable' ? 'bg-danger-soft' : s === 'held' || s === 'unmatched' ? 'bg-warn-soft' : s === 'skipped' ? 'opacity-60' : '';
 </script>
 
 {#if plan}
@@ -152,11 +152,11 @@
 	{#if !view && !importId}
 		<!-- 20a: choose the files -->
 		<p class="mt-2 text-sm text-muted">Choose the subtitle files of {scopeTitle || 'the season'}: several files, a folder or one .zip (.srt, .ass, .ssa, .vtt, up to 200 files and 30 MB). Nothing is sent to Plex yet.</p>
-		<div role="presentation" class="mt-3 rounded-2xl border-2 border-dashed border-line p-6 text-center {over ? 'bg-sun/30' : 'bg-paper'}"
+		<div role="presentation" class="mt-3 rounded-2xl border border-dashed border-line p-6 text-center {over ? 'bg-warn-soft' : 'bg-paper'}"
 			ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={drop}>
 			<p class="font-semibold">Drop the files or the folder here</p>
 			<div class="mt-3 flex flex-wrap justify-center gap-2">
-				<label class="btn-sticker cursor-pointer bg-sun px-3 py-1.5 text-ink">Choose files…
+				<label class="btn-sticker cursor-pointer px-3 py-1.5 text-ink">Choose files…
 					<input type="file" multiple accept=".srt,.ass,.ssa,.vtt,.zip" class="sr-only" onchange={pickFiles} />
 				</label>
 				<label class="btn-sticker cursor-pointer bg-card px-3 py-1.5 text-ink">Choose a folder…
@@ -171,29 +171,29 @@
 		<!-- 20b–20e: the preview -->
 		<div class="mt-3 flex flex-wrap items-end gap-3 text-sm">
 			<label class="flex flex-col gap-0.5 font-semibold">Match by
-				<select class="rounded-lg border-2 border-line bg-card px-2 py-1 font-normal" value={view.numbering} onchange={(e) => patch({ numbering: e.currentTarget.value })}>
+				<select class="rounded-lg border border-line bg-card px-2 py-1 font-normal" value={view.numbering} onchange={(e) => patch({ numbering: e.currentTarget.value })}>
 					{#each numberings as n (n.v)}<option value={n.v}>{n.l}</option>{/each}
 				</select>
 			</label>
 			<label class="flex flex-col gap-0.5 font-semibold">Language of the files
-				<select class="rounded-lg border-2 border-line bg-card px-2 py-1 font-normal" value={view.language} onchange={(e) => patch({ language: e.currentTarget.value })}>
+				<select class="rounded-lg border border-line bg-card px-2 py-1 font-normal" value={view.language} onchange={(e) => patch({ language: e.currentTarget.value })}>
 					<option value="">{view.detected_lang ? `${langName(view.detected_lang)} · detected in ${view.detected_in} of ${view.files}` : 'Detect for each file'}</option>
 					{#each langs as l (l)}<option value={l}>{flag(l)} {langName(l)}</option>{/each}
 				</select>
 			</label>
 			<span class="ml-auto text-muted">{view.files} file{view.files === 1 ? '' : 's'}{view.ignored ? ` · ${view.ignored} other file${view.ignored === 1 ? '' : 's'} left out` : ''}</span>
 		</div>
-		<div class="mt-3 max-h-[55vh] overflow-auto rounded-xl border-2 border-line">
+		<div class="mt-3 max-h-[55vh] overflow-auto rounded-xl border border-line">
 			<table class="w-full text-left text-sm">
 				<thead class="sticky top-0 bg-card text-xs text-muted"><tr><th class="p-2">File</th><th class="p-2">Episode</th><th class="p-2">Language</th><th class="p-2">Checks</th><th class="p-2">What to do</th></tr></thead>
 				<tbody>
 					{#each view.rows as r (r.id)}
-						<tr class="border-t border-line/30 align-top {rowClass(r.status)}">
+						<tr class="border-t border-line align-top {rowClass(r.status)}">
 							<td class="max-w-56 p-2"><span class="block truncate font-mono text-xs" title={r.name}>{r.name}</span><span class="text-xs text-muted">{r.cues} lines</span></td>
 							<td class="p-2">
 								{#if r.status === 'unreadable'}<span class="text-danger">{r.reason}</span>
 								{:else}
-									<select class="max-w-48 rounded-lg border-2 border-line bg-card px-1 py-0.5" aria-label="Episode of {r.name}" value={r.status === 'skipped' && !r.episode ? 'skip' : r.episode}
+									<select class="max-w-48 rounded-lg border border-line bg-card px-1 py-0.5" aria-label="Episode of {r.name}" value={r.status === 'skipped' && !r.episode ? 'skip' : r.episode}
 										onchange={(e) => row(r.id, { episode: e.currentTarget.value })}>
 										<option value="">— not matched —</option>
 										{#each view.episodes as ep (ep.key)}<option value={ep.key}>{ep.code} {ep.title}</option>{/each}
@@ -203,7 +203,7 @@
 								{/if}
 							</td>
 							<td class="p-2">
-								<select class="rounded-lg border-2 border-line bg-card px-1 py-0.5" aria-label="Language of {r.name}" value={r.lang} onchange={(e) => row(r.id, { lang: e.currentTarget.value })}>
+								<select class="rounded-lg border border-line bg-card px-1 py-0.5" aria-label="Language of {r.name}" value={r.lang} onchange={(e) => row(r.id, { lang: e.currentTarget.value })}>
 									<option value="">?</option>
 									{#each langs as l (l)}<option value={l}>{flag(l)} {langName(l)}</option>{/each}
 								</select>
@@ -219,7 +219,7 @@
 							<td class="p-2 text-xs">
 								{#if r.existing.length}<span class="mb-0.5 block text-muted">has {langName(r.lang)} already: {r.existing.map((t) => `${t.kind === 'embedded' ? 'Embedded' : 'External'} · ${t.codec.toUpperCase()}`).join(', ')}</span>{/if}
 								{#if r.actions.length}
-									<select class="rounded-lg border-2 border-line bg-card px-1 py-0.5" aria-label="Action for {r.name}" value={r.action} onchange={(e) => row(r.id, { action: e.currentTarget.value })}>
+									<select class="rounded-lg border border-line bg-card px-1 py-0.5" aria-label="Action for {r.name}" value={r.action} onchange={(e) => row(r.id, { action: e.currentTarget.value })}>
 										{#each r.actions as a (a)}<option value={a}>{({ upload: 'Upload', skip: 'Skip', alongside: 'Add alongside', replace: 'Replace the old track' })[a]}</option>{/each}
 									</select>
 								{/if}
@@ -234,14 +234,14 @@
 		<p class="mt-2 text-xs text-muted">Upload sends each ready file to Plex as the episode's own {view.language ? langName(view.language) : ''} track and leaves Plex's subtitle selection as it is.</p>
 		<div class="mt-3 flex flex-wrap justify-end gap-2">
 			<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={close}>Cancel</button>
-			<button type="button" class="btn-sticker bg-sun px-4 py-1.5 font-semibold text-ink" disabled={!view.can_upload || !!busy} onclick={upload}>
+			<button type="button" class="btn-sticker px-4 py-1.5 font-semibold text-ink" disabled={!view.can_upload || !!busy} onclick={upload}>
 				{busy || `Upload ${tr('ready')} subtitle${tr('ready') === 1 ? '' : 's'} to Plex`}</button>
 		</div>
 	{:else}
 		<!-- 20f: upload progress and the done screen -->
 		<ul class="mt-3 max-h-[45vh] overflow-auto text-sm">
 			{#each view.rows.filter((r) => resultStatus(r)) as r (r.id)}
-				<li class="flex items-center gap-2 border-b border-line/20 py-1">
+				<li class="flex items-center gap-2 border-b border-line py-1">
 					<span class="w-16 font-mono text-xs text-muted">{r.code}</span><span class="min-w-0 flex-1 truncate">{r.name}</span>
 					<span class="text-xs font-semibold {resultStatus(r) === 'failed' ? 'text-danger' : ''}">{resultStatus(r) === 'uploaded' ? '✓ uploaded' : resultStatus(r) === 'failed' ? `failed: ${r.result.error}` : 'waiting…'}</span>
 				</li>
@@ -254,7 +254,7 @@
 			{#if view.state === 'done' && view.failed}<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={upload}>Retry the failed</button>{/if}
 			<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={close}>{view.state === 'done' ? 'Done' : 'Close'}</button>
 			{#if view.state === 'done' && view.uploaded && view.translate_to}
-				<button type="button" class="btn-sticker bg-sun px-4 py-1.5 font-semibold text-ink" onclick={() => { dialog?.close(); plan = true; }}>
+				<button type="button" class="btn-sticker px-4 py-1.5 font-semibold text-ink" onclick={() => { dialog?.close(); plan = true; }}>
 					✦ Translate these {view.uploaded} into {langName(view.translate_to)}…</button>
 			{/if}
 		</div>

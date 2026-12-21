@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/Icon.svelte';
 	import { previous } from '#lib/nav.svelte.ts';
 
 	// href/label: the parent page, used when there is no previous page (new tab, bookmark).
@@ -15,9 +16,5 @@
 	}
 </script>
 
-<a
-	href={prev?.url ?? href}
-	{onclick}
-	title="Back to {name}"
-	class="btn-sticker inline-block max-w-full truncate bg-card px-2.5 py-0.5 text-sm text-ink align-middle">← {name}</a
->
+<a href={prev?.url ?? href} {onclick} aria-label="Back to {name}" title="Back to {name}"
+	class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-card hover:bg-subtle max-md:size-11"><Icon name="back" /></a>

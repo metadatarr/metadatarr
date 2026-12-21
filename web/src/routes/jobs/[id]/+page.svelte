@@ -1,5 +1,5 @@
 <script lang="ts">
-	import BackLink from '#lib/components/BackLink.svelte';
+	import Screen from '#lib/components/Screen.svelte';
 	import DraftReview from '#lib/components/DraftReview.svelte';
 	import OpenRouterCalls from '#lib/components/OpenRouterCalls.svelte';
 	import { onDestroy } from 'svelte';
@@ -129,115 +129,10 @@
 	});
 	const stateBadge: Record<string, string> = {
 		running: 'bg-sky', ready: 'bg-grass', failed: 'bg-cherry', cancelled: 'bg-paper text-ink',
-		uploaded: 'bg-grass', in_review: 'bg-sun', discarded: 'bg-paper text-ink'
+		uploaded: 'bg-grass', in_review: 'bg-wait', discarded: 'bg-paper text-ink'
 	};
 	const badgeText = $derived(outcome === 'in_review' ? 'in review' : outcome === 'discarded' ? 'draft discarded' : outcome ?? job?.state ?? '');
 </script>
-
-<svelte:head><title>Job #{id} · Metadatarr</title></svelte:head>
-
-<BackLink href="/jobs" label="Jobs" />
-
-{#if notFound}
-	<p class="mt-6 card-sticker p-6 text-center">No job #{id}.</p>
-{:else if !job}
-	{#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{:else}<p class="mt-6 text-muted">Loading…</p>{/if}
-{:else}
-	<div class="mt-2 flex flex-wrap items-center gap-3">
-		<h1 class="text-3xl font-bold">Job #{job.id}</h1>
-		<span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold {stateBadge[outcome ?? job.state]}">{badgeText}</span>
-		<span class="ml-auto flex gap-2 text-sm">
-			{#if outcome === 'uploaded'}
-				<a class="btn-sticker bg-card px-3 py-1 text-ink" href={subtitlesHref(job.rating_key, job.lang)}>Open the item</a>
-			{:else if job.draft_id && !outcome}
-				<a class="btn-sticker px-3 py-1 font-semibold" href={subtitlesHref(job.rating_key, job.lang, job.draft_id)}>Open draft</a>
-			{/if}
-			{#if job.state === 'failed'}
-				<button type="button" class="btn-sticker px-3 py-1" disabled={busy} onclick={() => act('retry')}>Retry</button>
-			{/if}
-			{#if job.state === 'running'}
-				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={() => act('cancel')}
-					title="Answers still due are recorded but not used (OpenRouter batches can't be cancelled)">Cancel</button>
-			{/if}
-		</span>
-	</div>
-	<p class="mt-1 text-muted">
-		<a href="/items/{job.rating_key}" class="font-semibold text-ink hover:underline">{job.title || job.rating_key}</a>
-		{#if job.audio}
-			· <span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold">From the audio</span> {Math.round(job.audio.seconds / 60)} min, track #{job.audio.stream} → <span class="font-mono">{job.lang}</span>
-		{:else}
-		· track #{job.reference_id} → <span class="font-mono">{job.lang}</span>
-		{/if}
-		· {job.mode === 'batch' ? 'background job (OpenRouter Batch API)' : 'translated now'}
-		· started {new Date(job.created_at).toLocaleString()}
-	</p>
-	{#if error}<p class="mt-2 text-sm text-danger" role="alert">{error}</p>{/if}
-	{#if job.error}<p class="mt-2 rounded-lg bg-cherry/30 p-2 text-sm" role="alert">{job.error}</p>{/if}
-
-	<!-- The pipeline -->
-	<ol class="mt-5 flex flex-wrap gap-x-2 gap-y-3 text-sm" aria-label="Steps">
-		{#each stages as s, i (s)}
-			{@const st = stageState(s, i)}
-			<li class="flex items-center gap-2">
-				{#if i > 0}<span class="h-0.5 w-6 bg-line/40" aria-hidden="true"></span>{/if}
-				<span class="flex flex-col items-center">
-					<span class="text-lg leading-none {st === 'failed' ? 'text-danger' : st === 'current' ? 'text-link' : ''}" aria-hidden="true">{mark[st]}</span>
-					<span class="font-semibold">{s}</span>
-					<span class="text-xs text-muted">{st === 'waiting' ? 'waiting' : stageNote(s, st) || st}</span>
-				</span>
-			</li>
-		{/each}
-	</ol>
-
-	{#if job.audio && job.audio.lines}
-		<section class="mt-4 card-sticker p-4 text-sm" aria-label="What was heard">
-			<h2 class="font-semibold">✦ What was heard</h2>
-			<p class="mt-1">{job.audio.lines.toLocaleString()} lines · {job.audio.doubtful} doubted by the speech checks{#each Object.entries(job.audio.flags ?? {}) as [f, n] (f)} · {f} {n}{/each}</p>
-			{#if job.audio.name_fixes && Object.keys(job.audio.name_fixes).length}
-				<p class="mt-1 text-muted">Names corrected: {#each Object.entries(job.audio.name_fixes) as [a, b], i (a)}{i ? ', ' : ''}<span class="font-mono">{a} → {b}</span>{/each}</p>
-			{/if}
-			<p class="mt-1 text-muted">Timing score {job.audio.timing}%{#if job.audio.fixed || job.audio.dropped} · ✦ Correct fixed {job.audio.fixed} and dropped {job.audio.dropped} lines{/if}</p>
-		</section>
-	{/if}
-
-	{#if data?.calls}<OpenRouterCalls calls={data.calls} />{/if}
-
-	{#if outcome === 'uploaded'}
-		<p class="mt-5 rounded-lg bg-grass/30 p-3 text-sm">
-			<b>In Plex.</b>
-			{#if job.written_by === 'ai_checks'}Written automatically: AI checks score {job.ai_score}{job.checks_min ? `, the minimum is ${job.checks_min}` : ''} (“Write good matches to Plex”).{:else}Written by you from the review.{/if}
-		</p>
-	{:else if outcome === 'discarded'}
-		<p class="mt-5 rounded-lg bg-paper p-3 text-sm"><b>Draft discarded.</b> It was rejected in the review: nothing was written to Plex.</p>
-	{:else if outcome === 'in_review' && job.draft_id}
-		<p class="mt-5 rounded-lg bg-sun/30 p-3 text-sm">
-			<b>Not in Plex yet.</b>
-			{#if job.held}{job.held.replace(/^left for review: /, '').replace(/: it waits in review$/, '')}: review it below.{:else}Review it below.{/if}
-		</p>
-		<section class="mt-4 card-sticker p-4" aria-label="Review this translation">
-			<DraftReview ratingKey={job.rating_key} lang={job.lang} draftId={job.draft_id} jobLink={false} onvalidated={load} onrejected={load}>
-				{#snippet heading({ actions })}
-					<div class="flex flex-wrap items-start justify-between gap-4">
-						<div>
-							<h2 class="text-xl font-semibold">Review this translation</h2>
-							<span class="text-sm text-muted">The same screen as Review. {job.checks_score === undefined ? '' : job.auto_write ? checksLine(job.checks_score) : `AI checks ${job.checks_score}`}</span>
-						</div>
-						{#if actions}{@render actions()}{/if}
-					</div>
-				{/snippet}
-			</DraftReview>
-		</section>
-	{/if}
-
-	{#if outcome === 'in_review' && job.draft_id}
-		<details class="mt-4 card-sticker p-4 text-sm">
-			<summary class="cursor-pointer font-semibold">Cost, steps and log</summary>
-			{@render details()}
-		</details>
-	{:else}
-		{@render details()}
-	{/if}
-{/if}
 
 {#snippet details()}
 	{#if job}
@@ -277,7 +172,7 @@
 							</thead>
 							<tbody>
 								{#each rs as r (r.id)}
-									<tr class="border-t border-line/20 align-top">
+									<tr class="border-t border-line align-top">
 										<td class="py-1">{r.chunk + 1}</td>
 										<td>{range(r)}</td>
 										<td>{r.attempt}</td>
@@ -346,7 +241,7 @@
 							<thead class="text-muted"><tr><th class="py-1">Cue</th><th>Before</th><th>After</th><th>Why</th></tr></thead>
 							<tbody>
 								{#each cs as c (c.n)}
-									<tr class="border-t border-line/20 align-top">
+									<tr class="border-t border-line align-top">
 										<td class="py-1 font-mono">{c.n}</td>
 										<td class="whitespace-pre-line text-danger line-through decoration-1">{c.before || '(empty)'}</td>
 										<td class="whitespace-pre-line text-ok">{c.after}</td>
@@ -373,7 +268,7 @@
 					<thead class="text-muted"><tr><th class="py-1">Batch</th><th>Model</th><th>Provider</th><th>State</th><th class="text-right">Requests</th><th class="text-right">Batch cost</th><th>Submitted</th><th>Finished</th></tr></thead>
 					<tbody>
 						{#each data.batches as b (b.id)}
-							<tr class="border-t border-line/20">
+							<tr class="border-t border-line">
 								<td class="py-1 font-mono">{b.id}</td><td class="font-mono">{b.model}</td><td>{b.provider || '—'}</td><td>{b.state}</td>
 								<td class="text-right">{b.requests}</td><td class="text-right">{usd(b.cost)}</td><td>{when(b.submitted_at)}</td><td>{when(b.finished_at)}</td>
 							</tr>
@@ -394,3 +289,107 @@
 	{/if}
 {/snippet}
 
+<svelte:head><title>Job #{id} · Metadatarr</title></svelte:head>
+
+<Screen title="Job #{id}" back={{ href: '/jobs', label: 'Jobs' }} wide>
+{#snippet meta()}{#if job}<span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold {stateBadge[outcome ?? job.state]}">{badgeText}</span>{/if}{/snippet}
+{#snippet actions()}
+	{#if job}
+		{#if outcome === 'uploaded'}
+			<a class="btn-sticker bg-card px-3 py-1 text-ink" href={subtitlesHref(job.rating_key, job.lang)}>Open the item</a>
+		{:else if job.draft_id && !outcome}
+			<a class="btn-sticker px-3 py-1 font-semibold" href={subtitlesHref(job.rating_key, job.lang, job.draft_id)}>Open draft</a>
+		{/if}
+		{#if job.state === 'failed'}
+			<button type="button" class="btn-sticker px-3 py-1" disabled={busy} onclick={() => act('retry')}>Retry</button>
+		{/if}
+		{#if job.state === 'running'}
+			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={() => act('cancel')}
+				title="Answers still due are recorded but not used (OpenRouter batches can't be cancelled)">Cancel</button>
+		{/if}
+	{/if}
+{/snippet}
+{#if notFound}
+	<p class="mt-6 card-sticker p-6 text-center">No job #{id}.</p>
+{:else if !job}
+	{#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{:else}<p class="mt-6 text-muted">Loading…</p>{/if}
+{:else}
+	<p class="mt-1 text-muted">
+		<a href="/items/{job.rating_key}" class="font-semibold text-ink hover:underline">{job.title || job.rating_key}</a>
+		{#if job.audio}
+			· <span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold">From the audio</span> {Math.round(job.audio.seconds / 60)} min, track #{job.audio.stream} → <span class="font-mono">{job.lang}</span>
+		{:else}
+		· track #{job.reference_id} → <span class="font-mono">{job.lang}</span>
+		{/if}
+		· {job.mode === 'batch' ? 'background job (OpenRouter Batch API)' : 'translated now'}
+		· started {new Date(job.created_at).toLocaleString()}
+	</p>
+	{#if error}<p class="mt-2 text-sm text-danger" role="alert">{error}</p>{/if}
+	{#if job.error}<p class="mt-2 rounded-lg bg-danger-soft p-2 text-sm" role="alert">{job.error}</p>{/if}
+
+	<!-- The pipeline -->
+	<ol class="mt-5 flex flex-wrap gap-x-2 gap-y-3 text-sm" aria-label="Steps">
+		{#each stages as s, i (s)}
+			{@const st = stageState(s, i)}
+			<li class="flex items-center gap-2">
+				{#if i > 0}<span class="h-0.5 w-6 bg-line/40" aria-hidden="true"></span>{/if}
+				<span class="flex flex-col items-center">
+					<span class="text-lg leading-none {st === 'failed' ? 'text-danger' : st === 'current' ? 'text-link' : ''}" aria-hidden="true">{mark[st]}</span>
+					<span class="font-semibold">{s}</span>
+					<span class="text-xs text-muted">{st === 'waiting' ? 'waiting' : stageNote(s, st) || st}</span>
+				</span>
+			</li>
+		{/each}
+	</ol>
+
+	{#if job.audio && job.audio.lines}
+		<section class="mt-4 card-sticker p-4 text-sm" aria-label="What was heard">
+			<h2 class="font-semibold">✦ What was heard</h2>
+			<p class="mt-1">{job.audio.lines.toLocaleString()} lines · {job.audio.doubtful} doubted by the speech checks{#each Object.entries(job.audio.flags ?? {}) as [f, n] (f)} · {f} {n}{/each}</p>
+			{#if job.audio.name_fixes && Object.keys(job.audio.name_fixes).length}
+				<p class="mt-1 text-muted">Names corrected: {#each Object.entries(job.audio.name_fixes) as [a, b], i (a)}{i ? ', ' : ''}<span class="font-mono">{a} → {b}</span>{/each}</p>
+			{/if}
+			<p class="mt-1 text-muted">Timing score {job.audio.timing}%{#if job.audio.fixed || job.audio.dropped} · ✦ Correct fixed {job.audio.fixed} and dropped {job.audio.dropped} lines{/if}</p>
+		</section>
+	{/if}
+
+	{#if data?.calls}<OpenRouterCalls calls={data.calls} />{/if}
+
+	{#if outcome === 'uploaded'}
+		<p class="mt-5 rounded-lg bg-ok-soft p-3 text-sm">
+			<b>In Plex.</b>
+			{#if job.written_by === 'ai_checks'}Written automatically: AI checks score {job.ai_score}{job.checks_min ? `, the minimum is ${job.checks_min}` : ''} (“Write good matches to Plex”).{:else}Written by you from the review.{/if}
+		</p>
+	{:else if outcome === 'discarded'}
+		<p class="mt-5 rounded-lg bg-paper p-3 text-sm"><b>Draft discarded.</b> It was rejected in the review: nothing was written to Plex.</p>
+	{:else if outcome === 'in_review' && job.draft_id}
+		<p class="mt-5 rounded-lg bg-warn-soft p-3 text-sm">
+			<b>Not in Plex yet.</b>
+			{#if job.held}{job.held.replace(/^left for review: /, '').replace(/: it waits in review$/, '')}: review it below.{:else}Review it below.{/if}
+		</p>
+		<section class="mt-4 card-sticker p-4" aria-label="Review this translation">
+			<DraftReview ratingKey={job.rating_key} lang={job.lang} draftId={job.draft_id} jobLink={false} onvalidated={load} onrejected={load}>
+				{#snippet heading({ actions })}
+					<div class="flex flex-wrap items-start justify-between gap-4">
+						<div>
+							<h2 class="text-xl font-semibold">Review this translation</h2>
+							<span class="text-sm text-muted">The same screen as Review. {job.checks_score === undefined ? '' : job.auto_write ? checksLine(job.checks_score) : `AI checks ${job.checks_score}`}</span>
+						</div>
+						{#if actions}{@render actions()}{/if}
+					</div>
+				{/snippet}
+			</DraftReview>
+		</section>
+	{/if}
+
+	{#if outcome === 'in_review' && job.draft_id}
+		<details class="mt-4 card-sticker p-4 text-sm">
+			<summary class="cursor-pointer font-semibold">Cost, steps and log</summary>
+			{@render details()}
+		</details>
+	{:else}
+		{@render details()}
+	{/if}
+{/if}
+
+</Screen>

@@ -74,9 +74,9 @@
 			<p class="mt-2">Removes {plural(chosen.tracks, 'external' + (every ? '' : ` ${name}`) + ' track')} from {chosen.items} of the
 				{plural(keys.length, unit)} in Plex. Subtitles inside the video files are never touched.</p>
 			<div role="radiogroup" aria-label="Which languages" class="mt-3 flex flex-col gap-2">
-				<label class="flex cursor-pointer items-center gap-2 rounded-xl border-2 border-line p-2 {!every ? 'bg-sun/30' : 'bg-card'}">
+				<label class="flex cursor-pointer items-center gap-2 rounded-xl border border-line p-2 {!every ? 'bg-select' : 'bg-card'}">
 					<input type="radio" name="del-lang" value={false} bind:group={every} /> {name} only ({plural(counts.one.tracks, 'track')})</label>
-				<label class="flex cursor-pointer items-center gap-2 rounded-xl border-2 border-line p-2 {every ? 'bg-sun/30' : 'bg-card'}">
+				<label class="flex cursor-pointer items-center gap-2 rounded-xl border border-line p-2 {every ? 'bg-select' : 'bg-card'}">
 					<input type="radio" name="del-lang" value={true} bind:group={every} /> Every language ({plural(counts.all.tracks, 'track')})</label>
 			</div>
 			<p class="mt-3 text-sm text-muted">This can't be undone from Metadatarr. Deleting needs "Allow media deletion" on in Plex.</p>

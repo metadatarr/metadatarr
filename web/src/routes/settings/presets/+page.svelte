@@ -1,6 +1,6 @@
 <script lang="ts">
+	import Screen from '#lib/components/Screen.svelte';
 	import { api, aiSteps, usd, type AIModel, type AIPreset, type AIPresetUse, type AIStep, type ItemView } from '#lib/api.ts';
-	import BackLink from '#lib/components/BackLink.svelte';
 	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
 	import { episodeCost, modelShort, modelsLine, presetLine, presetTint, reasoningLine } from '#lib/presets.ts';
 
@@ -65,7 +65,7 @@
 			steps
 		};
 		error = null;
-		scrollTo({ top: 0 });
+		document.querySelector('[data-scroll]')?.scrollTo(0, 0);
 	}
 	function body(d: Draft) {
 		const steps = Object.fromEntries(aiSteps.map((s) => [s, { ...d.steps[s] }]));
@@ -150,11 +150,10 @@
 
 <svelte:head><title>AI translation presets · Settings · Metadatarr</title></svelte:head>
 
-<BackLink href="/settings" label="Settings" />
+<Screen title="AI translation presets" back={{ href: '/settings', label: 'Settings' }} wide>
 {#if !draft}
 	<div class="mt-2 flex flex-wrap items-end gap-4">
 		<div class="min-w-0 flex-1">
-			<h1 class="text-3xl font-bold">AI translation presets</h1>
 			<p class="mt-1 max-w-3xl text-sm text-muted">A preset is a whole recipe: the model and reasoning of each step, how much the review reads, and escalation.
 				Give a show a preset to spend less or more on it; every other show uses the default.</p>
 		</div>
@@ -169,7 +168,7 @@
 			{#each presets as p (p.id)}
 				{@const c = cost(p)}
 				<article class="flex flex-col overflow-hidden card-sticker {p.is_default ? 'shadow-sticker' : ''}">
-					<div class="flex items-center gap-2 border-b-[3px] border-line px-4 py-2.5 {presetTint(presets, p.id)}">
+					<div class="flex items-center gap-2 border-b border-line px-4 py-2.5 {presetTint(presets, p.id)}">
 						<h2 class="text-xl font-semibold">{p.name}</h2>
 						<span class="flex-1"></span>
 						{#if p.is_default}<span class="badge-sticker rounded-full bg-sun px-2 py-0.5 text-xs font-semibold">★ Default</span>{/if}
@@ -179,7 +178,7 @@
 						<p>{modelsLine(p.steps)}</p>
 						<p class="text-muted">{reasoningLine(p.steps)}</p>
 						<p>{presetLine(p)}</p>
-						<p class="mt-auto border-t-2 border-dashed border-line/20 pt-2 text-xs text-muted">
+						<p class="mt-auto border-t border-dashed border-line pt-2 text-xs text-muted">
 							{#if p.used_by.length}Used by {p.used_by.length}: {p.used_by.slice(0, 3).map((u) => u.title).join(', ')}{p.used_by.length > 3 ? `, +${p.used_by.length - 3}` : ''}
 							{:else if p.is_default}Used by every show without a preset{:else}Used by no show yet{/if}
 						</p>
@@ -202,7 +201,7 @@
 					{adding ? 'Close' : 'Give a show a preset…'}</button>
 			</div>
 			{#if adding}
-				<div class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border-2 border-line bg-paper p-3 text-sm">
+				<div class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-paper p-3 text-sm">
 					<label for="preset-search" class="sr-only">Show or film</label>
 					<input id="preset-search" type="search" class="min-w-0 flex-1 basis-48 input-sticker px-3 py-1.5" placeholder="A show or a film…" bind:value={query} oninput={search} />
 					<label for="preset-add" class="sr-only">Preset</label>
@@ -239,8 +238,8 @@
 		</section>
 
 		<div class="mt-4 grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
-			<p class="rounded-xl border-2 border-line bg-sun/40 p-3">Balanced started as your settings as they were, so nothing changed until you gave a show another preset.</p>
-			<p class="rounded-xl border-2 border-line bg-card p-3">Write to Plex from an AI checks score of <b>{checksMin.value}</b> (in <a href="/settings" class="underline">Settings</a>) stays one setting for every preset: a cheap translation must pass the same bar, or it waits in Review.</p>
+			<p class="rounded-xl border border-line bg-warn-soft p-3">Balanced started as your settings as they were, so nothing changed until you gave a show another preset.</p>
+			<p class="rounded-xl border border-line bg-card p-3">Write to Plex from an AI checks score of <b>{checksMin.value}</b> (in <a href="/settings" class="underline">Settings</a>) stays one setting for every preset: a cheap translation must pass the same bar, or it waits in Review.</p>
 		</div>
 	{/if}
 {:else}
@@ -256,7 +255,7 @@
 			<section class="overflow-hidden card-sticker">
 				{#each aiSteps as s (s)}
 					{@const off = (s === 'review' && draft.review === 'off') || (s === 'escalate' && !draft.escalate)}
-					<div class="grid grid-cols-1 items-center gap-2 border-b-2 border-line/10 px-4 py-2.5 text-sm sm:grid-cols-[5.5rem_minmax(0,1fr)_13rem_10.5rem] {off ? 'opacity-50' : ''}">
+					<div class="grid grid-cols-1 items-center gap-2 border-b border-line px-4 py-2.5 text-sm sm:grid-cols-[5.5rem_minmax(0,1fr)_13rem_10.5rem] {off ? 'opacity-50' : ''}">
 						<b class="capitalize">{s}</b>
 						<span class="text-muted">{off ? 'off' : stepInfo[s]}</span>
 						<label for="model-{s}" class="sr-only">{s} model</label>
@@ -277,7 +276,7 @@
 				{/each}
 			</section>
 			<section class="overflow-hidden card-sticker" aria-label="From the audio">
-				<div class="grid grid-cols-1 items-center gap-2 border-b-2 border-line/10 px-4 py-2.5 text-sm sm:grid-cols-[5.5rem_minmax(0,1fr)_13rem_10.5rem]">
+				<div class="grid grid-cols-1 items-center gap-2 border-b border-line px-4 py-2.5 text-sm sm:grid-cols-[5.5rem_minmax(0,1fr)_13rem_10.5rem]">
 					<b>✦ Listen</b><span class="text-muted">Speech to text, for a subtitle made from the audio</span>
 					<select class="input-sticker px-2 py-1 text-sm" bind:value={draft.listen} aria-label="Listen model">
 						<option value="">Default (Whisper large v3)</option>
@@ -313,7 +312,7 @@
 						{ v: 'flagged', t: 'Flagged lines', d: 'Every flagged line, and 1 in 20.' },
 						{ v: 'all', t: 'Every line', d: 'With the script. Dearest, catches the most.' }
 					] as o (o.v)}
-						<label class="flex items-start gap-2 rounded-xl border-[3px] border-line bg-card p-2.5 text-sm {draft.review === o.v ? 'outline-3 outline-offset-2 outline-sun' : ''}">
+						<label class="flex items-start gap-2 rounded-xl border border-line bg-card p-2.5 text-sm {draft.review === o.v ? 'outline-3 outline-offset-2 outline-sun' : ''}">
 							<input type="radio" name="review" class="mt-1" value={o.v} bind:group={draft.review} />
 							<span><b>{o.t}</b><span class="block text-xs text-muted">{o.d}</span></span>
 						</label>
@@ -321,9 +320,9 @@
 				</div>
 			</fieldset>
 			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-				<label class="flex items-start gap-2 rounded-xl border-[3px] border-line bg-card p-2.5 text-sm"><input type="checkbox" class="mt-1" bind:checked={draft.escalate} />
+				<label class="flex items-start gap-2 rounded-xl border border-line bg-card p-2.5 text-sm"><input type="checkbox" class="mt-1" bind:checked={draft.escalate} />
 					<span><b>Escalate</b><span class="block text-xs text-muted">Rewrite lines that still break a rule after the review.</span></span></label>
-				<label class="flex items-start gap-2 rounded-xl border-[3px] border-line bg-card p-2.5 text-sm"><input type="checkbox" class="mt-1" bind:checked={draft.batch} />
+				<label class="flex items-start gap-2 rounded-xl border border-line bg-card p-2.5 text-sm"><input type="checkbox" class="mt-1" bind:checked={draft.batch} />
 					<span><b>Batch API</b><span class="block text-xs text-muted">Half price, usually minutes, up to 24 h.</span></span></label>
 			</div>
 			{#if error}<p class="text-sm text-danger" role="alert">{error}</p>{/if}
@@ -366,3 +365,4 @@
 		</aside>
 	</div>
 {/if}
+</Screen>

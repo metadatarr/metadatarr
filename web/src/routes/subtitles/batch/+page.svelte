@@ -1,5 +1,5 @@
 <script lang="ts">
-	import BackLink from '#lib/components/BackLink.svelte';
+	import Screen from '#lib/components/Screen.svelte';
 	import { onDestroy } from 'svelte';
 	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
 	import { goto } from '$app/navigation';
@@ -101,8 +101,8 @@
 		it.type === 'episode' ? `${it.show_title} ${episodeCode(it)} ${it.title}` : `${it.title}${it.year ? ` (${it.year})` : ''}`;
 	const badge: Record<SubtitleBatchItem['status'], string> = {
 		pending: 'bg-paper text-ink',
-		ready: 'bg-sun text-on-fill',
-		poor: 'bg-sun text-on-fill',
+		ready: 'bg-wait',
+		poor: 'bg-sun',
 		skipped: 'bg-paper text-ink',
 		kept: 'bg-grass',
 		written: 'bg-grass'
@@ -111,8 +111,7 @@
 
 <svelte:head><title>Find subtitles · Metadatarr</title></svelte:head>
 
-<BackLink href="/jobs" label="Jobs" />
-<h1 class="mt-2 text-3xl font-bold">Find subtitles{items.length ? ` · ${items.length} item${items.length === 1 ? '' : 's'}` : ''}</h1>
+<Screen title="Find subtitles" back={{ href: '/jobs', label: 'Jobs' }} sub={items.length ? `${items.length} item${items.length === 1 ? '' : 's'}` : ''} wide>
 <p class="mt-2 max-w-2xl text-muted">
 	{#if fromPlex}
 		For each movie or episode without a subtitle, or whose subtitle is out of sync, Plex downloads its best search results
@@ -169,9 +168,9 @@
 			<!-- The title link is the keyboard way in; the row click only widens it for the mouse. -->
 			<li class="card-sticker p-2 text-sm">
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-				<div class="flex cursor-pointer flex-wrap items-center gap-3 hover:bg-sun/20 sm:flex-nowrap" onclick={(e) => openStudio(e, it)}>
+				<div class="flex cursor-pointer flex-wrap items-center gap-3 hover:bg-subtle sm:flex-nowrap" onclick={(e) => openStudio(e, it)}>
 				<img src="/api/items/{it.rating_key}/image/poster?w=80" alt="" loading="lazy" width="40" height="60"
-					class="h-15 w-10 rounded border-2 border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
+					class="h-15 w-10 rounded border border-line object-cover" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden')} />
 				<div class="min-w-0 flex-1">
 					<a href={studioOf(it)} class="font-semibold hover:underline">{label(it)}</a>
 					{#if it.step}<span class="block text-xs text-muted" aria-live="polite">Now: {it.step}…</span>{/if}
@@ -206,3 +205,4 @@
 		{/each}
 	</ul>
 {/if}
+</Screen>

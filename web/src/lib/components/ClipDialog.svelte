@@ -177,7 +177,7 @@
 		<ul class="mt-3 flex flex-wrap gap-1.5 text-xs" aria-label="Moments to check">
 			{#each list as m, i (i)}
 				<li><button type="button" aria-current={!done && i === idx ? 'step' : undefined} onclick={() => go(i)}
-					class="rounded-full border-2 border-line px-2.5 py-0.5 {!done && i === idx ? 'bg-sun font-semibold' : looked[i] ? 'bg-grass' : 'bg-card'}">
+					class="rounded-full border border-line px-2.5 py-0.5 {!done && i === idx ? 'bg-select font-semibold' : looked[i] ? 'bg-grass' : 'bg-card'}">
 					{looked[i] ? '✓ ' : !done && i === idx ? '▶ ' : ''}{m.label} · {short(m.at)}</button></li>
 			{/each}
 		</ul>
@@ -197,7 +197,7 @@
 			</div>
 		</div>
 	{:else}
-		<div class="relative mt-3 overflow-hidden rounded-xl border-2 border-line bg-night">
+		<div class="relative mt-3 overflow-hidden rounded-xl border border-line bg-night">
 			<!-- svelte-ignore a11y_media_has_caption: the captions are the two subtitles drawn below -->
 			<video bind:this={video} class="block aspect-video w-full" controls autoplay playsinline ontimeupdate={tick}></video>
 			{#if showRef && refLine && pgs}
@@ -244,7 +244,7 @@
 			<div class="mt-3 flex flex-wrap items-center gap-2">
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={idx === 0} onclick={() => go(idx - 1)}>← Previous moment</button>
 				<span class="min-w-40 flex-1 text-xs text-muted">{list[idx].note ?? ''}{list[idx].note ? ' · ' : ''}{pgs ? `On top: the ${refLabel} caption as the film draws it, cut out of the file (free, no AI). ` : ''}{onnudge ? 'Nudging moves this stretch in the draft; nothing' : 'Nothing'} goes to Plex from here.</span>
-				<button type="button" class="btn-sticker bg-grass px-3 py-1 font-semibold text-ink" onclick={looksRight}>✓ Looks right · next</button>
+				<button type="button" class="btn-sticker px-3 py-1 font-semibold text-ink" onclick={looksRight}>✓ Looks right · next</button>
 				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={next}>{idx < list.length - 1 ? 'Next moment →' : 'Finish'}</button>
 			</div>
 		{:else}

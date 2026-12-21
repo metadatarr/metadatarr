@@ -125,7 +125,7 @@
 	<p class="mt-4 text-sm text-muted">Opening the plan…</p>
 {:else}
 	{#if reopened}
-		<div class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border-2 border-line bg-sun/40 p-3 text-sm" data-testid="plan-line">
+		<div class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-warn-soft p-3 text-sm" data-testid="plan-line">
 			<span class="min-w-0 flex-1">🕒 <b>Plan made {pricing ? ago(plan.created_at) : madeAt(plan.created_at)}</b>{#if !pricing}, {ago(plan.created_at)}{/if}
 				{#if pricing} · pricing {plan.priced} / {plan.items}…{:else if plan.skipped.length} · {plan.skipped.length} left out{/if}</span>
 			{#if onreprice && !pricing && plan.skipped.length && plan.state === 'priced'}
@@ -133,7 +133,7 @@
 			{/if}
 		</div>
 	{/if}
-	<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
+	<p class="mt-3 rounded-xl border border-line bg-warn-soft p-3 text-sm">
 		{#if !reviewAll}Goes to Plex on its own when the translation <b>passes the AI checks</b> (an AI checks score of {checksMin.value} or more: its sync and the AI's confidence that it says what the reference says).
 			The others wait in Review, flagged lines first.
 		{:else}Every translation waits in Review, flagged lines first.{/if}
@@ -144,7 +144,7 @@
 		<p class="mt-4 text-sm text-muted">Each item uses its show's preset. Change one here for this job only; to keep it, set it on the show.</p>
 		<ul class="mt-2 space-y-2">
 			{#each plan.groups as g (g.key)}
-				<li class="grid grid-cols-1 items-center gap-x-3 gap-y-1 rounded-xl border-[3px] border-line bg-card px-3 py-2 sm:grid-cols-[minmax(0,1fr)_13rem_4.5rem]">
+				<li class="grid grid-cols-1 items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-card px-3 py-2 sm:grid-cols-[minmax(0,1fr)_13rem_4.5rem]">
 					<div class="flex min-w-0 flex-wrap items-center gap-2">
 						<span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold {presetTint(presets, g.preset_id)}">{g.name}</span>
 						<b class="truncate">{g.title}{g.type === 'movie' ? ' (film)' : ''}</b>
@@ -163,10 +163,10 @@
 		</ul>
 	{/if}
 
-	<dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-1 rounded-xl border-2 border-line bg-paper p-3 text-sm sm:grid-cols-[auto_1fr]">
+	<dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-1 rounded-xl border border-line bg-paper p-3 text-sm sm:grid-cols-[auto_1fr]">
 		{#if plan.pgs}
 			<dt class="text-muted">Picture subtitles</dt>
-			<dd class="rounded-xl border-2 border-line bg-card p-3">
+			<dd class="rounded-xl border border-line bg-card p-3">
 				<b>{plan.pgs === 1 ? '1 item has' : `${plan.pgs} items have`} only picture subtitles (PGS)</b>
 				<span class="block text-xs">Their text is read with AI first, then translated. Items already read are not read again.</span>
 				<label class="mt-1 flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={readPgs} disabled={waiting} /> Read the text of {plan.pgs === 1 ? 'this one' : `these ${plan.pgs}`} · about {usd(plan.pgs_cost)}</label>
@@ -177,7 +177,7 @@
 		<dd>
 			{#if pricing}
 				<span aria-live="polite">Pricing <b>{plan.priced} / {plan.items}</b> · about <b>{usd(cost)}</b> so far{#if plan.priced < plan.items && plan.total > 0} (projected ~{usd(plan.projected + (readPgs ? plan.pgs_cost : 0))}){/if}</span>
-				<span class="mt-1 block h-2 w-full overflow-hidden rounded-full border-2 border-line bg-card" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct} aria-label="Pricing progress">
+				<span class="mt-1 block h-2 w-full overflow-hidden rounded-full border border-line bg-card" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct} aria-label="Pricing progress">
 					<span class="block h-full bg-sky" style="width: {pct}%"></span>
 				</span>
 				<span class="mt-1 block text-xs text-muted">You can close this: pricing goes on, the plan waits in <a href="/jobs" class="underline">Jobs</a>.</span>
@@ -198,10 +198,10 @@
 	</dl>
 
 	{#if waiting && plan.start}
-		<p class="mt-3 rounded-xl border-2 border-line bg-sky/30 p-3 text-sm" role="status">Starts when priced, if the total stays under <b>{usd(plan.start.limit)}</b>.
+		<p class="mt-3 rounded-xl border border-line bg-run-soft p-3 text-sm" role="status">Starts when priced, if the total stays under <b>{usd(plan.start.limit)}</b>.
 			<button type="button" class="ml-2 underline" onclick={cancelStart}>Cancel</button></p>
 	{:else if over}
-		<p class="mt-3 rounded-xl border-2 border-line bg-sun/40 p-3 text-sm" role="status">Priced <b>{usd(over.over ?? 0)}</b>, over your <b>{usd(over.limit)}</b> limit. The plan waits for you.</p>
+		<p class="mt-3 rounded-xl border border-line bg-warn-soft p-3 text-sm" role="status">Priced <b>{usd(over.over ?? 0)}</b>, over your <b>{usd(over.limit)}</b> limit. The plan waits for you.</p>
 	{:else if plan.state === 'starting'}
 		<p class="mt-3 text-sm text-muted" role="status">Starting the translations…</p>
 	{/if}

@@ -16,7 +16,7 @@
 {#if server}
 	<a {href} target="_blank" rel="noopener" title="Open in Plex" aria-label="Open in Plex"
 		onclick={(e) => e.stopPropagation()}
-		class="inline-flex h-6 shrink-0 items-center gap-1 rounded-lg border-2 border-line bg-[#1f1f1f] px-2 hover:brightness-125">
+		class="inline-flex h-6 shrink-0 items-center gap-1 rounded-lg border border-line bg-[#1f1f1f] px-2 hover:brightness-125">
 		<svg viewBox="0 0 46 20" class="h-3" aria-hidden="true">
 			<text x="0" y="16" textLength="30" font-size="18" font-weight="800" font-family="system-ui, sans-serif"
 				fill="#ffffff">ple</text>

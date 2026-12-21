@@ -1,7 +1,8 @@
 <script lang="ts">
+	import Screen from '#lib/components/Screen.svelte';
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
+	import { listParams } from '#lib/nav.svelte.ts';
 	import { api, usd, type AIJob, type AIJobList, type TranslatePlan } from '#lib/api.ts';
 	import { listLine } from '#lib/calls.ts';
 
@@ -39,7 +40,6 @@
 	let kind = $state<Kind | ''>(params.get('kind') as Kind | '');
 	let stateFilter = $state<State | ''>((legacy[params.get('state')] ?? params.get('state')) as State | '');
 	$effect(() => params.save({ kind, state: stateFilter }));
-	const restoreScroll = keepScroll('jobs-scroll');
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	async function load() {
@@ -52,7 +52,7 @@
 		}
 		if (data?.running || data?.plans?.some((p) => p.state !== 'priced')) timer = setTimeout(load, 5000);
 	}
-	load().then(restoreScroll);
+	load();
 	onDestroy(() => clearTimeout(timer));
 
 	const stepNames: Record<string, string> = { prepare: 'Plan', translate: 'Translate', review: 'Translate · review', escalate: 'Translate · second look', ready: '✦ AI checks' };
@@ -150,7 +150,7 @@
 	const inKind = $derived(rows.filter((r) => !kind || r.kind === kind));
 	const shown = $derived(inKind.filter((r) => !stateFilter || r.state === stateFilter));
 	const kindLabel = (r: Row) => (r.lab ? 'Translation lab' : kinds.find((k) => k.key === r.kind)!.label);
-	const badge: Record<State, string> = { running: 'bg-sky', waiting: 'bg-sun', done: 'bg-grass', failed: 'bg-cherry' };
+	const badge: Record<State, string> = { running: 'bg-sky', waiting: 'bg-wait', done: 'bg-grass', failed: 'bg-cherry' };
 	const ago = (at: string) => {
 		const m = Math.round((Date.now() - new Date(at).getTime()) / 60000);
 		return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(at).toLocaleDateString();
@@ -191,28 +191,19 @@
 
 <svelte:head><title>Jobs · Metadatarr</title></svelte:head>
 
-<div class="flex flex-wrap items-end gap-3">
-	<h1 class="text-3xl font-bold">Jobs</h1>
-	{#if data}
-		<p class="ml-auto text-sm text-muted">
-			Spent this month <b class="text-ink">{usd(data.spent_month)}</b>{#if data.balance !== null}
-				· OpenRouter balance <b class="text-ink">{usd(data.balance)}</b>{/if}
-		</p>
-	{/if}
-</div>
-
+<Screen title="Jobs" sub={data ? `Spent this month ${usd(data.spent_month)}${data.balance !== null ? ` · OpenRouter balance ${usd(data.balance)}` : ''}` : ''} wide>
 <div class="mt-4 flex flex-wrap items-center gap-1.5 text-sm">
 	<span class="mr-1 text-muted">Kind</span>
 	{#each kinds as k (k.key)}
 		<button type="button" aria-pressed={kind === k.key} onclick={() => (kind = k.key)}
-			class="rounded-full border-2 border-line px-3 py-0.5 font-semibold {kind === k.key ? 'bg-ink text-paper' : 'bg-card'}">{k.label}</button>
+			class="rounded-full border border-line px-3 py-0.5 font-semibold {kind === k.key ? 'bg-select text-ink' : 'bg-card'}">{k.label}</button>
 	{/each}
 	<span class="w-4"></span>
 	<span class="mr-1 text-muted">State</span>
 	{#each states as s (s.key)}
 		{@const n = inKind.filter((r) => r.state === s.key).length}
 		<button type="button" aria-pressed={stateFilter === s.key} onclick={() => (stateFilter = s.key)}
-			class="rounded-full border-2 border-line px-3 py-0.5 font-semibold {stateFilter === s.key ? 'bg-ink text-paper' : 'bg-card'}">{s.label}{s.key && n ? ` ${n}` : ''}</button>
+			class="rounded-full border border-line px-3 py-0.5 font-semibold {stateFilter === s.key ? 'bg-select text-ink' : 'bg-card'}">{s.label}{s.key && n ? ` ${n}` : ''}</button>
 	{/each}
 </div>
 
@@ -241,7 +232,7 @@
 			</thead>
 			<tbody>
 				{#each shown as r (r.key)}
-					<tr class="cursor-pointer border-t border-line/20 hover:bg-line/5 {selected.includes(r.key) ? 'bg-sun/20' : ''}" onclick={(e) => openRow(e, r.href)}>
+					<tr class="cursor-pointer border-t border-line hover:bg-subtle {selected.includes(r.key) ? 'bg-select' : ''}" onclick={(e) => openRow(e, r.href)}>
 						<td class="p-2">
 							{#if r.failed.length}
 								<label class="-m-2 flex size-10 cursor-pointer items-center justify-center">
@@ -252,7 +243,7 @@
 						<td class="p-2"><a href={r.href} class="font-mono underline">{r.id}</a></td>
 						<td class="whitespace-nowrap font-semibold">{kindLabel(r)}</td>
 						<td class="max-w-[22rem] truncate"><a href={r.href} class="font-semibold hover:underline" title={r.title}>{r.title}</a>
-							{#if r.calls}<span class="mt-0.5 block truncate text-xs {r.calls.warn ? 'w-fit max-w-full rounded-md border-2 border-line bg-sun px-1.5 text-on-fill' : 'text-muted'}" title={r.calls.text}>{r.calls.text}</span>{/if}</td>
+							{#if r.calls}<span class="mt-0.5 block truncate text-xs {r.calls.warn ? 'w-fit max-w-full rounded-md border border-line bg-sun px-1.5 text-on-fill' : 'text-muted'}" title={r.calls.text}>{r.calls.text}</span>{/if}</td>
 						<td class="whitespace-nowrap">{r.step}</td>
 						<td class="max-w-[16rem] truncate text-muted" title={r.progress}>{r.progress}
 							{#if r.until}<span class="block text-xs">resumes at {new Date(r.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>{/if}</td>
@@ -268,11 +259,11 @@
 {/if}
 
 {#if selected.length}
-	<div class="sticky bottom-4 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-ink px-4 py-3 text-paper shadow-[4px_4px_0_var(--color-cherry)]">
+	<div class="sticky bottom-4 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-select px-4 py-3 text-ink shadow-lg">
 		<b>{selectedIds.length} failed translation{selectedIds.length === 1 ? '' : 's'} selected</b>
 		<span class="text-sm opacity-80">Only failed jobs can be selected.{#if data?.balance != null}{' '}OpenRouter balance {usd(data.balance)}{/if}</span>
 		<span class="flex-1"></span>
-		<button type="button" class="min-h-11 rounded-full border-2 border-paper px-4" disabled={retrying} onclick={() => (selected = [])}>Clear</button>
+		<button type="button" class="min-h-11 rounded-full border border-line px-4" disabled={retrying} onclick={() => (selected = [])}>Clear</button>
 		<button type="button" class="btn-sticker min-h-11 px-5 font-semibold" disabled={retrying} onclick={retrySelected}>
 			{retrying ? 'Retrying…' : `Retry ${selectedIds.length}`}
 		</button>
@@ -288,3 +279,4 @@
 		<button type="button" class="btn-sticker min-h-11 bg-card px-4 text-ink" onclick={() => (retryResult = null)}>OK</button>
 	</div>
 {/if}
+</Screen>
