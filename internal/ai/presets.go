@@ -103,6 +103,8 @@ func (p *Preset) validate() error {
 // (the default) holds the steps the settings give today, so nothing changes
 // until a show is given another preset.
 func (s *Service) EnsurePresets(ctx context.Context) error {
+	s.presetsMu.Lock()
+	defer s.presetsMu.Unlock()
 	var n int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_presets`).Scan(&n); err != nil || n > 0 {
 		return err
