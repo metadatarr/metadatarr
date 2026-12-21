@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { api, scoreClass, type Library, type Scan } from '#lib/api.ts';
 
 	// onscanned is called whenever the latest scan is known to be finished
@@ -8,6 +9,12 @@
 	let libraries = $state<Library[] | null>(null);
 	let scan = $state<Scan | null>(null);
 	let error = $state<string | null>(null);
+	let stale = $state(false);
+	let updated = $state('');
+	let reading = $state(false);
+	let starting = $state(false);
+	let disposed = false;
+	let retries = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	const running = $derived(scan?.status === 'running');
@@ -19,28 +26,46 @@
 		libraries = (await api<{ libraries: Library[] }>('GET', '/api/libraries')).libraries;
 	}
 
+	// Retry status reads only. A lost POST response may still mean Plex is scanning.
 	async function pollScan() {
+		if (disposed || reading) return;
 		clearTimeout(timer);
+		reading = true;
 		try {
 			scan = (await api<{ scan: Scan | null }>('GET', '/api/scans/latest')).scan;
+			if (disposed) return;
 			if (scan?.status === 'running') {
 				timer = setTimeout(pollScan, 1000);
 			} else {
 				await loadLibraries();
-				onscanned?.();
+				if (!disposed) onscanned?.();
 			}
-		} catch (e) {
-			error = (e as Error).message;
+			stale = false;
+			retries = 0;
+			updated = new Date().toLocaleTimeString();
+		} catch {
+			stale = true;
+			if (!disposed) timer = setTimeout(pollScan, Math.min(30000, 2000 * 2 ** retries++));
+		} finally {
+			reading = false;
 		}
 	}
 
+	const blocked = $derived(running || starting || reading || stale);
 	async function start(libraryKey = '') {
+		if (blocked) return;
+		starting = true;
 		error = null;
 		try {
 			scan = (await api<{ scan: Scan }>('POST', '/api/scans', { library_key: libraryKey })).scan;
-			timer = setTimeout(pollScan, 500);
+			updated = new Date().toLocaleTimeString();
 		} catch (e) {
 			error = (e as Error).message;
+		} finally {
+			if (!disposed) timer = setTimeout(() => {
+				starting = false;
+				pollScan();
+			}, 500);
 		}
 	}
 
@@ -60,9 +85,12 @@
 		return ts ? new Date(ts).toLocaleString() : 'never scanned';
 	}
 
-	$effect(() => {
+	onMount(() => {
 		pollScan();
-		return () => clearTimeout(timer);
+		return () => {
+			disposed = true;
+			clearTimeout(timer);
+		};
 	});
 </script>
 
@@ -71,12 +99,19 @@
 		<h2 class="text-xl font-semibold">Libraries</h2>
 		<button
 			class="btn-sticker px-3 py-1.5 text-sm"
-			disabled={running}
+			disabled={blocked}
 			onclick={() => start()}
 		>
 			Scan all
 		</button>
 	</div>
+
+	{#if stale}
+		<div class="mt-4 flex flex-wrap items-center gap-2 text-sm" role="status">
+			Status unavailable. {#if updated}Last updated {updated}.{/if} Retrying…
+			<button class="text-link underline" disabled={reading} onclick={pollScan}>Refresh status</button>
+		</div>
+	{/if}
 
 	{#if scan && (running || scan.status === 'failed' || scan.message)}
 		<div class="mt-4 card-sticker p-4 text-sm" aria-live="polite">
@@ -108,7 +143,7 @@
 	{/if}
 
 	{#if libraries === null}
-		<p class="mt-4 text-muted">Loading…</p>
+		{#if !stale}<p class="mt-4 text-muted">Loading…</p>{/if}
 	{:else if libraries.length === 0 && !running}
 		<p class="mt-4 text-muted">
 			No library scanned yet. Click <span class="font-semibold">Scan all</span> to read your movie and
@@ -143,7 +178,7 @@
 					</div>
 					<button
 						class="shrink-0 btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
-						disabled={running}
+						disabled={blocked}
 						onclick={() => start(l.key)}
 					>
 						Scan

@@ -40,44 +40,52 @@
 			? !studio && !['/logos', '/subtitles', '/jobs', '/settings'].some((p) => page.url.pathname.startsWith(p))
 			: page.url.pathname.startsWith(href) || (href === '/subtitles' && studio);
 
-	let navEl = $state<HTMLElement>();
-	// Keep the active item visible when the nav scrolls sideways (mobile).
-	$effect(() => {
-		page.url.pathname;
-		navEl?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
-	});
-
 	$effect(() => {
 		refreshSession();
 	});
 
 	// The Jobs badge (#40): AI translations still running, polled while signed in.
-	let running = $state(0);
+	let running = $state<number | null>(0);
 	$effect(() => {
 		if (!session.me?.authenticated || session.me.setup_required) return;
-		const poll = () => api<{ running: number }>('GET', '/api/jobs/active').then((r) => (running = r.running)).catch(() => {});
+		let disposed = false;
+		let timer: ReturnType<typeof setTimeout>;
+		async function poll() {
+			try {
+				const result = await api<{ running: number }>('GET', '/api/jobs/active');
+				if (!disposed) running = result.running;
+			} catch {
+				if (!disposed) running = null;
+			}
+			if (!disposed) timer = setTimeout(poll, 15000);
+		}
 		poll();
-		const t = setInterval(poll, 15000);
-		return () => clearInterval(t);
+		return () => {
+			disposed = true;
+			clearTimeout(timer);
+		};
 	});
 </script>
 
 <div class="min-h-screen">
-	<!-- Below 1024 px the nav takes its own row under the logo and the controls, and scrolls sideways. -->
+	<a class="sr-only focus:not-sr-only focus:block focus:p-3" href="#main-content">Skip to content</a>
 	<header class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b-3 border-line bg-sun px-4 text-on-fill py-3 sm:gap-x-6 sm:px-6">
 		<a href="/" class="flex items-center gap-2 text-xl font-semibold sm:text-2xl">
 			<Mascot class="h-8 w-8 sm:h-10 sm:w-10" />
 			Metadatarr
 		</a>
 		{#if session.me?.authenticated && !session.me.setup_required}
-			<nav bind:this={navEl} class="nav-scroll order-last -mx-1 flex w-full flex-nowrap gap-1 overflow-x-auto px-1 text-sm font-medium whitespace-nowrap lg:order-none lg:mx-0 lg:w-auto lg:overflow-visible lg:px-0">
+			<nav aria-label="Main" class="order-last -mx-1 flex w-full flex-wrap gap-1 px-1 text-sm font-medium whitespace-nowrap lg:order-none lg:mx-0 lg:w-auto lg:px-0">
 				{#each nav as n (n.href)}
 					<!-- With jobs running, Jobs opens on them (not on the filter remembered from the last visit). -->
 					<a href={n.href === '/jobs' && running ? '/jobs?state=running' : n.href} aria-current={active(n.href) ? 'page' : undefined}
 						class="shrink-0 rounded-full border-2 px-3 py-1 {active(n.href)
 							? 'border-line bg-card text-ink'
 							: 'border-transparent hover:border-line'}">{n.label}{#if n.href === '/jobs' && running}
-							<span class="ml-1 rounded-full bg-cherry px-1.5 text-xs text-on-fill" aria-label="{running} running">{running}</span>{/if}</a>
+							<span class="ml-1 rounded-full bg-cherry px-1.5 text-xs text-on-fill" aria-label="{running} running">{running}</span>
+						{:else if n.href === '/jobs' && running === null}
+							<span aria-hidden="true">?</span><span class="sr-only">Job status unavailable</span>
+						{/if}</a>
 				{/each}
 			</nav>
 		{/if}
@@ -97,7 +105,7 @@
 		</div>
 	</header>
 	<!-- The library matrix and the subtitle studio get the full width so their columns fit. -->
-	<main class="mx-auto {['/libraries/[key]', '/subtitles', '/subtitles/review', '/jobs'].includes(page.route.id ?? '') || (page.route.id === '/items/[key]' && page.url.searchParams.get('tab') === 'subtitles') ? 'max-w-screen-2xl' : 'max-w-5xl'} px-4 py-8 sm:px-6 sm:py-10">
+	<main id="main-content" tabindex="-1" class="mx-auto {['/libraries/[key]', '/subtitles', '/subtitles/review', '/jobs'].includes(page.route.id ?? '') || (page.route.id === '/items/[key]' && page.url.searchParams.get('tab') === 'subtitles') ? 'max-w-screen-2xl' : 'max-w-5xl'} px-4 py-8 sm:px-6 sm:py-10">
 		{#if session.error}
 			<p class="text-danger">Backend unreachable: {session.error}</p>
 		{:else if session.me === null}
@@ -111,12 +119,3 @@
 		{/if}
 	</main>
 </div>
-
-<style>
-	.nav-scroll {
-		scrollbar-width: none;
-	}
-	.nav-scroll::-webkit-scrollbar {
-		display: none;
-	}
-</style>

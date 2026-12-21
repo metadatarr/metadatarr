@@ -435,6 +435,16 @@ others, but the UI shows a failure as ⚠ rather than ✗.
 
 ### Navigation
 
+- The main links wrap on small screens. Keyboard users can skip to the main
+  content. A question mark on Jobs means the count is temporarily unavailable.
+- Settings has links to Providers, Preferences and Administration. AI models
+  expand on demand. Save feedback appears at the affected setting. Unrelated
+  edits survive a save and failed requests leave the draft available for retry.
+- If a status read fails, Libraries retains the last scan result and offers
+  Refresh status. Automatic retries back off from two seconds to thirty.
+  Neither retry path starts a new scan. Scan buttons stay disabled while
+  status is unknown or a scan is in progress.
+
 - Every page below the top level has one "← …" button, named after the page
   you came from in this tab (e.g. "← Movies", "← Subtitle studio") and going
   back with `history.back()`, so that page returns as it was (filters, page,
