@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
 	import SyncView from '#lib/components/SyncView.svelte';
-	import ClipDialog from '#lib/components/ClipDialog.svelte';
+	import ClipDialog, { type Moment } from '#lib/components/ClipDialog.svelte';
 	import { langName } from '#lib/flags.ts';
 	import { api, isAISource, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFix, type SubtitleFixEstimate, type SubtitleInfo, subtitlesHref } from '#lib/api.ts';
 
@@ -262,7 +262,7 @@
 	// that time (ms), on the version (media index) that holds the reference track.
 	let watchAt = $state<number | null>(null);
 	let clip = $state<{ version: number; refLabel: string; pgs?: number }>({ version: 0, refLabel: 'Reference' });
-	async function watch(t: number) {
+	async function openClip(): Promise<void> {
 		if (!view) return;
 		const refID = view.draft.reference_id;
 		const info = await api<SubtitleInfo>('GET', `${base}?lang=${code}`).catch(() => null);
@@ -273,7 +273,39 @@
 			refLabel: langName(ref?.language ?? '') || 'Reference',
 			pgs: ref && ref.codec.toLowerCase() === 'pgs' && ref.readable ? ref.id : undefined // its caption pictures on top (#170)
 		};
+	}
+	async function watch(t: number) {
+		await openClip();
 		watchAt = t;
+	}
+	// ▶ Check on video… (#168, storyboard 11a–11c) on the review and job pages: the start, up to 3
+	// doubtful lines spread over the film, the middle and the end, in film order.
+	let checkVideo = $state(false);
+	const moments = $derived.by((): Moment[] => {
+		const cues = view?.draft.cues ?? [];
+		if (!cues.length) return [];
+		const note = (i: number) => {
+			const l = lines.find((x) => x.cue === i);
+			return l?.note ? `Line ${i + 1}: ${l.note}` : `Line ${i + 1}`;
+		};
+		const bad = lines.filter((l) => l.cue >= 0 && l.kind !== '' && l.kind !== 'ok' && l.kind !== 'fixed').map((l) => l.cue);
+		const doubtful: number[] = [];
+		const step = bad.length / 3;
+		for (let k = 0; k < Math.min(3, bad.length); k++) doubtful.push(bad[Math.floor(k * step + step / 2)]);
+		const mid = Math.floor(cues.length / 2);
+		const all: Moment[] = [
+			{ at: cues[0].start, label: 'Start', note: note(0) },
+			...doubtful.map((i) => ({ at: cues[i].start, label: `Doubtful · line ${i + 1}`, note: note(i) })),
+			{ at: cues[mid].start, label: 'Middle', note: note(mid) },
+			{ at: cues.at(-1)!.start, label: 'End', note: note(cues.length - 1) }
+		].sort((a, b) => a.at - b.at);
+		const kept: Moment[] = [];
+		for (const m of all) if (!kept.some((x) => Math.abs(x.at - m.at) < 30_000)) kept.push(m);
+		return kept;
+	});
+	async function startCheck() {
+		await openClip();
+		checkVideo = true;
 	}
 	async function select(i: number) {
 		selected = i;
@@ -389,6 +421,12 @@
 				<b class="block text-3xl">{batchItem && batchItem.ai_score >= 0 ? batchItem.ai_score : '–'}</b>
 				<span class="text-xs text-muted">{batchItem && batchItem.ai_score >= 0 ? (batchItem.ai_score >= checksMin.value ? `${checksMin.value} or more` : `under ${checksMin.value}: waits for you`) : 'only when Find subtitles writes good matches'}</span></div>
 		</div>
+		{#if moments.length}
+			<div class="mt-3 flex justify-end">
+				<button type="button" class="btn-sticker px-2 py-0.5 text-xs font-semibold" onclick={startCheck}
+					title="A final check on the real video: the start, the doubtful lines, the middle and the end. Nothing goes to Plex.">▶ Check on video…</button>
+			</div>
+		{/if}
 		{#if view.draft.reference.length && view.analysis.cues.length === view.draft.cues.length}
 			<div class="mt-3">
 				<SyncView reference={view.draft.reference} cues={view.draft.cues} raw={view.draft.raw} fit={view.draft.fit}
@@ -554,6 +592,11 @@
 {#if watchAt !== null && view}
 	<ClipDialog itemKey={ratingKey} version={clip.version} at={watchAt} reference={view.draft.reference} cues={view.draft.cues}
 		refLabel={clip.refLabel} pgs={clip.pgs} label={langName(view.draft.lang)} onnudge={isAI ? undefined : shiftRange} onclose={() => (watchAt = null)} />
+{/if}
+
+{#if checkVideo && view && moments.length}
+	<ClipDialog itemKey={ratingKey} version={clip.version} {moments} reference={view.draft.reference} cues={view.draft.cues}
+		refLabel={clip.refLabel} pgs={clip.pgs} label={langName(view.draft.lang)} onnudge={isAI ? undefined : shiftRange} onclose={() => (checkVideo = false)} />
 {/if}
 
 {#if confirmReject && view}
