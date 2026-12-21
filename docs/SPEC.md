@@ -864,6 +864,25 @@ the source of an **AI translation** (#20).
   don't list its subtitle blocks is read whole, once, in the background, one
   file at a time: the studio and the sync check answer `409` with the
   progress until it is done, and the track list shows it.
+- **Import a season's subtitle files** (#253, `specs/253-import-subtitle-files/`, storyboard
+  page 20): "Import subtitle files…" on a show page, a season page and each season line of
+  an opened show on `/subtitles` takes several files, a folder or one `.zip` chosen in the
+  browser (`.srt`/`.ass`/`.ssa`/`.vtt`, 2 MB each, 200 files and 30 MB at most) and keeps
+  them as a preview (`subtitle_imports`, 24 h). `POST /api/items/{key}/subtitles/import`
+  matches each file to an episode (`internal/subtitles/importmatch.go`: `S01E02`, `1x02`,
+  `Episode 2`, `E02`, `#02`, `第2話`, then the bare number that changes from file to file;
+  absolute numbering when the numbers pass the season; the files' order when the counts are
+  equal), detects the language (name tag, then a stop-word detector) and checks the length
+  against the episode and the sync against another text track (a fixed offset is applied).
+  `PUT /api/subtitle-imports/{id}` changes numbering, language and rows (episode, action,
+  language); a conflict blocks the upload. An episode with a track in that language is
+  skipped by default; "Add alongside" makes the imported track its preferred reference
+  (`subtitle_reference_prefs`, read before `pickReference`), "Replace" deletes the old
+  external track. `POST …/upload` (the dialog's button is the confirmation) uploads each
+  ready file as the episode's own track through `uploadDraft` as a job of the Jobs page
+  ("Import subtitles"); the done screen opens the ✦ Translate plan. The preview is
+  read-only for Plex; free checks only (no audio timing check, no "Check on video" in the
+  preview yet).
 - **Subtitles from the audio** (#239, `specs/239-subtitles-from-audio/`, storyboard
   page 19): "✦ From the audio…" in the Subtitles tab of a movie or an episode (never a
   batch) makes the subtitle from what is said, in the library's language and, when it

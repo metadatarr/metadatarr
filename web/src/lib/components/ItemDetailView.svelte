@@ -20,6 +20,7 @@
 	import SubtitleStudio from '#lib/components/SubtitleStudio.svelte';
 	import AIPresetBox from '#lib/components/AIPresetBox.svelte';
 	import IgnoreBox from '#lib/components/IgnoreBox.svelte';
+	import ImportSubtitleFiles from '#lib/components/ImportSubtitleFiles.svelte';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 
@@ -185,6 +186,7 @@
 		collection: 'Collection'
 	};
 	// Seasons and episodes: title and summary only, one image (poster / thumbnail), no manual match.
+	let importing = $state(false);
 	const child = $derived(item?.type === 'season' || item?.type === 'episode');
 	const scoreText = (s: number | null) => (s === null ? '—' : `${Math.round(s)}%`);
 	const resultIcon = { pass: '✓', fail: '✗', na: '–' };
@@ -299,6 +301,15 @@
 	{/if}
 </section>
 {#if item.type === 'show' || item.type === 'season'}
+	<!-- Subtitle files (#253, storyboard 20a): a folder or zip of subtitles becomes the episodes' reference. -->
+	<section class="mt-4 card-sticker flex flex-wrap items-center gap-3 p-4" aria-label="Subtitle files">
+		<div class="min-w-0 flex-1">
+			<h3 class="font-semibold">Subtitle files</h3>
+			<p class="text-sm text-muted">Have the subtitles of {item.type === 'season' ? 'this season' : 'this show'} as files? Match them to the episodes and add them to Plex: they become the reference to translate from.</p>
+		</div>
+		<button type="button" class="btn-sticker bg-sun px-3 py-1.5 font-semibold text-ink" onclick={() => (importing = true)}>Import subtitle files…</button>
+	</section>
+	{#if importing}<ImportSubtitleFiles scopeKey={item.rating_key} scopeTitle={item.title} onclose={() => (importing = false)} />{/if}
 	<IgnoreBox itemKey={item.rating_key} type={item.type} title={item.title} lang={item.target_language} />
 {/if}
 {#if (item.type === 'show' || item.type === 'movie') && aiStatus?.configured}

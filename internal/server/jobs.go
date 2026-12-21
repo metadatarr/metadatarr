@@ -35,7 +35,7 @@ func monthStart(now time.Time) time.Time {
 // otherJob is background work listed on the Jobs page beside the AI
 // translations (#59): the Find subtitles batch and the batch action from a list.
 type otherJob struct {
-	Kind      string `json:"kind"` // find_subtitles | bulk | ai_check
+	Kind      string `json:"kind"` // find_subtitles | bulk | ai_check | import_subtitles
 	Title     string `json:"title"`
 	State     string `json:"state"` // running | ready (finished, or waiting for a review)
 	Step      string `json:"step"`
@@ -130,6 +130,31 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 		out = append(out, j)
 	}
 	s.bulk.mu.Unlock()
+	if recent, err := s.subtitles.Imports().Recent(ctx); err == nil {
+		for _, im := range recent {
+			d := im.Data
+			j := otherJob{Kind: "import_subtitles", Title: fmt.Sprintf("Import subtitles · %s", d.ShowTitle), State: ai.JobReady,
+				Href: "/subtitles?import=" + im.ID, UpdatedAt: im.UpdatedAt, Items: len(d.Results)}
+			done, failed := 0, 0
+			for _, r := range d.Results {
+				switch r.Status {
+				case "uploaded":
+					done++
+				case "failed":
+					failed++
+				}
+			}
+			if im.State == subtitles.ImportUploading {
+				j.State, j.Step = ai.JobRunning, fmt.Sprintf("uploading %d / %d", done+failed, len(d.Results))
+			} else {
+				j.Step = fmt.Sprintf("%d uploaded", done)
+				if failed > 0 {
+					j.Step += fmt.Sprintf(", %d failed", failed)
+				}
+			}
+			out = append(out, j)
+		}
+	}
 	return slices.DeleteFunc(out, func(j otherJob) bool { return state != "" && j.State != state })
 }
 

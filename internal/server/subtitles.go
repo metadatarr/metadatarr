@@ -231,7 +231,7 @@ func (st *studio) readReference(ctx context.Context, id int, lang string) ([]sub
 		return nil, 0, &apiError{http.StatusBadGateway, "could not read the item from Plex"}
 	}
 	if id == 0 {
-		id = pickReference(streams, st.prefs, lang)
+		id = st.pickRef(streams, lang)
 	}
 	if id == 0 {
 		return nil, 0, errNoReference
@@ -400,7 +400,7 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"lang": lang, "target_language": st.item.TargetLanguage, "streams": streams, "files": files, "versions": versions,
 		"ai_check":     aiCheck,
-		"reference_id": pickReference(streams, st.prefs, lang),
+		"reference_id": st.pickRef(streams, lang),
 		"has_lang":     slices.ContainsFunc(streams, func(x subtitleStream) bool { return x.Language == lang }),
 		"drafts":       drafts, "threshold": st.threshold,
 		"validated":      validated,
@@ -907,7 +907,7 @@ func (s *Server) handleSubtitleScores(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if refID == 0 {
-		refID = pickReference(streams, st.prefs, lang)
+		refID = st.pickRef(streams, lang)
 	}
 	if refID == 0 {
 		writeError(w, errNoReference.status, errNoReference.msg)
@@ -1012,7 +1012,7 @@ func (s *Server) measureSync(ctx context.Context, st *studio, streams []subtitle
 	}
 	if c.Status == subtitles.SyncMissing { // can a new subtitle be timed?
 		c.Fit = subtitles.FitNoReference
-		ref := pickReference(streams, st.prefs, c.Lang)
+		ref := st.pickRef(streams, c.Lang)
 		for _, x := range streams {
 			if ref != 0 && x.ID == ref {
 				c.ReferenceID, c.ReferenceLang, c.ReferenceKind, c.ReferenceCodec, c.Fit = x.ID, x.Language, x.Kind, x.Codec, ""
@@ -1022,7 +1022,7 @@ func (s *Server) measureSync(ctx context.Context, st *studio, streams []subtitle
 	if target != nil {
 		c.StreamID, c.StreamTitle = target.ID, target.Title
 		c.Status = subtitles.SyncNoReference
-		if c.ReferenceID = pickReference(streams, st.prefs, c.Lang); c.ReferenceID != 0 {
+		if c.ReferenceID = st.pickRef(streams, c.Lang); c.ReferenceID != 0 {
 			for _, x := range streams {
 				if x.ID == c.ReferenceID {
 					c.ReferenceLang, c.ReferenceKind, c.ReferenceCodec = x.Language, x.Kind, x.Codec
@@ -1054,4 +1054,18 @@ func (s *Server) scoreSync(ctx context.Context, st *studio, streams []subtitleSt
 	c.Score = subtitles.Analyze(ref, cand).Score
 	c.AlignedScore = subtitles.Analyze(ref, aligned).Score
 	return nil
+}
+
+// pickRef is pickReference with the imported track the user chose as the
+// item's reference ("Add alongside", #253) tried first.
+func (st *studio) pickRef(streams []subtitleStream, target string) int {
+	for lang, id := range st.srv.subtitles.Imports().ReferencePrefs(context.Background(), st.item.RatingKey) {
+		if lang == target {
+			continue
+		}
+		if i := slices.IndexFunc(streams, func(x subtitleStream) bool { return x.ID == id }); i >= 0 && streams[i].Readable && !streams[i].TimingOnly {
+			return id
+		}
+	}
+	return pickReference(streams, st.prefs, target)
 }
