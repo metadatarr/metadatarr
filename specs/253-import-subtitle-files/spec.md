@@ -167,8 +167,8 @@ their language, and hands the episodes to the existing AI translation plan.
 
 ## Decisions
 
-- *Pending (card, 2026-12-21)*: store the files as Plex tracks (recommended) or
-  in Metadatarr only.
+- **Decided by the maintainer (2026-12-21)**: the imported files are uploaded to
+  Plex as the episodes' own tracks in their language (not kept in Metadatarr only).
 - *Pending (card, 2026-12-21)*: free checks only (recommended) or also a paid
   timing check against the audio (~$0.02 per episode).
 
