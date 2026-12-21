@@ -775,6 +775,24 @@ func (r *partReader) chunk(i int64) ([]byte, error) {
 	return b, nil
 }
 
+// ReadRangeAt reads exactly len(b) bytes at off in one request, without the
+// 64 KB read-ahead of ReadAt: the demuxer's one small block per cue (#243).
+func (r *partReader) ReadRangeAt(b []byte, off int64) (int, error) {
+	if off >= r.size {
+		return 0, io.EOF
+	}
+	n := min(int64(len(b)), r.size-off)
+	got, err := r.pms.ReadRange(r.ctx, r.key, off, n)
+	if err != nil {
+		return 0, err
+	}
+	m := copy(b, got)
+	if int64(m) < int64(len(b)) {
+		return m, io.EOF
+	}
+	return m, nil
+}
+
 func (r *partReader) ReadAt(b []byte, off int64) (int, error) {
 	n := 0
 	for n < len(b) {

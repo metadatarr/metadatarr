@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"sync/atomic"
 	"testing"
 )
 
@@ -84,5 +85,43 @@ func TestScanMKVTruncated(t *testing.T) {
 	m, err := ScanMKV(context.Background(), bytes.NewReader(mkv[:len(mkv)*2/3]), func(n int64) { last = n })
 	if err != nil || len(m[1]) == 0 || len(m[1]) >= len(fixtureCues) || last == 0 {
 		t.Fatalf("truncated scan = %v, %v (progress %d)", m, err, last)
+	}
+}
+
+// exactReader counts the reads of a file served like Plex: ReadAt in 64 KB
+// chunks, ReadRangeAt exactly (#243).
+type exactReader struct {
+	b              []byte
+	chunked, exact atomic.Int64
+	bytesRead      atomic.Int64
+}
+
+func (e *exactReader) ReadAt(p []byte, off int64) (int, error) {
+	e.chunked.Add(1)
+	e.bytesRead.Add(64 << 10)
+	return bytes.NewReader(e.b).ReadAt(p, off)
+}
+
+func (e *exactReader) ReadRangeAt(p []byte, off int64) (int, error) {
+	e.exact.Add(1)
+	e.bytesRead.Add(int64(len(p)))
+	return bytes.NewReader(e.b).ReadAt(p, off)
+}
+
+func TestReadMKVExactReader(t *testing.T) {
+	t.Parallel()
+	mkv := fixture(t, "subs.mkv")
+	r := &exactReader{b: mkv}
+	got, err := ReadMKV(context.Background(), r, 1)
+	if err != nil || !reflect.DeepEqual(got, fixtureCues) {
+		t.Fatalf("got %+v, %v; want %+v", got, err, fixtureCues)
+	}
+	if r.exact.Load() == 0 {
+		t.Fatal("no block was read with an exact range")
+	}
+	// The cluster header is read for the first cue only (or until its size is
+	// known): the other cues cost one exact read each.
+	if r.exact.Load() < int64(len(fixtureCues))-1 {
+		t.Errorf("exact reads = %d, want at least %d", r.exact.Load(), len(fixtureCues)-1)
 	}
 }
