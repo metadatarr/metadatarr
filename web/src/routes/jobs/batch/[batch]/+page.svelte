@@ -4,7 +4,9 @@
 	import BackLink from '#lib/components/BackLink.svelte';
 	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
 	import OpenRouterCalls from '#lib/components/OpenRouterCalls.svelte';
+	import TranslatePlan from '#lib/components/TranslatePlan.svelte';
 	import { api, subtitlesHref, usd, type AIJob, type AIJobGroup } from '#lib/api.ts';
+	import { goto } from '$app/navigation';
 	import { duration, type JobCalls } from '#lib/calls.ts';
 	import { modelShort, reviewLabels } from '#lib/presets.ts';
 
@@ -29,9 +31,26 @@
 		}
 		if (jobs?.some((j) => j.state === 'running')) timer = setTimeout(load, 5000);
 	}
+	// The plan before it is started (#222, storyboard 18d): the job page shows its "Plan" step
+	// active, with the plan itself. Once started (or discarded) it is the job of today.
+	let planned = $state<boolean | null>(null);
 	$effect(() => {
-		if (batch) load();
+		if (!batch) return;
+		planned = null;
+		api('GET', `/api/subtitles/translate/plans/${encodeURIComponent(batch)}`)
+			.then((p) => (planned = (p as { state: string }).state !== 'started'))
+			.catch(() => (planned = false))
+			.finally(() => {
+				if (!planned) load();
+			});
 	});
+	function planDone(id: string) {
+		if (!id) goto('/jobs');
+		else {
+			planned = false;
+			load();
+		}
+	}
 	onDestroy(() => clearTimeout(timer));
 
 	const n = $derived(jobs?.length ?? 0);
@@ -85,7 +104,15 @@
 
 <BackLink href="/jobs" label="Jobs" />
 {#if error}<p class="mt-4 text-sm text-danger" role="alert">{error}</p>{/if}
-{#if !jobs}
+{#if planned}
+	<h1 class="mt-2 text-3xl font-bold">✦ AI translation · plan</h1>
+	<p class="mt-1 text-sm text-muted">Priced by the server in the background: you can leave this page. Nothing is sent to the AI or written to Plex before Start.</p>
+	<JobSteps steps={[{ label: 'Plan', note: 'models and cost', state: 'running' }, { label: 'Translate', note: 'not started', state: 'waiting' },
+		{ label: '✦ AI checks', note: 'not started', state: 'waiting' }, { label: 'Write / Review', note: 'not started', state: 'waiting' }]} />
+	<TranslatePlan planId={batch} onstarted={planDone} />
+{:else if planned === null}
+	<p class="mt-6 text-muted">Loading…</p>
+{:else if !jobs}
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !jobs.length}
 	<p class="mt-6 card-sticker p-6">This job has no translation (any more). <a href="/jobs" class="underline">All jobs</a></p>

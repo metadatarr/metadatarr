@@ -273,7 +273,7 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		others = s.otherJobs(ctx, state)
 	}
 	if s.ai == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"jobs": []jobView{}, "others": others, "running": runningOthers(s.otherJobs(ctx, "")),
+		writeJSON(w, http.StatusOK, map[string]any{"jobs": []jobView{}, "others": others, "plans": []planViewOut{}, "running": runningOthers(s.otherJobs(ctx, "")),
 			"spent_month": 0, "balance": nil})
 		return
 	}
@@ -311,7 +311,7 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	running += runningOthers(s.otherJobs(ctx, ""))
-	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "others": others, "running": running, "spent_month": spent, "balance": balance})
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "others": others, "plans": s.planRows(ctx), "running": running, "spent_month": spent, "balance": balance})
 }
 
 // handleActiveJobs counts the running jobs (the nav bar's badge).
@@ -324,6 +324,11 @@ func (s *Server) handleActiveJobs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		running += n
+		for _, p := range s.planRows(r.Context()) {
+			if p.State == subtitles.PlanPricing || p.State == subtitles.PlanStarting {
+				running++
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"running": running})
 }

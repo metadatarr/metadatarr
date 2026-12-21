@@ -1,6 +1,6 @@
 # Feature Specification: Keep the AI translation plan's estimate when the page closes
 
-**Issue**: #222 | **Created**: 2026-12-21 | **Status**: Approved (storyboard 18a–18e, 2026-12-21)
+**Issue**: #222 | **Created**: 2026-12-21 | **Status**: Implemented (storyboard 18a–18e approved 2026-12-21)
 
 ## Why
 
