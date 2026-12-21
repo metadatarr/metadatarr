@@ -2,6 +2,8 @@
 	import { goto } from '$app/navigation';
 	import { api, type ApiError, type SubtitleState } from '#lib/api.ts';
 	import TranslatePlan from './TranslatePlan.svelte';
+	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
+
 	import { langName } from '#lib/flags.ts';
 
 	// The plan (#96, storyboard 01b; 03b, #115): how to get subtitles for the rows picked in
@@ -25,6 +27,7 @@
 	const checkable: SubtitleState[] = ['synced', 'desync', 'unchecked', 'error', 'ready', 'in_progress'];
 	const toCheck = $derived(items.filter((x) => checkable.includes(x.state)));
 
+	loadChecksMin();
 	let dialog = $state<HTMLDialogElement>();
 	$effect(() => dialog?.showModal());
 
@@ -117,7 +120,7 @@
 			<li><b>Read the picture subtitles' text</b> with AI, for the items that only have those.</li>
 			<li><b>Translate</b> the reference track, then review it line by line.</li>
 			<li><b>✦ AI checks</b>: its sync and the AI's confidence give the score.</li>
-			<li><b>Write or Review</b>: 85 or more to Plex, the rest to Review (or every one to Review).</li>
+			<li><b>Write or Review</b>: {checksMin.value} or more to Plex, the rest to Review (or every one to Review).</li>
 		</ol>
 		{#if planError}
 			<p class="mt-3 text-sm text-danger" role="alert">{planError}</p>
@@ -131,10 +134,10 @@
 			<li><b>Search</b> Plex's subtitle search, then OpenSubtitles.com if Plex has nothing; a file named for another {unit === 'episode' ? 'episode' : 'film'} is skipped.</li>
 			<li><b>Download and re-time</b> the best one against the reference track.</li>
 			{#if downloadMode === 'ai_checks' || (aiReady && aiFix)}<li><b>✦ {aiReady && aiFix ? 'Check and fix' : 'Check'}</b>: {aiReady && aiFix ? 'the doubtful lines fixed (split or merged lines, missing or wrong ones), then ' : ''}the AI checks score (right {unit === 'episode' ? 'episode' : 'film'}, sync and confidence).</li>{/if}
-			<li><b>{downloadMode === 'ai_checks' ? 'Write' : 'Review'}</b>: {downloadMode === 'ai_checks' ? '85 or more to Plex, the rest to Review.' : 'every file waits in Review.'}</li>
+			<li><b>{downloadMode === 'ai_checks' ? 'Write' : 'Review'}</b>: {downloadMode === 'ai_checks' ? `${checksMin.value} or more to Plex, the rest to Review.` : 'every file waits in Review.'}</li>
 		</ol>
 		<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
-			{#if downloadMode === 'ai_checks'}Goes to Plex on its own when the <b>AI checks score is 85 or more</b>{aiReady && aiFix ? ', counted on the fixed file' : ''}. Anything lower waits in Review.
+			{#if downloadMode === 'ai_checks'}Goes to Plex on its own when the <b>AI checks score is {checksMin.value} or more</b>{aiReady && aiFix ? ', counted on the fixed file' : ''}. Anything lower waits in Review.
 			{:else}Every file waits in Review.{/if}
 			{#if aiReady === false}<span class="block text-xs text-warn">AI is not set up for subtitles: add an OpenRouter key and a subtitle model in <a href="/settings" class="underline">Settings</a> for the AI checks.</span>{/if}
 		</p>
@@ -142,7 +145,7 @@
 			<fieldset class="mt-3 space-y-2 rounded-xl border-2 border-line p-3 text-sm">
 				<legend class="px-1 font-semibold">Then</legend>
 				<label class="flex items-start gap-2"><input type="radio" name="plan-then" class="mt-1" value={false} bind:group={reviewAll} />
-					<span><b>Write good matches to Plex</b><span class="block text-xs text-muted">A file scoring 85 or more on the AI checks goes to Plex on its own; the others wait in Review.</span></span></label>
+					<span><b>Write good matches to Plex</b><span class="block text-xs text-muted">A file scoring {checksMin.value} or more on the AI checks goes to Plex on its own; the others wait in Review.</span></span></label>
 				<label class="flex items-start gap-2"><input type="radio" name="plan-then" class="mt-1" value={true} bind:group={reviewAll} />
 					<span><b>Send every file to Review</b><span class="block text-xs text-muted">Nothing is written until you validate it.</span></span></label>
 			</fieldset>

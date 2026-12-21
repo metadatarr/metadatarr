@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
 	import { api, usd, type AIPreset, type TranslatePlan } from '#lib/api.ts';
 	import { modelsLine, presetLine, presetTint } from '#lib/presets.ts';
 	import { langName } from '#lib/flags.ts';
@@ -7,6 +8,8 @@
 	// The AI translation plan, read from the server (#222, storyboard page 18): it is priced in
 	// the background, so this only shows the progress and can be closed. Used by the plan sheet
 	// and by the plan's job page.
+	loadChecksMin();
+
 	let { planId, onclose, onstarted, onerror }: {
 		planId: string;
 		onclose?: () => void; // the sheet's "Close": the plan stays
@@ -57,7 +60,7 @@
 	const count = $derived(itemsPriced + (readPgs ? (plan?.pgs ?? 0) : 0));
 	const unit = $derived((plan?.groups ?? []).every((g) => g.type === 'show') && itemsPriced > 0 ? 'episode' : 'item');
 	const lang = $derived(langName(plan?.lang ?? ''));
-	const limit = $derived(Math.max(0.01, Math.ceil((plan?.projected ?? 0) * 1.25 * 100) / 100));
+	const limit = $derived(Math.max(0.01, Math.ceil(((plan?.projected ?? 0) + (readPgs ? (plan?.pgs_cost ?? 0) : 0)) * 1.25 * 100) / 100));
 	const cost = $derived((plan?.total ?? 0) + (readPgs ? (plan?.pgs_cost ?? 0) : 0));
 	const pct = $derived(plan && plan.items ? Math.round((plan.priced / plan.items) * 100) : 0);
 	const ago = (at: string) => {
@@ -114,7 +117,7 @@
 	<p class="mt-4 text-sm text-muted">Opening the plan…</p>
 {:else}
 	<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
-		{#if !reviewAll}Goes to Plex on its own when the translation <b>passes the AI checks</b> (an AI checks score of 85 or more: its sync and the AI's confidence that it says what the reference says).
+		{#if !reviewAll}Goes to Plex on its own when the translation <b>passes the AI checks</b> (an AI checks score of {checksMin.value} or more: its sync and the AI's confidence that it says what the reference says).
 			The others wait in Review, flagged lines first.
 		{:else}Every translation waits in Review, flagged lines first.{/if}
 	</p>
