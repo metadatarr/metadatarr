@@ -442,7 +442,7 @@ func (s *Server) importView(im *subtitles.Import) map[string]any {
 			langs[r.Lang]++
 		}
 		ep := d.Eps[r.Key]
-		actions := []string{"skip"}
+		var actions []string
 		switch {
 		case r.Status == "unreadable" || r.Key == "":
 			actions = nil
