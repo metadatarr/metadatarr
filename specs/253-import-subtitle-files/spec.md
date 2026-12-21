@@ -1,6 +1,6 @@
 # Feature Specification: Import a season's subtitle files as the reference
 
-**Issue**: #253 | **Created**: 2026-12-21 | **Status**: Draft, storyboard 20a–20f awaiting the maintainer's approval
+**Issue**: #253 | **Created**: 2026-12-21 | **Status**: Draft, storyboard 20a–20g awaiting the maintainer's approval
 
 ## Why
 
@@ -55,6 +55,12 @@ their language, and hands the episodes to the existing AI translation plan.
 - **FR-1** The show page and each season page get a box "Subtitle files" with
   **Import subtitle files…** (desktop: also a drop zone). On a season page the
   files are matched to that season; on the show page to the whole show.
+- **FR-1b** On `/subtitles`, an opened show's episodes are grouped under one line
+  per season ("Season 1 · 9 episodes · 9 with no reference"), each with
+  **⇪ Import subtitle files…**, which opens the same dialog for that season
+  (storyboard 20g). It is a yellow button when the season has episodes with no
+  reference or no subtitle, a plain link otherwise; on a phone it wraps under
+  the season's name. (Maintainer's request, 2026-12-21.)
 - **FR-2** Input is chosen **in the browser**: several files, a folder
   (`webkitdirectory`; sub-folders read, other files ignored) or **one `.zip`**.
   Accepted: `.srt`, `.ass`/`.ssa`, `.vtt` (as the studio), at most 2 MB each,
