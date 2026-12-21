@@ -135,6 +135,18 @@ const textIssues: Record<string, Status> = {
 const foreignText = (it: ListItem) => foreign.some((c) => it.failing.includes(c));
 const pick = (it: ListItem, issues: Record<string, Status>) => Object.keys(issues).filter((c) => it.failing.includes(c)).map((c) => issues[c]);
 
+// A failing check as what is missing: "12 logos".
+const lackNames: Record<string, string> = {
+	tmdb_linked: 'TMDB match', has_poster: 'poster', has_background: 'background', has_logo: 'logo', has_square_art: 'square art', poster_resolution: 'sharp poster',
+	background_resolution: 'sharp background', logo_resolution: 'sharp logo', has_summary: 'summary', has_thumb: 'thumbnail', generic_title: 'real title', has_tagline: 'tagline',
+	title_in_target_lang: 'translated title', summary_in_target_lang: 'translated summary', audio_target_lang: '{lang} audio track', audio_original_lang: 'original audio track',
+	subtitle_target_lang: '{lang} subtitle'
+};
+export function lacks(check: { id: string; name: string; count: number }, lang: string): string {
+	const name = fill(lackNames[check.id] ?? check.name, 0, lang);
+	return `${check.count.toLocaleString()} ${check.count === 1 || check.id === 'has_square_art' ? name : name.replace(/y$/, 'ie').replace(/(ch)$/, '$1e') + 's'}`;
+}
+
 const DAY = 86_400;
 const scoreRange = (s: number | null) => (s === null ? 'none' : s >= 100 ? 'full' : s >= 80 ? 'high' : s >= 50 ? 'mid' : 'low');
 
@@ -191,6 +203,8 @@ export function buildEntries(items: ListItem[], rows: SubtitleOverviewRow[], lib
 		};
 	});
 }
+
+export const misses = (e: Entry) => !e.facets.missing.includes('nothing');
 
 // ---- Filters
 
@@ -321,6 +335,11 @@ export function fromQuery(qs: URLSearchParams, all: View[]): { view: View; filte
 	const s = qs.get('sort');
 	return { view, filters, sort: s ? { by: s.replace(/^-/, '') as SortKey, desc: s.startsWith('-') } : view.sort, query: qs.get('q') ?? '' };
 }
+/** The Library page on a view, with some of its filters changed. */
+export function viewHref(id: string, filters: Filters = {}): string {
+	const v = views.find((x) => x.id === id)!;
+	return `/library?${toQuery(v, { ...v.filters, ...filters }, v.sort, '')}`;
+}
 /** The Library page showing one library, or the items failing a check in it. */
 export const libraryHref = (library: string, check = '') =>
 	`/library?${new URLSearchParams({ view: 'all', library, ...(check ? { check, type: '' } : {}) })}`;
@@ -395,6 +414,11 @@ export const textOf = (r: Row) => dedupe(r.entries.flatMap((e) => e.text));
 export const subsOf = (r: Row) => (r.entries.length === 1 ? r.entries[0].subs : r.entries.flatMap((e) => e.subs));
 function dedupe(list: Status[]): Status[] {
 	return [...new Map(list.map((s) => [s.label, s])).values()].sort((a, b) => Number(b.tone === 'danger') - Number(a.tone === 'danger'));
+}
+// What a line lacks, the subtitle first.
+export function problemsOf(r: Row, min: number): Status[] {
+	const sub = subStatus(subsOf(r), min);
+	return [...(sub && sub.tone !== 'ok' && sub.tone !== 'neutral' ? [sub] : []), ...imagesOf(r), ...textOf(r)];
 }
 export const audioOf = (r: Row) => [...new Set(subsOf(r).flatMap((s) => s.row.audio))].map(langName).join(', ');
 export const addedOf = (r: Row) => Math.max(...r.entries.map((e) => e.item.added_at));

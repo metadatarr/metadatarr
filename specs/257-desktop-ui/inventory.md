@@ -15,9 +15,9 @@ The number is the build step that owns the line.
 
 ## Overview (3)
 
-- [ ] Server name and state; items without a logo, and how many can be fixed
-- [ ] Scan all, scan one library, progress by phase, failed or warned scan, "Refresh status" when the status cannot be read
-- [ ] Libraries: health, item counts, language, last scan, top failing checks linking to the filtered list
+- [x] Server name and state; items without a logo, and how many can be fixed
+- [x] Scan all, scan one library, progress by phase, failed or warned scan, "Refresh status" when the status cannot be read
+- [x] Libraries: health, item counts, language, last scan, top failing checks linking to the filtered list
 
 ## Lists (2)
 

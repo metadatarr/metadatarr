@@ -511,6 +511,16 @@ func (s *Server) loadImport(w http.ResponseWriter, r *http.Request) (*subtitles.
 		return nil, false
 	}
 	if _, running := importRunning.Load(im.ID); im.State == subtitles.ImportUploading && !running {
+		// The upload may have ended since the read: only one that is still stored
+		// as uploading was interrupted.
+		if im, err = s.subtitles.Imports().Get(r.Context(), im.ID); err != nil {
+			slog.Error("read subtitle import", "err", err)
+			writeError(w, http.StatusInternalServerError, "could not read the import")
+			return nil, false
+		}
+		if im.State != subtitles.ImportUploading {
+			return im, true
+		}
 		im.State = subtitles.ImportDone // a restart interrupted it
 		for id, res := range im.Data.Results {
 			if res.Status == "pending" {
@@ -658,13 +668,15 @@ func (s *Server) handleUploadImport(w http.ResponseWriter, r *http.Request) {
 		im.Data.Results[row.File.ID] = subtitles.RowResult{Status: "pending"}
 	}
 	im.State = subtitles.ImportUploading
+	importRunning.Store(im.ID, true) // before the state is stored: see loadImport
 	if err := s.subtitles.Imports().Save(r.Context(), im); err != nil {
+		importRunning.Delete(im.ID)
 		writeError(w, http.StatusInternalServerError, "could not store the import")
 		return
 	}
-	importRunning.Store(im.ID, true)
+	view := s.importView(im) // built first: the upload changes im
 	s.bg.Go(func() { s.runImport(s.bg.Context(), im, todo) })
-	s.writeImport(w, http.StatusAccepted, im)
+	writeJSON(w, http.StatusAccepted, view)
 }
 
 // runImport uploads the rows one episode at a time: each file becomes a draft

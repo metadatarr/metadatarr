@@ -13,6 +13,7 @@ const test = base.extend({
 			if (url.origin === baseURL && req.method() === 'GET') {
 				switch (url.pathname) {
 					case '/api/version': return route.fulfill({ json: { version: 'dev' } });
+					case '/api/jobs': return route.fulfill({ json: { jobs: [], others: [], plans: [], running: 0, spent_month: 0, balance: null } });
 					case '/api/status': return route.fulfill({ json: { running: 0, review: 0, spent_month: 0, balance: null, scan: null, libraries: [] } });
 					case '/api/auth/me': return route.fulfill({ json: { authenticated: true, setup_required: false } });
 				}
@@ -58,20 +59,22 @@ test('scan an empty library, then navigate to settings', async ({ page }) => {
 	await page.route('/api/libraries', (r) =>
 		r.fulfill({ json: { libraries: scan?.status === 'completed' ? [library] : [] } }));
 	await page.route('/api/items', (r) => r.fulfill({ json: { items: [] } }));
+	await page.route('/api/subtitles', (r) => r.fulfill({ json: { items: [], threshold: 80, measuring: [] } }));
+	await page.route('/api/subtitles/check', (r) => r.fulfill({ json: { checks_min: 85 } }));
 	await page.route('/api/settings', (r) => r.fulfill({ json: { settings: [] } }));
 	await page.route('/api/checks', (r) => r.fulfill({ json: { checks: [] } }));
 	await page.route('/api/webhooks/plex', (r) => r.fulfill({ json: { path: '/test' } }));
 
 	await page.goto('/');
-	await expect(page.getByText('No library scanned yet', { exact: false })).toBeVisible();
-	const start = page.getByRole('button', { name: 'Scan all' });
+	await expect(page.getByText('No library read yet')).toBeVisible();
+	const start = page.getByRole('button', { name: 'Scan all libraries' });
 	await start.click();
 	await expect(start).toBeDisabled();
 	await expect(page.getByText('1 / 2', { exact: true })).toBeVisible();
 
 	// Keep the response running until the UI has rendered progress, independent of CPU speed.
 	Object.assign(scan!, { status: 'completed', done: 2 });
-	await expect(page.getByRole('link', { name: library.title })).toHaveAttribute('href', '/library?view=all&library=7');
+	await expect(page.getByRole('main').getByRole('link', { name: library.title })).toHaveAttribute('href', '/library?view=all&library=7');
 	await expect(start).toBeEnabled();
 	expect(starts).toEqual([{ library_key: '' }]);
 
@@ -161,7 +164,7 @@ test('a failed scan poll keeps progress and recovers without another start', asy
 	await expect(page.getByText('1 / 3', { exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Refresh status' })).toBeVisible();
 	await expect(page.getByText('1 / 3', { exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Scan all' })).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'Scan all libraries' })).toBeDisabled();
 	await expect(page.getByText('2 / 3', { exact: true })).toBeVisible({ timeout: 10000 });
 	await expect(page.getByRole('button', { name: 'Refresh status' })).toHaveCount(0);
 });
@@ -255,6 +258,19 @@ test.describe('the Library', () => {
 		await expect(page.getByRole('row', { name: /North/ })).toBeVisible();
 		await page.getByRole('searchbox', { name: 'Search' }).fill('eas');
 		await expect(page.getByRole('row')).toHaveCount(2);
+	});
+
+	test('the Overview says what to do and opens it ready', async ({ page }) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.route('/api/scans/latest', (r) => r.fulfill({ json: { scan: null } }));
+		await page.goto('/');
+		const next = page.getByRole('region', { name: 'What to do next' });
+		await expect(next.getByRole('listitem')).toHaveCount(3); // nothing waits for a review
+		await expect(next.getByRole('listitem').filter({ hasText: 'Get good English subtitles' })).toContainText('2 have none, 1 appears too early or too late');
+		await expect(next.getByRole('link', { name: 'See logos' })).toHaveAttribute('href', /logo=in_language%2Cother_language/);
+		await expect(page.getByRole('region', { name: 'New this week' })).toContainText('4 added, 2 miss something');
+		await page.getByRole('link', { name: 'Fix these 2…' }).click();
+		await expect(page.getByRole('toolbar', { name: 'Selected items' })).toContainText('2 selected');
 	});
 
 	test('a phone filters in a sheet and selects by tapping', async ({ page }) => {
