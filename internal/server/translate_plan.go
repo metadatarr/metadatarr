@@ -30,6 +30,7 @@ import (
 
 const (
 	planWorkers   = 4
+	planReadTries = 3
 	planLimitPad  = 1.25 // "Start when priced" limit: the projected total + 25 %
 	maxPlanItems  = 5000
 	planIdleCheck = time.Minute
@@ -137,6 +138,16 @@ func (s *Server) priceItem(ctx context.Context, key, lang string, overrides map[
 	}
 	st.memo = true
 	src, apiErr := st.translationSource(ctx, 0, lang)
+	// A 502 is Plex failing to answer, not the item lacking a reference: try
+	// again before leaving the item out (nothing failed is kept).
+	for attempt := 1; attempt < planReadTries && apiErr != nil && apiErr.status == http.StatusBadGateway; attempt++ {
+		select {
+		case <-ctx.Done():
+			return subtitles.ItemSkipped, planNote{Reason: apiErr.msg}
+		case <-time.After(time.Duration(attempt) * planReadWait):
+		}
+		src, apiErr = st.translationSource(ctx, 0, lang)
+	}
 	if apiErr == errTimingOnly { // what reading its text would cost (#104): the plan offers it
 		if x, xErr := st.pgsStream(ctx, strconv.Itoa(src.refID)); xErr == nil {
 			if timing, ok, _ := s.subtitles.Embedded(ctx, x.partKey, x.index); ok {
@@ -736,3 +747,7 @@ func (s *Server) planRows(ctx context.Context) []planViewOut {
 	slices.SortFunc(out, func(a, b planViewOut) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 	return out
 }
+
+// planReadWait is the pause (times the attempt) before a failed reference read
+// is tried again.
+var planReadWait = 2 * time.Second
