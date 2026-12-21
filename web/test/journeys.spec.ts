@@ -300,7 +300,7 @@ test.describe('the Library', () => {
 		await page.route('/api/ai/status', (r) => r.fulfill({ json: { configured: true, web_search: false, models: { subtitle: 'm' } } }));
 		await page.route('/api/subtitles/batch', (r) => {
 			if (r.request().method() === 'POST') sent.push(r.request().postDataJSON());
-			return r.fulfill({ json: { state: 'running', items: [] } });
+			return r.fulfill({ json: { batch: { state: 'running' }, items: [] } });
 		});
 		await page.goto('/library?view=subtitles');
 		await page.getByRole('checkbox', { name: 'Select every row' }).check();
@@ -313,6 +313,7 @@ test.describe('the Library', () => {
 		expect(sent).toEqual([]);
 		await ask.getByRole('button', { name: 'Find 3 subtitles' }).click();
 		await expect(page).toHaveURL(/\/subtitles\/batch/);
+		await expect(page.getByText('Preparing 0 / 0')).toBeVisible();
 		expect(sent).toEqual([{ keys: expect.arrayContaining(['1', '3', '12']), source: 'plex', mode: 'ai_checks', ai_fix: true }]);
 	});
 
