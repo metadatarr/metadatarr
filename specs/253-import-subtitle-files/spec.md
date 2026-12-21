@@ -1,6 +1,6 @@
 # Feature Specification: Import a season's subtitle files as the reference
 
-**Issue**: #253 | **Created**: 2026-12-21 | **Status**: Draft, storyboard 20a–20g awaiting the maintainer's approval
+**Issue**: #253 | **Created**: 2026-12-21 | **Status**: Approved by the maintainer 2026-12-21 ("Let's go"), storyboard 20a–20g; ready to build
 
 ## Why
 
