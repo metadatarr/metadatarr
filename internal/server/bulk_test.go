@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -136,5 +138,106 @@ func TestBulkRequiresSession(t *testing.T) {
 	}
 	if r := e.do(http.MethodPost, "/api/bulk/apply", `{}`); r.Code != http.StatusUnauthorized {
 		t.Errorf("apply = %d", r.Code)
+	}
+}
+
+// A restart keeps the job: a prepared one is back as it was, an interrupted
+// preparation carries on with the rows left, and an interrupted "Write to
+// Plex" writes the checked rows not written yet, and only those (#233).
+func TestBulkSurvivesRestart(t *testing.T) {
+	t.Parallel()
+	e := configured(t)
+	seedLibrary(e) // 101 linked, with a TMDB logo; 102 a suggested match (Heat)
+	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token"}`)
+	if st := e.scanAll(); st.Scan.Status != "completed" {
+		t.Fatalf("scan = %+v", st.Scan)
+	}
+	restart := func() {
+		srv := httptest.NewServer(New(testUI(), e.deps))
+		t.Cleanup(srv.Close)
+		e.srv = srv
+	}
+	ctx := context.Background()
+
+	// A prepared job is back after a restart, and can be applied.
+	e.do(http.MethodPost, "/api/bulk", `{"action":"logo","keys":["101","102"]}`)
+	before := e.waitBulk(bulkReady)
+	restart()
+	b := e.waitBulk(bulkReady)
+	if b.Job.ID != before.Job.ID || len(b.Job.Items) != 2 {
+		t.Fatalf("after a restart: %+v", b.Job)
+	}
+	if s, _, after := b.item(t, "101"); s != bulkReady || !strings.Contains(after, "/l.png") {
+		t.Errorf("101 after a restart = %s %s", s, after)
+	}
+	if s, reason, _ := b.item(t, "102"); s != bulkSkipped || !strings.Contains(reason, "no logo") {
+		t.Errorf("102 after a restart = %s %s", s, reason)
+	}
+
+	// An apply cut off by a restart: 101 checked and not written yet.
+	job, err := e.deps.Bulk.Load(ctx)
+	if err != nil || job == nil {
+		t.Fatalf("load = %v %v", job, err)
+	}
+	job.State, job.Items[0].Queued = bulkApplying, true
+	if err := e.deps.Bulk.Save(ctx, job, 0); err != nil {
+		t.Fatal(err)
+	}
+	if w := e.pms.Writes(); len(w) != 0 {
+		t.Fatalf("writes before the restart: %v", w)
+	}
+	restart()
+	b = e.waitBulk(bulkDone)
+	if s, reason, _ := b.item(t, "101"); s != bulkApplied {
+		t.Errorf("101 after the resumed apply = %s %s", s, reason)
+	}
+	if s, _, _ := b.item(t, "102"); s != bulkSkipped {
+		t.Errorf("102 after the resumed apply = %s", s)
+	}
+	if w := e.pms.Writes(); len(w) != 2 || !strings.Contains(w[0], "/library/metadata/101/clearLogos") { // the logo, then its lock
+		t.Errorf("resumed apply writes = %v", w)
+	}
+	// Done is kept too, and a restart does not write again.
+	restart()
+	if b := e.waitBulk(bulkDone); len(b.Job.Items) != 2 {
+		t.Errorf("done after a restart: %+v", b.Job)
+	}
+	if w := e.pms.Writes(); len(w) != 2 {
+		t.Errorf("writes after another restart = %v", w)
+	}
+
+	// A preparation cut off by a restart: 102 prepared, 101 still pending.
+	e.do(http.MethodPost, "/api/bulk", `{"action":"match","keys":["102","101"]}`)
+	e.waitBulk(bulkReady)
+	job, _ = e.deps.Bulk.Load(ctx)
+	job.State = bulkPreparing
+	job.Items[1] = bulkItem{Key: "101", Title: "101", Status: bulkPending}
+	if err := e.deps.Bulk.Save(ctx, job, 1); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	b = e.waitBulk(bulkReady)
+	if s, reason, _ := b.item(t, "102"); s != bulkReady || reason != "Heat (1995), TMDB #949" {
+		t.Errorf("102 kept = %s %s", s, reason)
+	}
+	if s, _, _ := b.item(t, "101"); s != bulkSkipped {
+		t.Errorf("101 prepared after the restart = %s", s)
+	}
+	if r := e.do(http.MethodPost, "/api/bulk/apply", fmt.Sprintf(`{"id":%d,"keys":["102"]}`, b.Job.ID)); r.Code != http.StatusOK {
+		t.Fatalf("apply after a restart = %d %s", r.Code, r.Body)
+	}
+	if s, reason, _ := e.waitBulk(bulkDone).item(t, "102"); s != bulkApplied {
+		t.Errorf("102 applied = %s %s", s, reason)
+	}
+
+	// Cleared stays cleared.
+	if r := e.do(http.MethodDelete, "/api/bulk", ""); r.Code != http.StatusNoContent {
+		t.Fatalf("clear = %d", r.Code)
+	}
+	restart()
+	var got bulkResponse
+	e.do(http.MethodGet, "/api/bulk", "").decode(t, &got)
+	if got.Job != nil {
+		t.Errorf("after clear and a restart: %+v", got.Job)
 	}
 }

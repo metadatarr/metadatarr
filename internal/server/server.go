@@ -14,6 +14,7 @@ import (
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/auth"
+	"github.com/metadatarr/metadatarr/internal/bulk"
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/fanart"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
@@ -39,6 +40,8 @@ type Deps struct {
 	Webhooks *webhook.Store
 	// Subtitles keeps the subtitle studio's drafts.
 	Subtitles *subtitles.Store
+	// Bulk keeps the batch action from the lists (#233).
+	Bulk *bulk.Store
 	// OpenSubtitles is the optional OpenSubtitles.com source (nil: unavailable).
 	OpenSubtitles *opensubtitles.Service
 	// PlexDownloadWait bounds the wait for a subtitle Plex downloads (default 30 s).
@@ -110,7 +113,7 @@ type Server struct {
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
 		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), plexSearchTimeout: cmp.Or(d.PlexSearchTimeout, 20*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, bg: cmp.Or(d.Lifecycle, NewLifecycle(context.Background())), apiToken: d.APIToken, imageReads: imageReads{jobs: map[string]*imageRead{}},
-		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute, settle: 2 * time.Second}}
+		bulk: bulkRunner{store: d.Bulk}, batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute, settle: 2 * time.Second}}
 	s.reads = newFullReads(s.bg)
 	s.resumeBatch()
 	if d.SyncMeasureIdle > 0 {
@@ -259,6 +262,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 		writeError(w, http.StatusNotFound, "not found")
 	})
 	mux.Handle("/", spaHandler(ui))
+	s.resumeBulk() // after the routes: an apply replays them
 	return mux
 }
 

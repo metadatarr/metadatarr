@@ -486,8 +486,14 @@ confirmation; it runs in the background.
   applies the checked rows in the background (see "Editing in Plex"); each
   row ends *applied* or *failed* with the route's error. `DELETE /api/bulk`
   stops a preparation or clears the job (not while applying). One job at a
-  time, in memory (a restart drops it); starting another replaces a job not
-  being applied. The Jobs page lists it as a job.
+  time; starting another replaces a job not being applied. The Jobs page
+  lists it as a job. The job is kept in SQLite (`bulk_jobs`, `bulk_items`,
+  #233), each row written down as it is prepared and as it is applied, so a
+  restart finds it as it was: a preparation carries on with the rows not
+  prepared yet, and an apply the user confirmed carries on with the checked
+  rows not written yet (a row cut off mid-write is replayed: its route sets a
+  value). The replayed routes run in-process under the batch action's own
+  session, not the clicking browser's cookie, so a resume needs no browser.
 
 ### Missing-logo view (first use case)
 The **Missing logos** page (also linked from the home page) lists every movie,
