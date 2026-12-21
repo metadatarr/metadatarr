@@ -110,6 +110,9 @@ type Job struct {
 	StepDone  int `json:"step_done"`
 	StepTotal int `json:"step_total"`
 
+	// Audio summarises a job made from the audio (#239), detail only.
+	Audio *AudioSummary `json:"audio,omitempty"`
+
 	// Detail only.
 	Input       JobInput        `json:"-"`
 	Payload     json.RawMessage `json:"-"`
@@ -556,6 +559,7 @@ func (s *Service) GetJob(ctx context.Context, id int64) (Job, error) {
 		json.Unmarshal([]byte(logs), &j.Log)); err != nil {
 		return Job{}, fmt.Errorf("job %d: %w", id, err)
 	}
+	j.Audio = j.Input.Audio.summary(j.Corrections)
 	return j, s.stepProgress(ctx, &j)
 }
 

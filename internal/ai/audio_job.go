@@ -745,3 +745,40 @@ func (s *Service) createAudioJob(ctx context.Context, nj NewJob, steps map[strin
 	s.wake()
 	return j, nil
 }
+
+// AudioSummary is what a job page shows of a job made from the audio.
+type AudioSummary struct {
+	Lang    string   `json:"lang"`
+	Stream  int      `json:"stream"`
+	Seconds float64  `json:"seconds"`
+	Outputs []string `json:"outputs"`
+	// Lines heard (kept after Correct), how many the speech checks doubted,
+	// by check, and what Correct did.
+	Lines     int               `json:"lines"`
+	Doubtful  int               `json:"doubtful"`
+	Flags     map[string]int    `json:"flags"`
+	NameFixes map[string]string `json:"name_fixes"`
+	Fixed     int               `json:"fixed"`
+	Dropped   int               `json:"dropped"`
+	Timing    int               `json:"timing"` // share of lines no check doubted and Correct left, %
+}
+
+func (a *AudioInput) summary(cs []Correction) *AudioSummary {
+	if a == nil {
+		return nil
+	}
+	out := &AudioSummary{Lang: a.Lang, Stream: a.Stream, Seconds: a.Seconds, Outputs: a.Outputs, Lines: len(a.Heard),
+		Doubtful: len(Doubtful(a.Heard)), Flags: map[string]int{}, NameFixes: a.NameFixes, Dropped: len(a.Dropped), Timing: TimingShare(a.Heard)}
+	for _, c := range a.Heard {
+		for _, f := range c.Flags {
+			out.Flags[f]++
+		}
+		if c.Changed {
+			out.Fixed++
+		}
+	}
+	if out.NameFixes == nil {
+		out.NameFixes = map[string]string{}
+	}
+	return out
+}
