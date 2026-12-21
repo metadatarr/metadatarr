@@ -79,7 +79,7 @@
 	};
 	const stateHref = (subs: Sub[]) => {
 		const s = subs.length === 1 ? subs[0] : null;
-		return s?.state === 'review' ? '/subtitles/review' : s?.state === 'progress' ? (s.row.work?.job_id ? `/jobs/${s.row.work.job_id}` : '/subtitles/batch') : undefined;
+		return s?.state === 'review' ? '/review' : s?.state === 'progress' ? (s.row.work?.job_id ? `/jobs/${s.row.work.job_id}` : '/subtitles/batch') : undefined;
 	};
 	// What the phone's second line of a row says, as chips.
 	const chips = (r: Row): Status[] => {

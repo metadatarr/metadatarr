@@ -33,7 +33,7 @@
 		error = '';
 		try {
 			await api('POST', '/api/bulk', { action, field: '', keys });
-			goto('/bulk');
+			goto('/review/batch');
 		} catch (e) {
 			error = (e as Error).message;
 		}

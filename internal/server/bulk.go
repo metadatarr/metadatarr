@@ -9,9 +9,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/auth"
@@ -287,7 +290,8 @@ func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem
 		}
 		// The search's best result, shown with its poster next to Plex's.
 		c := d.Link.Candidates[0]
-		it.Status, it.Reason = bulkReady, fmt.Sprintf("%s (%d), TMDB #%d", c.Title, c.Year, c.ID)
+		it.Doubt = matchDoubt(d, c)
+		it.Status, it.Reason = bulkReady, fmt.Sprintf("%s (%d)", c.Title, c.Year)
 		if c.PosterPath != "" {
 			it.Image, it.After = true, tmdb.ImageURL(c.PosterPath, "w185")
 		}
@@ -301,20 +305,10 @@ func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem
 			bulkSkip(it, "no "+job.Action+" on TMDB, fanart.tv or Plex")
 			return 0
 		}
-		body := map[string]any{"kind": job.Action, "source": c.Source}
-		switch c.Source {
-		case checks.SourcePlex:
-			body["id"] = c.ID
-		case checks.SourceFanart:
-			body["url"] = c.URL
-		default:
-			body["file_path"] = c.FilePath
-		}
-		it.Status, it.Image, it.After = bulkReady, true, c.PreviewURL
+		setBulkImage(it, d, job.Action, c)
 		if (job.Action == bulkLogo && d.HasLogo) || (job.Action == bulkPoster && d.HasPoster) || (job.Action == bulkBackground && d.HasBackground) {
 			it.Before = "/api/items/" + it.Key + "/image/" + job.Action + "?w=185"
 		}
-		setBulkRoute(it, http.MethodPut, "/api/items/"+it.Key+"/artwork", body)
 	case bulkAIText:
 		draft, err := s.ai.Draft(ctx, job.Field, draftItem(d, job.Field), ai.Options{})
 		if err != nil {
@@ -330,11 +324,137 @@ func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem
 			bulkSkip(it, "already says that")
 			return draft.Cost
 		}
-		it.Status, it.After = bulkReady, draft.Text
-		setBulkRoute(it, http.MethodPatch, "/api/items/"+it.Key, map[string]any{"fields": map[string]string{job.Field: draft.Text}})
+		setBulkText(it, job.Field, draft.Text)
 		return draft.Cost
 	}
 	return 0
+}
+
+// setBulkImage makes c the row's change, unticked at first when it is in
+// another language than the library's or too small.
+func setBulkImage(it *bulkItem, d checks.ItemDetail, kind string, c *checks.LogoCandidate) {
+	body := map[string]any{"kind": kind, "source": c.Source}
+	switch c.Source {
+	case checks.SourcePlex:
+		body["id"] = c.ID
+	case checks.SourceFanart:
+		body["url"] = c.URL
+	default:
+		body["file_path"] = c.FilePath
+	}
+	it.Status, it.Reason, it.Image, it.After = bulkReady, "", true, c.PreviewURL
+	it.Lang = cmp.Or(c.Language, "none")
+	if c.LangUnknown {
+		it.Lang = ""
+	}
+	it.Doubt = ""
+	switch {
+	case it.Lang != "" && it.Lang != "none" && d.TargetLanguage != "" && it.Lang != d.TargetLanguage:
+		it.Doubt = "language"
+	case checks.TooSmall(d, kind, c.Width, c.Height):
+		it.Doubt = "small"
+	}
+	setBulkRoute(it, http.MethodPut, "/api/items/"+it.Key+"/artwork", body)
+}
+
+func setBulkText(it *bulkItem, field, text string) {
+	it.Status, it.Reason, it.After = bulkReady, "", text
+	setBulkRoute(it, http.MethodPatch, "/api/items/"+it.Key, map[string]any{"fields": map[string]string{field: text}})
+}
+
+// matchDoubt says what of a TMDB candidate differs from the item: its title,
+// or its year by more than one ("" = nothing).
+func matchDoubt(d checks.ItemDetail, c tmdb.Result) string {
+	fold := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, s)
+	}
+	same := slices.ContainsFunc([]string{d.Title, d.OriginalTitle}, func(t string) bool {
+		return t != "" && (fold(t) == fold(c.Title) || fold(t) == fold(c.OriginalName))
+	})
+	switch {
+	case !same:
+		return "title"
+	case d.Year != 0 && c.Year != 0 && max(d.Year-c.Year, c.Year-d.Year) > 1:
+		return "year"
+	}
+	return ""
+}
+
+// handleEditBulkItem changes one row of a prepared job: another image of the
+// item, the text as the user wants it, or a match just made by hand on the
+// item's page. Nothing is written to Plex. Body: {"id": <job id>} with
+// {"source", "file_path" | "url" | "id"} in "image", or "text".
+func (s *Server) handleEditBulkItem(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	var body struct {
+		ID    int64 `json:"id"`
+		Image *struct {
+			Source   string `json:"source"`
+			FilePath string `json:"file_path"`
+			URL      string `json:"url"`
+			ID       string `json:"id"`
+		} `json:"image"`
+		Text *string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, `body must be {"id": <job id>, "image": {...} or "text": "..."}`)
+		return
+	}
+	d, err := s.checks.Detail(r.Context(), r.PathValue("key"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "item not found")
+		return
+	}
+	s.bulk.mu.Lock()
+	defer s.bulk.mu.Unlock()
+	job := s.bulk.job
+	if job == nil || job.ID != body.ID || job.State != bulkReady {
+		writeError(w, http.StatusConflict, "this batch action can't be changed (any more)")
+		return
+	}
+	i := slices.IndexFunc(job.Items, func(it bulkItem) bool { return it.Key == d.RatingKey })
+	if i < 0 {
+		writeError(w, http.StatusNotFound, "not a row of this batch action")
+		return
+	}
+	it := job.Items[i]
+	switch image := job.Action == bulkLogo || job.Action == bulkPoster || job.Action == bulkBackground; {
+	case image && body.Image != nil && body.Image.Source == sourceAI:
+		if job.Action != bulkLogo || s.ai == nil {
+			writeError(w, http.StatusBadRequest, "not one of this item's AI logos")
+			return
+		}
+		if _, err := s.ai.LogoPNG(r.Context(), d.RatingKey, body.Image.ID); err != nil {
+			writeError(w, http.StatusBadRequest, "not one of this item's AI logos")
+			return
+		}
+		it.Status, it.Reason, it.Image, it.Lang = bulkReady, "", true, d.TargetLanguage
+		it.After = "/api/items/" + it.Key + "/ai/logos/" + url.PathEscape(body.Image.ID)
+		setBulkRoute(&it, http.MethodPut, "/api/items/"+it.Key+"/artwork", map[string]any{"kind": job.Action, "source": sourceAI, "id": body.Image.ID})
+	case image && body.Image != nil:
+		c := checks.FindArtwork(d, job.Action, cmp.Or(body.Image.Source, checks.SourceTMDB), cmp.Or(body.Image.ID, body.Image.FilePath, body.Image.URL))
+		if c == nil {
+			writeError(w, http.StatusBadRequest, "not one of this item's images")
+			return
+		}
+		setBulkImage(&it, d, job.Action, c)
+	case job.Action == bulkAIText && body.Text != nil && strings.TrimSpace(*body.Text) != "":
+		setBulkText(&it, job.Field, strings.TrimSpace(*body.Text))
+	case job.Action == bulkMatch && d.Link.Status == "linked":
+		it.Status, it.Reason = bulkApplied, "you chose its match"
+	default:
+		writeError(w, http.StatusBadRequest, "nothing to change on this row")
+		return
+	}
+	it.Doubt = "" // the user's own choice
+	job.Items[i], job.UpdatedAt = it, stamp()
+	s.saveBulkLocked(job, i)
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
 }
 
 // setBulkRoute sets the write route a row replays on Apply.

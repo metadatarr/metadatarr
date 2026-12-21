@@ -38,7 +38,7 @@ the background sync measure never write. The writes (all listed under
 - one item at a time: artwork, text, TMDB link, a subtitle saved from the
   subtitle studio, a Plex search result tried there ("Try this one"), an
   external subtitle deleted after a confirmation;
-- batch actions from the lists (#59), after the review page's confirmation,
+- batch actions from the lists (#59), after the page's "Write N … to Plex" button,
   and the batch delete of external subtitles (#115), after its red button;
 - **without a review per file**, the plan's Start being the confirmation:
   a Find subtitles batch (§8) writes each file whose AI checks score reaches
@@ -453,8 +453,7 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   scroll). The in-app history of the tab is kept in `sessionStorage`
   (`metadatarr.history`) so it survives a reload. Opened directly (new tab,
   bookmark), the button falls back to the parent page: item → its season/show or the Library,
-  job → Jobs, Find subtitles run → Jobs, review queue → Library, lab run → Translation lab,
-  batch-action review → Library.
+  job → Jobs, Find subtitles run → Jobs, lab run → Translation lab, many items at once → Review.
 - Each page sets its title (`… · Metadatarr`), which names it in that button:
   an episode is `Show S01E02`, a season `Show · Season 1`.
 - Lists keep their state in the URL and remember it for the next visit
@@ -539,17 +538,23 @@ confirmation; it runs in the background.
   background, one at a time, only reading from Plex and never a whole file;
   `GET /api/subtitles` lists them in `measuring` until done, and the list
   refreshes every 3 s meanwhile), *No subtitle needed* (#195), *Delete external
-  subtitles*. Drafts are applied from the review queue (#136).
-- **Review page** (`/bulk`): `POST /api/bulk` `{"action":
+  subtitles*. Results are written from Review (#136).
+- **Many items at once** (`/review/batch`, storyboard 23f; `/bulk` redirects): `POST /api/bulk` `{"action":
   "match|logo|poster|background|ai_text", "field": "summary|tagline|title"
   (ai_text), "keys": [...]}` (1 to 1000) prepares each row in the background,
   one at a time: what will change (before → after, as text or images) or why
   there is nothing to do. `GET /api/bulk` (polled while preparing or applying)
-  returns the job; AI text shows what the drafts cost. Rows are checked
-  (subtitle drafts are not a batch action since #136: the review queue
-  applies them). "Write N changes to
-  Plex" asks once, in the page, then `POST /api/bulk/apply` `{"id", "keys"}`
-  applies the checked rows in the background (see "Editing in Plex"); each
+  returns the job; AI text shows what the drafts cost. Rows are ticked, except the doubtful ones
+  (`doubt`, #271: `language`, an image in another language than the library's,
+  `lang` being the image's; `small`, under the size the check asks for;
+  `title` or `year`, a match that differs from the file), which say why and
+  which "To look at" lists alone. "Change…" opens the item's image or match page
+  with `?batch={id}`: the choice goes back to the list, ticked, and nothing to
+  Plex; a text is edited in its row. Both go through `PUT /api/bulk/items/{key}`
+  `{"id", "image" | "text"}` (neither for a match, read again from the item),
+  while the job is ready. The button "Write 10 logos to Plex" is the
+  confirmation: `POST /api/bulk/apply` `{"id", "keys"}`
+  applies the ticked rows in the background (see "Editing in Plex"); each
   row ends *applied* or *failed* with the route's error. `DELETE /api/bulk`
   stops a preparation or clears the job (not while applying). One job at a
   time; starting another replaces a job not being applied. The Jobs page
@@ -670,8 +675,8 @@ confirmation; it runs in the background.
     downloaded or that was uploaded is deleted; a sidecar `.srt` next to the
     media file may only be hidden by Plex and come back at the next scan
     (unverified; the confirmation says so).
-  - **Batch actions** (#59, below): after the review page's in-page
-    confirmation, the server replays the routes above (artwork, fields, TMDB
+  - **Batch actions** (#59, below): after a click on
+    "Write N … to Plex", the server replays the routes above (artwork, fields, TMDB
     link) once per checked row, in the background, with the
     session of the user who clicked. Preparing never writes to Plex.
   - Every written field is **locked** in Plex (`<field>.locked=1`), so a Plex
@@ -692,7 +697,7 @@ confirmation; it runs in the background.
 
 The **Subtitles tab of the item page** (`/items/{key}?tab=subtitles&lang={lang}`,
 `&draft={id}` opens a draft) is the one gateway of a film's or an episode's
-subtitles; the Library, the review queue and the jobs link to it. The former
+subtitles; the Library, Review and the jobs link to it. The former
 route `/items/{key}/subtitles/{lang}` redirects to it. A target-language subtitle is
 **timed against a subtitle already in Plex** (the reference), checked line by
 line, then uploaded on an explicit click. **Movies and episodes** (#21: an episode's breadcrumb leads back to its show and season, its file is named "Show S01E05.fr.srt"); sources: a
@@ -701,8 +706,8 @@ from Plex's own search or OpenSubtitles.com (#108). External
 (sidecar/downloaded) and embedded (#110) text tracks are the reference, or
 the source of an **AI translation** (#20).
 
-- **One list:** the Library (above). A row waiting for review leads to the
-  review queue, a running one to its job. The scan records each file's
+- **One list:** the Library (above). A row waiting for review leads to
+  Review, a running one to its job. The scan records each file's
   resolution and subtitle languages in `items.versions` (#117), returned as
   `versions` when an item has two files or more. "Get subtitles" is the name of
   the batch on the list, "Find subtitles" on the item page and the jobs. **The plan** sheet (#115,
@@ -721,20 +726,23 @@ the source of an **AI translation** (#20).
   (`DELETE /library/streams/{id}`, a 404 counts as gone; never an embedded
   track), then the item is refreshed, its checks recomputed and its sync
   measured again. The answer counts `tracks`, `items`, `deleted` and lists the
-  items Plex refused (`failed`, e.g. "Allow media deletion" off). "Review" opens the **review queue** (#98, `/subtitles/review`; since #136 the only
-  place a draft from Find subtitles or an AI translation is checked and applied,
-  "Review · 1 of N": the ready drafts, downloads first). A download shows its
-  file, sync score and fit, its AI check (the batch's verdict and AI checks
-  score, or "Check with AI", the match check), the drift graph, and its lines
-  as *Doubtful* (issues, AI mismatches, reference lines nothing lines up with)
-  or *Whole file* (reference and download side by side). Since #155 the lines
+  items Plex refused (`failed`, e.g. "Allow media deletion" off). **Review** (`/review`, #98, #257, storyboard 22c, 22j; `/subtitles/review`
+  redirects; `?draft={id}` opens one) is the only place where what waits for the
+  user's yes is read and written: the subtitles found or translated, oldest
+  first, then the batch of many items at once when there is one, in a list
+  beside the open result (two screens on a phone). A result says first what is
+  wrong with it in a sentence, then its score, sync, lines and cost, then its
+  lines beside the subtitle it is compared with: *To check* (each with why),
+  *Fixed by AI*, *All lines*, a search, a click to edit (kept in the draft),
+  "Watch" for the moment on the video; J and K move, Enter edits. After "Write
+  to Plex" or "Reject…" (a dialog) the next one opens. A found file
+  adds "Check the meaning with AI" (the match check). Since #155 the lines
   come in **rows**: a downloaded line joins its best-matching reference line and
   every other one it covers for at least half its length, a reference line
   still alone joins the line overlapping it most, so a split or merged line is
   one row ("2 English lines in 1 French line") and "no line here" only shows
   for a reference line nothing overlaps (`rows` in the draft view). The
-  **AI fix of the doubtful lines** (#155, storyboard 08a–08c): a card "✦ Check
-  and fix the N doubtful lines" with its estimate (`GET …/drafts/{id}/fix`:
+  **AI fix of the doubtful lines** (#155, storyboard 08a–08c): "Let AI check the N, about $…" with its estimate (`GET …/drafts/{id}/fix`:
   rows, requests, subtitle model, cost; not offered on AI translations, without
   a text reference, under the sync threshold or over 300 doubtful rows) sends
   only the doubtful rows and 2 rows around each, at most 40 doubtful rows a
@@ -744,20 +752,19 @@ the source of an **AI translation** (#20).
   computed, never invented: re-timed lines take the span of their reference
   lines, shared by length, between their neighbours; a move over 3 s is
   refused. The changes go to the draft with their before/after (`ai_fixes`,
-  cost, model; migration 0034); each has Undo and "Undo all AI fixes"
+  cost, model; migration 0034); each has Undo, and More has "Undo everything AI fixed"
   (`POST …/drafts/{id}/fix/undo`, `{"id": n}`, 0 = all; 409 once the lines
-  were edited). Tabs *Still doubtful*, *Fixed by AI*, *OK as is*, *Whole
-  file*. Find subtitles runs it on each kept file when its plan's "✦ Check and
+  were edited). A line AI finds right is under
+  *Right as it is*. Find subtitles runs it on each kept file when its plan's "✦ Check and
   fix doubtful lines with AI" is on (`ai_fix`, default on with AI set up),
-  after the AI check; the AI checks score is counted on the fixed file. Validate · write to
-  Plex (the save route, selected) when the sync is at the threshold, else "Fix
-  the timing in the studio" and "Validate anyway"; Reject deletes the draft
-  (nothing was written). An AI translation shows its lines, the flags still
-  open, the lines the review fixed ("was: …"), the cost and models
+  after the AI check; the AI checks score is counted on the fixed file. Write to Plex (the
+  save route, selected) when the sync is at the threshold, else "Fix
+  the timing" (the editor) and, under More, "Write it to Plex anyway"; Reject
+  deletes the draft (nothing was written). An AI translation shows the lines
+  still doubtful, those AI corrected ("It was …"), the cost and models
   (`GET /api/items/{key}/subtitles/drafts/{id}/ai`: the job's flags and
-  corrections mapped onto the draft's lines, lyrics left out, its bible), tabs
-  *Flagged and fixed*, *Fixed by the review* and *Whole file* with each line
-  editable, the bible, and Validate · write to Plex or Reject.
+  corrections mapped onto the draft's lines, lyrics left out, what it settled
+  first), and *Names and tone*, what AI settled before translating.
 - **Row states** (`GET /api/subtitles`, one row per film and episode, #21): the
   subtitle status in the library's language, as the Library names it.
   *No subtitle*: the scan saw none in that language (`missing`; `missing_audio`
@@ -1121,8 +1128,8 @@ the source of an **AI translation** (#20).
   Once done, "Retry skipped (N)" (`POST /api/subtitles/batch/retry`
   `{"keys": []}`: every skipped row, or those listed) searches the skipped
   rows again. The page shows progress only (#136, storyboard 04c): written,
-  waiting in Review, skipped, and "Review the N waiting" opens the review queue,
-  where each draft is validated or rejected. One job at a time, in the
+  waiting in Review, skipped, and "Review the N waiting" opens Review,
+  where each result is written or rejected. One job at a time, in the
   background, one item at a time. With OpenSubtitles.com as the source it reads
   Plex only, except the uploads of `ai_checks` mode above:
   - needs OpenSubtitles.com (`409` otherwise), unless started with Plex search;
@@ -1273,7 +1280,7 @@ the source of an **AI translation** (#20).
   "Written by AI checks": the user can keep it (verified by you) or reject it
   (the track is deleted after a confirmation). Below 85, and in a run set to
   **Send every file to Review**, nothing is written until the
-  user validates the file in the review queue. Find subtitles does this when started
+  user writes the file from Review. Find subtitles does this when started
   in `ai_checks` mode (#94). The AI check is the iOS prompt: 10 consecutive
   reference lines (with letters) around 15 %, 50 % and 85 % of the reference,
   each with the draft line aligned with it and the gap, one user message
@@ -1378,7 +1385,7 @@ the source of an **AI translation** (#20).
   moments look right", Watch again, Done) whose checkbox marks the track as
   checked when it can be: an AI checks upload not checked yet ("Keep · checked
   by me") or a track without a reference ("Mark as validated"), both local.
-  Nothing goes to Plex from the check. The review queue and an AI job's page show the same view, with the same button (#147, storyboard 06a–06d), the clip on the version that holds the draft's reference track; an AI translation, which has no Sync view (its timing is the reference's), offers it in the selected line's card, and its dialog has no nudge buttons. Then a
+  Nothing goes to Plex from the check. Review opens the same dialog from "Watch" on a line and from More, the clip on the version that holds the draft's reference track; for an AI translation (its timing is the reference's) it has no nudge buttons. Then a
   side-by-side line list (time, with the downloaded time and the shift under
   it when they differ, reference text, proposed text, issues). The list
   follows the timeline's window ("142 lines between 12:33 and 22:57"): **5
@@ -1414,7 +1421,7 @@ running jobs (`running` of `GET /api/status`, see Navigation).
 **One row per job, never per file** (#157, storyboard 10d–10e): a job is one
 of four kinds, each with its own steps, shown as boxes on its page and listed
 by the plan sheet that starts it: a **metadata batch** (Prepare, reads only ·
-Your review: tick rows · Write to Plex; `/bulk`), an **✦ AI translation**
+Your review: tick rows · Write to Plex; `/review/batch`), an **✦ AI translation**
 (Plan · Read the picture subtitles' text when needed · Translate · ✦ AI
 checks · Write: 85 or more to Plex, the rest to Review), **Find subtitles**
 (Search · Download & re-time · ✦ Check & fix · score · Write / Review;
@@ -1521,7 +1528,7 @@ checks.
   download quota, with when it resumes; *ready* when done, with its drafts to
   apply and skips) and the batch action (*running* while preparing or
   applying; *ready* while waiting for a review or done), each opening its own
-  page (`/subtitles/batch`, `/bulk`); a *ready* one is listed under In review. The badge and `"running"` count them
+  page (`/subtitles/batch`, `/review/batch`); a *ready* one is listed under In review. The badge and `"running"` count them
   too; they need no AI key.
   **Retry several** (#150, storyboard 07): a failed job has a checkbox (no
   other row does), the header box selects every failed job listed, and a bar
@@ -1537,9 +1544,8 @@ checks.
   you (with the AI checks score against the minimum when `auto_write` held it
   back) and turns "checked by you" once you validate it. The job adds
   `"auto_write"`, `"checks_score"`, `"checks_min"` and `"held"` (the log line
-  saying why it waits). While in review, the **review screen of its draft is
-  shown in the page** (the same component as `/subtitles/review`: Validate,
-  Reject, edit lines) and the cost, steps and log fold under it; once uploaded
+  saying why it waits). While in review, **Check it**
+  opens its result in Review; once uploaded
   the page links to the studio. A lab run ends on "ready" (sample translated).
   Then the cost (estimate, spent, at the
   listed prices, share of input tokens served from the cache, reasoning

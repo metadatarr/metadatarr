@@ -66,7 +66,7 @@ export function setTheme(theme: 'dark' | 'light') {
 export const destinations = [
 	{ href: '/', label: 'Overview', icon: 'overview' },
 	{ href: '/library', label: 'Library', icon: 'library' },
-	{ href: '/subtitles/review', label: 'Review', icon: 'review' },
+	{ href: '/review', label: 'Review', icon: 'review' },
 	{ href: '/jobs', label: 'Jobs', icon: 'jobs' },
 	{ href: '/settings', label: 'Settings', icon: 'settings' }
 ] as const;
@@ -74,8 +74,8 @@ export const destinations = [
 // The destination a page belongs to.
 export function destinationOf(path: string): string {
 	if (path === '/') return '/';
-	if (path === '/subtitles/review') return path;
-	if (['/jobs', '/bulk', '/subtitles/batch'].some((p) => path.startsWith(p))) return '/jobs';
+	if (path.startsWith('/review')) return '/review';
+	if (['/jobs', '/subtitles/batch'].some((p) => path.startsWith(p))) return '/jobs';
 	if (path.startsWith('/settings')) return '/settings';
 	return '/library';
 }

@@ -153,7 +153,7 @@
 	{/if}
 	{#if review}
 		<p class="mt-4 flex items-center gap-3"><span class="flex-1 text-sm text-muted">Translations scoring under the minimum wait for you.</span>
-			<a href="/subtitles/review" class="btn-sticker px-4 py-1.5 font-semibold">Review the {review} waiting</a></p>
+			<a href="/review" class="btn-sticker px-4 py-1.5 font-semibold">Review the {review} waiting</a></p>
 	{/if}
 {/if}
 </Screen>

@@ -16,6 +16,7 @@
 	import { frame } from '#lib/frame.svelte.ts';
 	import { aiChoice, bestOf, choicesFor, chooseLabel, fullTitle, imagesFor, langText, matchHref, nounOf, plexImage, sizeOf, sourceName, type Choice, type ImageKind } from '#lib/item.ts';
 	import { close, previous, replace } from '#lib/nav.svelte.ts';
+	import { keepTick } from '#lib/review.ts';
 	import { PlexWrite } from '#lib/plexWrite.svelte.ts';
 
 	// Choosing one image of an item: what Plex has beside the choice, then every
@@ -91,7 +92,23 @@
 	// ---- Writing it
 	const plex = new PlexWrite();
 	const itemHref = $derived(`/items/${key}?tab=images`);
+	// Opened from "Many items at once" (#59): the choice goes back to its list.
+	const batch = $derived(Number(page.url.searchParams.get('batch')));
 	async function use(c: Choice) {
+		if (batch) {
+			plex.busy = true;
+			error = '';
+			try {
+				await api('PUT', `/api/bulk/items/${key}`, { id: batch, image: { source: c.source, ...(c.body as object) } });
+				keepTick(batch, key, true);
+				close('/review/batch', '/review/batch');
+			} catch (e) {
+				error = (e as Error).message;
+			} finally {
+				plex.busy = false;
+			}
+			return;
+		}
 		const from = c.ai ? 'made by AI' : `from ${sourceName[c.source]}`;
 		const updated = await plex.write('PUT', `/api/items/${key}/artwork`, c.body, {
 			title: `Use this ${name} in Plex?`, text: `${c.ai ? '' : `${langText(c.lang)}, `}${sizeOf(c)}, ${from}.`.replace(/^./, (x) => x.toUpperCase()), action: `Use this ${name}`
@@ -121,7 +138,7 @@
 	const checking = $derived(made.find((l) => l.id === page.url.searchParams.get('check')));
 	// Its own address, so that Back returns to the choice.
 	function check(id: string) {
-		const url = `${page.url.pathname}?check=${id}`;
+		const url = `${page.url.pathname}?${batch ? `batch=${batch}&` : ''}check=${id}`;
 		return checking ? replace(url) : goto(url);
 	}
 	function onmade(l: AILogo, from: Record<string, string>) {
@@ -142,7 +159,7 @@
 			made = made.filter((x) => x.id !== l.id);
 			if (chosenId === `ai:${l.id}`) chosenId = '';
 			if (previous()?.url.startsWith(page.url.pathname)) history.back();
-			else replace(page.url.pathname);
+			else replace(`${page.url.pathname}${batch ? `?batch=${batch}` : ''}`);
 		} catch (e) {
 			error = (e as Error).message;
 		}
@@ -178,18 +195,18 @@
 					{#each grounds as g (g.value)}<button type="button" aria-pressed={ground.value === g.value} class="min-h-8 flex-1 rounded-md px-2 text-sm whitespace-nowrap max-md:min-h-11 {ground.value === g.value ? 'bg-select font-semibold' : 'text-muted hover:text-ink'}" onclick={() => (groundId = g.value)}>{g.label}</button>{/each}
 				</div>
 				<div><p class="font-semibold">{chosen.ai ? 'Made by AI' : langText(chosen.lang)}, {sizeOf(chosen)}{chosen.ai ? '' : `, from ${sourceName[chosen.source]}`}</p>
-					<p class="text-muted">{image?.has ? 'It replaces the logo in Plex.' : 'There is no logo in Plex now.'} Plex shows it in place of the title.</p></div>
+					<p class="text-muted">{batch ? 'It goes to your list, not to Plex yet.' : `${image?.has ? 'It replaces the logo in Plex.' : 'There is no logo in Plex now.'} Plex shows it in place of the title.`}</p></div>
 			{/if}
 		{:else if image && item}
 			<div class="grid gap-4 {wide ? '' : 'grid-cols-2'}">
 				{@render picture(image.has && !image.hidden ? plexImage(item, kind, 800) : '', `${image.label} in Plex now`, 'In Plex now', image.has ? (image.size ? sizeOf(image.size) : '') : `No ${name}`)}
 				{#if chosen}{@render picture(kind === 'background' ? chosen.src.replace('/original/', '/w1280/') : chosen.src.replace('/original/', '/w780/'), 'Your choice', 'Your choice', `${langText(chosen.lang)}, ${sizeOf(chosen)}`)}{/if}
 			</div>
-			{#if chosen}<p class="text-muted">{why} Plex keeps it, even after it refreshes the {nounOf(item)}.</p>{/if}
+			{#if chosen}<p class="text-muted">{why} {batch ? 'It goes to your list, not to Plex yet.' : `Plex keeps it, even after it refreshes the ${nounOf(item)}.`}</p>{/if}
 		{/if}
 		{#if chosen}
 			<div class="flex flex-wrap gap-2 max-md:hidden">
-				<button type="button" class="btn btn-main" disabled={plex.busy} onclick={() => use(chosen)}>{plex.busy ? 'Writing to Plex…' : `Use this ${name}`}</button>
+				<button type="button" class="btn btn-main" disabled={plex.busy} onclick={() => use(chosen)}>{plex.busy ? (batch ? 'Choosing…' : 'Writing to Plex…') : `Use this ${name}`}</button>
 				<button type="button" class="btn" onclick={() => (large = true)}>See it large</button>
 				{#if chosen.ai}<button type="button" class="btn" onclick={() => check(chosen.ai!.id)}>Compare it…</button>{/if}
 			</div>
@@ -202,7 +219,7 @@
 		<div class="flex shrink-0 gap-2 border-t border-line bg-menu px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] md:hidden">
 			<button type="button" class="btn" aria-label="See it large" onclick={() => (large = true)}><Icon name="search" /></button>
 			{#if chosen.ai}<button type="button" class="btn" onclick={() => check(chosen.ai!.id)}>Compare…</button>{/if}
-			<button type="button" class="btn btn-main flex-1" disabled={plex.busy} onclick={() => use(chosen)}>{plex.busy ? 'Writing to Plex…' : `Use this ${name}`}</button>
+			<button type="button" class="btn btn-main flex-1" disabled={plex.busy} onclick={() => use(chosen)}>{plex.busy ? (batch ? 'Choosing…' : 'Writing to Plex…') : `Use this ${name}`}</button>
 		</div>
 	{/if}
 {/snippet}

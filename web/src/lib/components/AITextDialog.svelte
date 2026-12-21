@@ -31,7 +31,7 @@
 		error = '';
 		try {
 			await api('POST', '/api/bulk', { action: 'ai_text', field, keys: some.map((it) => it.rating_key) });
-			goto('/bulk');
+			goto('/review/batch');
 		} catch (e) {
 			error = (e as Error).message;
 			busy = false;

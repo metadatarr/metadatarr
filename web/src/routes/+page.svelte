@@ -51,7 +51,7 @@
 		const links = kept('unmatched');
 		const { suggested = 0 } = links.counts.link;
 		return [
-			{ icon: 'review', count: frame.status?.review ?? 0, title: 'Check finished results', why: 'Nothing goes to Plex until you say so', button: 'Check them', href: '/subtitles/review' },
+			{ icon: 'review', count: frame.status?.review ?? 0, title: 'Check finished results', why: 'Nothing goes to Plex until you say so', button: 'Check them', href: '/review' },
 			{
 				icon: 'show', count: subs.kept.length, title: `Get good ${catalog.lang} subtitles`.replace('  ', ' '), button: 'Choose items', href: viewHref('subtitles', toFix),
 				why: [missing && `${missing} ha${missing === 1 ? 's' : 've'} none`, desync && `${desync} appear${desync === 1 ? 's' : ''} too early or too late`, low && `${low} may have wrong lines`].filter(Boolean).join(', ')

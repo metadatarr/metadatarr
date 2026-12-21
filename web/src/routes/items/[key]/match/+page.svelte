@@ -7,6 +7,7 @@
 	import { langName } from '#lib/flags.ts';
 	import { fullTitle, isVideo, matchHref, nounOf, plexImage } from '#lib/item.ts';
 	import { close, replace, trailAt } from '#lib/nav.svelte.ts';
+	import { keepTick } from '#lib/review.ts';
 
 	// Which film, show or collection of TMDB an item is. Only Metadatarr keeps
 	// the answer: nothing is written to Plex.
@@ -70,12 +71,14 @@
 		}
 	}
 
-	const trail = $derived(trailAt(key));
+	const batch = $derived(Number(page.url.searchParams.get('batch'))); // opened from "Many items at once"
+	const trail = $derived(batch ? null : trailAt(key));
 	const itemHref = $derived(`/items/${key}`);
 	const walk = (k: string) => replace(matchHref(k));
 	// In a list to match, the next one comes by itself.
 	const inList = $derived(!!trail && linked === undefined);
 	function done(list: boolean) {
+		if (batch) return close('/review/batch', '/review/batch');
 		if (list && trail?.next) walk(trail.next);
 		else close(itemHref, itemHref, '/library');
 	}
@@ -85,6 +88,10 @@
 		error = '';
 		try {
 			await api(method, `/api/items/${key}/tmdb`, method === 'PUT' ? { tmdb_id: picked } : undefined);
+			if (batch) {
+				await api('PUT', `/api/bulk/items/${key}`, { id: batch });
+				keepTick(batch, key, true);
+			}
 			if (catalog.loaded) loadCatalog().catch(() => {});
 			done(list);
 		} catch (e) {

@@ -1,320 +1,113 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { api, episodeCode, isAISource, subtitlesHref, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFixEstimate, type SubtitleInfo, type SubtitleOverviewRow } from '#lib/api.ts';
 	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
-	import SyncView from '#lib/components/SyncView.svelte';
 	import ClipDialog, { type Moment } from '#lib/components/ClipDialog.svelte';
+	import Dialog from '#lib/components/Dialog.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import Menu from '#lib/components/Menu.svelte';
+	import Thumb from '#lib/components/Thumb.svelte';
 	import { langName } from '#lib/flags.ts';
-	import { api, isAISource, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFix, type SubtitleFixEstimate, type SubtitleInfo, subtitlesHref } from '#lib/api.ts';
+	import { frame } from '#lib/frame.svelte.ts';
+	import { clock, linesOf, momentsOf, notesOf, type AIReview } from '#lib/review.ts';
 
-	// One draft under review (#98, storyboard 01c and 01d), shared by the review
-	// queue and an AI job's page while it waits in review (#138, storyboard 05b).
-	// A download shows its sync, its AI check and the lines side by side; an AI
-	// translation its flags, the review's fixes and the bible. Nothing is
-	// written to Plex before Validate.
-	loadChecksMin();
-
-	let {
-		ratingKey,
-		lang: code,
-		draftId,
-		seasonIndex = 0,
-		batchItem,
-		jobLink = true,
-		heading,
-		onvalidated,
-		onrejected,
-		onskip
-	}: {
-		ratingKey: string;
-		lang: string;
-		draftId: string;
-		seasonIndex?: number;
-		batchItem?: SubtitleBatchItem;
-		jobLink?: boolean; // the "Job log" link (not on the job's own page)
-		heading?: import('svelte').Snippet<[{ isAI: boolean; actions: import('svelte').Snippet | null }]>;
-		onvalidated: () => void;
-		onrejected: () => void;
-		onskip?: () => void;
+	// One subtitle waiting in the Review inbox: what is wrong first, the lines to
+	// check, then "Write to Plex". Nothing is written before that click.
+	let { row, found, ondone }: {
+		row: SubtitleOverviewRow;
+		found?: SubtitleBatchItem; // what Find subtitles knows of the file
+		ondone: (what: 'written' | 'rejected') => void;
 	} = $props();
 
-	type AIReview = {
-		job_id: number;
-		cost: number;
-		models: Record<string, string>;
-		bible: string;
-		bible_key: string;
-		flags: { cue: number; issues: string[] }[];
-		corrections: { cue: number; step: string; before: string; after: string; why: string }[];
-		lyrics: number;
-		// A subtitle made from the audio (#239): what was heard, what ✦ Correct made of it.
-		audio?: {
-			heard: { cue: number; heard: string; corrected: string; why: string }[];
-			dropped: { start: number; end: number; text: string }[];
-			listen_model: string;
-			timing: number;
-			lang: string;
-			flags: { cue: number; issues: string[] }[];
-		};
-	};
+	loadChecksMin();
+	const phone = new MediaQuery('max-width: 767px');
+	$effect(() => {
+		frame.busy = phone.current;
+		return () => (frame.busy = false);
+	});
 
 	let view = $state<SubtitleDraftView | null>(null);
-	let ai = $state<AIReview | null>(null);
-	let error = $state<string | null>(null);
+	let ai = $state.raw<AIReview | null>(null);
+	let offer = $state.raw<SubtitleFixEstimate | null>(null); // AI can check the doubtful lines
+	let info = $state.raw<SubtitleInfo | null>(null);
+	let error = $state('');
 	let busy = $state('');
+	// svelte-ignore state_referenced_locally
+	const draftId = row.work!.draft_id!; // the page makes a new one of these for each result
+	// svelte-ignore state_referenced_locally
+	const base = `/api/items/${row.rating_key}/subtitles`;
+	const url = `${base}/drafts/${draftId}`;
 
-	const isAI = $derived(!!view && isAISource(view.draft.source));
-	const lang = $derived(langName(code));
-	const base = $derived(`/api/items/${ratingKey}/subtitles`);
-
-	$effect(() => {
-		open(ratingKey, draftId);
-	});
-	async function open(key: string, id: string) {
-		view = null;
-		ai = null;
-		fixOffer = null;
-		error = null;
-		tab = 'doubt';
-		selected = null;
+	async function load() {
 		try {
-			const v = await api<SubtitleDraftView>('GET', `/api/items/${key}/subtitles/drafts/${id}`);
-			if (key !== ratingKey || id !== draftId) return;
+			const v = await api<SubtitleDraftView>('GET', url);
+			if (isAISource(v.draft.source)) ai = await api<AIReview>('GET', `${url}/ai`).catch(() => null);
 			view = v;
-			await tick();
-			if (!doubtful) tab = 'all';
-			if (isAISource(v.draft.source)) {
-				ai = await api<AIReview>('GET', `/api/items/${key}/subtitles/drafts/${id}/ai`).catch(() => null);
-			} else {
-				loadFixOffer();
-			}
+			if (!toCheck) tab = 'all';
+			if (!isAISource(v.draft.source)) loadOffer();
 		} catch (e) {
 			error = (e as Error).message;
 		}
+		info = await api<SubtitleInfo>('GET', `${base}?lang=${row.lang}`).catch(() => null);
 	}
+	load();
+	const loadOffer = async () => (offer = await api<SubtitleFixEstimate>('GET', `${url}/fix`).catch(() => null));
 
-	const poor = $derived(!!view && !isAI && view.poor);
-	async function validate(override = false) {
-		busy = 'Writing to Plex…';
-		error = null;
-		try {
-			await flush();
-			await api('POST', `${base}/drafts/${view!.draft.id}/save`, { select: true, override });
-			onvalidated();
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			busy = '';
-		}
-	}
-	let confirmReject = $state(false);
-	async function reject() {
-		busy = 'Rejecting…';
-		try {
-			await api('DELETE', `${base}/drafts/${view!.draft.id}`);
-			confirmReject = false;
-			onrejected();
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			busy = '';
-		}
-	}
-	async function checkAI() {
-		busy = 'Asking the AI…';
-		error = null;
-		try {
-			view = await api<SubtitleDraftView>('POST', `${base}/drafts/${view!.draft.id}/match`);
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			busy = '';
-		}
-	}
+	const made = $derived(!!view && isAISource(view.draft.source));
+	const lang = $derived(langName(row.lang));
+	const reference = $derived(info?.streams.find((s) => s.id === view?.draft.reference_id));
+	const from = $derived(ai?.audio ? langName(ai.audio.lang) : reference?.language ? langName(reference.language) : 'Compared with');
+	const score = $derived(found && found.ai_score >= 0 ? found.ai_score : (view?.draft.ai_score ?? -1));
+	const model = (m: string) => m.split('/').at(-1);
 
-	// Lines: the reference and the draft side by side, paired by the alignment.
-	type Line = { t: number; ref: string; sub: string; cue: number; issues: string[]; note: string; kind: '' | 'doubt' | 'flagged' | 'fixed' | 'ok'; fix?: SubtitleFix; pairing?: string };
-	const issueText: Record<string, string> = {
-		overlap: 'overlaps the previous line', short: 'too short on screen', long: 'too long on screen', lines: 'more than 2 lines',
-		chars: 'a line over 42 characters', speed: 'too fast to read', unmatched: 'no reference line at this time',
-		meaning: "AI: doesn't say what the reference says", empty: 'empty'
-	};
-	// A download's lines come in rows (#155): split and merged lines share one.
-	let refLang = $state('');
-	const refName = $derived(langName(refLang) || 'reference');
-	const secs = (ms: number) => `${clock(ms)}.${Math.floor((ms % 1000) / 100)}`;
-	function fixNote(f: SubtitleFix): string {
-		switch (f.kind) {
-			case 'retime': {
-				const a = f.after[0], z = f.after.at(-1)!, b = f.before[0], y = f.before.at(-1)!;
-				return `Re-timed to the ${f.refs.length === 1 ? 'reference line' : `${f.refs.length} reference lines`}: ${secs(a.start)} → ${secs(z.end)} (was ${secs(b.start)} → ${secs(y.end)})${f.why ? ` · ${f.why}` : ''}`;
-			}
-			case 'add': return `Written by AI: the file had no line here${f.why ? ` · ${f.why}` : ''}`;
-			case 'rewrite': return `Reworded, was: ${f.before[0]?.text.replace(/\n/g, ' / ')}${f.why ? ` · ${f.why}` : ''}`;
-			case 'ok': return `OK: ${f.why || 'fine as it is'}`;
-			default: return `AI: ${f.why || "can't fix it this way"}`;
-		}
-	}
-	const rowLines = $derived.by(() => {
-		if (!view?.rows) return null;
-		const { reference, cues } = view.draft;
-		const fixes = new Map((view.draft.ai_fixes ?? []).map((f) => [f.id, f]));
-		return view.rows.map((r): Line => {
-			const fix = r.fix ? fixes.get(r.fix) : undefined;
-			const pairing = r.refs.length > 1 && r.cues.length === 1 ? `${r.refs.length} ${refName} lines in 1 ${lang} line`
-				: r.refs.length === 1 && r.cues.length > 1 ? `1 ${refName} line in ${r.cues.length} ${lang} lines`
-				: r.refs.length > 1 && r.cues.length > 1 ? `${r.refs.length} ${refName} lines in ${r.cues.length} ${lang} lines` : '';
-			const issues = r.issues.map((x) => (x === 'missing' ? 'no line here' : issueText[x] ?? x));
-			const fixed = fix && (fix.kind === 'retime' || fix.kind === 'add' || fix.kind === 'rewrite');
-			return {
-				t: r.start, ref: r.refs.map((j) => reference[j].text).join('\n'), sub: r.cues.map((i) => cues[i].text).join('\n'),
-				cue: r.cues[0] ?? -1, issues: r.issues, fix, pairing,
-				note: [fix ? fixNote(fix) : '', fix?.kind === 'ok' ? '' : issues.join(', ')].filter(Boolean).join(' · '),
-				kind: fixed ? 'fixed' : fix?.kind === 'ok' ? 'ok' : r.doubt ? 'doubt' : ''
-			};
-		});
-	});
-	const lines = $derived.by(() => {
-		if (!view) return [] as Line[];
-		if (!isAI && rowLines) return rowLines;
-		const { reference, cues } = view.draft;
-		const rep = view.analysis;
-		const fresh = rep.cues.length === cues.length;
-		const flags = new Map(ai?.flags.map((f) => [f.cue, f.issues]) ?? []);
-		const fixes = new Map(ai?.corrections.map((c) => [c.cue, c]) ?? []);
-		const out: Line[] = [];
-		const used = new Set<number>();
-		cues.forEach((c, i) => {
-			const m = fresh ? rep.cues[i].match : isAI ? i : -1;
-			const r = reference[m];
-			if (r && !used.has(m)) used.add(m);
-			const issues = isAI ? (flags.get(i) ?? []) : fresh ? rep.cues[i].issues.filter((x) => x !== 'empty') : [];
-			const fix = fixes.get(i);
-			const doubt = !isAI && (issues.length > 0 || view!.draft.ai_mismatches.includes(c.text));
-			out.push({
-				t: c.start, ref: r?.text ?? '', sub: c.text, cue: i, issues,
-				note: isAI ? [issues.join(', '), fix && `was: ${fix.before}${fix.why ? ` · ${fix.why}` : ''}`].filter(Boolean).join(' · ')
-					: issues.map((x) => issueText[x] ?? x).join(', '),
-				kind: isAI ? (issues.length ? 'flagged' : fix ? 'fixed' : '') : doubt ? 'doubt' : ''
-			});
-		});
-		// Reference lines nothing lines up with.
-		reference.forEach((r, i) => {
-			if (!used.has(i) && !isAI && /\p{L}/u.test(r.text))
-				out.push({ t: r.start, ref: r.text, sub: '', cue: -1, issues: ['missing'], note: 'no line here', kind: 'doubt' });
-		});
-		return out.toSorted((a, b) => a.t - b.t);
-	});
-	let tab = $state<'doubt' | 'fixed' | 'ok' | 'all'>('doubt');
-	const shownLines = $derived(
-		tab === 'all' ? lines : tab === 'fixed' ? lines.filter((l) => l.kind === 'fixed') : tab === 'ok' ? lines.filter((l) => l.kind === 'ok')
-			: isAI ? lines.filter((l) => l.kind !== '') : lines.filter((l) => l.kind === 'doubt')
-	);
-	const doubtful = $derived(isAI ? lines.filter((l) => l.kind !== '').length : lines.filter((l) => l.kind === 'doubt').length);
-	const aiFixed = $derived(lines.filter((l) => l.kind === 'fixed').length);
-	const aiOK = $derived(lines.filter((l) => l.kind === 'ok').length);
-	const fixRan = $derived(!isAI && !!view?.draft.ai_fix_model);
-
-	// ✦ Check and fix the doubtful lines with AI (#155, storyboard 08a–08b).
-	let fixOffer = $state<SubtitleFixEstimate | null>(null);
-	async function loadFixOffer() {
-		const key = ratingKey, id = draftId;
-		const [o, info] = await Promise.all([
-			api<SubtitleFixEstimate>('GET', `${base}/drafts/${id}/fix`).catch(() => null),
-			api<SubtitleInfo>('GET', `${base}?lang=${code}`).catch(() => null)
-		]);
-		if (key !== ratingKey || id !== draftId) return;
-		fixOffer = o;
-		refLang = info?.streams.find((x) => x.id === view?.draft.reference_id)?.language ?? '';
-	}
-	async function runFix() {
-		busy = 'The AI checks the doubtful lines…';
-		error = null;
-		try {
-			await flush();
-			const v = await api<SubtitleDraftView>('POST', `${base}/drafts/${view!.draft.id}/fix`);
-			view = v;
-			if (v.fix?.failed) error = `${v.fix.failed} of the AI's answers could not be read: those lines are left as they are.`;
-			tab = aiFixed ? 'fixed' : 'doubt';
-			loadFixOffer();
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			busy = '';
-		}
-	}
-	async function undoFix(id: number) {
-		busy = 'Undoing…';
-		error = null;
-		try {
-			await flush();
-			view = await api<SubtitleDraftView>('POST', `${base}/drafts/${view!.draft.id}/fix/undo`, { id });
-			loadFixOffer();
-		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			busy = '';
-		}
-	}
+	// ---- Lines
+	const lines = $derived(view ? linesOf(view, ai) : []);
+	const count = (kind: string) => lines.filter((l) => l.kind === kind).length;
+	const toCheck = $derived(count('check'));
+	const fixed = $derived(count('fixed'));
+	const right = $derived(count('ok'));
+	const notes = $derived(notesOf(ai));
+	type Tab = 'check' | 'fixed' | 'ok' | 'all' | 'heard' | 'notes';
+	let tab = $state<Tab>('check');
+	const tabs = $derived<{ id: Tab; label: string; n?: number }[]>([
+		{ id: 'check', label: 'To check', n: toCheck },
+		...(fixed ? [{ id: 'fixed' as const, label: 'Fixed by AI', n: fixed }] : []),
+		...(right ? [{ id: 'ok' as const, label: 'Right as it is', n: right }] : []),
+		{ id: 'all', label: 'All lines', n: lines.length },
+		...(ai?.audio ? [{ id: 'heard' as const, label: 'What was heard', n: ai.audio.heard.length + ai.audio.dropped.length }] : []),
+		...(notes.length ? [{ id: 'notes' as const, label: 'Names and tone' }] : [])
+	]);
 	let find = $state('');
-	const found = $derived(find ? shownLines.filter((l) => (l.ref + ' ' + l.sub).toLowerCase().includes(find.toLowerCase())) : shownLines);
-	let selected = $state<number | null>(null);
-	// ▶ Watch this moment (#147, storyboard 06a–06d): the editor's clip dialog, at
-	// that time (ms), on the version (media index) that holds the reference track.
-	let watchAt = $state<number | null>(null);
-	let clip = $state<{ version: number; refLabel: string; pgs?: number }>({ version: 0, refLabel: 'Reference' });
-	async function openClip(): Promise<void> {
-		if (!view) return;
-		const refID = view.draft.reference_id;
-		const info = await api<SubtitleInfo>('GET', `${base}?lang=${code}`).catch(() => null);
-		const ref = info?.streams.find((s) => s.id === refID);
-		const versions = info?.versions ?? [];
-		clip = {
-			version: ref && versions.length > 1 ? Math.max(0, versions.findIndex((v) => v.part_ids.includes(ref.part_id))) : 0,
-			refLabel: langName(ref?.language ?? '') || 'Reference',
-			pgs: ref && ref.codec.toLowerCase() === 'pgs' && ref.readable ? ref.id : undefined // its caption pictures on top (#170)
-		};
-	}
-	async function watch(t: number) {
-		await openClip();
-		watchAt = t;
-	}
-	// ▶ Check on video… (#168, storyboard 11a–11c) on the review and job pages: the start, up to 3
-	// doubtful lines spread over the film, the middle and the end, in film order.
-	let checkVideo = $state(false);
-	const moments = $derived.by((): Moment[] => {
-		const cues = view?.draft.cues ?? [];
-		if (!cues.length) return [];
-		const note = (i: number) => {
-			const l = lines.find((x) => x.cue === i);
-			return l?.note ? `Line ${i + 1}: ${l.note}` : `Line ${i + 1}`;
-		};
-		const bad = lines.filter((l) => l.cue >= 0 && l.kind !== '' && l.kind !== 'ok' && l.kind !== 'fixed').map((l) => l.cue);
-		const doubtful: number[] = [];
-		const step = bad.length / 3;
-		for (let k = 0; k < Math.min(3, bad.length); k++) doubtful.push(bad[Math.floor(k * step + step / 2)]);
-		const mid = Math.floor(cues.length / 2);
-		const all: Moment[] = [
-			{ at: cues[0].start, label: 'Start', note: note(0) },
-			...doubtful.map((i) => ({ at: cues[i].start, label: `Doubtful · line ${i + 1}`, note: note(i) })),
-			{ at: cues[mid].start, label: 'Middle', note: note(mid) },
-			{ at: cues.at(-1)!.start, label: 'End', note: note(cues.length - 1) }
-		].sort((a, b) => a.at - b.at);
-		const kept: Moment[] = [];
-		for (const m of all) if (!kept.some((x) => Math.abs(x.at - m.at) < 30_000)) kept.push(m);
-		return kept;
+	const shown = $derived.by(() => {
+		const list = tab === 'all' ? lines : lines.filter((l) => l.kind === tab);
+		const q = find.trim().toLowerCase();
+		return q ? list.filter((l) => `${l.from} ${l.text}`.toLowerCase().includes(q)) : list;
 	});
-	async function startCheck() {
-		await openClip();
-		checkVideo = true;
+	let at = $state(0); // the line J and K are on
+	let table = $state<HTMLElement>();
+	function open(t: Tab) {
+		tab = t;
+		at = 0;
 	}
-	async function select(i: number) {
-		selected = i;
-		if (tab !== 'all' && !shownLines.some((l) => l.cue === i)) tab = 'all';
+	async function onkeydown(e: KeyboardEvent) {
+		if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+		const typing = (e.target as Element).closest('input, textarea, select');
+		if (typing) {
+			if (e.key === 'Escape') (typing as HTMLElement).blur();
+			return;
+		}
+		if ((e.target as Element).closest('button, a') && e.key === 'Enter') return;
+		if (e.key === 'j' || e.key === 'k') at = Math.max(0, Math.min(shown.length - 1, at + (e.key === 'j' ? 1 : -1)));
+		else if (e.key !== 'Enter') return;
+		e.preventDefault();
 		await tick();
-		document.getElementById(`line-${i}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		const line = table?.querySelector<HTMLElement>(`[data-line="${at}"]`);
+		line?.scrollIntoView({ block: 'nearest' });
+		if (e.key === 'Enter') line?.querySelector('textarea')?.focus();
 	}
 
-	// Edits (AI translations): saved to the draft, undone by editing again.
+	// ---- Edits: kept in the draft
 	let edited: Cue[] | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	function edit(i: number, text: string) {
@@ -330,282 +123,205 @@
 		const cues = edited.map(({ start, end, text }) => ({ start, end, text }));
 		edited = null;
 		try {
-			const v = await api<SubtitleDraftView>('PATCH', `${base}/drafts/${view.draft.id}`, { cues });
-			if (view) view = { ...v, draft: { ...v.draft, cues } };
+			const v = await api<SubtitleDraftView>('PATCH', url, { cues });
+			view = { ...v, draft: { ...v.draft, cues } };
+			if (!made) loadOffer(); // fewer lines may be doubtful
 		} catch (e) {
-			error = `Could not save the edit: ${(e as Error).message}`;
+			error = `Could not save the change: ${(e as Error).message}`;
 		}
 	}
-	async function shiftRange(from: number, to: number, d: number) {
+	$effect(() => () => void flush()); // leaving saves what was just typed
+
+	async function shift(first: number, last: number, ms: number) {
 		if (!view) return;
-		edited = view.draft.cues.map((c, j) => (j >= from && j <= to ? { ...c, start: Math.max(0, c.start + d), end: Math.max(0, c.end + d) } : c));
+		edited = view.draft.cues.map((c, i) => (i >= first && i <= last ? { ...c, start: Math.max(0, c.start + ms), end: Math.max(0, c.end + ms) } : c));
 		view.draft.cues = edited;
 		await flush();
 	}
 
-	// A block dragged in the sync view (#123): its new timing.
-	async function retime(i: number, start: number, end: number) {
-		if (!view) return;
-		edited = view.draft.cues.map((c, j) => (j === i ? { ...c, start, end } : c));
-		view.draft.cues = edited;
-		await flush();
-	}
-
-	const clock = (ms: number) => {
-		const s = Math.floor(ms / 1000);
-		return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-	};
-	const bible = $derived.by(() => {
+	// ---- Actions
+	async function run(doing: string, what: () => Promise<unknown>) {
+		busy = doing;
+		error = '';
 		try {
-			return ai?.bible ? (JSON.parse(ai.bible) as Record<string, unknown>) : null;
-		} catch {
-			return null;
+			await flush();
+			await what();
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = '';
 		}
+	}
+	const write = (override = false) => run('Writing to Plex…', async () => {
+		await api('POST', `${url}/save`, { select: true, override });
+		ondone('written');
 	});
-	const plain = (v: unknown): string =>
-		Array.isArray(v) ? v.map(plain).join(' · ') : v && typeof v === 'object' ? Object.values(v).map(plain).filter(Boolean).join(' → ') : String(v ?? '');
-	const issueSummary = $derived.by(() => {
-		const n = new Map<string, number>();
-		for (const f of ai?.flags ?? []) for (const is of f.issues) n.set(is.replace(/[:\d].*$/, '').trim(), (n.get(is.replace(/[:\d].*$/, '').trim()) ?? 0) + 1);
-		return [...n].map(([k, v]) => `${k} ${v}`).join(' · ');
+	let rejecting = $state(false);
+	const reject = () => run('Rejecting…', async () => {
+		rejecting = false;
+		await api('DELETE', url);
+		ondone('rejected');
 	});
+	const checkMeaning = () => run('AI is reading some lines…', async () => (view = await api<SubtitleDraftView>('POST', `${url}/match`)));
+	const checkLines = () => run('AI is checking the lines…', async () => {
+		const v = (view = await api<SubtitleDraftView>('POST', `${url}/fix`));
+		open(fixed ? 'fixed' : 'check');
+		if (v.fix?.failed) error = `AI gave no usable answer for ${v.fix.failed} lines: they stay as they were.`;
+		loadOffer();
+	});
+	const undo = (id: number) => run('Undoing…', async () => {
+		view = await api<SubtitleDraftView>('POST', `${url}/fix/undo`, { id });
+		loadOffer();
+	});
+
+	// ---- On the video
+	let clip = $state.raw<{ at?: number; moments?: Moment[] } | null>(null);
+	const version = $derived(Math.max(0, (info?.versions ?? []).findIndex((v) => reference && v.part_ids.includes(reference.part_id))));
+	const pictures = $derived(reference?.codec.toLowerCase() === 'pgs' && reference.readable ? reference.id : undefined);
+
+	const poor = $derived(!!view && !made && view.poor);
+	const wrongFile = $derived(found?.ai_verdict === 'wrong_file');
+	const editor = $derived(subtitlesHref(row.rating_key, row.lang, draftId));
+	const say = $derived.by<{ tone: string; what: string; more: string }>(() => {
+		const under = score >= 0 && score < checksMin.value ? `It scored ${score}. From ${checksMin.value} it would have been written for you.` : '';
+		if (wrongFile) return { tone: 'bg-danger-soft text-danger', what: 'This file may be for another film or episode.', more: found!.ai_reason };
+		if (poor) return { tone: 'bg-warn-soft text-warn', what: 'Its timing does not fit the video.', more: `It fits ${view!.analysis.score} %, and ${view!.threshold} % is needed. Fix the timing, or reject it and get another.` };
+		if (toCheck) return { tone: 'bg-warn-soft text-warn', what: `${toCheck} line${toCheck === 1 ? ' looks' : 's look'} doubtful. Check ${toCheck === 1 ? 'it' : 'them'}, then write the subtitle to Plex.`, more: under };
+		return { tone: 'bg-ok-soft text-ok', what: 'No line looks doubtful. You can write it to Plex.', more: under };
+	});
+	const stats = $derived(view ? [
+		{ label: 'Score', value: score >= 0 ? String(score) : 'None', note: score >= 0 ? 'timing and meaning' : 'AI did not check it', warn: score >= 0 && score < checksMin.value },
+		{ label: 'Sync', value: `${ai?.audio ? ai.audio.timing : view.analysis.score} %`, note: ai?.audio ? 'timed on the voices' : made ? `timing of the ${reference ? from : 'original'} subtitle` : view.fit_label },
+		{ label: 'Lines', value: String(lines.length), note: `${toCheck} to check` },
+		{ label: 'Fixed by AI', value: String(fixed), note: made ? 'before you got it' : 'can be undone' },
+		...(ai || view.draft.ai_fix_model ? [{ label: 'Cost', value: usd((ai?.cost ?? 0) + (view.draft.ai_fix_cost ?? 0)), note: [...new Set(Object.values(ai?.models ?? { fix: view.draft.ai_fix_model ?? '' }))].map(model).join(', ') }] : [])
+	] : []);
+	const title = $derived(row.show_title || row.title);
+	const place = $derived(row.show_title ? `${episodeCode(row)} · ${row.title}` : row.year ? String(row.year) : '');
+	const origin = $derived(!view ? '' : ai?.audio ? `${lang} subtitle made from the ${from} audio` : made ? `Translated by AI${reference ? ` from ${from}` : ''} to ${lang}` : `${lang} subtitle found: ${found?.release || view.draft.source}`);
 </script>
 
-{#snippet aiActions()}
-	<div class="flex items-center gap-2">
-		<button type="button" class="btn-sticker bg-card px-4 py-2 text-ink" disabled={!!busy} onclick={() => (confirmReject = true)}>Reject…</button>
-		<button type="button" class="btn-sticker px-5 py-2 font-semibold" disabled={!!busy} onclick={() => validate()}>Validate · write to Plex</button>
-	</div>
+<svelte:window {onkeydown} />
+
+{#snippet mainButton(cls = '')}
+	{#if poor}<a href={editor} class="btn btn-main {cls}">Fix the timing</a>
+	{:else}<button type="button" class="btn btn-main {cls}" disabled={!!busy || !view} onclick={() => write()}>{busy || 'Write to Plex'}</button>{/if}
+{/snippet}
+{#snippet menu()}
+	{@const item = 'flex min-h-9 w-full flex-col justify-center rounded-md px-2.5 py-1 text-left hover:bg-subtle max-md:min-h-11'}
+	<button type="button" class={item} disabled={!lines.length} onclick={() => (clip = { moments: momentsOf(view!, lines) })}>Check it on the video…</button>
+	{#if view && !made && !view.match && !found?.ai_verdict}<button type="button" class={item} disabled={!!busy} onclick={checkMeaning}>Check the meaning with AI<span class="text-xs text-muted">Compares some lines, a fraction of a cent</span></button>{/if}
+	{#if view?.draft.ai_fixes?.length}<button type="button" class={item} disabled={!!busy} onclick={() => undo(0)}>Undo everything AI fixed</button>{/if}
+	{#if poor}<button type="button" class={item} disabled={!!busy} onclick={() => write(true)}>Write it to Plex anyway</button>{/if}
+	<a href="{url}/file" class={item}>Download the .srt file</a>
+	<a href={subtitlesHref(row.rating_key, row.lang)} class={item}>Get another one…</a>
+	{#if ai}<a href="/jobs/{ai.job_id}" class={item}>Steps and cost of the job</a>{/if}
 {/snippet}
 
-{@render heading?.({ isAI, actions: view && isAI ? aiActions : null })}
-
-{#if error}<p class="mt-4 text-danger" role="alert">{error}</p>{/if}
-
-{#if !view}
-	<p class="mt-6 text-muted">Loading the file…</p>
-{:else}
-	{#if isAI}
-		<div class="mt-4 grid grid-cols-2 gap-3 md:grid-cols-5">
-			<div class="card-sticker p-3"><span class="text-xs text-muted">Lines</span><b class="block text-2xl">{view.draft.cues.length}</b>
-				<span class="text-xs text-muted">{ai?.lyrics ? `${ai.lyrics} song lines kept as they are` : ' '}</span></div>
-			<div class="card-sticker p-3"><span class="text-xs text-muted">Still flagged</span><b class="block text-2xl">{ai?.flags.length ?? '–'}</b>
-				<span class="text-xs text-muted">{issueSummary}</span></div>
-			<div class="card-sticker p-3"><span class="text-xs text-muted">Fixed by the review</span><b class="block text-2xl">{ai?.corrections.length ?? '–'}</b></div>
-			<div class="card-sticker p-3"><span class="text-xs text-muted">Timing</span><b class="block text-lg">Reference track's</b>
-				<span class="text-xs text-muted">no sync to check</span></div>
-			<div class="card-sticker p-3"><span class="text-xs text-muted">Cost</span><b class="block text-2xl">{ai ? usd(ai.cost) : '–'}</b>
-				<span class="text-xs text-muted">{ai ? [...new Set(Object.values(ai.models))].map((m) => m.split('/').at(-1)).join(' + ') : ''}</span></div>
+<div class="flex flex-col md:min-h-[calc(100dvh-95px)] max-md:min-h-[calc(100dvh-65px)]">
+	<div class="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 max-md:hidden">
+		<Thumb src="/api/items/{row.show_key || row.rating_key}/image/poster?w=100" class="h-[50px] w-[34px] rounded" />
+		<div class="min-w-0 flex-1 basis-64">
+			<h2 class="text-xl"><a href="/items/{row.rating_key}" class="hover:underline">{title}</a> <span class="font-medium text-muted">{place}</span></h2>
+			<p class="truncate text-sm text-muted" title={origin}>{origin}{origin && '. '}Not in Plex yet.</p>
 		</div>
-	{:else}
-		<section class="mt-4 card-sticker p-3">
-			<b class="block truncate" title={view.draft.source}>{batchItem?.release || view.draft.source}</b>
-			<span class="text-sm text-muted">{view.draft.source}{batchItem ? ` · ${batchItem.tried === 1 ? '1st' : `${batchItem.tried} tried`}` : ''}</span>
-		</section>
-		<div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
-			<div class="card-sticker p-3"><span class="text-xs text-muted">Sync</span><b class="block text-3xl">{view.analysis.score} %</b>
-				<span class="text-xs text-muted">after auto-alignment ({view.fit_label})</span></div>
-			<div class="card-sticker p-3"><span class="text-xs text-muted">✦ AI check</span>
-				{#if batchItem && batchItem.ai_verdict}
-					<b class="block text-xl">{batchItem.ai_verdict === 'match' ? 'Same lines' : batchItem.ai_verdict === 'partial' ? 'Partly the same' : 'Another film'}</b>
-					<span class="text-xs text-muted">{batchItem.ai_reason}</span>
-				{:else if view.match}
-					<b class="block text-xl">{view.match.mismatches} of {view.match.checked} lines differ</b>
-					<span class="text-xs text-muted">{view.match.model} · {usd(view.match.cost)}</span>
-				{:else}
-					<b class="block text-xl">Not checked</b>
-					<button type="button" class="text-xs underline" disabled={!!busy} onclick={checkAI}>Check with AI</button>
-				{/if}
-			</div>
-			<div class="card-sticker p-3"><span class="text-xs text-muted">AI checks score</span>
-				<b class="block text-3xl">{batchItem && batchItem.ai_score >= 0 ? batchItem.ai_score : '–'}</b>
-				<span class="text-xs text-muted">{batchItem && batchItem.ai_score >= 0 ? (batchItem.ai_score >= checksMin.value ? `${checksMin.value} or more` : `under ${checksMin.value}: waits for you`) : 'only when Find subtitles writes good matches'}</span></div>
+		<div class="flex flex-wrap items-center gap-2">
+			{#if !poor}<a href={editor} class="btn">Open editor</a>{/if}
+			<button type="button" class="btn" disabled={!!busy || !view} onclick={() => (rejecting = true)}>Reject…</button>
+			<Menu>{#snippet button()}<Icon name="more" size={16} />More{/snippet}{@render menu()}</Menu>
+			{@render mainButton()}
 		</div>
-		{#if moments.length}
-			<div class="mt-3 flex justify-end">
-				<button type="button" class="btn-sticker px-2 py-0.5 text-xs font-semibold" onclick={startCheck}
-					title="A final check on the real video: the start, the doubtful lines, the middle and the end. Nothing goes to Plex.">▶ Check on video…</button>
-			</div>
-		{/if}
-		{#if view.draft.reference.length && view.analysis.cues.length === view.draft.cues.length}
-			<div class="mt-3">
-				<SyncView reference={view.draft.reference} cues={view.draft.cues} raw={view.draft.raw} fit={view.draft.fit}
-					matches={view.analysis.cues.map((c) => c.match)} refMatched={view.analysis.ref_matched}
-					cueMatched={view.analysis.cues.map((c) => c.match >= 0)} cueIssues={view.analysis.cues.map((c) => c.issues.filter((x) => x !== 'unmatched').length)}
-					{selected} label={langName(view.draft.lang)} onselect={select} onshift={shiftRange}
-					onretime={retime} onwatch={watch} />
-			</div>
-		{/if}
-	{/if}
-
-	{#if ai?.audio}
-		<!-- Made from the audio (#239, storyboard 19e): what was heard, what ✦ Correct made of it -->
-		<details class="mt-4 card-sticker p-3 text-sm" open>
-			<summary class="cursor-pointer font-semibold">✦ From the audio · {ai.audio.heard.length} lines changed by ✦ Correct{ai.audio.dropped.length ? `, ${ai.audio.dropped.length} dropped` : ''} · timing {ai.audio.timing} %</summary>
-			<p class="mt-1 text-xs text-muted">Heard by {ai.audio.listen_model.split('/').at(-1)} in {langName(ai.audio.lang)}, then corrected from the work's names and context. {ai.audio.flags.length} lines were doubted by the speech checks.</p>
-			{#if ai.audio.heard.length}
-				<ul class="mt-2 divide-y divide-line">
-					{#each ai.audio.heard as h (h.cue)}
-						<li class="grid gap-1 py-1.5 sm:grid-cols-[3rem_1fr_1fr_1fr]">
-							<span class="text-xs text-muted">#{h.cue + 1}</span>
-							<span><span class="block text-xs text-muted">Heard</span><span class="whitespace-pre-line">{h.heard}</span></span>
-							<span><span class="block text-xs text-muted">After ✦ Correct</span><span class="whitespace-pre-line font-semibold">{h.corrected}</span>{#if h.why}<span class="block text-xs text-muted">{h.why}</span>{/if}</span>
-							<span><span class="block text-xs text-muted">{lang}</span><span class="whitespace-pre-line">{view.draft.cues[h.cue]?.text ?? ''}</span></span>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-			{#if ai.audio.dropped.length}
-				<p class="mt-2 text-xs font-semibold">Dropped by ✦ Correct (not in the subtitle)</p>
-				<ul class="mt-1 text-xs">
-					{#each ai.audio.dropped as d (d.start)}<li><span class="text-muted">{clock(d.start)}</span> {d.text}</li>{/each}
-				</ul>
-			{/if}
-		</details>
-	{/if}
-
-	<div class="mt-4 grid gap-4 lg:grid-cols-[1fr_18rem]">
-		<section class="card-sticker min-w-0 p-0">
-			<div class="flex flex-wrap items-center gap-2 border-b border-line p-3" role="tablist" aria-label="Lines">
-				<button role="tab" aria-selected={tab === 'doubt'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'doubt')}>
-					{isAI ? 'Flagged and fixed' : fixRan ? 'Still doubtful' : 'Doubtful'} {doubtful}</button>
-				{#if fixRan}
-					<button role="tab" aria-selected={tab === 'fixed'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'fixed')}>Fixed by AI {aiFixed}</button>
-					<button role="tab" aria-selected={tab === 'ok'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'ok')}>OK as is {aiOK}</button>
-				{/if}
-				{#if isAI}
-					<button role="tab" aria-selected={tab === 'fixed'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'fixed')}>
-						Fixed by the review {ai?.corrections.length ?? 0}</button>
-				{/if}
-				<button role="tab" aria-selected={tab === 'all'} class="tab-sticker px-3 py-1 text-sm" onclick={() => (tab = 'all')}>
-					Whole file · reference vs {lang} {view.draft.cues.length}</button>
-				<span class="flex-1"></span>
-				<input bind:value={find} type="search" placeholder="Find a line" aria-label="Find a line" class="w-48 rounded-lg border border-line bg-card px-2 py-0.5 text-sm" />
-			</div>
-			<div class="max-h-[calc(100vh-9rem)] min-h-[60vh] overflow-y-auto">
-				<table class="w-full text-sm">
-					<thead class="sticky top-0 bg-paper text-left text-xs text-muted max-sm:hidden">
-						<tr><th class="w-20 p-2">Time</th><th class="p-2">Reference</th><th class="p-2">{lang}{isAI ? ' (AI) · click to edit' : ' (downloaded)'}</th><th class="w-48 p-2">Note</th></tr>
-					</thead>
-					<tbody>
-						{#each found as l, k (`${l.cue}-${l.t}-${k}`)}
-							<tr id={l.cue >= 0 ? `line-${l.cue}` : undefined} onclick={() => l.cue >= 0 && (selected = l.cue)}
-								class="border-t border-line align-top max-sm:grid max-sm:grid-cols-[4.5rem_minmax(0,1fr)] {selected === l.cue && l.cue >= 0 ? 'outline-2 outline-ink' : ''}
-								{l.kind === 'fixed' ? 'bg-run-soft' : l.kind === 'flagged' ? 'bg-cherry/15' : l.kind === 'doubt' ? 'bg-cherry/10' : ''}">
-								<td class="p-2 font-mono text-xs text-muted">{clock(l.t)}</td>
-								<td class="p-2 whitespace-pre-line"><span class="block text-xs text-muted sm:hidden">Reference</span>{l.ref}</td>
-								<td class="p-2 whitespace-pre-line max-sm:col-span-2 max-sm:pt-0"><span class="block text-xs text-muted sm:hidden">{lang}{isAI ? ' (AI)' : ''}</span>
-									{#if isAI && l.cue >= 0}
-										<textarea class="w-full resize-y rounded border border-line bg-transparent p-1" rows={Math.max(1, l.sub.split('\n').length)}
-											value={l.sub} aria-label="Line at {clock(l.t)}" onchange={(e) => edit(l.cue, (e.currentTarget as HTMLTextAreaElement).value)}></textarea>
-									{:else}{l.sub || '—'}{/if}
-								</td>
-								<td class="p-2 text-xs text-muted max-sm:col-span-2 max-sm:pt-0 {l.pairing || l.note || l.fix ? '' : 'max-sm:hidden'}">
-									{#if l.pairing}<span class="block">{l.pairing}</span>{/if}
-									{l.note}
-									{#if l.fix && l.fix.kind !== 'wrong'}
-										<button type="button" class="ml-1 underline" disabled={!!busy} onclick={(e) => { e.stopPropagation(); undoFix(l.fix!.id); }}>Undo</button>
-									{/if}
-								</td>
-							</tr>
-						{:else}
-							<tr><td colspan="4" class="p-4 text-muted">{tab === 'all' ? 'No lines.' : tab === 'doubt' && fixRan ? 'Nothing left to check.' : 'Nothing here: see the whole file.'}</td></tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		</section>
-
-		<aside class="flex flex-col gap-3">
-			{#if !isAI}
-				{#if poor}
-					<a href={subtitlesHref(ratingKey, code)} class="btn-sticker px-4 py-2 text-center font-semibold">Fix the timing in the studio</a>
-					<span class="text-xs text-muted">Under {view.threshold} %: the timing drifts. Use the drift graph's “Shift these lines”, or the studio.</span>
-				{:else}
-					<button type="button" class="btn-sticker px-4 py-2 font-semibold" disabled={!!busy} onclick={() => validate()}>Validate · write to Plex</button>
-				{/if}
-				{#if !view.match && !batchItem?.ai_verdict}
-					<button type="button" class="btn-sticker bg-card px-4 py-2 text-ink" disabled={!!busy} onclick={checkAI}>✦ Check with AI</button>
-				{/if}
-				{#if fixRan}
-					<section class="card-sticker flex flex-col gap-1 p-3 text-sm">
-						<b class="text-base">✦ AI fix done</b>
-						<span><b>{aiFixed} fixed</b>, {aiOK} OK as is, {doubtful} still doubtful.</span>
-						<span>Cost <b>{usd(view.draft.ai_fix_cost ?? 0)}</b> · {view.draft.ai_fix_model?.split('/').at(-1)}</span>
-						<span class="text-xs text-muted">Sync {view.analysis.score} %. The changes are in this draft only.</span>
-						{#if fixOffer?.offered}
-							<button type="button" class="btn-sticker bg-card mt-1 px-3 py-1 text-ink" disabled={!!busy} onclick={runFix}>✦ Check the {fixOffer.rows} new doubtful lines · about {fixOffer.cost >= 0 ? usd(fixOffer.cost) : '?'}</button>
-						{/if}
-						{#if view.draft.ai_fixes?.length}
-							<button type="button" class="btn-sticker bg-card mt-1 px-3 py-1 text-ink" disabled={!!busy} onclick={() => undoFix(0)}>Undo all AI fixes</button>
-						{/if}
-					</section>
-				{:else if fixOffer?.offered}
-					<section class="card-sticker flex flex-col gap-1 p-3 text-sm">
-						<b class="text-base">✦ Check and fix the {fixOffer.rows} doubtful lines</b>
-						<span>The AI looks at each one with the 2 lines around it: it re-times split or merged lines, writes a missing line, rewords a wrong one, or says it's fine.</span>
-						<span><b>about {fixOffer.cost >= 0 ? usd(fixOffer.cost) : '? (price unknown)'}</b> · {fixOffer.model.split('/').at(-1)} · {fixOffer.requests} request{fixOffer.requests === 1 ? '' : 's'}</span>
-						<span class="text-xs text-muted">Only these lines are sent, not the whole file. Every change can be undone.</span>
-						<button type="button" class="btn-sticker bg-card mt-1 px-3 py-1 font-semibold text-ink" disabled={!!busy} onclick={runFix}>✦ Check and fix</button>
-					</section>
-				{/if}
-				<button type="button" class="btn-sticker bg-card px-4 py-2 text-ink" disabled={!!busy} onclick={() => (confirmReject = true)}>Reject…</button>
-				{#if poor}
-					<button type="button" class="rounded-xl border border-dashed border-line px-4 py-2 text-sm" disabled={!!busy} onclick={() => validate(true)}>Validate anyway · write to Plex</button>
-				{/if}
-			{:else}
-				{#if selected !== null && view.draft.cues[selected]}
-					<section class="card-sticker p-3 text-sm">
-						<b class="block whitespace-pre-line">{view.draft.cues[selected].text}</b>
-						<span class="text-xs text-muted">{clock(view.draft.cues[selected].start)} · the selected line</span>
-						<button type="button" class="btn-sticker mt-2 block px-2 py-0.5 text-xs font-semibold" onclick={() => watch(view!.draft.cues[selected!].start)}>▶ Watch this moment</button>
-					</section>
-				{/if}
-				{#if bible}
-					<section class="card-sticker p-3 text-sm">
-						<b>Bible · {ai?.bible_key.startsWith('show:') ? seasonIndex ? `season ${seasonIndex}` : 'this season' : 'this film'}</b>
-						{#each Object.entries(bible) as [k, v] (k)}
-							{#if plain(v)}<span class="mt-1 block"><span class="text-muted">{k}:</span> {plain(v)}</span>{/if}
-						{/each}
-					</section>
-				{/if}
-				<section class="card-sticker flex flex-col gap-1 p-3 text-sm">
-					<b>Not happy with it?</b>
-					<a href={subtitlesHref(ratingKey, code)} class="underline">Translate again or find a file in the studio</a>
-					{#if ai && jobLink}<a href="/jobs/{ai.job_id}" class="underline">Job log and cost per step</a>{/if}
-				</section>
-			{/if}
-			<details class="text-sm">
-				<summary class="cursor-pointer">••• More</summary>
-				<div class="mt-2 flex flex-col gap-1 pl-3">
-					{#if onskip}<button type="button" class="text-left underline" onclick={onskip}>Skip for now</button>{/if}
-					<a href="{base}/drafts/{view.draft.id}/file" class="underline">Download .srt</a>
-					<a href={subtitlesHref(ratingKey, code)} class="underline">Open in the studio</a>
-				</div>
-			</details>
-			{#if busy}<span class="text-sm text-muted" role="status">{busy}</span>{/if}
-			<span class="text-xs text-muted">{isAI ? 'An AI translation is never written to Plex without your Validate.' : `Validate writes it to Plex${onskip ? ' and moves to the next file' : ''}. Reject deletes this draft.`}</span>
-		</aside>
 	</div>
-{/if}
 
-{#if watchAt !== null && view}
-	<ClipDialog itemKey={ratingKey} version={clip.version} at={watchAt} reference={view.draft.reference} cues={view.draft.cues}
-		refLabel={clip.refLabel} pgs={clip.pgs} label={langName(view.draft.lang)} onnudge={isAI ? undefined : shiftRange} onclose={() => (watchAt = null)} />
-{/if}
-
-{#if checkVideo && view && moments.length}
-	<ClipDialog itemKey={ratingKey} version={clip.version} {moments} reference={view.draft.reference} cues={view.draft.cues}
-		refLabel={clip.refLabel} pgs={clip.pgs} label={langName(view.draft.lang)} onnudge={isAI ? undefined : shiftRange} onclose={() => (checkVideo = false)} />
-{/if}
-
-{#if confirmReject && view}
-	<dialog open class="fixed inset-0 m-auto w-[min(28rem,92vw)] card-sticker p-5 text-ink" aria-labelledby="reject-title">
-		<h2 id="reject-title" class="text-lg font-semibold">Reject this {isAI ? 'translation' : 'file'}?</h2>
-		<p class="mt-2 text-sm">The draft is deleted; nothing was written to Plex. You can get another file or translate again from the list.</p>
-		<div class="mt-4 flex justify-end gap-2">
-			<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" onclick={() => (confirmReject = false)}>Cancel</button>
-			<button type="button" class="btn-sticker bg-cherry px-3 py-1 font-semibold" onclick={reject}>Reject</button>
+	{#if error}<p class="bg-danger-soft px-4 py-2.5 text-danger" role="alert">{error}</p>{/if}
+	{#if !view}
+		{#if !error}<p class="p-4 text-muted">Loading…</p>{/if}
+	{:else}
+		<div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 {say.tone}">
+			<p class="min-w-0 flex-1 basis-72"><b>{say.what}</b> <span class="text-sm">{say.more}</span></p>
+			{#if offer?.offered && offer.rows}
+				<button type="button" class="btn" disabled={!!busy} onclick={checkLines}><Icon name="ai" size={16} />Let AI check {offer.rows === 1 ? 'it' : `the ${offer.rows}`}{offer.cost >= 0 ? `, about ${usd(offer.cost)}` : ', price not known'}</button>
+			{/if}
 		</div>
-	</dialog>
+		<dl class="grid grid-cols-3 gap-2 px-4 py-3 md:flex md:flex-wrap md:gap-0 md:border-b md:border-line md:p-0">
+			{#each stats as s, i (s.label)}
+				<div class="min-w-0 max-md:rounded-lg max-md:border max-md:border-line max-md:bg-card max-md:px-3 max-md:py-2 md:border-r md:border-line md:px-4 md:py-2.5 {i > 2 ? 'max-md:hidden' : ''}">
+					<dt class="text-sm text-muted">{s.label}</dt>
+					<dd class="text-lg font-semibold {s.warn ? 'text-warn' : ''}">{s.value}</dd>
+					<dd class="max-w-56 truncate text-xs text-muted" title={s.note}>{s.note}</dd>
+				</div>
+			{/each}
+		</dl>
+		{#if found?.ai_reason && !wrongFile}<p class="border-b border-line px-4 py-2 text-sm text-muted">AI compared it with the video's own subtitle: {found.ai_reason}</p>
+		{:else if view.match}<p class="border-b border-line px-4 py-2 text-sm text-muted">AI compared {view.match.checked} lines: {view.match.mismatches || 'none'} may not say the same thing. It cost {usd(view.match.cost)}.</p>{/if}
+
+		<div class="flex flex-wrap items-center gap-x-4 border-b border-line px-4">
+			<div class="-mb-px flex min-w-0 gap-6 overflow-x-auto" role="tablist" aria-label="Lines">
+				{#each tabs as t (t.id)}
+					<button type="button" role="tab" aria-selected={tab === t.id} class="min-h-10 border-b-2 whitespace-nowrap max-md:min-h-11 {tab === t.id ? 'border-accent font-semibold' : 'border-transparent text-muted hover:text-ink'}" onclick={() => open(t.id)}>{t.label}{t.n === undefined ? '' : ` ${t.n}`}</button>
+				{/each}
+			</div>
+			{#if tab !== 'notes' && tab !== 'heard' && lines.length > 10}<input bind:value={find} type="search" placeholder="Find a line" aria-label="Find a line" class="field my-1 ml-auto w-44 max-md:w-full" />{/if}
+		</div>
+
+		{#if tab === 'notes'}
+			<dl class="grid gap-4 p-4 md:grid-cols-2">
+				{#each notes as n (n.label)}<div><dt class="font-semibold">{n.label}</dt>{#each n.values as v, i (i)}<dd class="text-muted">{v}</dd>{/each}</div>{/each}
+			</dl>
+		{:else if tab === 'heard' && ai?.audio}
+			<p class="px-4 py-3 text-sm text-muted">What {model(ai.audio.listen_model)} heard, and how AI corrected it before translating.</p>
+			<ul class="divide-y divide-line border-y border-line">
+				{#each ai.audio.heard as h (h.cue)}
+					<li class="grid gap-x-4 px-4 py-2.5 md:grid-cols-3"><span class="whitespace-pre-line text-muted">{h.heard}</span><span class="whitespace-pre-line">{h.corrected}</span><span class="text-sm text-muted">{h.why}</span></li>
+				{/each}
+				{#each ai.audio.dropped as d (d.start)}
+					<li class="grid gap-x-4 px-4 py-2.5 md:grid-cols-3"><span class="text-muted">{d.text}</span><span>Left out</span><span class="font-mono text-sm text-muted">{clock(d.start)}</span></li>
+				{/each}
+			</ul>
+		{:else}
+			<table bind:this={table} class="w-full max-md:block">
+				<thead class="sticky top-0 z-10 bg-paper text-left text-sm text-muted max-md:hidden">
+					<tr class="*:border-b *:border-line *:px-3 *:py-2 *:font-medium"><th class="w-24">Time</th><th class="w-[32%]">{from}</th><th>{lang}{made ? ' (AI)' : ''} · click to edit</th><th class="w-60">Why check it</th></tr>
+				</thead>
+				<tbody class="max-md:block">
+					{#each shown as l, i (`${l.cue}-${l.t}-${i}`)}
+						<tr data-line={i} onpointerdown={() => (at = i)} class="group border-b border-line align-top max-md:grid max-md:grid-cols-[1fr_auto] max-md:gap-x-3 max-md:px-4 max-md:py-3 md:*:px-3 md:*:py-2.5 {i === at && !phone.current ? 'bg-select' : ''}">
+							<td class="font-mono text-sm text-muted">{clock(l.t)}
+								<button type="button" class="block font-sans text-link underline underline-offset-2 max-md:ml-3 max-md:inline {i === at ? '' : 'md:invisible md:group-hover:visible'} focus-visible:visible" aria-label="Watch {clock(l.t)}" onclick={() => (clip = { at: l.t })}>Watch</button></td>
+							<td class="whitespace-pre-line max-md:order-3 max-md:col-span-2 max-md:mt-1 max-md:text-muted">{l.from}</td>
+							<td class="max-md:order-4 max-md:col-span-2 max-md:mt-1">
+								{#if l.cue >= 0 && !l.several}
+									<textarea class="-mx-2 -my-1 block w-[calc(100%+16px)] resize-none rounded-md border border-transparent bg-transparent px-2 py-1 [field-sizing:content] hover:border-line focus:border-accent focus:bg-field max-md:border-line" rows={l.text.split('\n').length}
+										aria-label="{lang} line at {clock(l.t)}" value={l.text} oninput={(e) => edit(l.cue, e.currentTarget.value)}></textarea>
+								{:else}<span class="whitespace-pre-line">{l.text || '(no line)'}</span>{/if}
+							</td>
+							<td class="text-sm {l.kind === 'check' ? 'text-warn max-md:text-right' : 'text-muted max-md:order-5 max-md:col-span-2 max-md:mt-1'}">{l.why}
+								{#if l.fix && l.fix.kind !== 'wrong'}<button type="button" class="ml-1 text-link underline underline-offset-2" disabled={!!busy} onclick={() => undo(l.fix!.id)}>Undo</button>{/if}</td>
+						</tr>
+					{:else}<tr class="max-md:block"><td colspan="4" class="p-4 text-muted max-md:block">{find ? 'No line says that.' : tab === 'check' ? 'Nothing left to check.' : 'No lines.'}</td></tr>{/each}
+				</tbody>
+			</table>
+		{/if}
+		<p class="mt-auto border-t border-line bg-paper px-4 py-2.5 text-sm text-muted max-md:hidden md:sticky md:bottom-0">J and K move between lines, Enter edits. “Write to Plex” uploads the file and opens the next one.</p>
+	{/if}
+	<div class="sticky bottom-0 z-10 mt-auto flex gap-2 border-t border-line bg-menu px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] md:hidden">
+		<button type="button" class="btn" disabled={!!busy || !view} onclick={() => (rejecting = true)}>Reject…</button>
+		{#if !poor}<a href={editor} class="btn">Editor</a>{/if}
+		<Menu up label="More">{#snippet button()}<Icon name="more" />{/snippet}{@render menu()}</Menu>
+		{@render mainButton('flex-1')}
+	</div>
+</div>
+
+{#if clip && view}
+	<ClipDialog itemKey={row.rating_key} {version} at={clip.at} moments={clip.moments} reference={view.draft.reference} cues={view.draft.cues}
+		refLabel={from} pgs={pictures} label={lang} onnudge={made ? undefined : shift} onclose={() => (clip = null)} />
+{/if}
+{#if rejecting}
+	<Dialog title="Reject this subtitle?" width="md:w-[28rem]" onclose={() => (rejecting = false)}>
+		<p>It is deleted here. Plex has not changed. You can get another one from the Library.</p>
+		{#snippet foot()}
+			<button type="button" class="btn" onclick={() => (rejecting = false)}>Cancel</button>
+			<button type="button" class="btn btn-main" disabled={!!busy} onclick={reject}>Reject it</button>
+		{/snippet}
+	</Dialog>
 {/if}

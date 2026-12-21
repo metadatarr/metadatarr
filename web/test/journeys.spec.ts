@@ -85,36 +85,70 @@ test('scan an empty library, then navigate to settings', async ({ page }) => {
 	await expect(page.getByRole('button', { name: 'Save token' })).toBeDisabled();
 });
 
-test('bulk review only submits checked rows after confirmation', async ({ page }) => {
+test('many logos at once: doubtful ones start unticked, only ticked ones are written', async ({ page }) => {
 	const job: BulkJob = {
-		id: 42, action: 'match', state: 'ready', cost: 0,
+		id: 42, action: 'logo', state: 'ready', cost: 0,
 		items: [
-			{ rating_key: '101', title: 'North', status: 'ready' },
-			{ rating_key: '102', title: 'South', status: 'ready' }
+			{ rating_key: '101', title: 'North', status: 'ready', lang: 'fr' },
+			{ rating_key: '102', title: 'South', status: 'ready', lang: 'fr' },
+			{ rating_key: '103', title: 'East', status: 'ready', lang: 'en', doubt: 'language' },
+			{ rating_key: '104', title: 'West', status: 'skipped', reason: 'no logo found' }
 		]
 	};
 	const writes: unknown[] = [];
 	await page.route('/api/bulk', (r) => r.fulfill({ json: { job } }));
 	await page.route('/api/bulk/apply', (r) => {
-		expect(r.request().method()).toBe('POST');
 		writes.push(r.request().postDataJSON());
 		job.state = 'done';
 		job.items[0].status = 'applied';
 		return r.fulfill({ json: { job } });
 	});
 	await page.goto('/bulk');
-	await page.getByRole('checkbox', { name: 'Apply South' }).uncheck();
-	const review = page.getByRole('button', { name: 'Write 1 change to Plex' });
-	await review.click();
-	const dialog = page.getByRole('dialog', { name: 'Write 1 change to Plex?' });
-	await dialog.getByRole('button', { name: 'Cancel' }).click();
-	await expect(dialog).toBeHidden();
-	expect(writes).toEqual([]);
-
-	await review.click();
-	await dialog.getByRole('button', { name: 'Write to Plex' }).click();
-	await expect(page.getByText('✓ Applied', { exact: true })).toBeVisible();
+	await expect(page).toHaveURL('/review/batch');
+	await expect(page.getByRole('checkbox', { name: 'East' })).not.toBeChecked();
+	await page.getByRole('checkbox', { name: 'South' }).uncheck();
+	await page.reload(); // the ticks are kept
+	await page.getByRole('button', { name: 'Write 1 logo to Plex' }).click();
+	await expect(page.getByRole('heading', { name: '1 logo written to Plex' })).toBeVisible();
 	expect(writes).toEqual([{ id: 42, keys: ['101'] }]);
+});
+
+test('Review: correct a doubtful line, write the subtitle, then the next one opens', async ({ page, isMobile }) => {
+	const row = (key: string, title: string) => ({
+		rating_key: key, type: 'movie', title, year: 2000, library_key: '7', library_title: 'Films', lang: 'fr', has_lang: false,
+		audio: ['en'], embedded: ['en'], external: [], source: '', scanned_at: '', check: null, state: 'ready',
+		work: { kind: 'download', status: 'ready', draft_id: `d${key}`, score: 98, ai_score: -1, created_at: `2026-01-0${key}T00:00:00Z` }
+	});
+	const calls: string[] = [];
+	const cue = (text: string) => ({ start: 1000, end: 2000, text });
+	let text = 'Bonjour bonjour';
+	const draft = () => ({
+		draft: { id: 'd1', source: 'upload', reference_id: 0, reference: [cue('Hello')], raw: [cue(text)], cues: [cue(text)], ai_mismatches: [], ai_score: -1 },
+		analysis: { score: 98, cues: [] }, fit_label: '+0.0 s', threshold: 80, poor: false,
+		rows: [{ start: 1000, end: 2000, refs: [0], cues: [0], issues: text === 'Salut' ? [] : ['speed'], doubt: text !== 'Salut' }]
+	});
+	await page.route('/api/bulk', (r) => r.fulfill({ json: { job: null } }));
+	await page.route('/api/subtitles/check', (r) => r.fulfill({ json: { checks_min: 85 } }));
+	await page.route('/api/subtitles', (r) => r.fulfill({ json: { items: [row('2', 'South'), row('1', 'North')] } }));
+	await page.route('/api/subtitles/batch', (r) => r.fulfill({ json: { batch: { items: [] } } }));
+	await page.route('/api/items/**', (r) => {
+		const path = new URL(r.request().url()).pathname, method = r.request().method();
+		if (path.includes('/image/')) return r.fulfill({ status: 404 });
+		if (path.endsWith('/fix')) return r.fulfill({ json: { offered: false } });
+		if (path.endsWith('/subtitles')) return r.fulfill({ json: { streams: [], versions: [] } });
+		if (method !== 'GET') calls.push(`${method} ${path}`);
+		if (method === 'PATCH') text = r.request().postDataJSON().cues[0].text;
+		return r.fulfill({ json: draft() });
+	});
+	await page.goto('/subtitles/review');
+	if (isMobile) await page.getByRole('link', { name: /North/ }).click(); // a phone shows the list first
+	await expect(page.getByRole('heading', { name: /North/ })).toBeVisible(); // the oldest first
+	await expect(page.getByText('1 line looks doubtful.')).toBeVisible();
+	await page.getByLabel('French line at 00:00:01').fill('Salut');
+	await page.getByRole('button', { name: 'Write to Plex' }).click();
+	await expect(page.getByRole('heading', { name: /South/ })).toBeVisible();
+	await expect(page.getByText('North: written to Plex.')).toBeVisible();
+	expect(calls).toEqual(['PATCH /api/items/1/subtitles/drafts/d1', 'POST /api/items/1/subtitles/drafts/d1/save']);
 });
 
 test('settings preserve unrelated drafts and recover from a failed save', async ({ page }) => {

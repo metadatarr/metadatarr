@@ -1,6 +1,5 @@
 <script lang="ts">
 	import Screen from '#lib/components/Screen.svelte';
-	import DraftReview from '#lib/components/DraftReview.svelte';
 	import OpenRouterCalls from '#lib/components/OpenRouterCalls.svelte';
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
@@ -365,31 +364,12 @@
 	{:else if outcome === 'in_review' && job.draft_id}
 		<p class="mt-5 rounded-lg bg-warn-soft p-3 text-sm">
 			<b>Not in Plex yet.</b>
-			{#if job.held}{job.held.replace(/^left for review: /, '').replace(/: it waits in review$/, '')}: review it below.{:else}Review it below.{/if}
+			{job.held ? `${job.held.replace(/^left for review: /, '').replace(/: it waits in review$/, '')}.` : ''}
+			<a href="/review?draft={encodeURIComponent(job.draft_id)}" class="btn btn-main ml-2">Check it</a>
 		</p>
-		<section class="mt-4 card-sticker p-4" aria-label="Review this translation">
-			<DraftReview ratingKey={job.rating_key} lang={job.lang} draftId={job.draft_id} jobLink={false} onvalidated={load} onrejected={load}>
-				{#snippet heading({ actions })}
-					<div class="flex flex-wrap items-start justify-between gap-4">
-						<div>
-							<h2 class="text-xl font-semibold">Review this translation</h2>
-							<span class="text-sm text-muted">The same screen as Review. {job.checks_score === undefined ? '' : job.auto_write ? checksLine(job.checks_score) : `AI checks ${job.checks_score}`}</span>
-						</div>
-						{#if actions}{@render actions()}{/if}
-					</div>
-				{/snippet}
-			</DraftReview>
-		</section>
 	{/if}
 
-	{#if outcome === 'in_review' && job.draft_id}
-		<details class="mt-4 card-sticker p-4 text-sm">
-			<summary class="cursor-pointer font-semibold">Cost, steps and log</summary>
-			{@render details()}
-		</details>
-	{:else}
-		{@render details()}
-	{/if}
+	{@render details()}
 {/if}
 
 </Screen>

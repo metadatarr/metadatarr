@@ -71,7 +71,7 @@ func (s *Server) subtitleOverview(ctx context.Context) ([]subtitles.OverviewRow,
 
 // rowWork maps "ratingKey/lang" to its work: a running AI job or batch
 // search first, else a draft not applied yet (the newest), else a batch skip.
-// scores false leaves the AI drafts' sync quality out (it reads each draft).
+// scores false leaves the AI drafts' scores out (it reads each draft).
 func (s *Server) rowWork(ctx context.Context, scores bool) (map[string]*subtitles.Work, error) {
 	out := map[string]*subtitles.Work{}
 	set := func(key string, w *subtitles.Work) {
@@ -106,12 +106,12 @@ func (s *Server) rowWork(ctx context.Context, scores bool) (map[string]*subtitle
 					set(key, &subtitles.Work{Kind: subtitles.WorkAI, State: subtitles.WorkRunning, JobID: j.ID,
 						Step: j.Step, Done: j.StepDone, Total: j.StepTotal, Score: -1})
 				} else if unsaved[j.DraftID] {
-					score := -1
+					score, aiScore := -1, -1
 					if scores {
-						score = s.draftScore(ctx, j.RatingKey, j.DraftID)
+						score, aiScore = s.draftScores(ctx, j.RatingKey, j.DraftID)
 					}
 					set(key, &subtitles.Work{Kind: subtitles.WorkAI, State: subtitles.WorkReady, JobID: j.ID,
-						DraftID: j.DraftID, Score: score, CreatedAt: j.CreatedAt})
+						DraftID: j.DraftID, Score: score, AIScore: aiScore, CreatedAt: j.CreatedAt})
 				}
 			}
 		}
@@ -130,7 +130,7 @@ func (s *Server) rowWork(ctx context.Context, scores bool) (map[string]*subtitle
 			}
 			set(key, w)
 		case (it.Status == subtitles.BatchReady || it.Status == subtitles.BatchPoor) && unsaved[it.DraftID]:
-			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkReady, DraftID: it.DraftID, Score: it.Score, CreatedAt: b.StartedAt})
+			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkReady, DraftID: it.DraftID, Score: it.Score, AIScore: it.AIScore, CreatedAt: b.StartedAt})
 		case it.Status == subtitles.BatchSkipped:
 			set(key, &subtitles.Work{Kind: subtitles.WorkBatch, State: subtitles.WorkSkipped, Reason: it.Reason, Score: -1})
 		}
@@ -138,13 +138,17 @@ func (s *Server) rowWork(ctx context.Context, scores bool) (map[string]*subtitle
 	return out, nil
 }
 
-// draftScore is a draft's sync quality against its reference (-1: no reference, or unreadable).
-func (s *Server) draftScore(ctx context.Context, ratingKey, id string) int {
+// draftScores are a draft's sync quality against its reference (-1: no
+// reference, or unreadable) and its AI checks score (-1: not scored).
+func (s *Server) draftScores(ctx context.Context, ratingKey, id string) (sync, ai int) {
 	d, err := s.subtitles.Get(ctx, ratingKey, id)
-	if err != nil || len(d.Reference) == 0 {
-		return -1
+	if err != nil {
+		return -1, -1
 	}
-	return subtitles.Analyze(d.Reference, d.Cues).Score
+	if len(d.Reference) == 0 {
+		return -1, d.AIScore
+	}
+	return subtitles.Analyze(d.Reference, d.Cues).Score, d.AIScore
 }
 
 // measureSyncLoop measures, one item at a time, the sync of the overview rows

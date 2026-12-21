@@ -869,6 +869,8 @@ export type SubtitleWork = {
 	total?: number;
 	draft_id?: string; // a ready draft, and its sync score (-1: unknown)
 	score: number;
+	ai_score: number; // a ready draft's score, timing and meaning (-1: not scored)
+	created_at?: string;
 	reason?: string; // why Find subtitles skipped it
 	until?: string; // a Find subtitles run paused on the download quota resumes then
 };
@@ -924,6 +926,9 @@ export type BulkItem = {
 	before?: string; // text, or an image URL when image
 	after?: string;
 	image?: boolean;
+	queued?: boolean; // ticked, not written yet
+	lang?: string; // an image's language: 'none' = no text, absent = unknown
+	doubt?: 'language' | 'small' | 'title' | 'year'; // why it starts unticked
 };
 export type BulkJob = {
 	id: number;
