@@ -683,28 +683,57 @@ func (p *PMS) ReadRange(ctx context.Context, partKey string, off, n int64) ([]by
 	if !strings.HasPrefix(partKey, "/library/parts/") {
 		return nil, fmt.Errorf("not a part key: %q", partKey)
 	}
+	// A track is demuxed with many small reads: one hiccup from a busy Plex
+	// (several reads at once) must not lose the whole track.
+	var b []byte
+	var err error
+	for attempt := range rangeTries {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * RangeRetryWait):
+			}
+		}
+		var transient bool
+		if b, transient, err = p.readRangeOnce(ctx, partKey, off, n); err == nil || !transient {
+			return b, err
+		}
+	}
+	return nil, err
+}
+
+const rangeTries = 4
+
+// RangeRetryWait is the pause before a part read is retried (times the attempt).
+var RangeRetryWait = 400 * time.Millisecond
+
+// readRangeOnce is one ranged read; transient tells a failure worth retrying
+// (network, 429, 5xx, short body).
+func (p *PMS) readRangeOnce(ctx context.Context, partKey string, off, n int64) (b []byte, transient bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.BaseURL, "/")+partKey, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	setPlexHeaders(req, p.ClientID, p.Token)
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
 	resp, err := p.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("plex server part range: %w", err)
+		return nil, ctx.Err() == nil, fmt.Errorf("plex server part range: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, ErrUnauthorized
+		return nil, false, ErrUnauthorized
 	case resp.StatusCode != http.StatusPartialContent:
-		return nil, fmt.Errorf("plex server part range: HTTP %d", resp.StatusCode)
+		return nil, resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500,
+			fmt.Errorf("plex server part range: HTTP %d", resp.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, n))
+	b, err = io.ReadAll(io.LimitReader(resp.Body, n))
 	if err == nil && int64(len(b)) != n {
 		err = fmt.Errorf("plex server part range: got %d bytes, want %d", len(b), n)
 	}
-	return b, err
+	return b, err != nil && ctx.Err() == nil, err
 }
 
 // PartReader reads a media part (its Key, of the given size) with HTTP Range
