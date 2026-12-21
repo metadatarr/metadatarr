@@ -111,10 +111,10 @@ func (s *Store) Get(ctx context.Context, ratingKey, id string) (Draft, error) {
 	return d, err
 }
 
-// List returns an item's drafts for a language, newest first, without cues.
+// List returns an item's drafts for a language ("" = all), newest first, without cues.
 func (s *Store) List(ctx context.Context, ratingKey, lang string) ([]Draft, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+draftCols+` FROM subtitle_drafts
-		WHERE rating_key = ? AND lang = ? ORDER BY updated_at DESC, id`, ratingKey, lang)
+		WHERE rating_key = ? AND ? IN ('', lang) ORDER BY updated_at DESC, id`, ratingKey, lang)
 	if err != nil {
 		return nil, err
 	}

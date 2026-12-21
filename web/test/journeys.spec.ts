@@ -1,5 +1,5 @@
 import { expect, test as base } from '@playwright/test';
-import type { BulkJob, Library, ListItem, Scan } from '../src/lib/api';
+import type { BulkJob, ItemDetail, Library, ListItem, Scan } from '../src/lib/api';
 
 // Only local assets go to the preview server. Each journey adds its own API
 // handlers after this one so unplanned requests (including writes) fail the test.
@@ -286,6 +286,87 @@ test.describe('the Library', () => {
 		await expect(page.getByRole('button', { name: 'Add 1 logo…' })).toBeInViewport();
 		await page.getByRole('button', { name: 'Cancel' }).click();
 		await expect(page.getByRole('navigation', { name: 'Main', exact: true })).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+	});
+});
+
+test.describe('the item page', () => {
+	const image = (type: string, file_path: string, lang: string, width: number, height: number) => ({ type, file_path, lang, width, height, vote: 5 });
+	const film: ItemDetail = {
+		rating_key: '1', library_key: '7', library_title: 'All', type: 'movie', title: 'North', original_title: '', sort_title: '', summary: '', tagline: 'Up',
+		year: 2000, originally_available: '', content_rating: '', studio: '', season_index: 0, episode_index: 0, genres: [], guids: [], images: [],
+		has_poster: true, has_background: true, has_logo: false, logo_preview: false, has_square_art: true, image_sizes: {}, resolution: {},
+		audio_languages: [], subtitle_languages: [], target_language: '', scanned_at: '2026-01-02T00:00:00Z', link: { status: 'linked', source: 'auto', id: 5 },
+		tmdb: {
+			kind: 'movie', id: 5, season_number: 0, url: '', title: 'North', original_title: 'North', original_language: 'en', year: 2000, languages: ['en'],
+			target: { lang: 'en', region: '', title: 'North', overview: 'A cold film.', tagline: '' },
+			images: { poster: [], backdrop: [], logo: [image('logo', '/a.png', 'en', 1200, 400), image('logo', '/b.png', 'de', 300, 100)] },
+			image_counts: { poster: 0, backdrop: 0, logo: 2 }, fetched_at: ''
+		},
+		fanart: null, plex_logos: [], score: 60, checks: []
+	};
+	let sent: unknown[];
+
+	test.beforeEach(async ({ page }) => {
+		sent = [];
+		await page.route('/api/items', (r) => r.fulfill({ json: { items: [] } }));
+		await page.route('/api/subtitles', (r) => r.fulfill({ json: { items: [], threshold: 80, measuring: [] } }));
+		await page.route('/api/subtitles/check', (r) => r.fulfill({ json: { checks_min: 85 } }));
+		await page.route('/api/libraries', (r) => r.fulfill({ json: { libraries: [] } }));
+		let now = film;
+		await page.route('https://image.tmdb.org/**', (r) => r.fulfill({ status: 404, body: '' }));
+		await page.route('/api/items/*/image/**', (r) => r.fulfill({ status: 404, body: '' }));
+		await page.route('/api/items/1/file', (r) => r.fulfill({ json: { files: ['North.mkv'], duration_ms: 5_400_000 } }));
+		await page.route('/api/items/1/ai/logos', (r) => r.fulfill({ json: { logos: [] } }));
+		await page.route('/api/ai/status', (r) => r.fulfill({ json: { configured: false, web_search: false, models: {} } }));
+		await page.route('/api/settings', (r) => r.fulfill({ json: { settings: [] } }));
+		await page.route('/api/items/1', (r) => {
+			if (r.request().method() === 'PATCH') {
+				sent.push(r.request().postDataJSON());
+				now = { ...now, summary: 'A cold film.' };
+			}
+			return r.fulfill({ json: { item: now } });
+		});
+		await page.route('/api/items/1/artwork', (r) => {
+			sent.push(r.request().postDataJSON());
+			now = { ...now, has_logo: true };
+			return r.fulfill({ json: { item: now } });
+		});
+	});
+
+	test('a text is saved after a confirmation, and not lost by leaving', async ({ page }) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto('/items/1');
+		await expect(page.getByText('North.mkv')).toBeVisible();
+		await page.getByRole('button', { name: 'Fix the text' }).click();
+		await page.getByRole('button', { name: 'Use it' }).first().click();
+		await expect(page.getByLabel('Summary', { exact: true })).toHaveValue('A cold film.');
+
+		await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Overview' }).click();
+		await page.getByRole('dialog', { name: 'Leave without saving?' }).getByRole('button', { name: 'Stay here' }).click();
+		await expect(page.getByLabel('Summary', { exact: true })).toHaveValue('A cold film.');
+
+		await page.getByRole('button', { name: 'Save to Plex' }).click();
+		const ask = page.getByRole('dialog', { name: 'Save 1 change to Plex?' });
+		expect(sent).toEqual([]);
+		await ask.getByRole('button', { name: 'Save to Plex' }).click();
+		await expect(page.getByRole('region', { name: 'Changes to save' })).toBeHidden();
+		expect(sent).toEqual([{ fields: { summary: 'A cold film.' } }]);
+	});
+
+	test('a logo is chosen on a phone, then the item shows it', async ({ page }) => {
+		await page.setViewportSize({ width: 360, height: 740 });
+		await page.goto('/items/1?tab=images');
+		await page.getByRole('link', { name: 'See all 2…' }).click();
+		await expect(page.getByRole('heading', { name: 'Choose a logo' })).toBeVisible();
+		await page.getByRole('button', { name: /German/ }).click();
+		await page.getByRole('button', { name: 'Use this logo' }).click();
+		const ask = page.getByRole('dialog', { name: 'Use this logo in Plex?' });
+		await expect(ask).toContainText('German, 300 × 100, from TMDB');
+		await ask.getByRole('button', { name: 'Use this logo' }).click();
+		await expect(page).toHaveURL(/\/items\/1\?tab=images/);
+		expect(sent).toEqual([{ kind: 'logo', file_path: '/b.png' }]);
+		await expect(page.getByText('The logo is missing', { exact: false })).toBeHidden();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 	});
 });

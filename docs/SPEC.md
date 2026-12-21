@@ -373,9 +373,9 @@ the TMDB episode's title and overview (cached with the season, §6).
 
 **Missing episodes** (#7): for each linked season, the episodes TMDB has and
 Plex doesn't, by episode number. Specials (season 0) and episodes not aired
-yet (or without an air date) are left out. A season's detail page lists them
+yet (or without an air date) are left out. A season's page lists them
 (number, title in the target language, else English, air date); a show's
-detail page shows the count, in total and per season. A season TMDB has but
+page shows the count, in total and per season. A season TMDB has but
 Plex doesn't is not counted.
 
 **Text in the target language:** the check fails only when (a) TMDB has the
@@ -398,11 +398,9 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   fanart.tv has a sharper image (one that meets the minimum). The API returns
   it per item as `resolution` (`{"poster": {"width", "height", "min_width",
   "min_height", "low", "sharper"}}`), for failing kinds only.
-- Item detail: each Plex image shows its size. A low-resolution one gets a
-  "may look pixelated" note with a **suggested** image: the best-ranked
-  candidate (target language, textless, others; for logos TMDB and fanart.tv
-  together) that meets the minimum, and "Use the suggestion". Candidates
-  under the minimum are marked "low-res".
+- Item page: each Plex image shows its size. For one that is too small, the
+  best-ranked candidate (target language, textless, others; for logos TMDB and
+  fanart.tv together) that meets the minimum is proposed.
 
 - Each check can be **enabled/disabled and weighted (0–10)** in Settings.
 - **Score** = Σ weights of passed checks ÷ Σ weights of applicable enabled
@@ -501,7 +499,7 @@ itself, so every count is right for the filters shown.
 
   An item not linked to TMDB can still have one: fanart.tv finds shows by
   their TVDB ID, and Plex offers its agents' logos. The logos themselves are
-  chosen in the item's artwork dialog (below).
+  chosen on the item's image page (below).
 - **Table** (768 px and up): columns depend on the view and can be chosen
   (kept in the browser); a header sorts, again to reverse. Several episodes of
   a season are one line that opens on them; a show opens on its seasons, a
@@ -579,61 +577,52 @@ confirmation; it runs in the background.
     `/library?view=all&library={key}&check=<check>`), last scan, "Scan".
   - **Running now** (the scan by phase, and the jobs), **Latest activity** (the
     last jobs: Review, In Plex, Failed…) and **AI spend**.
-- **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side.
-  A show lists its seasons (with missing-episode counts), a season its
-  episodes and missing episodes (§8), an episode is titled "S01E05 · Title"
-  and compared with the TMDB episode's text (title and summary only, no
-  manual match):
-  - **artwork:** poster, background, logo and square background (seasons:
-    poster only; episodes: their thumbnail only, without TMDB candidates), as Plex has them (through the image proxy), with their size
-    and the low-resolution warning and its "Use the suggestion". Nothing else:
-    clicking an image opens the **artwork dialog** (#82):
-    - the selected image large (Plex's by default), with its source,
-      language, size and "Use in Plex"; below, **one tab per provider**: Plex
-      (the current image and, for a missing logo, the logos Plex offers,
-      marked "offered", with "Use in Plex"),
-      TMDB (**every** image of that type, the best for the target language
-      first), fanart.tv (the item's logos or square art, when it was looked up;
-      the square background has no TMDB tab) and, for logos with AI on, ✨ AI
-      (the AI logos, each with its size and what it cost, and the tools to make one). Each tab shows its count
-      (shown/total when the language filter hides some) and one horizontal
-      carousel, so the dialog does not scroll. It opens on the first provider
-      with candidates. Hovering an image shows a magnifier on its
-      corner. Clicking a thumbnail selects it and opens it full size, as does
-      clicking the large image; the image opens full size (the original for TMDB
-      and fanart.tv) over a dark see-through layer; a click or Esc closes it,
-      ← / → (keys, or the on-screen ‹ › for touch) go to the previous / next
-      image of the same provider (wrapping), selecting it.
-      A logo keeps the backdrop chosen in the dialog (black, white,
-      transparency, or over the background / square art). Thumbnails load only
-      when they scroll into their carousel, so providers are not asked for
-      images nobody sees;
-    - a **language filter** (#79) narrows the TMDB and fanart.tv carousels. It
-      is a setting per artwork kind (Settings → Artwork languages:
-      `art_langs_poster`, `art_langs_background`, `art_langs_logo`,
-      `art_langs_square`, env `METADATARR_ART_LANGS_{POSTER|BACKGROUND|LOGO|SQUARE}`):
-      comma-separated language codes, `none` for images without text, empty
-      for all (default), e.g. `none` for backgrounds and `fr,en` for logos. The
-      dialog shows the active languages in one line with "show all" (for that
-      dialog only) and a link to Settings. Each carousel says how many images
-      the filter hides, and the "best" mark still means the best image overall;
-    - **logos:** a backdrop toggle, black by default (white, transparency
-      checkerboard), and "Over the background" / "Over the square art" to see
-      the logo on the item's own background (Plex, else TMDB's first) or square
-      art (Plex, else fanart.tv's first). The AI logo tools live here only:
-      "✨ Upscale" / "✨ Make a {lang} version" on the selected logo, the rest
-      in the ✨ AI tab;
-  - **text:** title, original title, summary, tagline and year as Plex has
-    them (empty ones marked). "Edit" opens a dialog with one input per field next to TMDB's text in the
-    target language, each with "← Use TMDB";
-  - **audio and subtitles** (movies and episodes): the target language and TMDB's original
-    language are marked;
-  - **every enabled check** with its result (✓ / ✗ / n/a) and weight;
-  - **link:** status, a TMDB link, and the match panel to confirm or change it;
-  - **seasons** of a show (each opens its own detail); a season links back to
-    its show;
-  - **details:** genres, studio, rating, release date, Plex IDs (linked to
-    TMDB, IMDb and TVDB), last scan and TMDB data date.
+- **Item page** (`/items/{key}`, `?tab=`), the one page of a film, show,
+  season, episode or collection. The details panel of the Library shows the
+  same content. Above the tabs: poster, title, what is wrong as labels, health.
+  Opened from a list, "Previous" and "Next" walk through it. "Rescan"
+  (`POST /api/items/{key}/rescan`) reads the item again from Plex and TMDB and
+  recomputes its checks; it writes nothing.
+  - **Overview:** "What to do next" (one line per problem, with its button),
+    the match with TMDB, links to IMDb, TVDB and fanart.tv, details, and the
+    file names, read from Plex when the page opens (`GET /api/items/{key}/file`,
+    `{"files", "duration_ms"}`, names only, no path).
+  - **Images:** poster, background, logo and square art as Plex has them, with
+    size and state (seasons: poster only; episodes: their picture, without
+    candidates). On top, the first problem that can be fixed and its fix
+    ("Use this logo").
+  - **Subtitles** (films, episodes; see "Subtitle studio"), or **Seasons** /
+    **Episodes** with their state and the episodes missing from Plex.
+    Beside them: whether a subtitle is needed (`ignore`) and the AI preset.
+  - **Text:** title, original title, sort title, year, tagline and summary
+    (what the item type has), edited in place with TMDB's text below each.
+    "Use it", "Use TMDB for all empty ones" and AI only fill the fields; one
+    bar saves all the changes to Plex. Leaving with unsaved changes asks first.
+  - **Checks:** every enabled check with its result, points and a "Fix…" that
+    opens the right tab. A title in the library's language is compared with
+    TMDB's; an episode with the TMDB episode's (title and summary only).
+  - **History** (`GET /api/items/{key}/history`): what Metadatarr did with the
+    item, from what it already stores: subtitle drafts, AI checks, AI
+    translations, AI texts and logos, and its row of the last batch action,
+    with costs. Changes made in Plex itself are not known.
+- **Choosing an image** (`/items/{key}/images/{poster|background|logo|square}`):
+  what Plex has beside the choice, then every candidate of Plex, TMDB and
+  fanart.tv, best first, with language, source and size; those under the
+  minimum are marked "Too small". It lists the library's language and textless
+  images first ("All languages" shows the rest); a logo in any language shows,
+  as it is better than none. `art_langs_poster`, `art_langs_background`,
+  `art_langs_logo` and `art_langs_square` (env
+  `METADATARR_ART_LANGS_{POSTER|BACKGROUND|LOGO|SQUARE}`, #79) replace that
+  first choice: comma-separated language codes, `none` for images without
+  text. "See it large" opens the original, ← / → go through the list. A logo is
+  seen as in Plex (over the item's background), on black, on white, on its
+  square art or see-through. The AI logo tools are below (see "AI logos").
+- **Matching to TMDB** (`/items/{key}/match`; not for seasons and episodes):
+  the candidates of the scan, or a search by title and year, each with its
+  year, original title, summary and how it fits. "This is the one" stores the
+  match in Metadatarr only. Opened from a list, the next item comes by itself
+  and "None of these, skip it" leaves one out. A match made by hand can go
+  back to the automatic one.
 - **Editing in Plex** (#11), after an in-page confirmation dialog (not `window.confirm()`, which browsers can silence, #75):
   - `PUT /api/items/{key}/artwork` `{"kind": "poster|background|logo", "file_path": "/x.jpg"}`:
     only a `file_path` among the item's cached TMDB images of that type is
@@ -701,13 +690,10 @@ confirmation; it runs in the background.
 
 ### Subtitle studio (#105)
 
-The **Subtitles tab of the item page** (#157, storyboard 10b:
-`/items/{key}?tab=subtitles&lang={lang}`, `&draft={id}` opens a draft): a
-movie or an episode has one page, the one gateway, with the tabs *Overview*
-(TMDB link, audio & subtitles, details), *Artwork & text*, *Subtitles ·
-{language}* and *Checks*; a show or season keeps its single page. The former
-studio route `/items/{key}/subtitles/{lang}` redirects to the tab; the list,
-the review queue and the jobs link to it. A target-language subtitle is
+The **Subtitles tab of the item page** (`/items/{key}?tab=subtitles&lang={lang}`,
+`&draft={id}` opens a draft) is the one gateway of a film's or an episode's
+subtitles; the Library, the review queue and the jobs link to it. The former
+route `/items/{key}/subtitles/{lang}` redirects to it. A target-language subtitle is
 **timed against a subtitle already in Plex** (the reference), checked line by
 line, then uploaded on an explicit click. **Movies and episodes** (#21: an episode's breadcrumb leads back to its show and season, its file is named "Show S01E05.fr.srt"); sources: a
 **user-uploaded file**, a track already in Plex, or a **search candidate**
@@ -1685,8 +1671,8 @@ retried with backoff.
 - **Web search:** `ai_web_search` (`on`/`off`, default on) and
   `ai_web_max_results` (1-10, default 5). OpenRouter's web plugin is used
   (`"plugins": [{"id": "web", "max_results": N}]`); it is billed per request.
-- **Text drafts** (item page, edit dialog): "✨ Draft with AI" under the title,
-  summary and tagline inputs. `POST /api/items/{key}/ai/text`
+- **Text drafts** (item page, Text tab): "Write with AI" or "Translate with AI"
+  for the title, summary and tagline, with its usual price. `POST /api/items/{key}/ai/text`
   `{"field": "summary|tagline|title", "web": false, "regenerate": true}`
   (`web` can only turn web search off for one request). The draft is made, in
   this order of preference:
@@ -1706,27 +1692,31 @@ retried with backoff.
   OpenRouter's `url_citation` annotations (http/https only, deduplicated); a
   web draft without any is `unverified`. `cost` is OpenRouter's reported cost
   in USD (`usage.include`).
-- The draft **only fills the edit input**: the UI shows its basis, model,
-  cost and sources, with "Regenerate", "without web search" and "undo". It
+- The draft **only fills the field**: the UI shows its basis, cost and sources,
+  with "Try again", "Without a web search" and "Undo". It
   reaches Plex only through "Save to Plex" (`PATCH /api/items/{key}`).
 - **Cache:** drafts are stored per item, field, target language and basis
-  (`ai_drafts`), so asking again doesn't pay twice; "Regenerate" makes a new
+  (`ai_drafts`), so asking again doesn't pay twice; "Try again" makes a new
   call with the model currently set.
 - **What is sent:** the item's type, title, original title, year, genres,
   IMDb/TMDB/TVDB IDs, season number and show title, TMDB's original language
   and TMDB's text in other languages. Never a token, a Plex URL or a file path.
-- **AI logos** (item page, logo dialog). Every logo is made from a **reference
+- **Usual prices:** `GET /api/ai/status` answers `costs`: the average cost of the
+  last 20 texts of each basis (`translation`, `web`, `metadata`) and of the last
+  20 logos (`logo`), in USD, absent before the first one. The UI shows it before a click.
+- **AI logos** (item page, choosing a logo). Every logo is made from a **reference
   image**, in one of three modes:
 
   | Mode | Reference | Result | Offered |
   |---|---|---|---|
-  | `upscale` | a low-resolution logo | the same logo, larger | "✨ Upscale" on the selected Plex, TMDB or fanart.tv logo when it is below the `logo_resolution` minimum (800 px wide when the item has no Plex logo to measure) |
-  | `translate` | a logo in another language | the same style (typeface, colours, effects, layout) with the logo text | "✨ Make a {lang} version" on the selected TMDB / fanart.tv logo in another language than the library's (not on the Plex logo: its language is unknown) |
-  | `poster` | the Plex poster, else the first TMDB poster | a title logo in the poster's style (its title lettering if it shows one, else its typefaces, colours and mood), text only | "✨ Create from the poster" in the logo dialog's ✨ AI tab, when the item has a poster |
+  | `upscale` | a low-resolution logo | the same logo, larger | "Make it sharper": the Plex, TMDB or fanart.tv logos below the `logo_resolution` minimum (800 px wide when the item has no Plex logo to measure) |
+  | `translate` | a logo in another language | the same style (typeface, colours, effects, layout) with the logo text | "Put it in {lang}": the TMDB / fanart.tv logos in another language than the library's, and the Plex logo (its language is unknown) |
+  | `poster` | the Plex poster, else the first TMDB poster | a title logo in the poster's style (its title lettering if it shows one, else its typefaces, colours and mood), text only | "Design a new one", when the item has a poster |
 
-  The **logo text** (translate, poster) is an editable field in the ✨ AI tab, prefilled with the title in the library's language (TMDB's
+  The **logo text** (translate, poster) is an editable field, prefilled with the title in the library's language (TMDB's
   translation, else the Plex title), 1 to 80 characters; the prompt asks for it
-  letter for letter and the UI shows it with "check the spelling".
+  letter for letter. The result opens beside what it was made from, with what to
+  check (`?check={id}`); it is used, made again or deleted from there.
   `POST /api/items/{key}/ai/logo` `{"mode": "upscale|translate|poster",
   "source": "plex|tmdb|fanart", "file_path": "...", "url": "...", "text": "..."}`
   (mode `upscale` and source `plex` by default; `text` defaults to the title
@@ -1775,13 +1765,12 @@ retried with backoff.
      30 % or it is not larger than the source; in the other modes when it is
      taller than wide.
   4. It is stored as a PNG in SQLite (`ai_logos`, the 6 newest per item) and
-     listed under the TMDB and fanart.tv logos with an "✨ AI-generated" badge,
-     its size, how it was made (mode, reference, text), model and cost, with
-     "Use in Plex" and "Delete".
+     listed after the TMDB and fanart.tv logos as "Made by AI", with its size
+     and cost; "Compare it…" opens its check, with "Use this logo" and "Delete".
   5. **Cost:** one image per click. With Gemini 2.5 Flash Image, Google's
      price is about $0.04 per generated image (output images are billed as
      1,290 tokens at $30 per million); the reference image and prompt add a
-     fraction of a cent. The cost OpenRouter reports is shown under each logo.
+     fraction of a cent. The cost OpenRouter reports is shown with each logo.
      `GET /api/items/{key}/ai/logos`, `GET|DELETE /api/items/{key}/ai/logos/{id}`.
 
 - **Reading PGS text** (#104, storyboard 02a–02c): `GET

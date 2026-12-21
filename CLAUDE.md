@@ -11,7 +11,7 @@ The full product spec is in [`docs/SPEC.md`](docs/SPEC.md). Read it before
 starting a feature, and update it when a decision changes.
 
 AI calls (`internal/ai`) also follow an explicit click and are never made during
-a scan; an AI draft only fills the edit form, and an AI logo is only stored until
+a scan; an AI draft only fills the text field, and an AI logo is only stored until
 the user applies it.
 
 Metadatarr writes to Plex only from the item edit routes

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -69,7 +70,31 @@ func TestDevHarness(t *testing.T) {
 	}
 	heat.Guids = []plex.GUID{{ID: "tmdb://949"}}
 	e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: 949, Title: "Heat", Year: 1995, Language: "en",
-		Characters: []string{"Lt. Vincent Hanna", "Neil McCauley", "Chris Shiherlis"}})
+		Characters: []string{"Lt. Vincent Hanna", "Neil McCauley", "Chris Shiherlis"},
+		// #267: images to choose from, and French texts to use.
+		Translations: []tmdb.Translation{{Language: "fr", Region: "FR", Title: "Heat", Tagline: "Un titre d'essai."}, {Language: "en", Region: "US", Overview: "A made-up summary."}},
+		Images: []tmdb.Image{
+			{Type: "poster", FilePath: "/p-fr.jpg", Language: "fr", Width: 2000, Height: 3000, Vote: 6},
+			{Type: "poster", FilePath: "/p-fr2.jpg", Language: "fr", Width: 500, Height: 750, Vote: 5},
+			{Type: "poster", FilePath: "/p-none.jpg", Width: 2000, Height: 3000, Vote: 5},
+			{Type: "poster", FilePath: "/p-en.jpg", Language: "en", Width: 2000, Height: 3000, Vote: 7},
+			{Type: "backdrop", FilePath: "/b-1.jpg", Width: 3840, Height: 2160, Vote: 6},
+			{Type: "backdrop", FilePath: "/b-2.jpg", Language: "en", Width: 1920, Height: 1080, Vote: 5},
+			{Type: "logo", FilePath: "/l-fr.png", Language: "fr", Width: 1920, Height: 640, Vote: 5},
+			{Type: "logo", FilePath: "/l-fr2.png", Language: "fr", Width: 420, Height: 160, Vote: 4},
+			{Type: "logo", FilePath: "/l-en.png", Language: "en", Width: 2400, Height: 800, Vote: 6}}})
+	e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: 9001, Title: "Casablanca", Year: 1943, Language: "en"})
+	e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: 9002, Title: "Casablanca", Year: 2009, Language: "en"})
+	white := color.NRGBA{255, 255, 255, 255}
+	for _, f := range []string{"/l-fr.png", "/l-fr2.png", "/l-en.png"} {
+		e.images[tmdb.ImageURL(f, "original")] = aitest.LogoPNG(420, 160, white, color.NRGBA{})
+	}
+	heat.Media[0].Part[0].File = "/films/Heat.1995.1080p.mkv"
+	heat.Image = []plex.Image{{Type: "coverPoster", URL: "/library/metadata/105/thumb/1"}, {Type: "background", URL: "/library/metadata/105/art/1"}}
+	e.pms.SetImage("/library/metadata/105/thumb/1", 400, 600)
+	e.pms.SetPhoto("/library/metadata/105/thumb/1", aitest.LogoPNG(400, 600, white, color.NRGBA{58, 124, 140, 255}))
+	e.pms.SetImage("/library/metadata/105/art/1", 3840, 2160)
+	e.pms.SetPhoto("/library/metadata/105/art/1", aitest.LogoPNG(960, 540, color.NRGBA{40, 90, 100, 255}, color.NRGBA{30, 70, 80, 255}))
 	// #104: Metropolis's MKV holds an English PGS track of 12 made-up captions
 	// (testdata/make_harness_pgs.py); the fake model "reads" them back.
 	pgsMKV, err := os.ReadFile("testdata/harness_pgs.mkv")
@@ -217,6 +242,9 @@ func TestDevHarness(t *testing.T) {
 	{
 		prev := e.ai.Reply
 		e.ai.Reply = func(req ai.ChatRequest) aitest.Answer {
+			if len(req.Modalities) > 0 { // #267: an AI logo
+				return aitest.Upscaler(4, 0.04)(req)
+			}
 			if u := req.Messages[len(req.Messages)-1].Content; strings.Contains(u, "made by speech recognition") || strings.Contains(u, "misheard names") {
 				return audioModel(req)
 			}

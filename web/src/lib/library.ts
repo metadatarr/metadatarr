@@ -132,8 +132,15 @@ const textIssues: Record<string, Status> = {
 	generic_title: { tone: 'warn', label: 'No real title' },
 	has_tagline: { tone: 'warn', label: 'No tagline' }
 };
-const foreignText = (it: ListItem) => foreign.some((c) => it.failing.includes(c));
-const pick = (it: ListItem, issues: Record<string, Status>) => Object.keys(issues).filter((c) => it.failing.includes(c)).map((c) => issues[c]);
+type Failing = { failing: string[] };
+const foreignText = (it: Failing) => foreign.some((c) => it.failing.includes(c));
+const pick = (it: Failing, issues: Record<string, Status>) => Object.keys(issues).filter((c) => it.failing.includes(c)).map((c) => issues[c]);
+
+export const imageStatus = (it: Failing) => pick(it, imageIssues);
+export const textStatus = (it: Failing, lang: string): Status[] => [
+	...(foreignText(it) ? [{ tone: 'warn' as const, label: `Not in ${langName(lang || 'en')}` }] : []),
+	...pick(it, textIssues)
+];
 
 // A failing check as what is missing: "12 logos".
 const lackNames: Record<string, string> = {
@@ -172,11 +179,8 @@ export function buildEntries(items: ListItem[], rows: SubtitleOverviewRow[], lib
 		const lib = libs.get(it.library_key);
 		const mine = subs.get(it.rating_key) ?? [];
 		const noLogo = [it, show].find((x) => x?.failing.includes('has_logo'));
-		const images = [...(noLogo && noLogo !== it ? [imageIssues.has_logo] : []), ...pick(it, imageIssues)];
-		const text: Status[] = [
-			...(foreignText(it) ? [{ tone: 'warn' as const, label: `Not in ${langName(lib?.effective_language || 'en')}` }] : []),
-			...pick(it, textIssues)
-		];
+		const images = [...(noLogo && noLogo !== it ? [imageIssues.has_logo] : []), ...imageStatus(it)];
+		const text = textStatus(it, lib?.effective_language ?? '');
 		const age = now / 1000 - it.added_at;
 		const states = [...new Set(mine.map((s) => s.state))];
 		const missing = [
