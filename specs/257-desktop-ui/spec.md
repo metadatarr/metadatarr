@@ -38,7 +38,7 @@ what costs money do not change.
 
 ## Look
 
-| Token | Dark (default) |
+| Token | Dark |
 | --- | --- |
 | Page / side menu / panel | `#0b0c0e` / `#131518` / `#17191d` |
 | Border / subtle fill / selection | `#292d33` / `#23272e` / `#2a303a` |
@@ -49,7 +49,7 @@ IBM Plex Sans for text, IBM Plex Mono for numbers and times, self-hosted, in
 place of Fredoka. 1 px borders, 8–10 px corners, no hard shadows. Desktop table
 rows are 42–46 px. The remaining values are read from the boards.
 
-The existing light theme setting stays. The storyboard only draws the dark one:
+The theme choice works as today (saved choice, else the system setting). The storyboard only draws the dark one:
 the light one uses the same roles with light values, checked for contrast.
 
 ## Screens
