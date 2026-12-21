@@ -1,6 +1,7 @@
 <script lang="ts">
 	import BackLink from '#lib/components/BackLink.svelte';
 	import { onDestroy } from 'svelte';
+	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
 	import { goto } from '$app/navigation';
 	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
 	import BatchResults from '#lib/components/BatchResults.svelte';
@@ -10,6 +11,8 @@
 	// background (from OpenSubtitles.com it only reads from Plex; from Plex search, #65,
 	// Plex keeps the files in sync; with AI checks, #94, good matches are written); every
 	// other draft is checked and applied in the review queue, never here.
+	loadChecksMin();
+
 	let data = $state<SubtitleBatch | null>(null);
 	// The drafts the review queue lists (rows Ready to apply, from this batch): the same count as Review.
 	let inReview = $state(new Set<string>());
@@ -121,7 +124,7 @@
 		{#if data?.batch.mode !== 'ai_checks'}Nothing is written to Plex until you validate it in Review.{/if}
 	{/if}
 	{#if data?.batch.mode === 'ai_checks'}
-		<b class="text-ink">Good matches written to Plex:</b> each best file is checked by AI; one scoring 85 or more is written to Plex with no review
+		<b class="text-ink">Good matches written to Plex:</b> each best file is checked by AI; one scoring {checksMin.value} or more is written to Plex with no review
 		("Written by AI checks"), one for another film or episode is dropped and the next result tried, the rest waits for you in Review.
 	{/if}
 </p>
@@ -174,7 +177,7 @@
 					{#if it.step}<span class="block text-xs text-muted" aria-live="polite">Now: {it.step}…</span>{/if}
 					{#if it.release}<span class="block truncate text-xs text-muted" title={it.release}>{it.release}{fromPlex ? '' : ' · OpenSubtitles.com'}</span>{/if}
 					{#if it.reason}<span class="block text-xs text-muted">{it.reason}</span>{/if}
-					{#if it.ai_score >= 0 && it.status !== 'written'}<span class="block text-xs text-muted">AI checks {it.ai_score} (below 85, waits for you){it.ai_reason ? `: ${it.ai_reason}` : ''}</span>
+					{#if it.ai_score >= 0 && it.status !== 'written'}<span class="block text-xs text-muted">AI checks {it.ai_score} (below {checksMin.value}, waits for you){it.ai_reason ? `: ${it.ai_reason}` : ''}</span>
 					{:else if it.ai_reason && it.status !== 'written'}<span class="block text-xs text-muted">{it.ai_reason}</span>{/if}
 					{#if it.result_count || it.searched}
 						<span class="mt-0.5 flex flex-wrap gap-x-3 text-xs">

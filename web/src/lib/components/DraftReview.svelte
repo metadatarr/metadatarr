@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
 	import SyncView from '#lib/components/SyncView.svelte';
 	import ClipDialog from '#lib/components/ClipDialog.svelte';
 	import { langName } from '#lib/flags.ts';
@@ -10,6 +11,8 @@
 	// A download shows its sync, its AI check and the lines side by side; an AI
 	// translation its flags, the review's fixes and the bible. Nothing is
 	// written to Plex before Validate.
+	loadChecksMin();
+
 	let {
 		ratingKey,
 		lang: code,
@@ -375,7 +378,7 @@
 			</div>
 			<div class="card-sticker p-3"><span class="text-xs text-muted">AI checks score</span>
 				<b class="block text-3xl">{batchItem && batchItem.ai_score >= 0 ? batchItem.ai_score : '–'}</b>
-				<span class="text-xs text-muted">{batchItem && batchItem.ai_score >= 0 ? (batchItem.ai_score >= 85 ? '85 or more' : 'under 85: waits for you') : 'only when Find subtitles writes good matches'}</span></div>
+				<span class="text-xs text-muted">{batchItem && batchItem.ai_score >= 0 ? (batchItem.ai_score >= checksMin.value ? `${checksMin.value} or more` : `under ${checksMin.value}: waits for you`) : 'only when Find subtitles writes good matches'}</span></div>
 		</div>
 		{#if view.draft.reference.length && view.analysis.cues.length === view.draft.cues.length}
 			<div class="mt-3">

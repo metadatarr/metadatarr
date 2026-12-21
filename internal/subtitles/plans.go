@@ -233,6 +233,25 @@ func (s *Store) SetPlanOverrides(ctx context.Context, id string, o map[string]in
 	return err
 }
 
+// FinishPricing moves a pricing plan to next (priced or starting) and stores its
+// Start in the same statement, so a reader never sees the new state with the
+// old Start (an incomplete decision). False when the plan was not pricing.
+func (s *Store) FinishPricing(ctx context.Context, id, next string, st *PlanStart) (bool, error) {
+	v := ""
+	if st != nil {
+		v = mustJSON(st)
+	}
+	now := s.stamp()
+	res, err := s.db.ExecContext(ctx, `UPDATE translate_plans SET state = ?, start_opts = ?, updated_at = ?,
+		priced_at = CASE WHEN ? = 'priced' THEN ? ELSE priced_at END WHERE id = ? AND state = ?`,
+		next, v, now, next, now, id, PlanPricing)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // SetPlanStart stores the Start a plan was given (nil: none).
 func (s *Store) SetPlanStart(ctx context.Context, id string, st *PlanStart) error {
 	v := ""

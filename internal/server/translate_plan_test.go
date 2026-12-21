@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -206,5 +207,46 @@ func TestExpirePlans(t *testing.T) {
 	}
 	if _, err := store.Plan(ctx, "fresh"); err != nil {
 		t.Errorf("the fresh plan: %v", err)
+	}
+}
+
+// The limit covers all the known estimated work: priced items and, when the
+// Start reads them, the picture subtitles (a $2.80 total must not start under a
+// $2.50 limit because $0.40 of it was reading cost).
+func TestPlanKnownCost(t *testing.T) {
+	t.Parallel()
+	v := planViewOut{Total: 2.40, PGSCost: 0.40}
+	for _, tc := range []struct {
+		readPGS bool
+		want    float64
+	}{{false, 2.40}, {true, 2.80}} {
+		if got := planKnownCost(v, tc.readPGS); math.Abs(got-tc.want) > 1e-9 {
+			t.Errorf("readPGS=%v: known cost = %v, want %v", tc.readPGS, got, tc.want)
+		}
+		if got := pgsExtra(v, tc.readPGS); math.Abs(planKnownCost(v, tc.readPGS)-v.Total-got) > 1e-9 {
+			t.Errorf("readPGS=%v: pgsExtra = %v", tc.readPGS, got)
+		}
+	}
+}
+
+// FinishPricing commits the state and the Start (with its Over) together.
+func TestFinishPricingAtomic(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	store := subtitles.NewStore(e.db)
+	ctx := context.Background()
+	if err := store.CreatePlan(ctx, subtitles.Plan{ID: "p", Lang: "fr", Sig: "p"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := store.FinishPricing(ctx, "p", subtitles.PlanPriced, &subtitles.PlanStart{Limit: 2.5, Over: 2.8})
+	if err != nil || !ok {
+		t.Fatalf("finish = %v, %v", ok, err)
+	}
+	p, err := store.Plan(ctx, "p")
+	if err != nil || p.State != subtitles.PlanPriced || p.Start == nil || p.Start.Over != 2.8 || p.PricedAt == "" {
+		t.Fatalf("plan = %+v, %v", p, err)
+	}
+	if ok, _ := store.FinishPricing(ctx, "p", subtitles.PlanStarting, nil); ok {
+		t.Error("a plan no longer pricing was moved again")
 	}
 }

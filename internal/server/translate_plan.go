@@ -225,27 +225,41 @@ func (s *Server) pricePlan(ctx context.Context, p subtitles.Plan) {
 	if err != nil || cur.State != subtitles.PlanPricing {
 		return
 	}
-	if ok, err := s.subtitles.SetPlanState(ctx, p.ID, subtitles.PlanPricing, subtitles.PlanPriced); err != nil || !ok {
-		return
-	}
-	if cur.Start == nil {
-		return
-	}
 	v, err := s.planView(ctx, cur)
 	if err != nil {
 		return
 	}
-	if cur.Start.Limit <= 0 || v.Total <= cur.Start.Limit+1e-9 {
-		if _, err := s.subtitles.SetPlanState(ctx, p.ID, subtitles.PlanPriced, subtitles.PlanStarting); err != nil {
-			slog.Error("start translation plan", "plan", p.ID, "err", err)
+	// One write decides: the state and the Start (with the total that went over)
+	// are committed together, so the page never sees "priced" without its answer.
+	to, start := string(subtitles.PlanPriced), cur.Start
+	if cur.Start != nil {
+		if known := planKnownCost(v, cur.Start.ReadPGS); cur.Start.Limit <= 0 || known <= cur.Start.Limit+1e-9 {
+			to = string(subtitles.PlanStarting)
+		} else {
+			st := *cur.Start // over the limit: the plan waits for a new Start
+			st.Over = known
+			start = &st
 		}
-		return
 	}
-	st := *cur.Start // over the limit: the plan waits for a new Start
-	st.Over = v.Total
-	if err := s.subtitles.SetPlanStart(ctx, p.ID, &st); err != nil {
-		slog.Error("store translation plan", "plan", p.ID, "err", err)
+	if _, err := s.subtitles.FinishPricing(ctx, p.ID, to, start); err != nil {
+		slog.Error("finish pricing translation plan", "plan", p.ID, "err", err)
 	}
+}
+
+// planKnownCost is all the estimated work known so far: the priced items, plus
+// the reading of the picture subtitles when the Start asks for it.
+func planKnownCost(v planViewOut, readPGS bool) float64 {
+	if readPGS {
+		return v.Total + v.PGSCost
+	}
+	return v.Total
+}
+
+func pgsExtra(v planViewOut, readPGS bool) float64 {
+	if readPGS {
+		return v.PGSCost
+	}
+	return 0
 }
 
 // startPlan makes the jobs of a plan whose Start was given. An item already
@@ -665,7 +679,7 @@ func (s *Server) handleStartPlan(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "could not read the plan")
 				return
 			}
-			limit = math.Ceil(v.Projected*planLimitPad*100) / 100
+			limit = math.Ceil((v.Projected+pgsExtra(v, body.ReadPGS))*planLimitPad*100) / 100
 			limit = max(limit, 0.01)
 		}
 		opts.Limit = limit
