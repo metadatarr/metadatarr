@@ -3,7 +3,7 @@
 
 export type CallCounts = { waiting: number; sending: number; in_batch: number; done: number; failed: number; retried: number };
 export type StepCalls = CallCounts & {
-	step: 'prepare' | 'translate' | 'review' | 'escalate';
+	step: 'listen' | 'correct' | 'prepare' | 'translate' | 'review' | 'escalate';
 	model?: string;
 	how: 'direct' | 'batch' | 'reused' | 'off' | '';
 	started_at?: string;

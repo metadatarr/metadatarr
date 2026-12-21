@@ -19,6 +19,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/ai/aitest"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
 	"github.com/metadatarr/metadatarr/internal/plex"
+	"github.com/metadatarr/metadatarr/internal/plex/plextest"
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
 	"github.com/metadatarr/metadatarr/internal/tmdb/tmdbtest"
@@ -52,7 +53,9 @@ func TestDevHarness(t *testing.T) {
 	alien.Media[0].Part[0].Stream[1].CanAutoSync = true
 	// #73: no reference, but Plex can re-time the French track. Heat's names its
 	// characters and Plex shifts it by 0.5 s (validated); Ronin's Plex leaves unchanged.
-	heat := movie("105", "Heat", 1995, st(25, "fr", true))
+	heat := movie("105", "Heat", 1995, st(25, "fr", true),
+		plex.Stream{ID: 26, StreamType: 2, LanguageCode: "eng", Codec: "ac3", Channels: 6, Selected: true},
+		plex.Stream{ID: 27, StreamType: 2, LanguageCode: "fra", Codec: "ac3", Channels: 2})
 	ronin := movie("110", "Ronin", 1998, st(30, "fr", true))
 	for _, m := range []*plex.Metadata{&heat, &ronin} {
 		m.Media[0].HasVoiceActivity, m.Media[0].Part[0].Stream[0].CanAutoSync = true, true
@@ -201,6 +204,31 @@ func TestDevHarness(t *testing.T) {
 				return fakeFixModel(req)
 			}
 			return fakeSubtitleModel(req)
+		}
+	}
+	// Subtitles from the audio (#239): Heat has two audio tracks and a fake transcoder and
+	// speech-to-text model, so "✦ From the audio…" can be tried end to end.
+	{
+		prev := e.ai.Reply
+		e.ai.Reply = func(req ai.ChatRequest) aitest.Answer {
+			if u := req.Messages[len(req.Messages)-1].Content; strings.Contains(u, "made by speech recognition") || strings.Contains(u, "misheard names") {
+				return audioModel(req)
+			}
+			return prev(req)
+		}
+		e.pms.Segments = 40
+		e.pms.SegmentTS = plextest.AudioTS([]byte("audio"))
+		e.ai.STTModels = []ai.Model{{ID: ai.DefaultListenModel, Name: "OpenAI: Whisper Large V3", Pricing: ai.Pricing{Prompt: "0.0000075", Completion: "0"}}}
+		e.ai.Transcribe = func(_, _, _ string, _ []byte) ai.Transcription {
+			var tr ai.Transcription
+			tr.Usage.Cost = 0.0004
+			for k := range 40 {
+				for i, w := range strings.Fields(fmt.Sprintf("Where is Numbr %d going?", k)) {
+					at := float64(k)*4 + 0.5 + float64(i)*0.3
+					tr.Words = append(tr.Words, ai.Word{Word: w, Start: at, End: at + 0.25})
+				}
+			}
+			return tr
 		}
 	}
 	// Translation jobs (#40): a model per step, two with an OpenRouter batch
