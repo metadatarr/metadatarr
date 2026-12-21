@@ -2,8 +2,9 @@
 	import { onDestroy } from 'svelte';
 	import { afterNavigate, goto, snapshot } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api, type CheckView, type Library, type ListItem, type SubtitleOverviewRow } from '#lib/api.ts';
-	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
+	import { api, type CheckView } from '#lib/api.ts';
+	import { catalog, loadCatalog, loadSubtitles } from '#lib/catalog.svelte.ts';
+	import { checksMin } from '#lib/checksMin.svelte.ts';
 	import Dialog from '#lib/components/Dialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import ImportPicker from '#lib/components/ImportPicker.svelte';
@@ -18,7 +19,7 @@
 	import { langName } from '#lib/flags.ts';
 	import { frame, refreshStatus } from '#lib/frame.svelte.ts';
 	import {
-		applyFilters, buildEntries, columnNames, facets, facetShort, fill, fixedOptions, fromQuery, needsOf, OTHER_AUDIO, sameFilters, sortRows, subStates, toQuery, toRows,
+		applyFilters, columnNames, facets, facetShort, fill, fixedOptions, fromQuery, misses, needsOf, OTHER_AUDIO, sameFilters, sortRows, subStates, toQuery, toRows,
 		views as builtIn, type Column, type Facet, type Filters, type Option, type Row, type SortKey, type View
 	} from '#lib/library.ts';
 	import { savedQuery, saveQuery } from '#lib/nav.svelte.ts';
@@ -43,38 +44,17 @@
 	}
 
 	// ---- Data
-	let items = $state.raw<ListItem[]>([]);
-	let subRows = $state.raw<SubtitleOverviewRow[]>([]);
-	let libraries = $state.raw<Library[]>([]);
 	let checks = $state.raw<CheckView[]>([]);
-	let threshold = $state(80);
-	let measuring = $state<string[]>([]);
-	let loading = $state(true);
-	let error = $state('');
-
-	async function loadSubtitles() {
-		const r = await api<{ items: SubtitleOverviewRow[]; threshold: number; measuring: string[] | null }>('GET', '/api/subtitles');
-		subRows = r.items;
-		threshold = r.threshold;
-		measuring = r.measuring ?? [];
-	}
+	let failed = $state('');
+	const loading = $derived(!catalog.loaded && !failed);
+	const fail = (e: unknown) => (failed = (e as Error).message);
 	async function load() {
 		try {
-			const [i, l, c] = await Promise.all([
-				api<{ items: ListItem[] }>('GET', '/api/items'),
-				api<{ libraries: Library[] }>('GET', '/api/libraries'),
-				api<{ checks: CheckView[] }>('GET', '/api/checks'),
-				loadSubtitles(),
-				loadChecksMin()
-			]);
-			items = i.items;
-			libraries = l.libraries;
+			const [c] = await Promise.all([api<{ checks: CheckView[] }>('GET', '/api/checks'), loadCatalog()]);
 			checks = c.checks;
-			error = '';
+			failed = '';
 		} catch (e) {
-			error = (e as Error).message;
-		} finally {
-			loading = false;
+			fail(e);
 		}
 	}
 	load();
@@ -82,8 +62,8 @@
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
 		clearTimeout(timer);
-		const wait = measuring.length ? 3000 : subRows.some((r) => r.state === 'in_progress') ? 10_000 : 0;
-		if (wait) timer = setTimeout(() => loadSubtitles().catch((e) => (error = (e as Error).message)), wait);
+		const wait = catalog.measuring.length ? 3000 : catalog.working ? 10_000 : 0;
+		if (wait) timer = setTimeout(() => loadSubtitles().catch(fail), wait);
 	});
 	onDestroy(() => clearTimeout(timer));
 	const scanning = $derived(frame.status?.scan?.status === 'running');
@@ -96,7 +76,7 @@
 		try {
 			await api('POST', '/api/scans', { library_key: filters.library?.length === 1 ? filters.library[0] : '' });
 		} catch (e) {
-			error = (e as Error).message;
+			fail(e);
 		}
 		refreshStatus();
 	}
@@ -157,14 +137,12 @@
 
 	// ---- The list
 	const min = $derived(checksMin.value);
-	const entries = $derived(buildEntries(items, subRows, libraries, min));
+	const { entries, libraries, lang } = $derived(catalog);
 	const byKey = $derived(new Map(entries.map((e) => [e.item.rating_key, e])));
 	const result = $derived(applyFilters(entries, filters, query));
 	const rows = $derived(sortRows(toRows(result.kept, view.id === 'new'), sort));
 	const visible = $derived(rows.slice(0, limit));
 	const viewCounts = $derived(Object.fromEntries(views.map((v) => [v.id, applyFilters(entries, v.filters, '').kept.length])));
-	const langs = $derived([...new Set(libraries.map((l) => l.effective_language).filter(Boolean))]);
-	const lang = $derived(langs.length === 1 ? langName(langs[0]) : '');
 	const inLang = $derived(lang || "the library's language");
 
 	const options = $derived.by<Record<Facet, Option[]>>(() => {
@@ -207,6 +185,14 @@
 	// ---- Selection
 	let selected = $state.raw(new Set<string>());
 	let picking = $state(false);
+	// "Fix these…" of the Overview opens a view with what misses something ticked.
+	let tick = first.has('tick');
+	$effect(() => {
+		if (!tick || !catalog.loaded) return;
+		tick = false;
+		selected = new Set(result.kept.filter(misses).map((e) => e.item.rating_key));
+		picking = phone;
+	});
 	const picked = $derived([...selected].flatMap((k) => byKey.get(k) ?? []));
 	const needy = $derived.by(() => {
 		const n = needsOf(picked);
@@ -321,7 +307,7 @@
 		onsave={() => { sheet = null; naming = true; }} ondelete={deleteView} onhelp={() => (help = true)} />
 {/snippet}
 {#snippet theActions()}
-	<LibraryActions entries={picked} view={view.id} {phone} onnotice={notify} onmeasuring={(keys) => { measuring = keys; stopPicking(); }} onchanged={() => { stopPicking(); load(); }} />
+	<LibraryActions entries={picked} view={view.id} {phone} onnotice={notify} onmeasuring={(keys) => { catalog.measuring = keys; stopPicking(); }} onchanged={() => { stopPicking(); load(); }} />
 {/snippet}
 
 {#snippet pickHeader()}
@@ -363,8 +349,8 @@
 			<button type="button" class="px-3 py-1 font-semibold" onclick={() => (selected = new Set())}>Clear</button>
 		</div>
 	{/if}
-	{#if error}<p class="shrink-0 px-4 py-2 text-danger" role="alert">{error}</p>{/if}
-	{#if measuring.length}<p class="shrink-0 border-b border-line px-4 py-1.5 text-xs text-muted" role="status">Measuring the sync of {measuring.length} in the background. The list updates on its own.</p>{/if}
+	{#if failed}<p class="shrink-0 px-4 py-2 text-danger" role="alert">{failed}</p>{/if}
+	{#if catalog.measuring.length}<p class="shrink-0 border-b border-line px-4 py-1.5 text-xs text-muted" role="status">Measuring the sync of {catalog.measuring.length} in the background. The list updates on its own.</p>{/if}
 {/snippet}
 
 {#snippet foot()}
@@ -414,7 +400,7 @@
 	ontitle={() => (sheet = 'views')} header={phone && picking ? pickHeader : undefined} {actions} {side} {bar} {foot} {panel}>
 	{#if loading}
 		<p class="p-4 text-muted">Loading…</p>
-	{:else if !items.length}
+	{:else if !entries.length}
 		<div class="p-8 text-center"><p class="text-lg font-semibold">No library read yet</p><p class="mt-1 mb-4 text-muted">Metadatarr lists your films and shows once it has read them from Plex.</p>
 			<button type="button" class="btn btn-main" disabled={scanning} onclick={scan}>{scanning ? 'Scanning…' : 'Scan Plex'}</button></div>
 	{:else if !rows.length}
@@ -423,7 +409,7 @@
 			{#if query || changed}<button type="button" class="btn mt-4" onclick={() => { setFilters(view.filters); query = ''; }}>Clear the search and filters</button>{/if}
 		</div>
 	{:else}
-		<LibraryRows rows={visible} {entries} columns={opened && !phone ? columns.filter((c) => view.compact.includes(c)) : columns} {sort} {selected} opened={phone ? '' : opened} {lang} {min} {threshold} {phone} {picking} {checkNames}
+		<LibraryRows rows={visible} {entries} columns={opened && !phone ? columns.filter((c) => view.compact.includes(c)) : columns} {sort} {selected} opened={phone ? '' : opened} {lang} {min} threshold={catalog.threshold} {phone} {picking} {checkNames}
 			onopen={open} onselect={select} onsort={setSort} />
 		{#if rows.length > limit}<div bind:this={more} class="p-4 text-center text-sm text-muted">Loading more…</div>{/if}
 	{/if}

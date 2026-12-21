@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '#lib/components/Icon.svelte';
+	import Poster from '#lib/components/Poster.svelte';
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import { langName } from '#lib/flags.ts';
 	import {
@@ -98,8 +99,6 @@
 		}
 		return { n, label: `${n.ok} in sync, ${n.fix} to fix, ${n.work} in progress or to review, ${n.other} not measured or without a reference` };
 	}
-	const poster = (r: Row) => `/api/items/${(r.open.type === 'episode' && r.entries[0].show?.rating_key) || r.open.rating_key}/image/poster?w=80&v=${encodeURIComponent(r.open.scanned_at)}`;
-	const hide = (e: Event) => ((e.currentTarget as HTMLElement).style.visibility = 'hidden');
 	const versions = (r: Row) => (r.entries.length === 1 ? (subsOf(r).length === 1 ? (subsOf(r)[0].row.versions ?? []) : []) : []);
 </script>
 
@@ -146,9 +145,6 @@
 	{/if}
 {/snippet}
 
-{#snippet thumb(r: Row, size: string)}
-	<span class="shrink-0 overflow-hidden bg-subtle {size}"><img src={poster(r)} alt="" loading="lazy" class="size-full object-cover" onerror={hide} /></span>
-{/snippet}
 {#snippet box(r: Row, i: number)}
 	<input type="checkbox" aria-label="Select {r.title} {r.detail}" checked={all(r)} indeterminate={!all(r) && some(r)} onclick={(e) => tick(i, e)} />
 {/snippet}
@@ -166,7 +162,7 @@
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 			<li class="flex min-h-[82px] items-center gap-3 border-b border-line px-4 py-2 {some(r) ? 'bg-select' : ''}" style="padding-left:{16 + depth * 16}px" onclick={(e) => open(r, i, e)}>
 				{#if picking}<span class="grid size-6 shrink-0 place-items-center">{@render box(r, i)}</span>{/if}
-				{@render thumb(r, 'h-[50px] w-[34px] rounded')}
+				<Poster row={r} width={80} class="h-[50px] w-[34px] rounded" />
 				<div class="min-w-0 flex-1">
 					<a data-open href="/items/{r.open.rating_key}" class="block truncate text-lg leading-5 font-semibold">{r.title}</a>
 					<span class="block truncate text-xs leading-5 text-muted">{r.detail}{columns.includes('added') && addedOf(r) ? ` · added ${ago(new Date(addedOf(r) * 1000).toISOString())}` : ''}</span>
@@ -197,7 +193,7 @@
 					<td class="pl-3">{@render box(r, i)}</td>
 					<td class="w-full max-w-0 min-w-44 px-2.5">
 						<div class="flex items-center gap-2.5" style="padding-left:{depth * 22}px">
-							{@render thumb(r, 'h-8 w-[22px] rounded-[3px]')}
+							<Poster row={r} width={80} class="h-8 w-[22px] rounded-[3px]" />
 							<a data-open href="/items/{r.open.rating_key}" class="max-w-[calc(100%-4rem)] shrink-0 truncate font-semibold hover:underline" title={r.title}>{r.title}</a>
 							<span class="min-w-0 truncate text-muted" title={r.detail}>{r.detail}</span>
 							{#if vs.length > 1}<span class="shrink-0 text-xs text-muted" title={vs.map((v) => `${v.resolution || 'Version'}: ${v.external.map(langName).join(', ') || 'no external subtitle'}`).join('\n')}>{vs.length} versions</span>{/if}

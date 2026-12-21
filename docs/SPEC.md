@@ -564,10 +564,21 @@ confirmation; it runs in the background.
   session, not the clicking browser's cookie, so a resume needs no browser.
 
 ### Overview and item detail
-- **Dashboard (home):** for each library, its average health, item counts, last
-  scan, "Scan", and its 3 most frequently failing checks. Each check links to
-  the library filtered on it (`/library?view=all&library={key}&check=<check>`). It also has
-  a missing-logo summary card.
+- **Overview** (home): what is worth doing now, from the same data as the
+  Library.
+  - **What to do next:** results waiting for a review, subtitles to get or fix
+    (none, out of sync, score too low), missing logos that can be added, items
+    without a TMDB match. Each has its count, why, and one button to the view
+    that lists exactly those; a line with nothing to do is hidden.
+  - **New this week:** how many films and episodes Plex added in the last 7
+    days and how many miss something, with the six newest of those (several
+    episodes of a season are one). "Fix these N…" opens the view with them
+    ticked (`/library?view=new&tick=missing`).
+  - **Libraries:** average health, item counts, the 3 most frequently failing
+    checks as what is missing (each links to
+    `/library?view=all&library={key}&check=<check>`), last scan, "Scan".
+  - **Running now** (the scan by phase, and the jobs), **Latest activity** (the
+    last jobs: Review, In Plex, Failed…) and **AI spend**.
 - **Item detail** (`/items/{key}`, deep-linkable), Plex vs TMDB side by side.
   A show lists its seasons (with missing-episode counts), a season its
   episodes and missing episodes (§8), an episode is titled "S01E05 · Title"

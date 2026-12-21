@@ -43,6 +43,8 @@ type otherJob struct {
 	Href      string `json:"href"`            // its page
 	UpdatedAt string `json:"updated_at"`
 	Items     int    `json:"items"`
+	Done      int    `json:"done"` // of Total, while it runs
+	Total     int    `json:"total"`
 	Waiting   bool   `json:"waiting,omitempty"` // finished, with something to review (#157)
 }
 
@@ -67,6 +69,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 				kept++
 			}
 		}
+		j.Done, j.Total = done, len(b.Items)
 		switch b.State {
 		case subtitles.BatchPaused:
 			j.Step, j.Until = fmt.Sprintf("waiting for the download quota (%d / %d)", done, len(b.Items)), b.PausedUntil
@@ -93,7 +96,8 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 			}
 		}
 		if job.State == "running" {
-			j.Step = fmt.Sprintf("checking %d / %d", len(job.Items)-count[checkPending], len(job.Items))
+			j.Done, j.Total = len(job.Items)-count[checkPending], len(job.Items)
+			j.Step = fmt.Sprintf("checking %d / %d", j.Done, j.Total)
 		} else {
 			j.State, j.Step = ai.JobReady, fmt.Sprintf("%d scored", count[checkDone])
 			if len(scores) > 0 {
@@ -119,9 +123,12 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 		}
 		switch job.State {
 		case bulkPreparing:
-			j.Step = fmt.Sprintf("preparing %d / %d", len(job.Items)-count[bulkPending], len(job.Items))
+			j.Done, j.Total = len(job.Items)-count[bulkPending], len(job.Items)
+			j.Step = fmt.Sprintf("preparing %d / %d", j.Done, j.Total)
 		case bulkApplying:
-			j.Step = fmt.Sprintf("applying %d / %d", count[bulkApplied]+count[bulkFailed], count[bulkApplied]+count[bulkFailed]+count[bulkReady])
+			j.Done = count[bulkApplied] + count[bulkFailed]
+			j.Total = j.Done + count[bulkReady]
+			j.Step = fmt.Sprintf("applying %d / %d", j.Done, j.Total)
 		case bulkReady:
 			j.State, j.Step, j.Waiting = ai.JobReady, fmt.Sprintf("%d change%s to review", count[bulkReady], plural(count[bulkReady])), true
 		default:
@@ -145,7 +152,8 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 				}
 			}
 			if im.State == subtitles.ImportUploading {
-				j.State, j.Step = ai.JobRunning, fmt.Sprintf("uploading %d / %d", done+failed, len(d.Results))
+				j.State, j.Done, j.Total = ai.JobRunning, done+failed, len(d.Results)
+				j.Step = fmt.Sprintf("uploading %d / %d", j.Done, j.Total)
 			} else {
 				j.Step = fmt.Sprintf("%d uploaded", done)
 				if failed > 0 {

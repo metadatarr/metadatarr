@@ -20,6 +20,7 @@
 		down: '<path d="M6 9l6 6 6-6"/>',
 		right: '<path d="M9 6l6 6-6 6"/>',
 		filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+		image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
 		back: '<path d="M15 5l-7 7 7 7"/>'
 	};
 	export type IconName = keyof typeof paths;

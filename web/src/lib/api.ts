@@ -656,6 +656,8 @@ export type OtherJob = {
 	href: string; // its page
 	updated_at: string;
 	items: number;
+	done: number; // of total, while it runs
+	total: number;
 	waiting?: boolean; // finished, with something for you to review (#157)
 };
 
