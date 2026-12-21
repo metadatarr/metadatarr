@@ -16,6 +16,11 @@
 	let open = $state(false);
 	let root = $state<HTMLElement>();
 	let trigger = $state<HTMLButtonElement>();
+	// Under its button's right edge, moved when that would leave the screen.
+	const inside = (panel: HTMLElement) => {
+		const out = 8 - panel.getBoundingClientRect().left;
+		if (out > 0) panel.style.right = `${-out}px`;
+	};
 	function onkeydown(e: KeyboardEvent) {
 		if (e.key !== 'Escape' || !open) return;
 		e.stopPropagation();
@@ -30,7 +35,7 @@
 	<button bind:this={trigger} type="button" class={cls} aria-label={label} aria-expanded={open} onclick={() => (open = !open)}>{@render button()}</button>
 	{#if open}
 		<!-- svelte-ignore a11y_click_events_have_key_events -->
-		<div class="panel absolute right-0 z-40 max-h-[70vh] {width} overflow-y-auto p-1.5 shadow-xl {up ? 'bottom-full mb-2' : 'top-full mt-2'}"
+		<div class="panel absolute right-0 z-40 max-h-[70vh] {width} overflow-y-auto p-1.5 shadow-xl {up ? 'bottom-full mb-2' : 'top-full mt-2'}" {@attach inside}
 			onclick={(e) => !stay && (e.target as Element).closest('button, a') && (open = false)}>{@render children()}</div>
 	{/if}
 </div>

@@ -923,7 +923,7 @@ func (s *Server) handleSubtitleScores(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "the reference subtitle has no readable cues")
 		return
 	}
-	scores := map[string]int{}
+	scores, drifts := map[string]int{}, map[string]trackDrift{}
 	for _, x := range streams {
 		if x.Kind != "external" || x.Language != lang {
 			continue
@@ -933,10 +933,44 @@ func (s *Server) handleSubtitleScores(w http.ResponseWriter, r *http.Request) {
 			continue // left out: the studio shows "—"
 		}
 		if cand, err := subtitles.Parse(data); err == nil {
-			scores[strconv.Itoa(x.ID)] = subtitles.Analyze(ref, cand).Score
+			id := strconv.Itoa(x.ID)
+			aligned, fit := subtitles.Align(ref, cand)
+			scores[id] = subtitles.Analyze(ref, cand).Score
+			drifts[id] = trackDrift{Aligned: subtitles.Analyze(ref, aligned).Score, Points: fit.Drift(cand)}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"reference_id": refID, "scores": scores})
+	writeJSON(w, http.StatusOK, map[string]any{"reference_id": refID, "scores": scores, "drift": drifts})
+}
+
+// trackDrift is how late a track is over the film, and the score it would have
+// once re-timed.
+type trackDrift struct {
+	Aligned int                    `json:"aligned"`
+	Points  []subtitles.DriftPoint `json:"points"`
+}
+
+// handleSubtitleLines returns the lines of one of the item's text tracks, to read them.
+func (s *Server) handleSubtitleLines(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.openStudio(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "not a subtitle track id")
+		return
+	}
+	data, apiErr := st.readTrack(r.Context(), id)
+	if apiErr != nil {
+		writeError(w, apiErr.status, apiErr.msg)
+		return
+	}
+	cues, err := subtitles.Parse(data)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "the subtitle has no readable lines")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cues": cues})
 }
 
 // handleSubtitleOverview lists every movie and episode with whether it has a subtitle in

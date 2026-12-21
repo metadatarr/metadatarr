@@ -3,7 +3,7 @@
 	import OpenRouterCalls from '#lib/components/OpenRouterCalls.svelte';
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
-	import { api, ApiError, aiSteps, usd, type AIJobDetail, type AIJobRequest, type AIStep, subtitlesHref } from '#lib/api.ts';
+	import { api, ApiError, aiSteps, editorHref, usd, type AIJobDetail, type AIJobRequest, type AIStep, subtitlesHref } from '#lib/api.ts';
 
 	// One AI translation job (#40): every step of the pipeline, its requests,
 	// tokens and cost, the bible, the checks and the review's corrections.
@@ -297,7 +297,7 @@
 		{#if outcome === 'uploaded'}
 			<a class="btn-sticker bg-card px-3 py-1 text-ink" href={subtitlesHref(job.rating_key, job.lang)}>Open the item</a>
 		{:else if job.draft_id && !outcome}
-			<a class="btn-sticker px-3 py-1 font-semibold" href={subtitlesHref(job.rating_key, job.lang, job.draft_id)}>Open draft</a>
+			<a class="btn-sticker px-3 py-1 font-semibold" href={editorHref(job.rating_key, job.lang, job.draft_id)}>Open draft</a>
 		{/if}
 		{#if job.state === 'failed'}
 			<button type="button" class="btn-sticker px-3 py-1" disabled={busy} onclick={() => act('retry')}>Retry</button>

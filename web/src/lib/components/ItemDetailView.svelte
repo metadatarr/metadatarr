@@ -16,10 +16,10 @@
 	import ItemImages from '#lib/components/ItemImages.svelte';
 	import ItemKids from '#lib/components/ItemKids.svelte';
 	import ItemOverview from '#lib/components/ItemOverview.svelte';
+	import ItemSubtitles from '#lib/components/ItemSubtitles.svelte';
 	import ItemText from '#lib/components/ItemText.svelte';
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import SubtitleNeeds from '#lib/components/SubtitleNeeds.svelte';
-	import SubtitleStudio from '#lib/components/SubtitleStudio.svelte';
 	import { checksMin } from '#lib/checksMin.svelte.ts';
 	import { langName } from '#lib/flags.ts';
 	import { failingChecks, isVideo, plexImage, textFields, titleOf, type TextKey } from '#lib/item.ts';
@@ -182,12 +182,10 @@
 	{:else if tab === 'text'}<ItemText {item} {fields} bind:drafts {changed} busy={plex.busy} {write} />
 	{:else if tab === 'checks'}<ItemChecks {item} ontab={setTab} />
 	{:else if tab === 'history'}<ItemHistory {item} />
+	{:else if tab === 'subtitles'}{#key lang}<ItemSubtitles {item} {lang} sub={subs.find((s) => s.row.lang === lang)} onhistory={() => setTab('history')} />{/key}
 	{:else}
 		<div class="grid gap-5 @5xl:grid-cols-[minmax(0,1fr)_300px]">
-			<div class="min-w-0 *:first:mt-0">
-				{#if tab === 'subtitles'}{#key lang}<SubtitleStudio itemKey={item.rating_key} {lang} />{/key}
-				{:else}<ItemKids {item} />{/if}
-			</div>
+			<div class="min-w-0 *:first:mt-0"><ItemKids {item} /></div>
 			<SubtitleNeeds {item} onchanged={() => loadSubtitles().catch(() => {})} />
 		</div>
 	{/if}

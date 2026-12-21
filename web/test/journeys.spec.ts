@@ -294,6 +294,28 @@ test.describe('the Library', () => {
 		await expect(page.getByRole('row')).toHaveCount(2);
 	});
 
+	test('Get subtitles for several: what it does and costs, checked first unless told otherwise', async ({ page, isMobile }) => {
+		test.skip(isMobile, 'one screen size is enough');
+		const sent: unknown[] = [];
+		await page.route('/api/ai/status', (r) => r.fulfill({ json: { configured: true, web_search: false, models: { subtitle: 'm' } } }));
+		await page.route('/api/subtitles/batch', (r) => {
+			if (r.request().method() === 'POST') sent.push(r.request().postDataJSON());
+			return r.fulfill({ json: { state: 'running', items: [] } });
+		});
+		await page.goto('/library?view=subtitles');
+		await page.getByRole('checkbox', { name: 'Select every row' }).check();
+		await page.getByRole('button', { name: 'Get subtitles for 3…' }).click();
+		const ask = page.getByRole('dialog', { name: 'Get English subtitles' });
+		await expect(ask.getByRole('radio', { name: /Find an existing one/ })).toBeChecked();
+		await expect(ask.getByRole('radio', { name: /Make it from the audio/ })).toBeDisabled();
+		await expect(ask.getByRole('radio', { name: /Let me check them/ })).toBeChecked();
+		await ask.getByRole('radio', { name: /Write good ones to Plex for me/ }).check();
+		expect(sent).toEqual([]);
+		await ask.getByRole('button', { name: 'Find 3 subtitles' }).click();
+		await expect(page).toHaveURL(/\/subtitles\/batch/);
+		expect(sent).toEqual([{ keys: expect.arrayContaining(['1', '3', '12']), source: 'plex', mode: 'ai_checks', ai_fix: true }]);
+	});
+
 	test('the Overview says what to do and opens it ready', async ({ page }) => {
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.route('/api/scans/latest', (r) => r.fulfill({ json: { scan: null } }));
@@ -402,5 +424,35 @@ test.describe('the item page', () => {
 		expect(sent).toEqual([{ kind: 'logo', file_path: '/b.png' }]);
 		await expect(page.getByText('The logo is missing', { exact: false })).toBeHidden();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+	});
+
+	test('a late subtitle: the tab says so, and one button opens it lined up', async ({ page }) => {
+		const track = (id: number, language: string) => ({ id, language, codec: 'srt', kind: 'external', title: '', readable: true, forced: false, hearing_impaired: false, selected: language === 'fr', part_id: 1 });
+		const line = { start: 1000, end: 2000, text: 'Bonjour' };
+		const draft = {
+			draft: { id: 'd1', source: 'Plex track #2', reference_id: 1, reference: [{ ...line, text: 'Hello' }], raw: [], cues: [line], ai_mismatches: [] },
+			analysis: { score: 98, coverage: 1, matched: 1, cues: [{ match: 0, issues: [] }], issues: {}, ref_matched: [true] }, fit_label: '-2.4 s', threshold: 80, poor: false
+		};
+		const made: string[] = [];
+		await page.route('/api/items/1/history', (r) => r.fulfill({ json: { events: [] } }));
+		await page.route('/api/items/1/ignore', (r) => r.fulfill({ json: {} }));
+		await page.route('/api/ai/presets', (r) => r.fulfill({ json: { presets: [] } }));
+		await page.route('/api/items/1/ai-preset', (r) => r.fulfill({ status: 404, json: { error: 'none' } }));
+		await page.route('/api/items/1/subtitles?lang=fr', (r) => r.fulfill({ json: { streams: [track(1, 'en'), track(2, 'fr')], drafts: [], files: [], versions: [], reference_id: 1, threshold: 80, validated: 0 } }));
+		await page.route('/api/items/1/subtitles/scores?**', (r) => r.fulfill({ json: { reference_id: 1, scores: { 2: 41 }, drift: { 2: { aligned: 98, points: [{ at: 0, late: 0 }, { at: 5_000_000, late: 2400 }] } } } }));
+		await page.route('/api/items/1/subtitles/drafts', (r) => {
+			made.push(r.request().method());
+			return r.fulfill({ json: draft });
+		});
+		await page.route('/api/items/1/subtitles/drafts/d1', (r) => r.fulfill({ json: draft }));
+		await page.goto('/items/1?tab=subtitles&lang=fr');
+		await expect(page.getByRole('heading', { name: 'French appears up to 2.4 s late' })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'How late the French track is, over the film' })).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+		expect(made).toEqual([]);
+		await page.getByRole('button', { name: 'Fix the timing' }).click();
+		await expect(page).toHaveURL(/\/items\/1\/subtitles\/fr\?draft=d1/);
+		await expect(page.getByRole('heading', { name: 'French subtitle' })).toBeVisible();
+		expect(made).toEqual(['POST']);
 	});
 });

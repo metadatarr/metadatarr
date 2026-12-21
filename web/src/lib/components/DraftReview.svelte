@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { api, episodeCode, isAISource, subtitlesHref, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFixEstimate, type SubtitleInfo, type SubtitleOverviewRow } from '#lib/api.ts';
+	import { api, editorHref, episodeCode, isAISource, subtitlesHref, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFixEstimate, type SubtitleInfo, type SubtitleOverviewRow } from '#lib/api.ts';
 	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
 	import ClipDialog, { type Moment } from '#lib/components/ClipDialog.svelte';
 	import Dialog from '#lib/components/Dialog.svelte';
@@ -181,7 +181,7 @@
 
 	const poor = $derived(!!view && !made && view.poor);
 	const wrongFile = $derived(found?.ai_verdict === 'wrong_file');
-	const editor = $derived(subtitlesHref(row.rating_key, row.lang, draftId));
+	const editor = $derived(editorHref(row.rating_key, row.lang, draftId));
 	const say = $derived.by<{ tone: string; what: string; more: string }>(() => {
 		const under = score >= 0 && score < checksMin.value ? `It scored ${score}. From ${checksMin.value} it would have been written for you.` : '';
 		if (wrongFile) return { tone: 'bg-danger-soft text-danger', what: 'This file may be for another film or episode.', more: found!.ai_reason };

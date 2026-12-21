@@ -146,11 +146,27 @@ func TestSubtitleScoresAndDeleteStream(t *testing.T) {
 	var sc struct {
 		ReferenceID int            `json:"reference_id"`
 		Scores      map[string]int `json:"scores"`
+		Drift       map[string]struct {
+			Aligned int                    `json:"aligned"`
+			Points  []subtitles.DriftPoint `json:"points"`
+		} `json:"drift"`
 	}
 	r := e.do(http.MethodGet, "/api/items/101/subtitles/scores?lang=fr", "")
 	r.decode(t, &sc)
 	if r.Code != http.StatusOK || sc.ReferenceID != 11 || len(sc.Scores) != 1 || sc.Scores["14"] <= 0 || sc.Scores["14"] >= 95 {
 		t.Errorf("scores = %d %s", r.Code, r.Body)
+	}
+	if d := sc.Drift["14"]; d.Aligned <= sc.Scores["14"] || len(d.Points) < 2 || d.Points[0].Late == 0 {
+		t.Errorf("drift = %+v", d)
+	}
+	// The lines of a text track, to read them; not those of an image one.
+	if r := e.do(http.MethodGet, "/api/items/101/subtitles/streams/11", ""); r.Code != http.StatusOK || !strings.Contains(r.Body, `"text"`) {
+		t.Errorf("lines = %d %s", r.Code, r.Body)
+	}
+	for _, id := range []string{"13", "x"} {
+		if r := e.do(http.MethodGet, "/api/items/101/subtitles/streams/"+id, ""); r.Code != http.StatusBadRequest {
+			t.Errorf("lines of %s = %d %s", id, r.Code, r.Body)
+		}
 	}
 
 	// Plex refusing: the reason, not a bare "refused".

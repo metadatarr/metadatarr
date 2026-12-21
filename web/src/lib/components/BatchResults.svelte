@@ -47,7 +47,7 @@
 		kept: 'bg-grass',
 		written: 'bg-grass'
 	};
-	const tryHref = (r: SubtitleBatchResult) => subtitlesHref(item.rating_key, item.lang, undefined, { try: `${r.source}:${r.id}` });
+	const tryHref = (r: SubtitleBatchResult) => subtitlesHref(item.rating_key, item.lang, { try: `${r.source}:${r.id}` });
 </script>
 
 <div class="mt-2 border-t border-dashed border-line pt-2">

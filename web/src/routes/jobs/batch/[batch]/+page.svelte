@@ -5,8 +5,10 @@
 	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
 	import OpenRouterCalls from '#lib/components/OpenRouterCalls.svelte';
 	import TranslatePlan from '#lib/components/TranslatePlan.svelte';
-	import { api, subtitlesHref, usd, type AIJob, type AIJobGroup } from '#lib/api.ts';
+	import { api, editorHref, subtitlesHref, usd, type AIJob, type AIJobGroup } from '#lib/api.ts';
 	import { goto } from '$app/navigation';
+	import WhenReady, { lastChoice } from '#lib/components/WhenReady.svelte';
+	import { Plan } from '#lib/translatePlan.svelte.ts';
 	import { duration, type JobCalls } from '#lib/calls.ts';
 	import { modelShort, reviewLabels } from '#lib/presets.ts';
 
@@ -34,24 +36,28 @@
 	// The plan before it is started (#222, storyboard 18d): the job page shows its "Plan" step
 	// active, with the plan itself. Once started (or discarded) it is the job of today.
 	let planned = $state<boolean | null>(null);
+	let checkFirst = $state(lastChoice());
+	const plan = new Plan(() => {
+		planned = false;
+		load();
+	});
 	$effect(() => {
 		if (!batch) return;
 		planned = null;
 		api('GET', `/api/subtitles/translate/plans/${encodeURIComponent(batch)}`)
-			.then((p) => (planned = (p as { state: string }).state !== 'started'))
+			.then((p) => {
+				planned = (p as { state: string }).state !== 'started';
+				if (planned) plan.follow(batch);
+			})
 			.catch(() => (planned = false))
 			.finally(() => {
 				if (!planned) load();
 			});
 	});
-	function planDone(id: string) {
-		if (!id) goto('/jobs');
-		else {
-			planned = false;
-			load();
-		}
-	}
-	onDestroy(() => clearTimeout(timer));
+	onDestroy(() => {
+		clearTimeout(timer);
+		plan.stop();
+	});
 
 	const n = $derived(jobs?.length ?? 0);
 	const translating = (j: AIJob) => j.state === 'running' && j.step !== 'ready';
@@ -109,7 +115,14 @@
 	<p class="mt-1 text-sm text-muted">Priced by the server in the background: you can leave this page. Nothing is sent to the AI or written to Plex before Start.</p>
 	<JobSteps steps={[{ label: 'Plan', note: 'models and cost', state: 'running' }, { label: 'Translate', note: 'not started', state: 'waiting' },
 		{ label: '✦ AI checks', note: 'not started', state: 'waiting' }, { label: 'Write / Review', note: 'not started', state: 'waiting' }]} />
-	<TranslatePlan planId={batch} onstarted={planDone} />
+	<div class="max-w-2xl">
+		<TranslatePlan {plan} />
+		<WhenReady bind:review={checkFirst} many disabled={plan.waiting} />
+		<div class="mt-4 flex flex-wrap gap-2.5">
+			<button type="button" class="btn btn-main" disabled={!plan.ready} onclick={() => plan.start(checkFirst)}>{plan.startLabel}</button>
+			<button type="button" class="btn" disabled={plan.busy || plan.starting} onclick={async () => (await plan.discard()) && goto('/jobs')}>Discard the plan</button>
+		</div>
+	</div>
 {:else if planned === null}
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !jobs}
@@ -132,7 +145,7 @@
 			<tbody>
 				{#each jobs as j (j.id)}
 					<tr class="border-t border-line">
-						<td class="p-2"><a href={subtitlesHref(j.rating_key, j.lang, j.outcome === 'in_review' ? j.draft_id : undefined)} class="font-semibold hover:underline">{j.title || j.rating_key}</a></td>
+						<td class="p-2"><a href={j.outcome === 'in_review' && j.draft_id ? editorHref(j.rating_key, j.lang, j.draft_id) : subtitlesHref(j.rating_key, j.lang)} class="font-semibold hover:underline">{j.title || j.rating_key}</a></td>
 						<td>{#if j.preset}<button type="button" class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {tint(j.preset)}"
 							title="Show the values it ran with" onclick={() => (shownPreset = shownPreset?.id === j.id ? null : j)}>{j.preset}</button>{/if}</td>
 						<td><a href="/jobs/{j.id}" class="font-mono underline">#{j.id}</a> {j.state === 'running' ? 'running' : j.state}</td>

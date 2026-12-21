@@ -17,7 +17,7 @@ the user applies it.
 Metadatarr writes to Plex only from the item edit routes
 (`internal/server/edit.go`, spec §8 "Editing in Plex") and the subtitle studio's
 save route (`internal/server/subtitles.go`: the subtitle upload, then restoring
-the subtitle selection Plex changes) and its "Try this one" on a Plex search
+the subtitle selection Plex changes) and its "Use this one" on a Plex search
 result (`internal/server/subtitle_sources.go`: `PUT …/subtitles?key=` makes Plex
 download it, a transient download is uploaded as the item's own track (#71), then the
 selection is restored) and its deletion of an external subtitle

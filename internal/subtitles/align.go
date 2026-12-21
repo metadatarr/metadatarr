@@ -86,6 +86,29 @@ func Align(ref, cand []Cue) ([]Cue, Fit) {
 	return out, fit
 }
 
+// DriftPoint says how late the subtitle is at a moment of the film (ms; below 0: early).
+type DriftPoint struct {
+	At   int `json:"at"`
+	Late int `json:"late"`
+}
+
+// Drift is how late cand, the subtitle f was made for, is over the film: the
+// first and the last line of each segment, straight lines between them.
+func (f Fit) Drift(cand []Cue) []DriftPoint {
+	var out []DriftPoint
+	for i, seg := range f.Segments {
+		last := len(cand) - 1
+		if i+1 < len(f.Segments) {
+			last = f.Segments[i+1].From - 1
+		}
+		for k := seg.From; k <= last; k += max(1, last-seg.From) {
+			due := int(math.Round(float64(cand[k].Start)*f.Ratio)) + seg.Offset
+			out = append(out, DriftPoint{At: due, Late: cand[k].Start - due})
+		}
+	}
+	return out
+}
+
 // Label describes a fit for people, e.g. "×1.043 (25 → 23.976 fps), +2.4 s, cut at 41:12 (+30.0 s)".
 func (f Fit) Label() string {
 	s := ""

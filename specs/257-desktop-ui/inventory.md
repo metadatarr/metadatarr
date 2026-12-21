@@ -68,18 +68,18 @@ Subtitles:
 
 ## Getting subtitles (6)
 
-- [ ] Find subtitles: source (Plex or OpenSubtitles.com), review or write good matches from the minimum score, quota left
-- [ ] Find subtitles run: state per item, results found and tried, try this one, search by hand, resume, retry skipped, stop, clear
-- [ ] Translation plan: preset per show, price per item, price again, spending limit, start when priced, write or review, discard
-- [ ] From the audio (one item): track, preset, limit, send every one to Review
-- [ ] Search by hand: automatic or typed (title, season, episode), candidates with match hints, try this one
-- [ ] Upload a file; write by hand; import season files (conflicts, language, replace or keep, retry, translate next)
+- [x] Find subtitles: source (Plex or OpenSubtitles.com), review or write good matches from the minimum score, quota left
+- [ ] 8 · Find subtitles run: state per item, results found and tried, try this one, search by hand, resume, retry skipped, stop, clear
+- [x] Translation plan: preset per show, price per item, price again, spending limit, start when priced, write or review, discard
+- [x] From the audio (one item): track, preset, limit, send every one to Review
+- [x] Search by hand: automatic or typed (title, season, episode), candidates with match hints, try this one
+- [x] Upload a file; write by hand; import season files (conflicts, language, replace or keep, retry, translate next)
 
 ## Subtitle tab and editor (6, 7)
 
-- [ ] 6 · Track used for timing: choose, file versions, copy file name
-- [ ] 6 · Tracks in Plex with score and origin; keep "checked by me", mark as validated, Plex sync, delete from Plex
-- [ ] 6 · Image subtitles: read the text with AI (price), lines to look at, fix a line, download, translate from it
+- [x] 6 · Track used for timing: choose, file versions, copy file name
+- [x] 6 · Tracks in Plex with score and origin; keep "checked by me", mark as validated, Plex sync, delete from Plex
+- [x] 6 · Image subtitles: read the text with AI (price), lines to look at, fix a line, download, translate from it
 - [ ] 7 · Drafts: open, discard, download, save to Plex (forced, hearing impaired, select it), confirmation under the limit
 - [ ] 7 · Sync view: zoom, pan, drag a line, fix a drifting part, watch this moment
 - [ ] 7 · Lines: edit text and times, split, merge, add, delete, shift all, snap, undo, redo, reset (aligned, original), re-align
