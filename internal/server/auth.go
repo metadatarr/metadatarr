@@ -64,6 +64,10 @@ func cookieValue(r *http.Request, name string) string {
 // requireSession rejects requests without a valid session.
 func (s *Server) requireSession(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if sessionFrom(r.Context()) == bulkSession { // a batch action replaying a write route, in-process
+			next(w, r)
+			return
+		}
 		if cookieValue(r, sessionCookie) == "" && r.Header.Get("Authorization") != "" {
 			s.tokenSession(w, r, next)
 			return
