@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/ai/aitest"
@@ -340,4 +341,21 @@ func TestRetiredModelFallsBack(t *testing.T) {
 	if err != nil || cfg2.Model(ai.CaseTranslate) != "google/gemini-3.1-flash-lite" {
 		t.Errorf("Client's config: %q %v", cfg2.Model(ai.CaseTranslate), err)
 	}
+}
+
+func TestRunJobsStopsWithItsContext(t *testing.T) {
+	t.Parallel()
+	e := newService(t)
+	e.svc.PollInterval = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.svc.RunJobs(ctx); close(done) }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunJobs did not return after its context ended")
+	}
+	// Only the first call runs the worker.
+	e.svc.RunJobs(context.Background())
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/metadatarr/metadatarr/internal/ai"
+	"github.com/metadatarr/metadatarr/internal/auth"
+	"github.com/metadatarr/metadatarr/internal/bulk"
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
 )
@@ -45,39 +48,75 @@ const (
 	bulkFailed    = "failed" // Reason
 )
 
-// bulkItem is one row of a bulk job: the change and how it is applied.
-type bulkItem struct {
-	Key    string `json:"rating_key"`
-	Title  string `json:"title"`
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
-	// Before and After describe the change: text, or image URLs (Image).
-	Before string `json:"before,omitempty"`
-	After  string `json:"after,omitempty"`
-	Image  bool   `json:"image,omitempty"`
-	// The write route replayed on Apply.
-	method, path string
-	body         any
-}
-
-type bulkJob struct {
-	ID     int64      `json:"id"`
-	Action string     `json:"action"`
-	Field  string     `json:"field,omitempty"`
-	State  string     `json:"state"`
-	Cost   float64    `json:"cost"` // AI text: what the drafts cost
-	Items  []bulkItem `json:"items"`
-	// UpdatedAt is when it last moved (RFC 3339): the Jobs page lists it.
-	UpdatedAt string `json:"updated_at"`
-}
+// bulkItem and bulkJob are kept in SQLite (internal/bulk, #233): each row is
+// written down as it is prepared and applied, so a restart resumes the job.
+type (
+	bulkItem = bulk.Item
+	bulkJob  = bulk.Job
+)
 
 func stamp() string { return time.Now().UTC().Format(time.RFC3339) }
 
-// bulkRunner holds the one bulk job (in memory: a restart drops it).
+// bulkRunner holds the one bulk job: the copy served, kept in step with the store.
 type bulkRunner struct {
 	mu     sync.Mutex
+	store  *bulk.Store
 	job    *bulkJob
 	cancel context.CancelFunc
+}
+
+// saveBulkLocked writes the job's state and the items at positions; with s.bulk.mu held.
+func (s *Server) saveBulkLocked(job *bulkJob, positions ...int) {
+	if err := s.bulk.store.Save(context.Background(), job, positions...); err != nil {
+		slog.Error("save batch action", "err", err)
+	}
+}
+
+// resumeBulk loads the stored job at start-up and carries on with it: a
+// preparation with the rows not prepared yet, an apply (the user's confirmed
+// "Write to Plex") with the checked rows not written yet. A row cut off in
+// the middle is done again: its write route sets a value, so replaying it is safe.
+func (s *Server) resumeBulk() {
+	job, err := s.bulk.store.Load(context.Background())
+	if err != nil {
+		slog.Error("read batch action", "err", err)
+		return
+	}
+	if job == nil {
+		return
+	}
+	s.bulk.mu.Lock()
+	defer s.bulk.mu.Unlock()
+	s.bulk.job = job
+	switch job.State {
+	case bulkPreparing:
+		if job.Action == bulkAIText && s.ai == nil {
+			for i := range job.Items {
+				if job.Items[i].Status == bulkPending {
+					bulkSkip(&job.Items[i], "AI assist is not available")
+				}
+			}
+			job.State, job.UpdatedAt = bulkReady, stamp()
+			all := make([]int, len(job.Items))
+			for i := range all {
+				all[i] = i
+			}
+			s.saveBulkLocked(job, all...)
+			return
+		}
+		ctx, cancel := context.WithCancel(s.bg.Context())
+		s.bulk.cancel = cancel
+		s.bg.Go(func() { s.prepareBulk(ctx, job) })
+	case bulkApplying:
+		var todo []int
+		for i, it := range job.Items {
+			if it.Queued && it.Status == bulkReady {
+				todo = append(todo, i)
+			}
+		}
+		slog.Info("resuming batch action", "action", job.Action, "rows", len(todo))
+		s.bg.Go(func() { s.applyBulk(s.bg.Context(), job, todo) })
+	}
 }
 
 func (s *Server) handleGetBulk(w http.ResponseWriter, _ *http.Request) {
@@ -122,15 +161,20 @@ func (s *Server) handleStartBulk(w http.ResponseWriter, r *http.Request) {
 	for _, k := range slices.Compact(body.Keys) {
 		job.Items = append(job.Items, bulkItem{Key: k, Title: k, Status: bulkPending})
 	}
+	if err := s.bulk.store.Replace(r.Context(), job); err != nil {
+		slog.Error("store batch action", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not store the batch action")
+		return
+	}
 	s.bulk.job = job
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.bg.Context())
 	s.bulk.cancel = cancel
-	go s.prepareBulk(ctx, job)
+	s.bg.Go(func() { s.prepareBulk(ctx, job) })
 	writeJSON(w, http.StatusOK, map[string]any{"job": job})
 }
 
 // handleClearBulk drops the job (and stops its preparation); not while it is applied.
-func (s *Server) handleClearBulk(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleClearBulk(w http.ResponseWriter, r *http.Request) {
 	s.bulk.mu.Lock()
 	defer s.bulk.mu.Unlock()
 	if s.bulk.job != nil && s.bulk.job.State == bulkApplying {
@@ -139,6 +183,11 @@ func (s *Server) handleClearBulk(w http.ResponseWriter, _ *http.Request) {
 	}
 	if s.bulk.cancel != nil {
 		s.bulk.cancel()
+	}
+	if err := s.bulk.store.Clear(r.Context()); err != nil {
+		slog.Error("clear batch action", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not clear the batch action")
+		return
 	}
 	s.bulk.job, s.bulk.cancel = nil, nil
 	w.WriteHeader(http.StatusNoContent)
@@ -174,10 +223,12 @@ func (s *Server) handleApplyBulk(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "none of these rows has a change to apply")
 		return
 	}
+	for _, i := range todo {
+		job.Items[i].Queued = true
+	}
 	job.State, job.UpdatedAt = bulkApplying, stamp()
-	// The replayed requests carry the session of the user who clicked Apply.
-	cookies := r.Cookies()
-	go s.applyBulk(job, todo, cookies)
+	s.saveBulkLocked(job, todo...)
+	s.bg.Go(func() { s.applyBulk(s.bg.Context(), job, todo) })
 	writeJSON(w, http.StatusOK, map[string]any{"job": job})
 }
 
@@ -190,16 +241,25 @@ func (s *Server) prepareBulk(ctx context.Context, job *bulkJob) {
 		s.bulk.mu.Lock()
 		it := job.Items[i]
 		s.bulk.mu.Unlock()
+		if it.Status != bulkPending { // prepared before a restart
+			continue
+		}
 		cost := s.prepareBulkItem(ctx, job, &it)
 		s.bulk.mu.Lock()
+		if ctx.Err() != nil { // stopped or replaced meanwhile: the row stays pending
+			s.bulk.mu.Unlock()
+			return
+		}
 		job.Items[i] = it
 		job.Cost += cost
 		job.UpdatedAt = stamp()
+		s.saveBulkLocked(job, i)
 		s.bulk.mu.Unlock()
 	}
 	s.bulk.mu.Lock()
 	if ctx.Err() == nil {
 		job.State, job.UpdatedAt = bulkReady, stamp()
+		s.saveBulkLocked(job)
 	}
 	s.bulk.mu.Unlock()
 }
@@ -234,7 +294,7 @@ func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem
 		if d.HasPoster {
 			it.Before = "/api/items/" + it.Key + "/image/poster?w=185"
 		}
-		it.method, it.path, it.body = http.MethodPut, "/api/items/"+it.Key+"/tmdb", map[string]any{"tmdb_id": c.ID}
+		setBulkRoute(it, http.MethodPut, "/api/items/"+it.Key+"/tmdb", map[string]any{"tmdb_id": c.ID})
 	case bulkLogo, bulkPoster, bulkBackground:
 		c := checks.BestArtwork(d, job.Action)
 		if c == nil {
@@ -254,7 +314,7 @@ func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem
 		if (job.Action == bulkLogo && d.HasLogo) || (job.Action == bulkPoster && d.HasPoster) || (job.Action == bulkBackground && d.HasBackground) {
 			it.Before = "/api/items/" + it.Key + "/image/" + job.Action + "?w=185"
 		}
-		it.method, it.path, it.body = http.MethodPut, "/api/items/"+it.Key+"/artwork", body
+		setBulkRoute(it, http.MethodPut, "/api/items/"+it.Key+"/artwork", body)
 	case bulkAIText:
 		draft, err := s.ai.Draft(ctx, job.Field, draftItem(d, job.Field), ai.Options{})
 		if err != nil {
@@ -271,31 +331,43 @@ func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem
 			return draft.Cost
 		}
 		it.Status, it.After = bulkReady, draft.Text
-		it.method, it.path, it.body = http.MethodPatch, "/api/items/"+it.Key, map[string]any{"fields": map[string]string{job.Field: draft.Text}}
+		setBulkRoute(it, http.MethodPatch, "/api/items/"+it.Key, map[string]any{"fields": map[string]string{job.Field: draft.Text}})
 		return draft.Cost
 	}
 	return 0
 }
 
+// setBulkRoute sets the write route a row replays on Apply.
+func setBulkRoute(it *bulkItem, method, path string, body any) {
+	b, _ := json.Marshal(body)
+	it.Method, it.Path, it.Body = method, path, b
+}
+
+// bulkSession is the session the replayed write routes run under: the user's
+// "Write to Plex" click (or, after a restart, the click it resumes) is the
+// authorization. Only a request built in-process carries it in its context.
+var bulkSession = &auth.Session{Username: "batch action"}
+
 // applyBulk replays each row's write route through the server's own routes,
-// one at a time, with the clicking user's session.
-func (s *Server) applyBulk(job *bulkJob, todo []int, cookies []*http.Cookie) {
+// one at a time. Stopped by a shutdown, it leaves the rows left queued: the
+// next start carries on with them.
+func (s *Server) applyBulk(ctx context.Context, job *bulkJob, todo []int) {
 	for _, i := range todo {
+		if ctx.Err() != nil {
+			return // shutting down: the rows left stay unwritten
+		}
 		s.bulk.mu.Lock()
 		it := job.Items[i]
 		s.bulk.mu.Unlock()
-		b, _ := json.Marshal(it.body)
-		req := httptest.NewRequest(it.method, it.path, bytes.NewReader(b))
+		req := httptest.NewRequest(it.Method, it.Path, bytes.NewReader(it.Body))
 		req.Header.Set("Content-Type", "application/json")
-		for _, c := range cookies {
-			req.AddCookie(c)
-		}
+		req = req.WithContext(context.WithValue(req.Context(), sessionKey, bulkSession))
 		rec := httptest.NewRecorder()
 		s.mux.ServeHTTP(rec, req)
 		s.bulk.mu.Lock()
+		job.Items[i].Queued = false
 		if rec.Code >= 200 && rec.Code < 300 {
 			job.Items[i].Status = bulkApplied
-			job.UpdatedAt = stamp()
 		} else {
 			var e struct {
 				Error string `json:"error"`
@@ -303,9 +375,12 @@ func (s *Server) applyBulk(job *bulkJob, todo []int, cookies []*http.Cookie) {
 			_ = json.Unmarshal(rec.Body.Bytes(), &e)
 			job.Items[i].Status, job.Items[i].Reason = bulkFailed, cmp.Or(e.Error, http.StatusText(rec.Code))
 		}
+		job.UpdatedAt = stamp()
+		s.saveBulkLocked(job, i)
 		s.bulk.mu.Unlock()
 	}
 	s.bulk.mu.Lock()
 	job.State, job.UpdatedAt = bulkDone, stamp()
+	s.saveBulkLocked(job)
 	s.bulk.mu.Unlock()
 }

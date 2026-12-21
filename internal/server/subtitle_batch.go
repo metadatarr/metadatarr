@@ -51,9 +51,9 @@ func (s *Server) startBatchWorkerLocked() {
 	if s.batch.cancel != nil {
 		s.batch.cancel()
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.bg.Context())
 	s.batch.cancel = cancel
-	go s.runBatch(ctx)
+	s.bg.Go(func() { s.runBatch(ctx) })
 }
 
 // resumeBatch restarts the worker of a job left running or paused (after a restart).

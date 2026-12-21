@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { api, aiSteps, usd, type AIModel, type AIPreset, type AIPresetUse, type AIStep, type ItemView } from '#lib/api.ts';
 	import BackLink from '#lib/components/BackLink.svelte';
+	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
 	import { episodeCost, modelShort, modelsLine, presetLine, presetTint, reasoningLine } from '#lib/presets.ts';
 
 	// AI translation presets (#180, storyboard 14a, 14b): named recipes for the
 	// translation steps, one of them the default; a show or a film can be given
 	// another on its page or here. Nothing here calls the AI or writes to Plex.
+	loadChecksMin();
+
 	let presets = $state<AIPreset[] | null>(null);
 	let models = $state<AIModel[] | null>(null);
 	let error = $state<string | null>(null);
@@ -226,7 +229,7 @@
 
 		<div class="mt-4 grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
 			<p class="rounded-xl border-2 border-line bg-sun/40 p-3">Balanced started as your settings as they were, so nothing changed until you gave a show another preset.</p>
-			<p class="rounded-xl border-2 border-line bg-card p-3">Write to Plex from an AI checks score of <b>85</b> (in <a href="/settings" class="underline">Settings</a>) stays one setting for every preset: a cheap translation must pass the same bar, or it waits in Review.</p>
+			<p class="rounded-xl border-2 border-line bg-card p-3">Write to Plex from an AI checks score of <b>{checksMin.value}</b> (in <a href="/settings" class="underline">Settings</a>) stays one setting for every preset: a cheap translation must pass the same bar, or it waits in Review.</p>
 		</div>
 	{/if}
 {:else}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/auth"
+	"github.com/metadatarr/metadatarr/internal/bulk"
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/fanart"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
@@ -39,6 +40,8 @@ type Deps struct {
 	Webhooks *webhook.Store
 	// Subtitles keeps the subtitle studio's drafts.
 	Subtitles *subtitles.Store
+	// Bulk keeps the batch action from the lists (#233).
+	Bulk *bulk.Store
 	// OpenSubtitles is the optional OpenSubtitles.com source (nil: unavailable).
 	OpenSubtitles *opensubtitles.Service
 	// PlexDownloadWait bounds the wait for a subtitle Plex downloads (default 30 s).
@@ -57,6 +60,9 @@ type Deps struct {
 	// SyncMeasureIdle is how often the background sync measure looks for
 	// subtitles to measure when it has nothing to do (0: off, as in tests).
 	SyncMeasureIdle time.Duration
+	// Lifecycle runs the background workers; the caller shuts it down on exit
+	// (nil: a private one that is never shut down, as in tests).
+	Lifecycle *Lifecycle
 }
 
 // Server holds the dependencies of the HTTP handlers.
@@ -71,7 +77,9 @@ type Server struct {
 	webhooks  *webhook.Store
 	subtitles *subtitles.Store
 	reads     *fullReads
-	apiToken  secret.String
+	// bg runs every background worker under one cancellable context.
+	bg       *Lifecycle
+	apiToken secret.String
 	// imageReads are the AI readings of PGS tracks running (#104).
 	imageReads imageReads
 	// pgsPictures are the PGS reference captions cut out of files to show (#170).
@@ -104,18 +112,19 @@ type Server struct {
 // URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
 	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
-		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), plexSearchTimeout: cmp.Or(d.PlexSearchTimeout, 20*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, reads: newFullReads(), apiToken: d.APIToken, imageReads: imageReads{jobs: map[string]*imageRead{}},
-		batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute, settle: 2 * time.Second}}
+		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), plexSearchTimeout: cmp.Or(d.PlexSearchTimeout, 20*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, bg: cmp.Or(d.Lifecycle, NewLifecycle(context.Background())), apiToken: d.APIToken, imageReads: imageReads{jobs: map[string]*imageRead{}},
+		bulk: bulkRunner{store: d.Bulk}, batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute, settle: 2 * time.Second}}
+	s.reads = newFullReads(s.bg)
 	s.resumeBatch()
 	if d.SyncMeasureIdle > 0 {
-		go s.measureSyncLoop(context.Background(), d.SyncMeasureIdle)
+		s.bg.Go(func() { s.measureSyncLoop(s.bg.Context(), d.SyncMeasureIdle) })
 	}
 	if s.ai != nil {
 		s.ai.OnJobReady = s.jobDraft
-		s.ai.StartJobs(context.Background())
-		s.startPlanRunner(context.Background())
-		if held := s.heldByFailedCheck(context.Background()); len(held) > 0 {
-			go s.recheckHeld(context.Background(), held)
+		s.bg.Go(func() { s.ai.RunJobs(s.bg.Context()) })
+		s.startPlanRunner(s.bg.Context())
+		if held := s.heldByFailedCheck(s.bg.Context()); len(held) > 0 {
+			s.bg.Go(func() { s.recheckHeld(s.bg.Context(), held) })
 		}
 	}
 	if s.fetchImage == nil {
@@ -253,6 +262,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 		writeError(w, http.StatusNotFound, "not found")
 	})
 	mux.Handle("/", spaHandler(ui))
+	s.resumeBulk() // after the routes: an apply replays them
 	return mux
 }
 

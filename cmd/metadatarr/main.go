@@ -15,6 +15,7 @@ import (
 
 	"github.com/metadatarr/metadatarr/internal/ai"
 	"github.com/metadatarr/metadatarr/internal/auth"
+	"github.com/metadatarr/metadatarr/internal/bulk"
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/fanart"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
@@ -74,7 +75,7 @@ func main() {
 		slog.Error("cannot start scanner", "err", err)
 		os.Exit(1)
 	}
-	defer sm.Close()
+	defer closeWithin(sm.Close, workerStopTimeout, "scanner")
 	linker := tmdb.NewLinker(db, func(ctx context.Context) (secret.String, error) {
 		return st.GetSecret(ctx, settings.KeyTMDBToken)
 	})
@@ -112,12 +113,14 @@ func main() {
 		slog.Warn("METADATARR_API_TOKEN ignored: use at least 32 characters")
 		apiToken = ""
 	}
+	// Every background worker of the server runs under this lifecycle.
+	life := server.NewLifecycle(context.Background()) // ended by life.Shutdown, after the HTTP server drained
 	srv := &http.Server{
 		Addr: addr,
 		Handler: server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine,
-			AI: ai.NewService(db, ai.SettingsConfig(st)), Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db),
+			AI: ai.NewService(db, ai.SettingsConfig(st)), Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db), Bulk: bulk.NewStore(db),
 			OpenSubtitles: opensubtitles.NewService(db, opensubtitles.SettingsConfig(st), "Metadatarr v"+version.Version),
-			APIToken:      apiToken, SyncMeasureIdle: 2 * time.Minute}),
+			APIToken:      apiToken, SyncMeasureIdle: 2 * time.Minute, Lifecycle: life}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -134,6 +137,25 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown failed", "err", err)
+	}
+	// Stop the background workers (their jobs stay resumable in the database)
+	// and wait for them, so the database is not closed under their feet.
+	if !life.Shutdown(workerStopTimeout) {
+		slog.Warn("background workers still running after the shutdown timeout", "timeout", workerStopTimeout)
+	}
+}
+
+// workerStopTimeout is how long shutdown waits for the background workers.
+const workerStopTimeout = 10 * time.Second
+
+// closeWithin runs stop, giving up after timeout (it keeps running).
+func closeWithin(stop func(), timeout time.Duration, what string) {
+	done := make(chan struct{})
+	go func() { stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		slog.Warn("did not stop in time", "worker", what, "timeout", timeout)
 	}
 }
 

@@ -27,6 +27,7 @@ type fullReads struct {
 	mu   sync.Mutex
 	jobs map[string]*fullRead // by part key
 	one  chan struct{}
+	bg   *Lifecycle
 }
 
 type fullRead struct {
@@ -35,8 +36,8 @@ type fullRead struct {
 	err  error // set when it failed (under fullReads.mu)
 }
 
-func newFullReads() *fullReads {
-	return &fullReads{jobs: map[string]*fullRead{}, one: make(chan struct{}, 1)}
+func newFullReads(bg *Lifecycle) *fullReads {
+	return &fullReads{jobs: map[string]*fullRead{}, one: make(chan struct{}, 1), bg: bg}
 }
 
 // percent is the progress of a running read of the part (-1: none).
@@ -63,10 +64,14 @@ func (f *fullReads) start(pms *plex.PMS, store *subtitles.Store, partKey string,
 	}
 	j := &fullRead{size: size}
 	f.jobs[partKey] = j
-	go func() {
-		f.one <- struct{}{}
+	f.bg.Go(func() {
+		select {
+		case f.one <- struct{}{}:
+		case <-f.bg.Context().Done():
+			return
+		}
 		defer func() { <-f.one }()
-		err := readWholePart(pms, store, partKey, &j.done)
+		err := readWholePart(f.bg.Context(), pms, store, partKey, &j.done)
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if err != nil {
@@ -75,12 +80,11 @@ func (f *fullReads) start(pms *plex.PMS, store *subtitles.Store, partKey string,
 		} else {
 			delete(f.jobs, partKey)
 		}
-	}()
+	})
 	return pendingRead(0, size)
 }
 
-func readWholePart(pms *plex.PMS, store *subtitles.Store, partKey string, done *atomic.Int64) error {
-	ctx := context.Background()
+func readWholePart(ctx context.Context, pms *plex.PMS, store *subtitles.Store, partKey string, done *atomic.Int64) error {
 	body, err := pms.OpenPart(ctx, partKey)
 	if err != nil {
 		return err

@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/plex/plextest"
@@ -134,5 +136,36 @@ func TestReadRange(t *testing.T) {
 	defer srv.Close()
 	if _, err := plex.NewPMS(srv.URL, "tok", "c").ReadRange(ctx, "/library/parts/1/1/f", 0, 4); err == nil {
 		t.Error("200 answer accepted")
+	}
+}
+
+// A busy Plex fails a ranged read now and then: the read is tried again, and a
+// permanent refusal is not.
+func TestReadRangeRetries(t *testing.T) {
+	plex.RangeRetryWait = time.Millisecond
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) < 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("abcd"))
+	}))
+	defer srv.Close()
+	c := plex.NewPMS(srv.URL, "tok", "c")
+	got, err := c.ReadRange(context.Background(), "/library/parts/1/1/f", 0, 4)
+	if err != nil || string(got) != "abcd" || calls.Load() != 3 {
+		t.Fatalf("ReadRange = %q, %v after %d calls", got, err, calls.Load())
+	}
+
+	calls.Store(0)
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer gone.Close()
+	if _, err := plex.NewPMS(gone.URL, "tok", "c").ReadRange(context.Background(), "/library/parts/1/1/f", 0, 4); err == nil || calls.Load() != 1 {
+		t.Errorf("404: err %v after %d calls, want an error after 1", err, calls.Load())
 	}
 }

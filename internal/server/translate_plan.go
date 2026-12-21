@@ -24,12 +24,13 @@ import (
 
 // The AI translation plan kept on the server (#222, storyboard page 18). The
 // plan is the first step of the translation job: opening it creates it here, the
-// server prices its items in the background (4 at a time, the reference reads
+// server prices its items in the background (2 at a time, the reference reads
 // kept in SQLite), the page only shows the progress, and Start is one request
 // that makes the jobs. Pricing makes no AI request and writes nothing to Plex.
 
 const (
-	planWorkers   = 4
+	planWorkers   = 2
+	planReadTries = 3
 	planLimitPad  = 1.25 // "Start when priced" limit: the projected total + 25 %
 	maxPlanItems  = 5000
 	planIdleCheck = time.Minute
@@ -44,7 +45,7 @@ type planRunner struct {
 func (s *Server) startPlanRunner(ctx context.Context) {
 	s.plans.once.Do(func() {
 		s.plans.wake = make(chan struct{}, 1)
-		go s.planLoop(ctx)
+		s.bg.Go(func() { s.planLoop(ctx) })
 	})
 }
 
@@ -137,6 +138,16 @@ func (s *Server) priceItem(ctx context.Context, key, lang string, overrides map[
 	}
 	st.memo = true
 	src, apiErr := st.translationSource(ctx, 0, lang)
+	// A 502 is Plex failing to answer, not the item lacking a reference: try
+	// again before leaving the item out (nothing failed is kept).
+	for attempt := 1; attempt < planReadTries && apiErr != nil && apiErr.status == http.StatusBadGateway; attempt++ {
+		select {
+		case <-ctx.Done():
+			return subtitles.ItemSkipped, planNote{Reason: apiErr.msg}
+		case <-time.After(time.Duration(attempt) * planReadWait):
+		}
+		src, apiErr = st.translationSource(ctx, 0, lang)
+	}
 	if apiErr == errTimingOnly { // what reading its text would cost (#104): the plan offers it
 		if x, xErr := st.pgsStream(ctx, strconv.Itoa(src.refID)); xErr == nil {
 			if timing, ok, _ := s.subtitles.Embedded(ctx, x.partKey, x.index); ok {
@@ -173,7 +184,7 @@ func (s *Server) priceItem(ctx context.Context, key, lang string, overrides map[
 		Chosen: ps.chosen, Steps: steps, Owner: ps.owner}}
 }
 
-// pricePlan prices the pending items of a plan, 4 at a time, then moves the
+// pricePlan prices the pending items of a plan, 2 at a time, then moves the
 // plan to priced, and on to starting when a Start was waiting for it.
 func (s *Server) pricePlan(ctx context.Context, p subtitles.Plan) {
 	items, err := s.subtitles.PlanItems(ctx, p.ID)
@@ -225,27 +236,41 @@ func (s *Server) pricePlan(ctx context.Context, p subtitles.Plan) {
 	if err != nil || cur.State != subtitles.PlanPricing {
 		return
 	}
-	if ok, err := s.subtitles.SetPlanState(ctx, p.ID, subtitles.PlanPricing, subtitles.PlanPriced); err != nil || !ok {
-		return
-	}
-	if cur.Start == nil {
-		return
-	}
 	v, err := s.planView(ctx, cur)
 	if err != nil {
 		return
 	}
-	if cur.Start.Limit <= 0 || v.Total <= cur.Start.Limit+1e-9 {
-		if _, err := s.subtitles.SetPlanState(ctx, p.ID, subtitles.PlanPriced, subtitles.PlanStarting); err != nil {
-			slog.Error("start translation plan", "plan", p.ID, "err", err)
+	// One write decides: the state and the Start (with the total that went over)
+	// are committed together, so the page never sees "priced" without its answer.
+	to, start := string(subtitles.PlanPriced), cur.Start
+	if cur.Start != nil {
+		if known := planKnownCost(v, cur.Start.ReadPGS); cur.Start.Limit <= 0 || known <= cur.Start.Limit+1e-9 {
+			to = string(subtitles.PlanStarting)
+		} else {
+			st := *cur.Start // over the limit: the plan waits for a new Start
+			st.Over = known
+			start = &st
 		}
-		return
 	}
-	st := *cur.Start // over the limit: the plan waits for a new Start
-	st.Over = v.Total
-	if err := s.subtitles.SetPlanStart(ctx, p.ID, &st); err != nil {
-		slog.Error("store translation plan", "plan", p.ID, "err", err)
+	if _, err := s.subtitles.FinishPricing(ctx, p.ID, to, start); err != nil {
+		slog.Error("finish pricing translation plan", "plan", p.ID, "err", err)
 	}
+}
+
+// planKnownCost is all the estimated work known so far: the priced items, plus
+// the reading of the picture subtitles when the Start asks for it.
+func planKnownCost(v planViewOut, readPGS bool) float64 {
+	if readPGS {
+		return v.Total + v.PGSCost
+	}
+	return v.Total
+}
+
+func pgsExtra(v planViewOut, readPGS bool) float64 {
+	if readPGS {
+		return v.PGSCost
+	}
+	return 0
 }
 
 // startPlan makes the jobs of a plan whose Start was given. An item already
@@ -665,7 +690,7 @@ func (s *Server) handleStartPlan(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "could not read the plan")
 				return
 			}
-			limit = math.Ceil(v.Projected*planLimitPad*100) / 100
+			limit = math.Ceil((v.Projected+pgsExtra(v, body.ReadPGS))*planLimitPad*100) / 100
 			limit = max(limit, 0.01)
 		}
 		opts.Limit = limit
@@ -722,3 +747,7 @@ func (s *Server) planRows(ctx context.Context) []planViewOut {
 	slices.SortFunc(out, func(a, b planViewOut) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 	return out
 }
+
+// planReadWait is the pause (times the attempt) before a failed reference read
+// is tried again.
+var planReadWait = 5 * time.Second
