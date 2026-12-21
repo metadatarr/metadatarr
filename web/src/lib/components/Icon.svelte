@@ -22,6 +22,11 @@
 		filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
 		image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
 		ai: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+		undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a5 5 0 0 1 0 10h-3"/>',
+		redo: '<path d="M16 5l4 4-4 4"/><path d="M20 9H10a5 5 0 0 0 0 10h3"/>',
+		play: '<path d="M7 5l12 7-12 7z"/>',
+		minus: '<path d="M5 12h14"/>',
+		full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
 		back: '<path d="M15 5l-7 7 7 7"/>'
 	};
 	export type IconName = keyof typeof paths;

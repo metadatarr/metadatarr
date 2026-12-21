@@ -7,7 +7,7 @@
 
 	// A page inside the frame: the top bar (title, actions) over the content,
 	// which scrolls on its own and returns to its place on Back.
-	let { title, sub = '', back, listed, wide = false, flush = false, ontitle, header, meta, actions, side, bar, panel, foot, children }: {
+	let { title, sub = '', back, listed, wide = false, flush = false, ontitle, header, meta, actions, side, bar, panel, foot, dock, children }: {
 		title: string;
 		sub?: string;
 		back?: { href: string; label: string }; // the parent page
@@ -20,6 +20,7 @@
 		bar?: Snippet; // stays above it
 		panel?: Snippet; // stays right of it
 		foot?: Snippet; // stays under it
+		dock?: Snippet; // stays under all of them
 		meta?: Snippet; // beside the title, e.g. a status
 		actions?: Snippet;
 		children: Snippet;
@@ -77,9 +78,9 @@
 		{#if actions}<div class="flex flex-wrap items-center gap-2 md:ml-auto">{@render actions()}</div>{/if}
 	{/if}
 </header>
-<div class="relative flex min-h-0 flex-1">
+<div class="relative flex min-h-0 flex-1 max-md:flex-col">
 	{@render side?.()}
-	<div class="flex min-w-0 flex-1 flex-col">
+	<div class="flex min-h-0 min-w-0 flex-1 flex-col">
 		{@render bar?.()}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div bind:this={box} data-scroll class="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto" onwheel={forget} ontouchmove={forget} onkeydown={forget} onpointerdown={forget}>
@@ -91,6 +92,7 @@
 	</div>
 	{@render panel?.()}
 </div>
+{@render dock?.()}
 
 <style>
 	/* The padding above is the gap: a page's first block keeps no margin of its own. */
