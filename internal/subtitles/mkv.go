@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Reading the text subtitle tracks embedded in a Matroska file (#110): with
@@ -628,6 +629,7 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 		wg       sync.WaitGroup
 		sem      = make(chan struct{}, 8)
 		clusters = map[int64]bool{}
+		hint     atomic.Int64 // the size of a Cluster's header, once seen
 	)
 	cues := []Cue{}
 	add := func(c []Cue, err error) {
@@ -652,7 +654,7 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			add(readIndexed(r, seg, t, s.timescale, e.time, e.cluster, e.rel, e.dur))
+			add(readIndexed(r, &hint, seg, t, s.timescale, e.time, e.cluster, e.rel, e.dur))
 		}()
 	}
 	wg.Wait()
@@ -674,7 +676,7 @@ func cmpErr(errs ...error) error {
 	return nil
 }
 
-func readIndexed(r io.ReaderAt, seg int64, t mkvTrack, timescale, time, cluster, rel, dur int64) ([]Cue, error) {
+func readIndexed(r io.ReaderAt, hint *atomic.Int64, seg int64, t mkvTrack, timescale, time, cluster, rel, dur int64) ([]Cue, error) {
 	if rel < 0 {
 		id, data, err := elementAt(r, seg+cluster)
 		if err != nil || id != idCluster {
@@ -688,14 +690,70 @@ func readIndexed(r io.ReaderAt, seg int64, t mkvTrack, timescale, time, cluster,
 		return s.cues[t.number], nil
 	}
 	// CueRelativePosition counts from the Cluster's data, after its header.
+	// A reader of exact ranges (Plex) skips the header read: the block is
+	// fetched where the last header size says it is, and checked (#243).
+	rr, exact := r.(RangeReader)
+	if h := hint.Load(); exact && h > 0 {
+		if cues, ok := readBlockGuess(rr, seg+cluster+h+rel, t, timescale, time, dur); ok {
+			return cues, nil
+		}
+	}
 	cid, _, n, err := headerAt(r, seg+cluster)
 	if err != nil || cid != idCluster {
 		return nil, cmpErr(err, errors.New("mkv: Cue doesn't point at a Cluster"))
 	}
+	hint.Store(int64(n))
 	id, data, err := elementAt(r, seg+cluster+int64(n)+rel)
 	if err != nil {
 		return nil, err
 	}
+	return blockCues(id, data, t, timescale, time, dur)
+}
+
+// RangeReader is an io.ReaderAt that also reads exactly the bytes asked for,
+// with no read-ahead: one small request for one small block.
+type RangeReader interface {
+	ReadRangeAt(p []byte, off int64) (int, error)
+}
+
+// blockWindow is what the first read of a block fetches: most subtitle
+// blocks are far smaller.
+const blockWindow = 512
+
+// readBlockGuess reads the block expected at off in one request. ok is false
+// when what is there is not a block of the track (the guess of the cluster
+// header size was wrong): the caller then reads the header.
+func readBlockGuess(r RangeReader, off int64, t mkvTrack, timescale, time, dur int64) ([]Cue, bool) {
+	win := make([]byte, blockWindow)
+	m, err := r.ReadRangeAt(win, off)
+	if m == 0 || (err != nil && !errors.Is(err, io.EOF)) {
+		return nil, false
+	}
+	win = win[:m]
+	br := bytes.NewReader(win)
+	id, size, err := header(br)
+	if err != nil || (id != idSimpleBlock && id != idBlockGroup) || size <= 0 || size > 1<<20 {
+		return nil, false
+	}
+	hdr := m - br.Len()
+	data := win[hdr:]
+	if int64(len(data)) >= size {
+		data = data[:size]
+	} else {
+		data = make([]byte, size)
+		if n, err := r.ReadRangeAt(data, off+int64(hdr)); err != nil && !errors.Is(err, io.EOF) || int64(n) != size {
+			return nil, false
+		}
+	}
+	cues, err := blockCues(id, data, t, timescale, time, dur)
+	if err != nil || len(cues) == 0 {
+		return nil, false
+	}
+	return cues, true
+}
+
+// blockCues turns the data of one SimpleBlock or BlockGroup into the track's cues.
+func blockCues(id int64, data []byte, t mkvTrack, timescale, time, dur int64) ([]Cue, error) {
 	s := newScan(nil, nil)
 	s.timescale, s.tracks = timescale, []mkvTrack{t}
 	switch id {
