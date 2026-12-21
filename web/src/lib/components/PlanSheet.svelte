@@ -125,7 +125,7 @@
 		{#if planError}
 			<p class="mt-3 text-sm text-danger" role="alert">{planError}</p>
 		{:else if planId}
-			<TranslatePlan {planId} onclose={close} onstarted={(id) => { dialog?.close(); if (id) goto(`/jobs/batch/${id}`); else onclose(); }} />
+			<TranslatePlan {planId} onclose={close} onreprice={() => { planId = ''; planError = null; }} onstarted={(id) => { dialog?.close(); if (id) goto(`/jobs/batch/${id}`); else onclose(); }} />
 		{:else}
 			<p class="mt-3 text-sm text-muted">Opening the plan…</p>
 		{/if}
