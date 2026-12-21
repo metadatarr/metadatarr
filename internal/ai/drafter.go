@@ -87,6 +87,7 @@ type ConfigFunc func(ctx context.Context) (Config, error)
 // Service lists models and drafts text, with SQLite caches for both.
 type Service struct {
 	db        *sql.DB
+	presetsMu sync.Mutex // EnsurePresets: two first calls at once would make the presets twice
 	config    ConfigFunc
 	NewClient func(baseURL string, apiKey secret.String) *Client
 	// ModelsMaxAge is how long the model list stays cached.

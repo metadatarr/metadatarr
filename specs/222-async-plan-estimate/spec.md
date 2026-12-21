@@ -20,7 +20,7 @@ The plan becomes the first step of the AI translation job ("Plan", already a
 box on the job's page), run by the server:
 
 1. Opening the plan creates it on the server, which prices its items in the
-   background, 4 at a time. The dialog only shows the progress.
+   background, 2 at a time. The dialog only shows the progress.
 2. What pricing reads from Plex (the reference's cues, per item, language and
    track) is kept in SQLite. Pricing again (another preset, a new plan with the
    same episodes, Start) uses it and does not read Plex again.
@@ -71,7 +71,7 @@ progress bar full width. Jobs shows the plan as a card.
   "lang"}]}` creates a plan (id = the job's `batch` id) and returns it at once
   (202). If an open plan holds exactly the same items and language, that plan
   is returned instead (US2).
-- **FR-002** The server prices the plan's items in the background, 4 at a time,
+- **FR-002** The server prices the plan's items in the background, 2 at a time,
   one plan at a time (others wait, in order), with the same rules as
   today's `GET …/subtitles/translate` (preset per show or film, PGS items
   offered for reading, skipped items with their reason). Pricing is free (no

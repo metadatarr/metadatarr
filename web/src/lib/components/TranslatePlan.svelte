@@ -10,9 +10,10 @@
 	// and by the plan's job page.
 	loadChecksMin();
 
-	let { planId, onclose, onstarted, onerror }: {
+	let { planId, onclose, onstarted, onerror, onreprice }: {
 		planId: string;
 		onclose?: () => void; // the sheet's "Close": the plan stays
+		onreprice?: () => void; // "Price again": the plan was discarded, the sheet makes a new one
 		onstarted: (id: string) => void; // the server made the jobs
 		onerror?: (m: string) => void;
 	} = $props();
@@ -99,11 +100,18 @@
 			error = (e as Error).message;
 		}
 	}
-	async function discard() {
+	// The plan line (#243): shown when the plan was made a while ago, so reopening it says so.
+	const reopened = $derived(!!plan && (pricing || Date.now() - new Date(plan.created_at).getTime() >= 60000));
+	const madeAt = (at: string) => {
+		const d = new Date(at);
+		const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+		return d.toDateString() === new Date().toDateString() ? `today at ${t}` : `${d.toLocaleDateString()} at ${t}`;
+	};
+	async function discard(then?: () => void) {
 		busy = true;
 		try {
 			await api('DELETE', `/api/subtitles/translate/plans/${planId}`);
-			(onclose ?? (() => onstarted('')))();
+			(then ?? onclose ?? (() => onstarted('')))();
 		} catch (e) {
 			error = (e as Error).message;
 			busy = false;
@@ -116,6 +124,15 @@
 {:else if !plan}
 	<p class="mt-4 text-sm text-muted">Opening the plan…</p>
 {:else}
+	{#if reopened}
+		<div class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border-2 border-line bg-sun/40 p-3 text-sm" data-testid="plan-line">
+			<span class="min-w-0 flex-1">🕒 <b>Plan made {pricing ? ago(plan.created_at) : madeAt(plan.created_at)}</b>{#if !pricing}, {ago(plan.created_at)}{/if}
+				{#if pricing} · pricing {plan.priced} / {plan.items}…{:else if plan.skipped.length} · {plan.skipped.length} left out{/if}</span>
+			{#if onreprice && !pricing && plan.skipped.length && plan.state === 'priced'}
+				<button type="button" class="btn-sticker bg-card px-3 py-1 text-ink" disabled={busy} onclick={() => discard(onreprice)}>Price again</button>
+			{/if}
+		</div>
+	{/if}
 	<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
 		{#if !reviewAll}Goes to Plex on its own when the translation <b>passes the AI checks</b> (an AI checks score of {checksMin.value} or more: its sync and the AI's confidence that it says what the reference says).
 			The others wait in Review, flagged lines first.
@@ -191,11 +208,16 @@
 	{#if error}<p class="mt-3 text-sm text-danger" role="alert">{error}</p>{/if}
 
 	<div class="mt-4 flex flex-wrap items-center justify-end gap-2">
-		<button type="button" class="mr-auto text-sm underline" disabled={busy || plan.state === 'starting'} onclick={discard}>Discard plan</button>
+		<button type="button" class="btn-sticker mr-auto bg-danger px-3 py-1.5 text-paper" disabled={busy || plan.state === 'starting'} onclick={() => discard()}>Discard plan</button>
 		{#if onclose}<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={onclose}>Close</button>{/if}
 		<button type="button" class="btn-sticker px-4 py-1.5 font-semibold" disabled={busy || waiting || plan.state === 'starting' || (!pricing && count === 0)} onclick={start}>
 			{#if pricing}Start when priced · up to {usd(limit)}{:else}Start · {count} {unit}{count === 1 ? '' : 's'}{/if}</button>
 	</div>
+	{#if pricing}
+		<p class="mt-3 text-xs text-muted">Discard stops the pricing and deletes the plan. Close keeps it running in the background.</p>
+	{:else if onreprice && plan.skipped.length}
+		<p class="mt-3 text-xs text-muted">Price again = discard this plan and read the files again. Discard = delete it, nothing is started.</p>
+	{/if}
 	{#if !reviewAll}
 		<p class="mt-3 text-xs text-muted">Start is your confirmation for the {lang} translations written without a review. Each one can be kept or deleted later from its {unit}.</p>
 	{:else}

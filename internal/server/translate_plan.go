@@ -24,12 +24,12 @@ import (
 
 // The AI translation plan kept on the server (#222, storyboard page 18). The
 // plan is the first step of the translation job: opening it creates it here, the
-// server prices its items in the background (4 at a time, the reference reads
+// server prices its items in the background (2 at a time, the reference reads
 // kept in SQLite), the page only shows the progress, and Start is one request
 // that makes the jobs. Pricing makes no AI request and writes nothing to Plex.
 
 const (
-	planWorkers   = 4
+	planWorkers   = 2
 	planReadTries = 3
 	planLimitPad  = 1.25 // "Start when priced" limit: the projected total + 25 %
 	maxPlanItems  = 5000
@@ -184,7 +184,7 @@ func (s *Server) priceItem(ctx context.Context, key, lang string, overrides map[
 		Chosen: ps.chosen, Steps: steps, Owner: ps.owner}}
 }
 
-// pricePlan prices the pending items of a plan, 4 at a time, then moves the
+// pricePlan prices the pending items of a plan, 2 at a time, then moves the
 // plan to priced, and on to starting when a Start was waiting for it.
 func (s *Server) pricePlan(ctx context.Context, p subtitles.Plan) {
 	items, err := s.subtitles.PlanItems(ctx, p.ID)
@@ -750,4 +750,4 @@ func (s *Server) planRows(ctx context.Context) []planViewOut {
 
 // planReadWait is the pause (times the attempt) before a failed reference read
 // is tried again.
-var planReadWait = 2 * time.Second
+var planReadWait = 5 * time.Second

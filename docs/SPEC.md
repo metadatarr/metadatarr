@@ -1075,7 +1075,7 @@ the source of an **AI translation** (#20).
   storyboard 18, `specs/222-async-plan-estimate/`): opening the sheet creates it
   (`POST /api/subtitles/translate/plans` `{"items": [{"rating_key", "lang"}]}`; the
   same selection reopens the open plan), and the server prices its items in the
-  background, 4 at a time, one plan at a time (free, no AI call, nothing written
+  background, 2 at a time, one plan at a time (free, no AI call, nothing written
   to Plex), so the sheet only shows the progress and can be closed or the page left.
   What pricing reads from Plex, the reference cues of an item and language, is kept
   in `ref_reads` (migration 0042; dropped when the reference stream changes, or

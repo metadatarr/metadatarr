@@ -250,3 +250,29 @@ func TestFinishPricingAtomic(t *testing.T) {
 		t.Error("a plan no longer pricing was moved again")
 	}
 }
+
+// Discarding a plan that is still pricing deletes it (#243), and the same items
+// then get a new plan: "Price again" discards, then creates.
+func TestTranslatePlanDiscardWhilePricingThenCreateAgain(t *testing.T) {
+	t.Parallel()
+	e := planEnv(t)
+	body := `{"items":[{"rating_key":"101","lang":"fr"},{"rating_key":"102","lang":"fr"}]}`
+	var first planViewOut
+	e.do(http.MethodPost, "/api/subtitles/translate/plans", body).decode(t, &first)
+	if r := e.do(http.MethodDelete, "/api/subtitles/translate/plans/"+first.ID, ""); r.Code != http.StatusNoContent {
+		t.Fatalf("discard = %d", r.Code)
+	}
+	if r := e.do(http.MethodGet, "/api/subtitles/translate/plans/"+first.ID, ""); r.Code != http.StatusNotFound {
+		t.Errorf("discarded plan = %d", r.Code)
+	}
+	var second planViewOut
+	if r := e.do(http.MethodPost, "/api/subtitles/translate/plans", body); r.Code != http.StatusAccepted {
+		t.Fatalf("create again = %d", r.Code)
+	} else {
+		r.decode(t, &second)
+	}
+	if second.ID == first.ID {
+		t.Errorf("same plan came back: %s", second.ID)
+	}
+	e.waitPlan(second.ID, subtitles.PlanPriced)
+}
