@@ -650,6 +650,12 @@ func ReadMKV(ctx context.Context, r io.ReaderAt, index int) ([]Cue, error) {
 		if ctx.Err() != nil {
 			break
 		}
+		// The first exact read learns the Cluster header's size before the
+		// others start, so they each cost one request.
+		if _, exact := r.(RangeReader); exact && e.rel >= 0 && hint.Load() == 0 {
+			add(readIndexed(r, &hint, seg, t, s.timescale, e.time, e.cluster, e.rel, e.dur))
+			continue
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
