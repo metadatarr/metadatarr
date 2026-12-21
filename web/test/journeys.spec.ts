@@ -1,5 +1,5 @@
 import { expect, test as base } from '@playwright/test';
-import type { BulkJob, ItemDetail, Library, ListItem, Scan } from '../src/lib/api';
+import type { AIJob, BulkJob, ItemDetail, Library, ListItem, Scan } from '../src/lib/api';
 
 // Only local assets go to the preview server. Each journey adds its own API
 // handlers after this one so unplanned requests (including writes) fail the test.
@@ -203,6 +203,52 @@ test('a failed scan poll keeps progress and recovers without another start', asy
 	await expect(page.getByRole('button', { name: 'Refresh status' })).toHaveCount(0);
 });
 
+test('Jobs: filter, open one beside the list, try the failed one again', async ({ page, isMobile }) => {
+	const at = (m: number) => `2026-01-02T10:0${m}:00Z`;
+	const job = (id: number, title: string, x: Partial<AIJob>): Partial<AIJob> => ({
+		id, title, rating_key: String(id), lang: 'fr', kind: 'subtitle_translation', mode: 'now', state: 'ready', step: 'ready', steps: { translate: { model: 'm/fast', reasoning: 'none' } },
+		estimate: 0.004, cost: 0.001, error: '', draft_id: `d${id}`, created_at: at(0), updated_at: at(id), step_done: 0, step_total: 0, flags: null, corrections: null, log: [{ at: at(1), msg: 'translate: 9 requests' }], ...x
+	});
+	const jobs = [
+		job(1, 'Alpha', { state: 'running', step: 'translate', step_done: 3, step_total: 9 }), job(2, 'Beta', { outcome: 'in_review' }),
+		job(3, 'Gamma', { state: 'failed', step: 'translate', error: 'the balance is too low', draft_id: '' }), job(4, 'Delta', { outcome: 'uploaded', written_by: 'ai_checks', ai_score: 91 })
+	];
+	const retried: unknown[] = [];
+	await page.route('/api/jobs', (r) => r.fulfill({ json: { jobs, others: [], plans: [], running: 1, spent_month: 0.5, balance: 7.5 } }));
+	await page.route('/api/jobs/3', (r) => r.fulfill({ json: { job: jobs[2], requests: [], batches: [], prefix: '' } }));
+	await page.route('/api/subtitles/check', (r) => r.fulfill({ json: { checks_min: 85 } }));
+	await page.route('/api/jobs/3/retry', (r) => {
+		retried.push(r.request().method());
+		return r.fulfill({ json: { job: jobs[2] } });
+	});
+	await page.goto('/jobs');
+	const rows = page.locator('[data-scroll]').getByRole('listitem');
+	await expect(rows).toHaveCount(4);
+	await expect(rows.filter({ hasText: 'Alpha' })).toContainText('Translating 3/9');
+	await expect(rows.filter({ hasText: 'Beta' })).toContainText('Waiting for you');
+	await expect(rows.filter({ hasText: 'Delta' })).toContainText('In Plex');
+	if (isMobile) await page.getByRole('button', { name: /^State/ }).click();
+	else await page.setViewportSize({ width: 1440, height: 900 });
+	await page.getByRole('checkbox', { name: /^Failed/ }).check();
+	await expect(rows).toHaveCount(1);
+	await expect(page).toHaveURL(/state=failed/);
+	if (isMobile) await page.keyboard.press('Escape');
+	await page.getByRole('link', { name: 'Gamma' }).click();
+	await expect(page).toHaveURL(isMobile ? /\/jobs\/3$/ : /job=3/);
+	await expect(page.getByText('The balance is too low').filter({ visible: true }).last()).toBeVisible();
+	await expect(page.getByRole('list', { name: 'Steps' }).getByRole('listitem').filter({ hasText: 'Translate' })).toContainText('It stopped here');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+	expect(retried).toEqual([]);
+	await (isMobile ? page : page.getByRole('complementary', { name: 'Details' })).getByRole('button', { name: 'Try again' }).click();
+	await expect.poll(() => retried).toEqual(['POST']);
+	if (isMobile) return;
+	await page.goto('/jobs?state=');
+	await page.getByRole('button', { name: 'Clear finished' }).click();
+	await expect(rows).toHaveCount(2);
+	await page.getByRole('button', { name: 'Show them' }).click();
+	await expect(rows).toHaveCount(4);
+});
+
 test('a long list keeps its place on Back, inside the frame', async ({ page }) => {
 	const library: Library = { key: '7', title: 'Family films', type: 'movie', language: 'en', target_language: '', effective_language: 'en', scanned_at: '2026-01-02T00:00:00Z', counts: { movie: 60 } };
 	await page.route('/api/status', (r) => r.fulfill({ json: {
@@ -312,8 +358,8 @@ test.describe('the Library', () => {
 		await ask.getByRole('radio', { name: /Write good ones to Plex for me/ }).check();
 		expect(sent).toEqual([]);
 		await ask.getByRole('button', { name: 'Find 3 subtitles' }).click();
-		await expect(page).toHaveURL(/\/subtitles\/batch/);
-		await expect(page.getByText('Preparing 0 / 0')).toBeVisible();
+		await expect(page).toHaveURL(/\/jobs\/find/);
+		await expect(page.getByText('Searching 0/0')).toBeVisible();
 		expect(sent).toEqual([{ keys: expect.arrayContaining(['1', '3', '12']), source: 'plex', mode: 'ai_checks', ai_fix: true }]);
 	});
 

@@ -69,7 +69,7 @@ Subtitles:
 ## Getting subtitles (6)
 
 - [x] Find subtitles: source (Plex or OpenSubtitles.com), review or write good matches from the minimum score, quota left
-- [ ] 8 · Find subtitles run: state per item, results found and tried, try this one, search by hand, resume, retry skipped, stop, clear
+- [x] 8 · Find subtitles run: state per item, results found and tried, try this one, search by hand, resume, retry skipped, stop, clear
 - [x] Translation plan: preset per show, price per item, price again, spending limit, start when priced, write or review, discard
 - [x] From the audio (one item): track, preset, limit, send every one to Review
 - [x] Search by hand: automatic or typed (title, season, episode), candidates with match hints, try this one
@@ -88,9 +88,9 @@ Subtitles:
 
 ## Jobs (8)
 
-- [ ] Kinds and states as filters, spend of the month, balance; select failed jobs and retry
-- [ ] Translation job: steps, cost, requests and batches, provider delay, corrections, log, cancel, retry, open draft
-- [ ] Translation group: steps, presets, items, priced plan; AI check job: score per item, find a better file, stop, clear
+- [x] Kinds and states as filters, spend of the month, balance; select failed jobs and retry
+- [x] Translation job: steps, cost, requests and batches, provider delay, corrections, log, cancel, retry, open draft
+- [x] Translation group: steps, presets, items, priced plan; AI check job: score per item, find a better file, stop, clear
 
 ## Settings (8)
 

@@ -38,7 +38,7 @@ type BatchItem struct {
 	Lang      string `json:"lang"`
 	Status    string `json:"status"`
 	Reason    string `json:"reason"`
-	DraftID   string `json:"draft_id"`
+	DraftID   string `json:"draft_id"` // "" once rejected
 	Release   string `json:"release"`
 	Score     int    `json:"score"`
 	Tried     int    `json:"tried"`
@@ -132,7 +132,7 @@ func (s *Store) GetBatch(ctx context.Context) (Batch, error) {
 	} else if err != nil {
 		return b, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT b.rating_key, b.lang, b.status, b.reason, b.draft_id, b.release, b.score, b.tried,
+	rows, err := s.db.QueryContext(ctx, `SELECT b.rating_key, b.lang, b.status, b.reason, COALESCE(d.id, ''), b.release, b.score, b.tried,
 			b.ai_score, b.ai_verdict, b.ai_reason, COALESCE(d.saved_at, ''), b.step, b.searched, json_array_length(b.results), i.type, i.title, i.year, COALESCE(gp.title, ''), i.season_index, i.episode_index
 		FROM subtitle_batch_items b
 		JOIN items i ON i.rating_key = b.rating_key

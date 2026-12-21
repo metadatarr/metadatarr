@@ -1081,7 +1081,7 @@ the source of an **AI translation** (#20).
   with its preset (changeable for this job: `PATCH …/plans/{id}` `{"preset":
   {"<show or film key>": id}}` prices the group again at once) and cost, the total,
   the projected total while pricing and the items skipped (e.g. no reference). The
-  plan stays until started or discarded (`DELETE`, or 7 days): on Jobs (step "Plan",
+  plan stays until started or discarded (`DELETE`, or 7 days): on Jobs ("Not started",
   "120 / 195 priced", *Running* then *Waiting for you*, cost "~$3.05") and on its job
   page `/jobs/batch/{id}`. **Start is one request** (`POST …/plans/{id}/start`
   `{"review_all", "read_pgs", "limit"}`): the server makes the jobs of the plan's
@@ -1104,7 +1104,7 @@ the source of an **AI translation** (#20).
   sent together: the worker groups the pending requests of every batch job
   by model into one OpenRouter batch per step. Each job ends as a studio
   draft, applied from the studio as usual, unless written as above.
-- **Find subtitles** (#38, #115, #136, `/subtitles/batch`): the "Find an
+- **Find subtitles** (#38, #115, #136, `/jobs/find`): the "Find an
   existing one" way of Get subtitles; it starts `POST /api/subtitles/batch` `{"keys":
   [...], "source": "plex", "mode": …}` (the API still takes `"opensubtitles"`). Rows with no subtitle, *Out of sync* or *Measure
   failed* are taken (the page is titled "Find subtitles"); the others are
@@ -1196,14 +1196,12 @@ the source of an **AI translation** (#20).
     already has a subtitle, Plex or OpenSubtitles unreachable;
   - when the download quota runs out the item stays pending and the job is
     *paused* until the account's reset time (else the next midnight UTC):
-    "Paused: quota resets at HH:MM", "Resume now" (`POST /api/subtitles/batch/resume`)
+    "Paused until HH:MM", "Try now" (`POST /api/subtitles/batch/resume`)
     retries at once. Progress is in SQLite (`subtitle_batch`,
     `subtitle_batch_items`, the downloads tried per item), so a restart resumes it;
-  - the run's list (`GET /api/subtitles/batch`, polled): poster, title,
-    release and source, sync %, the reason, and its state (*Written by AI
-    checks*, *Kept in Plex*, *Waiting in Review*, *Skipped*); a click on a row (or its title)
-    opens the item's subtitle studio on its draft, whose Back returns to the
-    list (Ctrl/⌘ or Shift: a new tab). Nothing is applied from this page. `DELETE /api/subtitles/batch` stops
+  - its page (`GET /api/subtitles/batch`, polled) is a job (see "Jobs"): each item
+    with its sync, why, its results and its state (*In Plex*, *Waiting for you*,
+    *No file found*, *Rejected*). Nothing is applied from this page. `DELETE /api/subtitles/batch` stops
     the job and clears the list (the drafts stay).
 - **Plex sync** (#114, reads; #69 starts the analysis): once Plex has run its voice-activity
   analysis (`hasVoiceActivity` on the Media), it marks the tracks it can
@@ -1393,40 +1391,45 @@ the source of an **AI translation** (#20).
 
 ### Jobs (#40)
 
-A page in the nav bar, **Jobs** (`/jobs`), with a badge counting the
-running jobs (`running` of `GET /api/status`, see Navigation).
-**One row per job, never per file** (#157, storyboard 10d–10e): a job is one
-of four kinds, each with its own steps, shown as boxes on its page and listed
-by the plan sheet that starts it: a **metadata batch** (Prepare, reads only ·
-Your review: tick rows · Write to Plex; `/review/batch`), an **✦ AI translation**
-(Plan · Read the picture subtitles' text when needed · Translate · ✦ AI
-checks · Write: 85 or more to Plex, the rest to Review), **Find subtitles**
-(Search · Download & re-time · ✦ Check & fix · score · Write / Review;
-`/subtitles/batch`) and the **✦ AI check** (Measure sync · ✦ AI reads the
-lines · Final score; no write to Plex). Filters: kind, and state *Running*,
-*Waiting for you* (a draft in review, a metadata batch to tick), *Done*,
-*Failed*; columns job, kind, items, step, progress, state, cost. The
-translations one plan starts share a `batch` id (`POST …/subtitles/translate`
-`"batch"`, up to 64 letters, digits and dashes; `ai_jobs.batch`, migration
-0035): they are one row, whose page `/jobs/batch/{batch}` shows the steps and
-one line per item (its translation #, AI checks score, then: to Plex or to
-Review). A translation started from an item page is a batch of 1 (its own
-page `/jobs/{id}`). The list gives each finished translation its AI checks
-score (`checks_score`). Find subtitles and the metadata batch say how many
-items they hold (`items`) and whether something waits for you (`waiting`).
+**Jobs** (`/jobs`, #257, storyboard 22i, 22p) is one table of everything done in
+the background, one row per job, never per file (#157): *What* (its name and
+kind), its *State* in words ("Translating 3/9", "Waiting for you", "In Plex",
+"Balance too low"), *What you can do* ("Check it", "Try again", "Start it…") and
+*When*. State (*Running*, *Waiting for you*, *Done*, *Failed*) and kind (*AI
+translation*, *Find subtitles*, *AI check*, *Many items at once*, *From the
+audio*, *Import*, *Translation test*) are filters with counts. A row opens the
+job beside the list (`?job=`), on a phone on its page; a batch of many items
+opens in Review, an import in its dialog. "Try the N failed again" retries the
+failed ones listed (`POST /api/jobs/retry`, below). "Clear finished" hides what
+is done or failed by then, in this browser; nothing is deleted and "Show them"
+brings it back.
 
-- **OpenRouter calls (#199, storyboard 16).** Both translation job pages have
-  an *OpenRouter calls* panel under the steps: started at, elapsed, last
+A job (`/jobs/{view}`: `{id}` a translation, `batch/{batch}` several or their
+plan, `find`, `check`; `/subtitles/batch` redirects) shows its name, its state,
+the button for what it waits for, then its **steps** in plain words with what
+each cost, the estimate and the spend, its items with their state, and the log.
+The page of a translation adds its requests to OpenRouter and everything it did:
+names and tone, lines corrected, lines still doubtful, each request with its
+tokens, message and answer. "Cancel job…" asks first. **Find subtitles** gives
+each item its results on a click (what was tried, why, "Use this one" opens it
+in the editor), and for one without a file "Translate it…" and "Search by
+hand…". The **AI check** gives each score, with "Get another…" under the
+minimum. The translations one plan starts share a `batch` id (`POST
+…/subtitles/translate` `"batch"`, up to 64 letters, digits and dashes;
+`ai_jobs.batch`, migration 0035) and are one row. The list gives each finished
+translation its AI checks score (`checks_score`). Find subtitles and the batch
+of many items say how many items they hold (`items`) and whether something waits
+for you (`waiting`).
+
+- **OpenRouter calls (#199, storyboard 16).** The page of one or
+  several translations has *Requests to OpenRouter*: started at, elapsed, last
   answer; counts of requests *waiting* (not sent), *sending now* (sent
   directly, held in the worker's memory), *in a batch*, *answered*, *failed*
-  (and how many were retried); one row per step (prepare, translate, review,
-  escalate: model, direct or Batch API, reused bible, off in the preset, time)
-  and one per OpenRouter batch (provider, answered of total, sent at, age, last
-  checked, expiry). A batch with no new answer for 30 min (`ai.SlowAfter`) is
-  *slow*: an amber "Waiting on <provider> for 1 h 04 min" with its expiry, and
-  the Translate box says "waiting on <provider>". The Jobs list adds one line
-  per AI row (what is out and where, the slow warning, or totals and duration
-  once done). It reads SQLite only: the worker's once-a-minute
+  (and how many were tried again); one row per step (model, at once or in a
+  batch, time) and one per OpenRouter batch (provider, answered of total, sent
+  at, age). A batch with no new answer for 30 min (`ai.SlowAfter`) is
+  *slow*: an amber note says for how long and until when OpenRouter waits, and
+  the step and the row of the list say "Waiting for <provider> for 1 h 04 min". It reads SQLite only: the worker's once-a-minute
   `GET /batches/{id}` also stores `request_counts`, `expires_at`, when it
   checked and when the answered count last grew (`ai_batches.checked_at`,
   `progress_at`, `done_requests`, `failed_requests`, `expires_at`, migration
@@ -1494,43 +1497,24 @@ checks.
   the step it failed.
 - **List** (`GET /api/jobs?state=running|ready|in_review|uploaded|failed|cancelled` →
   `{"jobs", "running", "spent_month", "balance"}`, the balance from
-  OpenRouter's `GET /credits`, `null` when unknown): number, item, language,
-  mode, step (and its requests done) or outcome ("● uploaded · AI checks 96",
-  "● uploaded · by you", "◐ in review", "— draft discarded"), cost, last
-  update, "Review" (in review) or "Open in studio" (uploaded). Filters: All,
-  Running, In review, Uploaded, Failed, Cancelled. A click on a row opens its
-  details (Ctrl/⌘ or Shift: a new tab). `"others"` (#59) lists the other
+  OpenRouter's `GET /credits`, `null` when unknown): the page filters by itself. `"others"` (#59) lists the other
   background work as rows of the same table, filtered by the same states:
   the Find subtitles batch (*running* while searching or paused on the
   download quota, with when it resumes; *ready* when done, with its drafts to
   apply and skips) and the batch action (*running* while preparing or
   applying; *ready* while waiting for a review or done), each opening its own
-  page (`/subtitles/batch`, `/review/batch`); a *ready* one is listed under In review. The badge and `"running"` count them
+  page (`/jobs/find`, `/review/batch`). The badge and `"running"` count them
   too; they need no AI key.
-  **Retry several** (#150, storyboard 07): a failed job has a checkbox (no
-  other row does), the header box selects every failed job listed, and a bar
-  at the bottom shows how many are selected, the OpenRouter balance, Clear and
-  "Retry N jobs" (`POST /api/jobs/retry` `{"ids"}`, 1 to 500 →
-  `{"retried", "skipped"}`). Each is retried as on its page; one no longer
-  failed is skipped, and the banner after it names the skipped ones.
+  **Retry several** (#150): `POST /api/jobs/retry` `{"ids"}`, 1 to 500 →
+  `{"retried", "skipped"}`. Each is retried as on its page; one no longer
+  failed is skipped.
 - **Detail** (`/jobs/{id}`, `GET /api/jobs/{id}` → `{"job", "requests",
-  "batches", "prefix"}`): the steps as a timeline (prepare reused, checks'
-  flag count, escalate "nothing to do"), ending, for a translation, on **in
-  review** then **uploaded** (storyboard 05a/05b): written by the AI checks it
-  skips in review ("skipped: AI checks 98 ≥ 85"); otherwise in review waits for
-  you (with the AI checks score against the minimum when `auto_write` held it
-  back) and turns "checked by you" once you validate it. The job adds
+  "batches", "prefix"}`): the job adds
   `"auto_write"`, `"checks_score"`, `"checks_min"` and `"held"` (the log line
-  saying why it waits). While in review, **Check it**
-  opens its result in Review; once uploaded
-  the page links to the studio. A lab run ends on "ready" (sample translated).
-  Then the cost (estimate, spent, at the
-  listed prices, share of input tokens served from the cache, reasoning
-  tokens), then per step its model and reasoning and every request (cues,
-  try, state, batch and provider, tokens, listed and actual cost, prompt and
-  raw answer), the bible, the checks' findings, the review's and escalate's
-  corrections (before, after, why), the shared prefix, the batches and a
-  timestamped log. `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry`.
+  saying why it waits). Its last step is *Write to Plex*: written by itself with
+  its score, by you, rejected, or waiting for you with the score against the
+  minimum. A lab run has no such step.
+  `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry`.
 
 ### Translation lab (#42)
 

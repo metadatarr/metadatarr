@@ -67,17 +67,19 @@
 		if (!reference || !own.length) return void (fits = null);
 		fits = await api<SubtitleScores>('GET', `${base}/scores?lang=${lang}&reference=${reference.id}`).catch(() => null);
 	}
-	// Old links: ?draft= opens the editor, ?find=hand the results, ?try= uses one of them.
+	// From a job: ?get= opens the dialog on a way, ?find=hand the search, ?try= uses a result. ?draft= is an old link to the editor.
 	$effect(() => {
 		const q = new URLSearchParams(location.search);
 		untrack(() => {
-			const draft = q.get('draft'), chosen = q.get('try');
+			const draft = q.get('draft'), chosen = q.get('try'), way = q.get('get');
 			if (draft) return void replace(editorHref(key, lang, draft));
-			if (q.get('find') || chosen) {
+			if (q.get('find') || chosen || way) {
 				q.delete('find');
 				q.delete('try');
+				q.delete('get');
 				replaceState(`?${q}`, page.state);
 				if (chosen) edit({ candidate: chosen }, 'Reading the file…');
+				else if (way) return void load().then(() => (getting = { way: way as Way }));
 				else searching = true;
 			}
 			load();
@@ -192,7 +194,7 @@
 		const has = !!main || embedded;
 		const work = sub?.row.work;
 		if (sub?.state === 'review' && work?.draft_id) return { title: `A ${name} subtitle waits for you`, why: 'Check it, then write it to Plex.', act: { label: 'Check it', href: `/review?draft=${encodeURIComponent(work.draft_id)}` } };
-		if (sub?.state === 'progress') return { title: `A ${name} subtitle is on its way`, why: 'You can leave this page.', act: { label: 'See the job', href: work?.job_id ? `/jobs/${work.job_id}` : '/subtitles/batch' } };
+		if (sub?.state === 'progress') return { title: `A ${name} subtitle is on its way`, why: 'You can leave this page.', act: { label: 'See the job', href: work?.job_id ? `/jobs/${work.job_id}` : '/jobs/find' } };
 		if (!has && !usable.length) return { title: `There is no ${name} subtitle`, why: 'And no other one to line it up with or to translate. AI can make one from the audio, or you can pick a file.', act: get('Get one…') };
 		if (!has) return { title: tracks.some(isOwn) ? `Only the signs and foreign lines are in ${name}` : `There is no ${name} subtitle`, why: `We can find one, translate the ${other} one, or make it from the audio.`, act: get('Get one…') };
 		if (!main || (embedded && poor(main))) return { title: `${name} is part of the video file`, why: `So it is in sync.${main ? ` The other ${name} track is not: you can delete it.` : ''}` };

@@ -157,7 +157,7 @@ func TestJobNow(t *testing.T) {
 	in := film()
 	in.Work.ReferenceID = 12
 	j3, _ := e.svc.CreateJob(ctx, ai.NewJob{Mode: ai.ModeNow, Input: in})
-	if j3.Step != ai.StepTranslate || !strings.Contains(j3.Log[len(j3.Log)-1].Msg, "reused the bible") {
+	if j3.Step != ai.StepTranslate || !strings.Contains(j3.Log[len(j3.Log)-1].Msg, "names and tone known") {
 		t.Errorf("bible not reused: %s %v", j3.Step, j3.Log)
 	}
 }

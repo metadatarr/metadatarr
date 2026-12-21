@@ -523,7 +523,7 @@ export type AIJob = {
 	state: 'running' | 'ready' | 'failed' | 'cancelled';
 	step: AIStep | 'listen' | 'correct' | 'ready';
 	title: string;
-	steps: Partial<Record<AIStep | 'listen' | 'correct', { model: string; reasoning: string; scope?: string }>>;
+	steps: Partial<Record<AIStep | 'listen' | 'correct', AIStepConfig>>;
 	estimate: number;
 	cost: number; // spent: reported, or the batch's cost shared out
 	est_cost: number; // the same requests at the listed prices

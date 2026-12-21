@@ -9,7 +9,7 @@
 	import Screen from '#lib/components/Screen.svelte';
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import { frame, refreshStatus } from '#lib/frame.svelte.ts';
-	import { jobKinds, jobRows, type JobRow, type JobState } from '#lib/jobs.ts';
+	import { jobRows, kindName, type JobRow } from '#lib/jobs.ts';
 	import { addedOf, applyFilters, misses, problemsOf, sortRows, toRows, viewHref, views, type Filters, type Tone } from '#lib/library.ts';
 	import { Scans } from '#lib/scans.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -29,13 +29,10 @@
 	let jobs = $state.raw<JobRow[]>([]);
 	$effect(() => {
 		if (!frame.status) return;
-		api<AIJobList>('GET', '/api/jobs').then((r) => (jobs = jobRows(r).filter((j) => !j.lab)), () => {}); // the Jobs page tells why
+		api<AIJobList>('GET', '/api/jobs').then((r) => (jobs = jobRows(r).filter((j) => j.kind !== 'lab')), () => {}); // the Jobs page tells why
 	});
 	const running = $derived(jobs.filter((j) => j.state === 'running'));
-	const latest = $derived(jobs.filter((j) => j.state !== 'running' && !j.estimated).slice(0, 5));
-	const kindOf = (j: JobRow) => jobKinds.find((k) => k.key === j.kind)!.label.replace('✦ ', '');
-	const chip = (j: JobRow): { tone: Tone; label: string } =>
-		j.state === 'waiting' ? { tone: 'wait', label: 'Review' } : j.label === 'Uploaded' ? { tone: 'ok', label: 'In Plex' } : { tone: ({ done: 'neutral', failed: 'danger' } as Record<JobState, Tone>)[j.state], label: j.label };
+	const latest = $derived(jobs.filter((j) => j.state !== 'running' && !j.key.startsWith('plan:')).slice(0, 5));
 
 	// ---- What to do next
 	const kept = (view: string, filters: Filters = {}) => applyFilters(catalog.entries, { ...views.find((v) => v.id === view)!.filters, ...filters }, '');
@@ -163,9 +160,9 @@
 						{/if}
 						{#each running.slice(0, 4) as j (j.key)}
 							<li class="py-3">
-								<a href={j.href} class="flex justify-between gap-3 hover:underline"><b class="truncate font-semibold">{kindOf(j)} · {j.title}</b></a>
+								<a href={j.href} class="flex justify-between gap-3 hover:underline"><b class="truncate font-semibold">{kindName(j.kind)} · {j.title}</b></a>
 								{@render bar(j.share)}
-								<span class="mt-1 block text-sm text-muted">{[j.step, j.progress].filter(Boolean).join(' · ')}</span>
+								<span class="mt-1 block text-sm text-muted">{j.label}</span>
 							</li>
 						{/each}
 						{#if running.length > 4}<li class="py-3"><a href="/jobs?state=running" class="text-link hover:underline">{running.length - 4} more</a></li>{/if}
@@ -177,7 +174,7 @@
 					<h2 id="latest" class="border-b border-line px-4 py-2.5 text-lg">Latest activity</h2>
 					<ul class="divide-y divide-line px-4">
 						{#each latest as j (j.key)}
-							<li class="flex items-center gap-2.5 py-2.5"><StatusChip {...chip(j)} /><a href={j.href} class="min-w-0 flex-1 truncate hover:underline" title="{kindOf(j)} · {j.title}">{j.kind === 'translate' ? '' : `${kindOf(j)} · `}{j.title}</a><span class="shrink-0 text-xs text-muted">{ago(j.updated)}</span></li>
+							<li class="flex items-center gap-2.5 py-2.5"><StatusChip tone={j.tone} label={j.label} /><a href={j.href} class="min-w-0 flex-1 truncate hover:underline" title="{kindName(j.kind)} · {j.title}">{j.kind === 'translate' ? '' : `${kindName(j.kind)} · `}{j.title}</a><span class="shrink-0 text-xs text-muted">{ago(j.updated)}</span></li>
 						{/each}
 					</ul>
 				</section>

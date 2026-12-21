@@ -75,7 +75,7 @@ export const destinations = [
 export function destinationOf(path: string): string {
 	if (path === '/') return '/';
 	if (path.startsWith('/review')) return '/review';
-	if (['/jobs', '/subtitles/batch'].some((p) => path.startsWith(p))) return '/jobs';
+	if (path.startsWith('/jobs')) return '/jobs';
 	if (path.startsWith('/settings')) return '/settings';
 	return '/library';
 }
