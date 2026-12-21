@@ -1,6 +1,8 @@
 # Feature Specification: Subtitles generated from the audio
 
-**Issue**: #239 | **Created**: 2026-12-21 | **Status**: Draft, storyboard 19a–19f awaiting the maintainer's approval
+**Issue**: #239 | **Created**: 2026-12-21 | **Status**: Draft, storyboard 19a–19e awaiting the maintainer's approval
+
+**Decided by the maintainer (2026-12-21):** speech-to-text default = Whisper large v3 on OpenRouter; **one item at a time** (an action of the movie or episode page, never a list batch); an **LLM corrects the transcript with the work's context** (names, overview, cast) **before** it is translated.
 
 ## Why
 
@@ -40,33 +42,55 @@ Plex transcoded the 5 minutes in about 20 s (through Cloudflare), about 15×
 real time, as MP3 stereo at 188 kbit/s (~7 MB per 5 minutes). The whole test
 cost about $0.08.
 
-**Cost per item** with Whisper large v3 (listening) and the Balanced preset
-(translation, ~$0.004 for a 22-minute episode today):
+**Correcting with context** (same clip, Whisper large v3 output, DeepSeek V4.1
+Flash 1214, context = title, episode title, overview and the TMDB characters):
 
-| Item | Listen | Translate to the library language | Total |
-|---|---|---|---|
-| 22-minute episode | $0.010 | ~$0.004 | **~$0.014** |
-| 45-minute episode | $0.020 | ~$0.007 | **~$0.027** |
-| 2-hour film | $0.054 | ~$0.015 | **~$0.07** |
+| Pass | Result | Cost (5 min of audio) |
+|---|---|---|
+| Names: the capitalised words heard mid-sentence (27) and the characters, "which are misheard names?" | fixed the one misheard main character name (2 changes) | $0.00001 |
+| Every line, reasoning `none` | changed punctuation and spacing only, kept the wrong name | $0.0004 |
+| Every line, reasoning `low` | fixed the name everywhere, dropped the lines invented over crowd noise | $0.0039 (12.5k reasoning tokens, 142 s) |
+| Names given to Whisper as a `prompt` | name right, but lower agreement with the best model and charged 3× | $0.0078 |
 
-With Scribe v2 the listening part is 8× more (22-minute episode ~$0.08).
+A text-only LLM can't hear the audio, so it only fixes what context can fix:
+names, terms, obvious mishearings, and non-dialogue. Sending names first, and
+only the doubtful lines in full, keeps the step cheap.
+
+**Cost per item** with Whisper large v3 (listening), the Correct step (names
++ doubtful lines, an estimate until measured in the build) and the Balanced
+preset (translation, ~$0.004 for a 22-minute episode today):
+
+| Item | Listen | ✦ Correct | Translate | Total |
+|---|---|---|---|---|
+| 22-minute episode | $0.010 | ~$0.003 | ~$0.004 | **~$0.017** |
+| 45-minute episode | $0.020 | ~$0.006 | ~$0.007 | **~$0.033** |
+| 2-hour film | $0.054 | ~$0.015 | ~$0.015 | **~$0.08** |
+
+"Correct every line" (a preset option) costs about $0.017 per 22 minutes at
+reasoning `low`. With Scribe v2 the listening part is 8× more.
 
 ## The approach
 
-**Transcribe, then translate.** The audio becomes a new kind of reference for
-the existing **✦ AI translation** job, as PGS pictures read by AI already are.
-No fifth job kind (#157: four kinds, one gateway per item).
+**Transcribe, correct with context, then translate, one item at a time.** The
+audio becomes a new kind of reference for the existing **✦ AI translation**
+job, as PGS pictures read by AI already are. No fifth job kind (#157: four
+kinds, one gateway per item), and no list batch: it starts only from the movie
+or episode page, as a job of one item.
 
 1. **Listen** (new step): Metadatarr reads the chosen audio track of a version
    through Plex's transcoder, cuts it into chunks, sends them to the preset's
    speech-to-text model, and builds subtitle lines from the words.
-2. **Speech checks** flag doubtful lines (below). The result is a draft in
-   the audio's language: the **audio-language subtitle**.
-3. **Translate**: when the library's language differs from the audio's, the
+2. **Speech checks** flag doubtful lines (below).
+3. **✦ Correct**: an LLM gets the work's context (title, episode title,
+   overview, TMDB cast and characters with guest stars, the season's bible when
+   a sibling episode has one) and fixes the transcript: misheard names first
+   (all of them, cheaply), then the doubtful lines (misheard words, lines that
+   are not dialogue dropped). The result is the **audio-language subtitle**.
+4. **Translate**: when the library's language differs from the audio's, the
    draft is the reference of today's pipeline (bible, translate, review,
    escalate). When they are the same (French audio, French library) there is
    nothing to translate.
-4. **✦ AI checks** and **Write**, as today: 85 or more to Plex, the rest to
+5. **✦ AI checks** and **Write**, as today: 85 or more to Plex, the rest to
    Review. Both subtitles (audio language and library language) are scored and
    written the same way; the plan says which ones it makes.
 
@@ -81,40 +105,34 @@ bible and review that translations already have.
 The maintainer opens a film whose row says "No subtitle, no reference". The
 Subtitles tab no longer stops at "Upload your own file / Find a subtitle…": it
 offers **✦ From the audio…** first, with "English audio · 1 h 52 min ·
-about $0.07". The plan sheet shows the steps (Listen · Translate · ✦ AI checks
-· Write), the audio track, both outputs ticked ("French subtitle" and "English
+about $0.09". The plan sheet shows the steps (Listen · ✦ Correct · Translate ·
+✦ AI checks · Write), the audio track, both outputs ticked ("French subtitle" and "English
 subtitle, what is said"), the preset and the cost. Start. The job page shows
 "Listen 34 / 112 min", then the translation steps. Both tracks reach Plex at
 85 or more, marked "Made from the audio by AI".
-
-### US2: A season with no reference, from the list (P1)
-
-The maintainer selects a show in the list, some episodes with an English
-subtitle, some with none. "✦ Translate with AI…" no longer skips the ones with
-no reference: the plan groups them under "From the audio · 6 episodes ·
-~$0.09", the others under "From the English subtitle". One option chooses
-"Use a subtitle when there is one, else the audio" (default) or "Always the
-audio". One Start, one job row.
 
 ### US3: Audio already in the library's language (P2)
 
 A show with French audio (library in French) and no subtitle: the plan says
 "French audio: the French subtitle is what is said, nothing to translate"
-and shows only the Listen cost. Such shows may be ignored (#195); the plan
-leaves ignored items out, as today.
+and shows only the Listen cost. The Correct step still runs (names,
+doubtful lines).
 
 ### US4: Review a doubtful transcript (P1)
 
 A draft scoring under 85 waits in Review. The review shows the lines the speech
 checks flagged ("Not sure what is said", "Maybe noise, not speech",
-"Repeated"), each with ▶ Watch this moment (#147), the English line, and its
-French translation. Validate · write to Plex, or Reject.
+"Repeated"), each with ▶ Watch this moment (#147): what was heard, the line
+as the ✦ Correct step left it (with its reason, e.g. "name from the cast"),
+and its French translation. Dropped lines are listed, with Keep. Validate · write to Plex, or Reject.
 
 ### US5: Pick the model per preset (P2)
 
-Settings → AI → Presets gains a **Listen** row (speech-to-text model) with its
-price per hour. Seeded: Low cost and Balanced use Whisper large v3, Best
-quality uses Scribe v2.
+Settings → AI → Presets gains a **Listen** row (speech-to-text model, price
+per hour) and a **Correct** row (model, reasoning, scope: names and doubtful
+lines, or every line). Seeded: Low cost and Balanced listen with Whisper large
+v3 and correct names and doubtful lines; Best quality listens with Scribe v2
+and corrects every line.
 
 ### US6: Phone (P2)
 
@@ -160,6 +178,27 @@ other sheets do.
   language, with its origin ("audio", the model, the audio stream), so a
   second translation (another language, another preset) does not listen again.
 
+### Correcting with context
+
+- **FR-006a** Context for the step, built by Metadatarr (no Plex write): the
+  title, year, episode and season numbers and titles, TMDB overview, the cast
+  with character names (series cast, the episode's guest stars), and the names
+  of the season's bible (#130) when a sibling episode has one.
+- **FR-006b** **Names**: the capitalised words heard mid-sentence and the
+  context's names go in one small request ("which heard words are misheard
+  names?", JSON map); Metadatarr applies the map to every line, whole words
+  only.
+- **FR-006c** **Lines**: the doubtful lines (speech checks), each with 2 lines
+  before and after, go to the preset's correct model with the context and
+  the rules (keep the words as said, no rewording or translation; fix
+  misheard words and names; drop a line that is not dialogue); answer JSON
+  `{"fix":[{"n","text","why"}],"drop":[n]}`. Scope "every line" (preset)
+  sends the whole transcript in chunks, as Translate does. Timing never
+  changes; a fixed line keeps its words' times.
+- **FR-006d** Each change is kept on the draft (heard text, new text, why) for
+  the review; the step's cost is a line of the plan and of the job's
+  OpenRouter calls, and is calibrated like the other steps.
+
 ### Checks and score
 
 - **FR-007** **Speech checks** flag a line when: a segment's `no_speech_prob`
@@ -170,7 +209,7 @@ other sheets do.
   are marked as lyrics, as in translations today, not flagged.
 - **FR-008** The **timing part** of the AI checks score (#84, #158) for a
   subtitle made from the audio is the share of its lines no speech check
-  flagged, in %. The **AI part** is the AI check's confidence: for the
+  flagged and the Correct step did not have to change beyond names, in %. The **AI part** is the AI check's confidence: for the
   audio-language subtitle, the check reads the usual 3 × 10 lines with the
   title, overview and cast names and judges whether they read as this
   title's dialogue (`ok`, `partial`, `wrong`); for the translation, today's
@@ -181,29 +220,34 @@ other sheets do.
   subtitle for its sync score (its timing comes from the audio). When the item
   also has a readable reference, its sync to it is shown for information only.
 
-### Plan, cost, jobs
+### Plan, cost, job
 
-- **FR-010** The plan (#222) prices an item from the audio as: the audio
+- **FR-010** The item's plan sheet prices it as: the audio
   track's duration × the preset's listen model price per second (OpenRouter
   models API, `pricing.prompt`; token-priced models from their measured
-  calls), plus the translation estimate on an expected line count (the
-  show's other episodes' average lines per minute, else 12 per minute). Both
-  are corrected by calibration from charged costs, as translations are. The
-  plan's limit (projection + 25 %) covers both.
-- **FR-011** `POST …/subtitles/translate` and the plan accept `"source":
-  "audio"` with `"audio_stream"`, and `"outputs": ["target", "audio"]`;
-  plans take `"source_rule": "fallback" | "audio"` (a subtitle when there is
-  one, else the audio; or always the audio). Items with no audio track are
-  skipped with that reason.
-- **FR-012** The AI translation job gains the step **✦ Listen** between Plan
-  and Translate (shown as a box: "34 / 112 min", cost so far), skipped for a
-  job from a subtitle track. Translate is skipped when the audio's language
+  calls), plus the Correct estimate (names: one small call;
+  lines: the doubtful share, 15 % until calibrated, with 2 lines of context
+  each, or every line), plus the translation estimate on an expected line count (the
+  show's other episodes' average lines per minute, else 12 per minute). All three
+  are corrected by calibration from charged costs, as translations are. Start shows a limit (estimate + 25 %); the job stops
+  before a step that would go over it and waits in Jobs.
+- **FR-011** `GET …/subtitles/translate?source=audio&audio_stream=` prices
+  one item and `POST …/subtitles/translate` starts it with `"source":
+  "audio"`, `"audio_stream"` and `"outputs": ["target", "audio"]`. The list's
+  plans (#222) and the selection bar do **not** offer the audio: a list plan
+  still skips items with no reference.
+- **FR-012** The AI translation job gains the steps **✦ Listen** ("34 / 112
+  min", cost so far) and **✦ Correct** ("names: 3 fixed · lines: 48 / 72")
+  between Plan and Translate, absent for a job from a subtitle track. One such
+  job runs at a time; another waits in line. Translate is skipped when the audio's language
   is the library's. Jobs list and job pages are otherwise unchanged; the row's
   step reads "Listen".
 - **FR-013** Migration: `ai_jobs` gains `source`, `audio_stream_id`,
   `audio_lang`, `transcript_draft_id`, `outputs`; drafts gain origin `audio`
-  and the model; presets gain `ai_model_subtitle_listen` (seeded presets
-  updated if unedited, as #186 did).
+  and the model; presets gain `ai_model_subtitle_listen`,
+  `ai_model_subtitle_correct`, `ai_reasoning_subtitle_correct`,
+  `ai_subtitle_correct_scope` (seeded presets updated if unedited, as #186
+  did).
 
 ### Plex writes
 
@@ -224,13 +268,16 @@ other sheets do.
   next to Find subtitles… and ✦ Translate with AI…, when the version has an
   audio track. Without a readable reference it comes first, with one line
   ("No subtitle to translate: Metadatarr can listen to the English audio").
-- **FR-017** Subtitles list: a "No subtitle, no reference" row says "can be
-  made from the audio"; the selection's "✦ Translate with AI…" includes those
-  rows under From the audio (US2) instead of skipping them.
+- **FR-017** The Subtitles list is unchanged: no batch from the audio.
 - **FR-018** Settings → AI → Presets: a Listen row (model picker filtered to
-  transcription models, price per hour).
+  transcription models, price per hour) and a Correct row (model, reasoning,
+  scope).
 
 ## Out of scope
+
+- Making subtitles from the audio for a selection or a whole show (a list
+  batch): one item at a time only (maintainer, 2026-12-21).
+- An audio LLM that both hears and corrects (the Correct step is text only).
 
 - Speaker names, sound descriptions (SDH) and karaoke lyrics as separate tracks.
 - A self-hosted speech-to-text server (an OpenAI-compatible base URL could be
@@ -247,8 +294,10 @@ other sheets do.
 - **Audio stream choice** on items with several audio tracks (FR-002 spike).
 - **Invented lines** over music and noise (seen in the test): speech checks
   and the AI check send those to Review; the 85 gate holds.
-- **Names** misspelt by the cheaper model: the translation's bible and review
-  fix them in the library language; the audio-language subtitle may keep them.
+- **Names** misheard by the speech model: the Correct step fixes them from the
+  cast; a name not in TMDB (a place, a minor character) may stay wrong.
+- **Correct rewording**: the model may "improve" lines; the rules forbid it,
+  and each change is shown in Review with its reason.
 - **Prices**: a model can be charged above its list price (Whisper turbo
   was): estimates use measured cost per second once known.
 - **Privacy**: the audio leaves the server for OpenRouter and its provider, as
@@ -257,7 +306,8 @@ other sheets do.
 ## Storyboard
 
 Canvas "Metadatarr docker storyboards", page **19 Subtitles from the audio**:
-19a item page without a reference, 19b plan sheet for one film, 19c the list's
-plan with episodes from a subtitle and from the audio, 19d the job page
-(Listen step), 19e Review of a draft made from the audio, 19f phone 375 px.
+19a item page without a reference, 19b plan sheet for one film (Listen ·
+Correct · Translate), 19c the job page (Listen and Correct steps), 19d Review
+of a subtitle made from the audio (heard → corrected → French), 19e phone
+375 px.
 Titles and lines are made up.
