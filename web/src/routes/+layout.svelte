@@ -1,7 +1,6 @@
 <script lang="ts">
 	import '../app.css';
 	import { afterNavigate } from '$app/navigation';
-	import { page } from '$app/state';
 	import Login from '#lib/components/Login.svelte';
 	import PhoneTabs from '#lib/components/PhoneTabs.svelte';
 	import ReleaseNotes from '#lib/components/ReleaseNotes.svelte';
@@ -49,8 +48,7 @@
 		<SideMenu />
 		<div class="flex min-w-0 flex-1 flex-col">
 			<main id="main-content" tabindex="-1" class="flex min-h-0 flex-1 flex-col outline-none">
-				<!-- A library page reads its filters once, when it opens. -->
-				{#key page.route.id === '/libraries/[key]' && page.params.key}{@render children()}{/key}
+				{@render children()}
 			</main>
 			<StatusBar />
 			<PhoneTabs />

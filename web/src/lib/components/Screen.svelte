@@ -2,16 +2,24 @@
 	import { afterNavigate, snapshot } from '$app/navigation';
 	import type { Snippet } from 'svelte';
 	import BackLink from '#lib/components/BackLink.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import { frame } from '#lib/frame.svelte.ts';
 
 	// A page inside the frame: the top bar (title, actions) over the content,
 	// which scrolls on its own and returns to its place on Back.
-	let { title, sub = '', back, listed, wide = false, meta, actions, children }: {
+	let { title, sub = '', back, listed, wide = false, flush = false, ontitle, header, meta, actions, side, bar, panel, foot, children }: {
 		title: string;
 		sub?: string;
 		back?: { href: string; label: string }; // the parent page
 		listed?: string; // what the status bar says is on screen
 		wide?: boolean; // tables and studios use the full width
+		flush?: boolean; // no space around the content: a list from edge to edge
+		ontitle?: () => void; // on a phone the title opens a choice
+		header?: Snippet; // replaces the top bar's content
+		side?: Snippet; // stays left of the content
+		bar?: Snippet; // stays above it
+		panel?: Snippet; // stays right of it
+		foot?: Snippet; // stays under it
 		meta?: Snippet; // beside the title, e.g. a status
 		actions?: Snippet;
 		children: Snippet;
@@ -54,19 +62,34 @@
 </script>
 
 <header class="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
-	{#if back}<BackLink {...back} />{/if}
-	<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 max-md:flex-1 max-md:basis-40">
-		<h1 class="text-2xl leading-snug [overflow-wrap:anywhere] md:text-lg">{title}</h1>
-		{#if sub}<span class="text-sm text-muted">{sub}</span>{/if}
-		{@render meta?.()}
-	</div>
-	{#if actions}<div class="flex flex-wrap items-center gap-2 md:ml-auto">{@render actions()}</div>{/if}
+	{#if header}{@render header()}{:else}
+		{#if back}<BackLink {...back} />{/if}
+		<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 max-md:flex-1 max-md:basis-40">
+			<h1 class="text-2xl leading-snug [overflow-wrap:anywhere] md:text-lg">
+				{#if ontitle}
+					<button type="button" class="flex min-h-10 items-center gap-1 text-left text-[clamp(17px,5.2vw,22px)] font-semibold whitespace-nowrap md:hidden" onclick={ontitle}>{title}<Icon name="down" size={16} class="text-muted" /></button>
+					<span class="max-md:hidden">{title}</span>
+				{:else}{title}{/if}
+			</h1>
+			{#if sub}<span class="text-sm text-muted">{sub}</span>{/if}
+			{@render meta?.()}
+		</div>
+		{#if actions}<div class="flex flex-wrap items-center gap-2 md:ml-auto">{@render actions()}</div>{/if}
+	{/if}
 </header>
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div bind:this={box} data-scroll class="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto" onwheel={forget} ontouchmove={forget} onkeydown={forget} onpointerdown={forget}>
-	<div bind:this={content} class="screen px-4 pt-4 pb-10 {wide ? '' : 'max-w-5xl'}">
-		{@render children()}
+<div class="relative flex min-h-0 flex-1">
+	{@render side?.()}
+	<div class="flex min-w-0 flex-1 flex-col">
+		{@render bar?.()}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div bind:this={box} data-scroll class="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto" onwheel={forget} ontouchmove={forget} onkeydown={forget} onpointerdown={forget}>
+			<div bind:this={content} class="screen {flush ? '' : 'px-4 pt-4 pb-10'} {wide || flush ? '' : 'max-w-5xl'}">
+				{@render children()}
+			</div>
+		</div>
+		{@render foot?.()}
 	</div>
+	{@render panel?.()}
 </div>
 
 <style>

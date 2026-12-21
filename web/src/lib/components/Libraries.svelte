@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { libraryHref } from '#lib/library.ts';
 	import { api, scoreClass, type Library, type Scan } from '#lib/api.ts';
 
 	// onscanned is called whenever the latest scan is known to be finished
@@ -159,7 +160,7 @@
 					</span>
 					<div class="min-w-0 flex-1">
 						<div class="font-semibold">
-							<a href="/libraries/{l.key}" class="hover:text-link">{l.title}</a>
+							<a href={libraryHref(l.key)} class="hover:text-link">{l.title}</a>
 							<span class="ml-2 rounded badge-sticker bg-sky px-1.5 py-0.5 text-xs font-normal ">
 								{l.type === 'movie' ? 'Movies' : 'TV'} · {l.language || '?'}
 							</span>
@@ -168,7 +169,7 @@
 						{#if l.health?.top_failing.length}
 							<div class="mt-1.5 flex flex-wrap gap-1">
 								{#each l.health.top_failing as f (f.id)}
-									<a href="/libraries/{l.key}?failing={f.id}"
+									<a href={libraryHref(l.key, f.id)}
 										class="rounded badge-sticker bg-cherry px-1.5 py-0.5 text-xs hover:brightness-105">
 										{f.name}: {f.count}
 									</a>

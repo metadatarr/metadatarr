@@ -24,11 +24,15 @@ const FileName = "metadatarr.db"
 // Open opens (creating if needed) the SQLite database at path and applies
 // all pending migrations.
 func Open(ctx context.Context, dbPath string) (*sql.DB, error) {
+	// Every transaction writes: it takes the write lock at its start and waits
+	// for it. One that reads first and then writes would otherwise fail at once
+	// (SQLITE_BUSY, no wait) when another write lands in between (#266).
 	dsn := "file:" + dbPath +
 		"?_pragma=journal_mode(WAL)" +
 		"&_pragma=busy_timeout(5000)" +
 		"&_pragma=foreign_keys(ON)" +
-		"&_pragma=synchronous(NORMAL)"
+		"&_pragma=synchronous(NORMAL)" +
+		"&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)

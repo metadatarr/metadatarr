@@ -11,25 +11,6 @@ import (
 	"github.com/metadatarr/metadatarr/internal/checks"
 )
 
-// handleMissingLogos lists items without a Plex logo and TMDB's candidates.
-// Query: library, type, bucket, q, limit, offset.
-func (s *Server) handleMissingLogos(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	f := checks.LogoFilter{Library: q.Get("library"), Type: q.Get("type"), Bucket: q.Get("bucket"), Query: q.Get("q")}
-	f.Limit, _ = strconv.Atoi(q.Get("limit"))
-	f.Offset, _ = strconv.Atoi(q.Get("offset"))
-	report, err := s.checks.MissingLogos(r.Context(), f)
-	switch {
-	case errors.Is(err, checks.ErrInvalidFilter):
-		writeError(w, http.StatusBadRequest, err.Error())
-	case err != nil:
-		slog.Error("missing logos", "err", err)
-		writeError(w, http.StatusInternalServerError, "could not build the missing-logo report")
-	default:
-		writeJSON(w, http.StatusOK, report)
-	}
-}
-
 // Image proxy widths (heights follow each kind's aspect ratio).
 const (
 	minImageWidth     = 60
@@ -50,7 +31,7 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
 	path, err := s.checks.ImagePath(r.Context(), r.PathValue("key"), kind)
 	switch {
-	case errors.Is(err, checks.ErrInvalidFilter):
+	case errors.Is(err, checks.ErrInvalidKind):
 		writeError(w, http.StatusBadRequest, "image must be poster, background, logo or square")
 		return
 	case errors.Is(err, checks.ErrItemNotFound), errors.Is(err, checks.ErrNoImage):

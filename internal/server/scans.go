@@ -32,7 +32,9 @@ func (s *Server) handleLibraries(w http.ResponseWriter, r *http.Request) {
 	}
 	type view struct {
 		scanner.Library
-		Health health `json:"health"`
+		TargetLanguage    string `json:"target_language"`    // the user's choice, "" if none
+		EffectiveLanguage string `json:"effective_language"` // what the checks use
+		Health            health `json:"health"`
 	}
 	out := make([]view, 0, len(libs))
 	for _, l := range libs {
@@ -41,6 +43,7 @@ func (s *Server) handleLibraries(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			slog.Error("library summary", "library", l.Key, "err", err)
 		} else {
+			v.TargetLanguage, v.EffectiveLanguage = sum.TargetLanguage, sum.EffectiveLanguage
 			v.Health.AverageScore = sum.AverageScore
 			for id, n := range sum.Failing {
 				if c, ok := checks.ByID(id); ok {

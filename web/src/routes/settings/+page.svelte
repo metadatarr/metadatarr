@@ -4,6 +4,7 @@
 	import Screen from '#lib/components/Screen.svelte';
 	import { api, type AICase, type AIModel, type AIStatus, type Setting } from '#lib/api.ts';
 	import ChecksSettings from '#lib/components/ChecksSettings.svelte';
+	import LibraryLanguages from '#lib/components/LibraryLanguages.svelte';
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import PlexWebhook from '#lib/components/PlexWebhook.svelte';
 
@@ -606,7 +607,7 @@
 				<input type="checkbox" checked={skipAudioSetting.value === 'on'} disabled={skipAudioSetting.read_only}
 					onchange={(e) => save({ subtitle_skip_audio: e.currentTarget.checked ? 'on' : 'off' }, 'Setting saved')} />
 				<span><b>Skip videos whose audio is already in the library language</b>
-					<span class="block text-xs text-muted">No need to look for subtitles when you can already hear the language. These videos leave the list's Needs attention filter and Find subtitles. They stay in the list under Ignored. Only videos that would need attention are skipped; a subtitle already in sync stays as it is. A video with several audio tracks counts if one of them is in that language.</span>
+					<span class="block text-xs text-muted">No need to look for subtitles when you can already hear the language. These videos leave Subtitles to fix and are not searched. In the Library they have the state Not needed. Only videos that would need attention are skipped; a subtitle already in sync stays as it is. A video with several audio tracks counts if one of them is in that language.</span>
 					{#if skipAudioSetting.read_only}<span class="block text-xs text-muted">Set by {skipAudioSetting.env}.</span>{/if}</span>
 			</label>
 			{@render outcome('subtitle_skip_audio')}
@@ -631,6 +632,7 @@
 	</section>
 
 	<ChecksSettings />
+	<LibraryLanguages />
 
 	<h2 id="administration" class="mt-8 text-2xl font-semibold">Administration</h2>
 	<PlexWebhook />

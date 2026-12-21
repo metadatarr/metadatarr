@@ -99,10 +99,10 @@ type ItemDetail struct {
 	PlexLogos []LogoCandidate `json:"plex_logos"`
 	Score     *float64        `json:"score"`
 	Checks    []CheckResult   `json:"checks"`
-	Seasons   []Item          `json:"seasons,omitempty"`
+	Seasons   []ListItem      `json:"seasons,omitempty"`
 	// Episodes are a season's episodes; MissingEpisodes those TMDB has and
 	// Plex doesn't (aired, specials excluded): a season's list, a show's count.
-	Episodes        []Item           `json:"episodes,omitempty"`
+	Episodes        []ListItem       `json:"episodes,omitempty"`
 	MissingEpisodes []MissingEpisode `json:"missing_episodes,omitempty"`
 	MissingCount    int              `json:"missing_count,omitempty"`
 }
@@ -228,10 +228,10 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 	if d.Fanart != nil {
 		fanartLogos = d.Fanart.Logos
 	}
-	d.Resolution = resolutions(d.ImageSizes, applicableMinSizes(views, d.Type), tmdbImgs, fanartLogos, d.TargetLanguage, true)
+	d.Resolution = resolutions(d.ImageSizes, applicableMinSizes(views, d.Type), tmdbImgs, fanartLogos, d.TargetLanguage)
 	switch d.Type {
 	case "show":
-		if d.Seasons, _, err = e.Items(ctx, Filter{Parent: ratingKey, Type: "season", Limit: 500}); err != nil {
+		if d.Seasons, err = e.children(ctx, ratingKey); err != nil {
 			return ItemDetail{}, err
 		}
 		missing, err := e.missingEpisodes(ctx, `s.parent_key = ?`, ratingKey, d.TargetLanguage)
@@ -243,7 +243,7 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 			d.MissingCount += d.Seasons[i].Missing
 		}
 	case "season":
-		if d.Episodes, _, err = e.Items(ctx, Filter{Parent: ratingKey, Type: "episode", Limit: 500}); err != nil {
+		if d.Episodes, err = e.children(ctx, ratingKey); err != nil {
 			return ItemDetail{}, err
 		}
 		missing, err := e.missingEpisodes(ctx, `s.rating_key = ?`, ratingKey, d.TargetLanguage)

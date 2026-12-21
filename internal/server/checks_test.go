@@ -2,20 +2,69 @@ package server
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/metadatarr/metadatarr/internal/plex"
 )
 
-type healthItems struct {
-	Items []struct {
-		RatingKey string            `json:"rating_key"`
-		Score     *float64          `json:"score"`
-		Failing   []string          `json:"failing"`
-		Results   map[string]string `json:"results"`
-	} `json:"items"`
-	Total int `json:"total"`
+type listItem struct {
+	RatingKey string   `json:"rating_key"`
+	Title     string   `json:"title"`
+	Link      string   `json:"link"`
+	Logo      string   `json:"logo"`
+	AddedAt   int64    `json:"added_at"`
+	Score     *float64 `json:"score"`
+	Failing   []string `json:"failing"`
+}
+
+// list reads the library list.
+func (e *testEnv) list() []listItem {
+	e.t.Helper()
+	r := e.do(http.MethodGet, "/api/items", "")
+	if r.Code != http.StatusOK {
+		e.t.Fatalf("items = %d %s", r.Code, r.Body)
+	}
+	var v struct {
+		Items []listItem `json:"items"`
+	}
+	r.decode(e.t, &v)
+	return v.Items
+}
+
+// failing lists the items failing a check.
+func (e *testEnv) failing(check string) []string {
+	e.t.Helper()
+	keys := []string{}
+	for _, it := range e.list() {
+		if slices.Contains(it.Failing, check) {
+			keys = append(keys, it.RatingKey)
+		}
+	}
+	return keys
+}
+
+// logos is what can be found per item without a logo.
+func (e *testEnv) logos() map[string]string {
+	e.t.Helper()
+	out := map[string]string{}
+	for _, it := range e.list() {
+		if it.Logo != "" {
+			out[it.RatingKey] = it.Logo
+		}
+	}
+	return out
+}
+
+// links counts the items per TMDB link status.
+func (e *testEnv) links() map[string]int {
+	e.t.Helper()
+	out := map[string]int{}
+	for _, it := range e.list() {
+		out[it.Link]++
+	}
+	return out
 }
 
 func TestChecksFlowOverHTTP(t *testing.T) {
@@ -32,33 +81,13 @@ func TestChecksFlowOverHTTP(t *testing.T) {
 	}
 
 	// Scores and failing checks are computed by the scan.
-	var items healthItems
-	e.do(http.MethodGet, "/api/items?library=1&sort=score", "").decode(t, &items)
-	if items.Total != 2 || items.Items[0].RatingKey != "102" || items.Items[0].Score == nil {
+	items := e.list() // the newest first
+	if len(items) != 2 || items[0].RatingKey != "102" || items[0].AddedAt != 3000 || items[0].Score == nil ||
+		*items[0].Score >= *items[1].Score {
 		t.Fatalf("items = %+v", items)
 	}
-	e.do(http.MethodGet, "/api/items?failing=has_logo", "").decode(t, &items)
-	if items.Total != 1 || items.Items[0].RatingKey != "102" {
-		t.Fatalf("failing has_logo = %+v", items)
-	}
-	e.do(http.MethodGet, "/api/items?library=1&type=movie&sort=-score", "").decode(t, &items)
-	if items.Total != 2 || items.Items[0].RatingKey != "101" || items.Items[0].Results["has_logo"] != "pass" {
-		t.Fatalf("best first = %+v", items)
-	}
-	e.do(http.MethodGet, "/api/items?library=1&type=movie&sort=added", "").decode(t, &items)
-	if items.Total != 2 || items.Items[0].RatingKey != "102" {
-		t.Fatalf("newest added first = %+v", items)
-	}
-	e.do(http.MethodGet, "/api/items?library=1&type=movie&sort=-added", "").decode(t, &items)
-	if items.Total != 2 || items.Items[0].RatingKey != "101" {
-		t.Fatalf("oldest added first = %+v", items)
-	}
-	if r := e.do(http.MethodGet, "/api/items?score=bogus", ""); r.Code != http.StatusBadRequest {
-		t.Errorf("invalid score bucket = %d", r.Code)
-	}
-	sum := e.summary("1").Summary
-	if sum.EffectiveLanguage != "fr" || sum.Failing["has_logo"] != 1 || sum.AverageScore == nil {
-		t.Fatalf("summary = %+v", sum)
+	if got := e.failing("has_logo"); !slices.Equal(got, []string{"102"}) {
+		t.Fatalf("failing has_logo = %v", got)
 	}
 
 	// Disabling has_logo recomputes: nothing fails it any more.
@@ -66,9 +95,8 @@ func TestChecksFlowOverHTTP(t *testing.T) {
 	if r.Code != http.StatusOK || !strings.Contains(r.Body, `"id":"has_logo"`) {
 		t.Fatalf("configure = %d %s", r.Code, r.Body)
 	}
-	e.do(http.MethodGet, "/api/items?failing=has_logo", "").decode(t, &items)
-	if items.Total != 0 {
-		t.Errorf("has_logo still failing after disabling: %+v", items)
+	if got := e.failing("has_logo"); len(got) != 0 {
+		t.Errorf("has_logo still failing after disabling: %v", got)
 	}
 	for _, body := range []string{`{"nope":{"enabled":true}}`, `{"has_logo":{"weight":99}}`, `{}`, `x`} {
 		if r := e.do(http.MethodPut, "/api/checks", body); r.Code != http.StatusBadRequest {
@@ -89,22 +117,14 @@ func TestChecksFlowOverHTTP(t *testing.T) {
 	}
 
 	// A manual link immediately updates the item's checks.
-	e.do(http.MethodGet, "/api/items?failing=tmdb_linked", "").decode(t, &items)
-	if items.Total != 1 || items.Items[0].RatingKey != "102" {
-		t.Fatalf("unlinked before manual match = %+v", items)
+	if got := e.failing("tmdb_linked"); !slices.Equal(got, []string{"102"}) {
+		t.Fatalf("unlinked before manual match = %v", got)
 	}
 	if r := e.do(http.MethodPut, "/api/items/102/tmdb", `{"tmdb_id":949}`); r.Code != http.StatusOK {
 		t.Fatalf("manual link = %d %s", r.Code, r.Body)
 	}
-	e.do(http.MethodGet, "/api/items?failing=tmdb_linked", "").decode(t, &items)
-	if items.Total != 0 {
-		t.Errorf("tmdb_linked still failing after manual link: %+v", items)
-	}
-
-	for _, q := range []string{"type=trailer", "failing=nope", "sort=random", "link=bogus"} {
-		if r := e.do(http.MethodGet, "/api/items?"+q, ""); r.Code != http.StatusBadRequest {
-			t.Errorf("items?%s = %d", q, r.Code)
-		}
+	if got := e.failing("tmdb_linked"); len(got) != 0 {
+		t.Errorf("tmdb_linked still failing after manual link: %v", got)
 	}
 }
 
@@ -121,19 +141,17 @@ func TestResolutionCheckOverHTTP(t *testing.T) {
 		t.Fatalf("scan = %+v", st.Scan)
 	}
 
-	var items struct {
-		Items []struct {
-			Results    map[string]string `json:"results"`
+	var d struct {
+		Item struct {
 			Resolution map[string]struct {
-				Width    int  `json:"width"`
-				MinWidth int  `json:"min_width"`
-				Low      bool `json:"low"`
+				Width int  `json:"width"`
+				Low   bool `json:"low"`
 			} `json:"resolution"`
-		} `json:"items"`
+		} `json:"item"`
 	}
-	e.do(http.MethodGet, "/api/items?failing=poster_resolution", "").decode(t, &items)
-	if len(items.Items) != 1 || !items.Items[0].Resolution["poster"].Low || items.Items[0].Resolution["poster"].Width != 680 {
-		t.Fatalf("low-res items = %+v", items)
+	e.do(http.MethodGet, "/api/items/101", "").decode(t, &d)
+	if p := d.Item.Resolution["poster"]; !p.Low || p.Width != 680 || len(e.failing("poster_resolution")) != 1 {
+		t.Fatalf("low-res poster = %+v", d.Item)
 	}
 
 	if r := e.do(http.MethodPut, "/api/checks", `{"poster_resolution":{"min_size":{"width":-5,"height":0}}}`); r.Code != http.StatusBadRequest {
@@ -143,8 +161,7 @@ func TestResolutionCheckOverHTTP(t *testing.T) {
 	if r.Code != http.StatusOK || !strings.Contains(r.Body, `"min_size":{"width":600,"height":900}`) {
 		t.Fatalf("configure = %d %s", r.Code, r.Body)
 	}
-	e.do(http.MethodGet, "/api/items?failing=poster_resolution", "").decode(t, &items)
-	if len(items.Items) != 0 {
-		t.Errorf("after lowering the minimum: %+v", items)
+	if got := e.failing("poster_resolution"); len(got) != 0 {
+		t.Errorf("after lowering the minimum: %v", got)
 	}
 }

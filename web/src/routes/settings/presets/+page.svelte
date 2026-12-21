@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Screen from '#lib/components/Screen.svelte';
-	import { api, aiSteps, usd, type AIModel, type AIPreset, type AIPresetUse, type AIStep, type ItemView } from '#lib/api.ts';
+	import { api, aiSteps, usd, type AIModel, type AIPreset, type AIPresetUse, type AIStep, type ListItem } from '#lib/api.ts';
 	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
 	import { episodeCost, modelShort, modelsLine, presetLine, presetTint, reasoningLine } from '#lib/presets.ts';
 
@@ -125,20 +125,16 @@
 	// "Give a show a preset…": a search of the libraries' shows and films.
 	let adding = $state(false);
 	let query = $state('');
-	let found = $state<ItemView[]>([]);
 	let addPreset = $state(0);
-	let searchTimer: ReturnType<typeof setTimeout> | undefined;
-	function search() {
-		clearTimeout(searchTimer);
-		searchTimer = setTimeout(async () => {
-			const q = query.trim();
-			if (q.length < 2) {
-				found = [];
-				return;
-			}
-			const r = await api<{ items: ItemView[] }>('GET', `/api/items?q=${encodeURIComponent(q)}&limit=8`).catch(() => ({ items: [] }));
-			found = r.items.filter((x) => x.type === 'show' || x.type === 'movie');
-		}, 250);
+	let titles = $state.raw<ListItem[]>([]);
+	const found = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		return q.length < 2 ? [] : titles.filter((x) => `${x.title}\n${x.original_title ?? ''}`.toLowerCase().includes(q)).slice(0, 8);
+	});
+	async function loadTitles() {
+		if (titles.length) return;
+		const r = await api<{ items: ListItem[] }>('GET', '/api/items').catch(() => ({ items: [] }));
+		titles = r.items.filter((x) => x.type === 'show' || x.type === 'movie');
 	}
 
 	const cost = (p: AIPreset) => episodeCost(p);
@@ -203,7 +199,7 @@
 			{#if adding}
 				<div class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-paper p-3 text-sm">
 					<label for="preset-search" class="sr-only">Show or film</label>
-					<input id="preset-search" type="search" class="min-w-0 flex-1 basis-48 input-sticker px-3 py-1.5" placeholder="A show or a film…" bind:value={query} oninput={search} />
+					<input id="preset-search" type="search" class="min-w-0 flex-1 basis-48 input-sticker px-3 py-1.5" placeholder="A show or a film…" bind:value={query} onfocus={loadTitles} />
 					<label for="preset-add" class="sr-only">Preset</label>
 					<select id="preset-add" class="input-sticker px-2 py-1.5" bind:value={addPreset}>
 						{#each presets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
@@ -212,7 +208,7 @@
 						<ul class="w-full space-y-1">
 							{#each found as x (x.rating_key)}
 								<li class="flex items-center gap-2"><span class="flex-1">{x.title}{x.type === 'movie' ? ' (film)' : ''}</span>
-									<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" onclick={() => { assign(x.rating_key, addPreset); query = ''; found = []; }}>Give it {presets.find((p) => p.id === addPreset)?.name}</button></li>
+									<button type="button" class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" onclick={() => { assign(x.rating_key, addPreset); query = ''; }}>Give it {presets.find((p) => p.id === addPreset)?.name}</button></li>
 							{/each}
 						</ul>
 					{:else if query.trim().length >= 2}<p class="w-full text-xs text-muted">No show or film found.</p>{/if}

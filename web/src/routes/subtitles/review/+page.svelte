@@ -52,7 +52,7 @@
 
 	function next() {
 		if (at + 1 < queue.length) at++;
-		else goto('/subtitles');
+		else goto('/library?view=subtitles');
 	}
 	// Validate and Reject take the file out of the queue.
 	function drop(kept = true) {
@@ -60,7 +60,7 @@
 		else rejected++;
 		queue = queue.filter((_, i) => i !== at);
 		if (at >= queue.length) {
-			if (!queue.length) goto('/subtitles');
+			if (!queue.length) goto('/library?view=subtitles');
 			else at = queue.length - 1;
 		}
 	}
@@ -94,7 +94,7 @@
 {#if loading}
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !queue.length}
-	<p class="mt-6 card-sticker p-4">No subtitle waits for your review. <a href="/subtitles" class="underline">Back to the list</a></p>
+	<p class="mt-6 card-sticker p-4">No subtitle waits for your review. <a href="/library?view=subtitles" class="underline">Back to the Library</a></p>
 {:else if row}
 	{#key row.work!.draft_id}
 		<DraftReview ratingKey={row.rating_key} lang={row.lang} draftId={row.work!.draft_id!} seasonIndex={row.season_index}

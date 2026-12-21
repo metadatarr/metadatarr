@@ -6,6 +6,7 @@
 	const here = $derived(destinationOf(page.url.pathname));
 </script>
 
+{#if !frame.busy}
 <nav aria-label="Main" class="flex shrink-0 border-t border-line bg-menu pb-[env(safe-area-inset-bottom)] md:hidden">
 	{#each destinations as d (d.href)}
 		{@const on = here === d.href}
@@ -20,3 +21,4 @@
 		</a>
 	{/each}
 </nav>
+{/if}

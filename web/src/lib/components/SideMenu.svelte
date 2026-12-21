@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import Icon from '#lib/components/Icon.svelte';
 	import { destinationHref, destinationOf, destinations, frame, toggleMenu } from '#lib/frame.svelte.ts';
+	import { libraryHref } from '#lib/library.ts';
 	import { logout, session } from '#lib/session.svelte.ts';
 
 	const here = $derived(destinationOf(page.url.pathname));
@@ -42,8 +43,8 @@
 		<nav aria-label="Libraries" class="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
 			{#if !narrow}<div class="px-2.5 pb-1 text-[11px] font-semibold tracking-[0.08em] text-muted" aria-hidden="true">LIBRARIES</div>{/if}
 			{#each frame.status.libraries as l (l.key)}
-				{@const on = page.url.pathname === `/libraries/${l.key}`}
-				<a href="/libraries/{l.key}" aria-current={on ? 'page' : undefined} title={l.title}
+				{@const on = page.url.pathname === '/library' && page.url.searchParams.get('library') === l.key}
+				<a href={libraryHref(l.key)} aria-current={on ? 'page' : undefined} title={l.title}
 					class="{item} shrink-0 py-2 {on ? 'bg-subtle font-semibold' : ''}">
 					<Icon name={l.type === 'movie' ? 'library' : 'show'} size={16} class="text-muted" />
 					<span class={narrow ? 'sr-only' : 'min-w-0 truncate'}>{l.title}</span>

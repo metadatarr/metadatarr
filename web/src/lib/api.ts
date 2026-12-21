@@ -60,6 +60,8 @@ export type Library = {
 	language: string;
 	scanned_at: string | null;
 	counts: Record<string, number>;
+	target_language: string; // the language you chose for the checks, "" = Plex's
+	effective_language: string; // the one they use
 	health?: LibraryHealth;
 };
 
@@ -220,29 +222,25 @@ export const minText = (r: Resolution) =>
 			? `${r.min_height} px tall`
 			: `${r.min_width} px wide`;
 
-export type HealthItem = ItemView & {
+// One item of GET /api/items, the whole library list; also a show's seasons and a season's episodes.
+export type ListItem = {
+	rating_key: string;
 	library_key: string;
-	scanned_at: string;
-	parent_title?: string; // the show, for seasons and episodes
-	season_index?: number; // an episode's season number
+	parent_key?: string; // a season's show, an episode's season
+	type: ItemType;
+	title: string;
+	original_title?: string;
+	year?: number;
+	season_index?: number;
 	episode_index?: number;
-	missing_episodes?: number; // seasons in a show's detail: aired TMDB episodes not in Plex
+	scanned_at: string;
+	added_at: number; // Unix time, 0 = unknown
+	updated_at: number;
+	link: LinkStatus;
 	score: number | null;
 	failing: string[];
-	results: Record<string, 'pass' | 'fail'>; // per enabled check; absent: n/a
-	resolution?: Partial<Record<ArtKind, Resolution>>; // low-resolution images only
-};
-export type ScoreBucket = 'full' | 'high' | 'mid' | 'low' | 'none';
-
-export type LibrarySummary = {
-	library_language: string;
-	target_language: string;
-	effective_language: string;
-	links: Record<string, number>;
-	average_score: number | null;
-	scored: number;
-	failing: Record<string, number>;
-	types: Record<string, { count: number; links: Record<string, number>; scores: Record<string, number> }>;
+	logo?: LogoBucket; // no logo in Plex: what can be found
+	missing_episodes?: number; // seasons in a show's detail: aired TMDB episodes not in Plex
 };
 
 export const scoreClass = (s: number | null) =>
@@ -263,7 +261,7 @@ export type TMDBImage = {
 	vote: number;
 };
 
-// A logo a provider offers for an item (Missing logos view, item detail).
+// A logo a provider offers for an item.
 export type LogoCandidate = {
 	source: 'tmdb' | 'fanart' | 'plex';
 	file_path?: string; // TMDB only
@@ -291,37 +289,11 @@ export const logoBody = (c: LogoCandidate) =>
 			? { kind: 'logo', source: 'plex', id: c.id }
 			: { kind: 'logo', file_path: c.file_path };
 
-// A candidate's language for display: "no text", "language unknown" (Plex) or the code.
-export const candLang = (c: Pick<LogoCandidate, 'lang' | 'lang_unknown'>) =>
-	c.lang_unknown ? 'language unknown' : c.lang || 'no text';
 // A candidate's size, when the provider gives one.
 export const candSize = (c: { width?: number; height?: number }) =>
 	c.width && c.height ? `${c.width}×${c.height}` : 'size unknown';
 
 export type LogoBucket = 'in_language' | 'other_language' | 'none_on_tmdb' | 'not_linked';
-
-export type LogoItem = {
-	rating_key: string;
-	library_key: string;
-	scanned_at: string;
-	type: 'movie' | 'show' | 'collection';
-	title: string;
-	year: number;
-	has_poster: boolean;
-	target_language: string;
-	bucket: LogoBucket;
-	link: ItemView['link'];
-	fanart: FanartRef | null;
-	logos: LogoCandidate[];
-	logo_count: number;
-};
-
-export type LogoReport = {
-	items: LogoItem[];
-	total: number;
-	counts: Record<LogoBucket, number>;
-	libraries: { key: string; title: string; missing: number; fixable: number }[];
-};
 
 export type CheckResult = {
 	id: string;
@@ -385,8 +357,8 @@ export type ItemDetail = {
 	plex_logos: LogoCandidate[]; // logos Plex's agents offer (items without a logo)
 	score: number | null;
 	checks: CheckResult[];
-	seasons?: HealthItem[];
-	episodes?: HealthItem[]; // a season's
+	seasons?: ListItem[];
+	episodes?: ListItem[]; // a season's
 	missing_episodes?: MissingEpisode[]; // a season's aired TMDB episodes not in Plex
 	missing_count?: number; // seasons and shows
 };

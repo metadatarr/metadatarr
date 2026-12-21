@@ -2,6 +2,7 @@
 	import Screen from '#lib/components/Screen.svelte';
 	import { page } from '$app/state';
 	import { api, ApiError, episodeCode, type ItemDetail } from '#lib/api.ts';
+	import { libraryHref } from '#lib/library.ts';
 	import ItemDetailView from '#lib/components/ItemDetailView.svelte';
 
 	const key = $derived(page.params.key ?? '');
@@ -39,7 +40,7 @@
 
 <svelte:head><title>{title} · Metadatarr</title></svelte:head>
 
-<Screen title={item?.library_title ?? 'Item'} listed={title} wide back={{ href: item?.parent ? `/items/${item.parent.rating_key}` : item ? `/libraries/${item.library_key}` : '/', label: item?.parent?.title ?? item?.library_title ?? 'Overview' }}>
+<Screen title={item?.library_title ?? 'Item'} listed={title} wide back={{ href: item?.parent ? `/items/${item.parent.rating_key}` : item ? libraryHref(item.library_key) : '/', label: item?.parent?.title ?? item?.library_title ?? 'Overview' }}>
 {#if notFound}
 	<p class="text-muted">This item doesn't exist (any more). It may have been removed from Plex since the last scan.</p>
 	<a href="/" class="mt-2 inline-block text-link hover:underline">← Libraries</a>
@@ -50,7 +51,7 @@
 {:else}
 	<nav class="flex flex-wrap items-center gap-x-3 text-sm text-muted" aria-label="Breadcrumb">
 		<span>
-			<a href="/libraries/{item.library_key}" class="hover:text-ink">{item.library_title}</a>
+			<a href={libraryHref(item.library_key)} class="hover:text-ink">{item.library_title}</a>
 			{#if item.parent}
 				<span class="mx-1">/</span>
 				<a href="/items/{item.parent.rating_key}" class="hover:text-ink">{item.parent.title}</a>

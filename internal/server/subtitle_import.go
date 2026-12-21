@@ -156,7 +156,7 @@ func (s *Server) handleCreateImport(w http.ResponseWriter, r *http.Request) {
 	abs := 0
 	type seasonEps struct {
 		no  int
-		eps []checks.Item
+		eps []checks.ListItem
 		key string
 	}
 	var list []seasonEps
@@ -171,7 +171,7 @@ func (s *Server) handleCreateImport(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(list, func(a, b seasonEps) int { return cmp.Compare(a.no, b.no) })
 	for _, se := range list {
 		eps := slices.Clone(se.eps)
-		slices.SortFunc(eps, func(a, b checks.Item) int { return cmp.Compare(a.EpisodeIndex, b.EpisodeIndex) })
+		slices.SortFunc(eps, func(a, b checks.ListItem) int { return cmp.Compare(a.EpisodeIndex, b.EpisodeIndex) })
 		for _, e := range eps {
 			ep := subtitles.Ep{Key: e.RatingKey, Season: se.no, Number: e.EpisodeIndex, Title: e.Title}
 			if se.no > 0 {

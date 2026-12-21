@@ -91,6 +91,62 @@
 	--color-sky: #9ecbff;
 }
 
+/* The parts of the rebuilt screens. A screen has one btn-main. */
+@utility btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 32px;
+	padding: 4px 12px;
+	border: 1px solid var(--color-line);
+	border-radius: 8px;
+	background: var(--color-card);
+	color: var(--color-ink);
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+	&:hover:not(:disabled) {
+		background: var(--color-subtle);
+	}
+	&:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+	@media (width < 48rem) {
+		min-height: 44px;
+	}
+}
+@utility btn-main {
+	border-color: transparent;
+	background: var(--color-accent);
+	color: var(--color-on-accent);
+	&:hover:not(:disabled) {
+		background: var(--color-accent);
+		filter: brightness(1.08);
+	}
+}
+@utility panel {
+	border: 1px solid var(--color-line);
+	border-radius: 10px;
+	background: var(--color-card);
+}
+@utility field {
+	min-height: 34px;
+	padding: 4px 12px;
+	border: 1px solid var(--color-line);
+	border-radius: 8px;
+	background: var(--color-field);
+	color: var(--color-ink);
+	&::placeholder {
+		color: var(--color-muted);
+	}
+	@media (width < 48rem) {
+		min-height: 44px;
+		font-size: 16px; /* a phone zooms in on smaller fields */
+	}
+}
+
 /* The *-sticker utilities keep their names until the screens that use them are
    rebuilt (#257, step 9 removes them). */
 @utility card-sticker {
@@ -191,6 +247,12 @@
 	input,
 	progress {
 		accent-color: var(--color-accent);
+	}
+	input[type='checkbox'],
+	input[type='radio'] {
+		width: 15px;
+		height: 15px;
+		flex-shrink: 0;
 	}
 	:focus-visible {
 		outline: 2px solid var(--color-link);

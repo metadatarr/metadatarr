@@ -134,7 +134,7 @@
 	<p class="mt-6 text-muted">Loading…</p>
 {:else if !data.batch.state}
 	<p class="mt-6 card-sticker p-6 text-center">
-		No run yet: start one with <b>Find subtitles</b> from the <a href="/subtitles" class="underline">subtitle list</a>.
+		No run yet: tick items in the <a href="/library?view=subtitles" class="underline">Library</a>, then <b>Get subtitles</b>.
 	</p>
 {:else}
 	<JobSteps {steps} />

@@ -111,10 +111,8 @@ func TestBulkActions(t *testing.T) {
 	}
 	e.do(http.MethodPost, "/api/bulk/apply", fmt.Sprintf(`{"id":%d,"keys":["102"]}`, b.Job.ID))
 	e.waitBulk(bulkDone)
-	var items itemsResponse
-	e.do(http.MethodGet, "/api/items?library=1&link=linked", "").decode(t, &items)
-	if items.Total != 2 {
-		t.Errorf("linked after confirming = %d", items.Total)
+	if n := e.links()["linked"]; n != 2 {
+		t.Errorf("linked after confirming = %d", n)
 	}
 
 	for _, body := range []string{`{}`, `{"action":"theme","keys":["101"]}`, `{"action":"logo","keys":[]}`,
