@@ -99,9 +99,9 @@ func (s *Server) handleStartCheckJob(w http.ResponseWriter, r *http.Request) {
 		job.Items = append(job.Items, it)
 	}
 	s.checkRun.job = job
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.bg.Context())
 	s.checkRun.cancel = cancel
-	go s.runCheckJob(ctx, job)
+	s.bg.Go(func() { s.runCheckJob(ctx, job) })
 	writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
 }
 
