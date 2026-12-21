@@ -568,7 +568,7 @@ export type AIJobAudio = {
 	dropped: number;
 	timing: number;
 };
-export type AudioTrack = { id: number; language: string; codec?: string; channels?: number; title?: string; default?: boolean };
+export type AudioTrack = { id: number; language: string; codec?: string; channels: number; title?: string; default?: boolean };
 export type AudioEstimate = {
 	estimate: {
 		cues: number; sent: number; wordless: number; steps: (Omit<AIStepEstimate, 'step'> & { step: string })[];
@@ -952,10 +952,15 @@ export type PGSText = {
 	unsure?: number;
 };
 
-// A movie's or episode's subtitles: the item page's Subtitles tab (#157), a draft opened when given.
-export const subtitlesHref = (key: string, lang: string, draft?: string, extra?: Record<string, string>) =>
-	`/items/${key}?tab=subtitles&lang=${encodeURIComponent(lang)}${draft ? `&draft=${encodeURIComponent(draft)}` : ''}${
-		extra ? Object.entries(extra).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('') : ''}`;
+// A film's or an episode's subtitles: the item page's Subtitles tab (#157).
+export const subtitlesHref = (key: string, lang: string, extra: Record<string, string> = {}) => `/items/${key}?${new URLSearchParams({ tab: 'subtitles', lang, ...extra })}`;
+
+// The editor of one draft (#257).
+export const editorHref = (key: string, lang: string, draft: string) => `/items/${key}/subtitles/${encodeURIComponent(lang)}?draft=${encodeURIComponent(draft)}`;
+
+// How a track fits the subtitle it is timed against, as it is: its sync, how late it is over the
+// film (ms, below 0: early) and its sync once lined up.
+export type SubtitleScores = { reference_id: number; scores: Record<string, number>; drift: Record<string, { aligned: number; points: { at: number; late: number }[] | null }> };
 
 // Whether an item is ignored for subtitles (#195): its own ignore, or its show's (by_show).
 export type ItemIgnore = {

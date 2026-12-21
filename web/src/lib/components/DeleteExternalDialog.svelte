@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api } from '#lib/api.ts';
+	import Dialog from '#lib/components/Dialog.svelte';
 	import { langName } from '#lib/flags.ts';
 
 	// "Delete external subtitles…" (#115, storyboard 03b): counts first (a dry run,
@@ -15,13 +16,11 @@
 		onclose: () => void;
 	} = $props();
 
-	let dialog = $state<HTMLDialogElement>();
-	$effect(() => dialog?.showModal());
 
 	let counts = $state<{ one: Result; all: Result } | null>(null);
 	let every = $state(false);
 	let busy = $state(false);
-	let error = $state<string | null>(null);
+	let error = $state('');
 	let done = $state<Result | null>(null);
 	const name = $derived(langName(lang));
 	const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -42,7 +41,7 @@
 
 	async function remove() {
 		busy = true;
-		error = null;
+		error = '';
 		try {
 			done = await api<Result>('POST', '/api/subtitles/delete-external', { keys, lang: every ? '' : lang });
 			ondone?.();
@@ -52,41 +51,30 @@
 			busy = false;
 		}
 	}
-	function close() {
-		dialog?.close();
-		onclose();
-	}
 </script>
 
-<dialog bind:this={dialog} onclose={onclose} class="m-auto w-[min(32rem,94vw)] card-sticker p-6 text-ink backdrop:bg-night/60" aria-labelledby="delete-ext-title">
-	<h2 id="delete-ext-title" class="text-2xl font-semibold">{done ? 'External subtitles deleted' : 'Delete external subtitles?'}</h2>
+<Dialog title={done ? 'External subtitles deleted' : 'Delete external subtitles?'} {onclose}>
 	{#if done}
-		<p class="mt-2">{plural(done.deleted, 'track')} deleted from Plex.</p>
+		<p>{plural(done.deleted, 'track')} deleted from Plex.</p>
 		{#if done.failed.length}
-			<p class="mt-2 text-sm text-danger" role="alert">Not deleted:</p>
-			<ul class="list-disc pl-4 text-sm text-muted">{#each done.failed as f (f.key)}<li>{f.error}</li>{/each}</ul>
+			<p class="mt-2 text-danger" role="alert">Not deleted:</p>
+			<ul class="list-disc pl-5 text-sm text-muted">{#each done.failed as f (f.key)}<li>{f.error}</li>{/each}</ul>
 		{/if}
-		<div class="mt-4 flex justify-end"><button type="button" class="btn-sticker px-4 py-1.5 font-semibold" onclick={close}>Done</button></div>
 	{:else}
-		{#if !counts && !error}
-			<p class="mt-2 text-muted">Counting the external tracks…</p>
+		{#if !counts && !error}<p class="text-muted" role="status">Counting the external tracks…</p>
 		{:else if counts && chosen}
-			<p class="mt-2">Removes {plural(chosen.tracks, 'external' + (every ? '' : ` ${name}`) + ' track')} from {chosen.items} of the
-				{plural(keys.length, unit)} in Plex. Subtitles inside the video files are never touched.</p>
-			<div role="radiogroup" aria-label="Which languages" class="mt-3 flex flex-col gap-2">
-				<label class="flex cursor-pointer items-center gap-2 rounded-xl border border-line p-2 {!every ? 'bg-select' : 'bg-card'}">
-					<input type="radio" name="del-lang" value={false} bind:group={every} /> {name} only ({plural(counts.one.tracks, 'track')})</label>
-				<label class="flex cursor-pointer items-center gap-2 rounded-xl border border-line p-2 {every ? 'bg-select' : 'bg-card'}">
-					<input type="radio" name="del-lang" value={true} bind:group={every} /> Every language ({plural(counts.all.tracks, 'track')})</label>
-			</div>
-			<p class="mt-3 text-sm text-muted">This can't be undone from Metadatarr. Deleting needs "Allow media deletion" on in Plex.</p>
-			{#each counts.one.failed as f (f.key)}<p class="text-xs text-muted">Left out: {f.error}</p>{/each}
+			<p>It removes {plural(chosen.tracks, 'external' + (every ? '' : ` ${name}`) + ' track')} from {chosen.items} of {plural(keys.length, unit)} in Plex. Subtitles inside the video files are never touched.</p>
+			<fieldset class="mt-3"><legend class="sr-only">Which languages</legend>
+				<label class="flex min-h-10 items-center gap-3 max-md:min-h-11"><input type="radio" name="del-lang" class="size-4" value={false} bind:group={every} />{name} only ({plural(counts.one.tracks, 'track')})</label>
+				<label class="flex min-h-10 items-center gap-3 max-md:min-h-11"><input type="radio" name="del-lang" class="size-4" value={true} bind:group={every} />Every language ({plural(counts.all.tracks, 'track')})</label></fieldset>
+			<p class="mt-2 text-muted">This cannot be undone. It needs “Allow media deletion” in Plex.</p>
+			{#each counts.one.failed as f (f.key)}<p class="text-sm text-muted">Left out: {f.error}</p>{/each}
 		{/if}
-		{#if error}<p class="mt-3 text-sm text-danger" role="alert">{error}</p>{/if}
-		<div class="mt-4 flex justify-end gap-2">
-			<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={close}>Cancel</button>
-			<button type="button" class="btn-sticker bg-cherry px-4 py-1.5 font-semibold text-on-fill" disabled={busy || !chosen?.tracks}
-				onclick={remove}>{busy ? 'Deleting…' : `Delete ${plural(chosen?.tracks ?? 0, 'track')}`}</button>
-		</div>
+		{#if error}<p class="mt-3 text-danger" role="alert">{error}</p>{/if}
 	{/if}
-</dialog>
+	{#snippet foot()}
+		{#if done}<button type="button" class="btn btn-main" onclick={onclose}>Done</button>
+		{:else}<button type="button" class="btn" onclick={onclose}>Cancel</button>
+			<button type="button" class="btn btn-danger" disabled={busy || !chosen?.tracks} onclick={remove}>{busy ? 'Deleting…' : `Delete ${plural(chosen?.tracks ?? 0, 'track')}`}</button>{/if}
+	{/snippet}
+</Dialog>

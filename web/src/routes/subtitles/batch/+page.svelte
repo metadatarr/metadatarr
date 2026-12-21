@@ -5,7 +5,7 @@
 	import { goto } from '$app/navigation';
 	import JobSteps, { type JobStep } from '#lib/components/JobSteps.svelte';
 	import BatchResults from '#lib/components/BatchResults.svelte';
-	import { api, episodeCode, subtitlesHref, type SubtitleBatch, type SubtitleBatchItem, type SubtitleOverviewRow } from '#lib/api.ts';
+	import { api, editorHref, episodeCode, subtitlesHref, type SubtitleBatch, type SubtitleBatchItem, type SubtitleOverviewRow } from '#lib/api.ts';
 
 	// The Find subtitles run (#38, #136): progress only. The job prepares drafts in the
 	// background (from OpenSubtitles.com it only reads from Plex; from Plex search, #65,
@@ -82,7 +82,7 @@
 	});
 	// A row opens the item's subtitle studio (on its draft, if any), as a link would: its
 	// Back returns here. Ctrl/⌘ or Shift opens it in a new tab.
-	const studioOf = (it: SubtitleBatchItem) => subtitlesHref(it.rating_key, it.lang, it.draft_id || undefined);
+	const studioOf = (it: SubtitleBatchItem) => (it.draft_id ? editorHref(it.rating_key, it.lang, it.draft_id) : subtitlesHref(it.rating_key, it.lang));
 	function openStudio(e: MouseEvent, it: SubtitleBatchItem) {
 		if ((e.target as Element).closest('a, button, input, label')) return;
 		if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(studioOf(it), '_blank', 'noopener');
@@ -96,7 +96,7 @@
 		opened = o;
 	}
 	// Search by hand (storyboard 13c): the item's Subtitles tab with the search box open.
-	const byHand = (it: SubtitleBatchItem) => subtitlesHref(it.rating_key, it.lang, undefined, { find: 'hand' });
+	const byHand = (it: SubtitleBatchItem) => subtitlesHref(it.rating_key, it.lang, { find: 'hand' });
 	const label = (it: SubtitleBatchItem) =>
 		it.type === 'episode' ? `${it.show_title} ${episodeCode(it)} ${it.title}` : `${it.title}${it.year ? ` (${it.year})` : ''}`;
 	const badge: Record<SubtitleBatchItem['status'], string> = {

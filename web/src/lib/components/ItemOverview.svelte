@@ -74,6 +74,9 @@
 		['Read from Plex', when(item.scanned_at)],
 		['TMDB data from', item.tmdb ? when(item.tmdb.fetched_at) : '']
 	].filter(([, v]) => v));
+
+	let copied = $state('');
+	const copy = (name: string) => navigator.clipboard?.writeText(name).then(() => (copied = name)).catch(() => {});
 </script>
 
 <div class="grid gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
@@ -92,7 +95,10 @@
 		{#if files.length}
 			<section class="panel px-4 py-3" aria-labelledby="file-title">
 				<h3 id="file-title" class="text-lg">{files.length > 1 ? 'Files' : 'File'}</h3>
-				{#each files as f (f)}<p class="mt-1 font-mono text-sm [overflow-wrap:anywhere] text-muted">{f}</p>{/each}
+				{#each files as f (f)}
+					<div class="mt-1.5 flex items-center gap-3"><p class="min-w-0 flex-1 font-mono text-sm [overflow-wrap:anywhere] text-muted">{f}</p>
+						<button type="button" class="btn shrink-0" aria-label="Copy the file name" onclick={() => copy(f)}>{copied === f ? 'Copied' : 'Copy'}</button></div>
+				{/each}
 			</section>
 		{/if}
 	</div>

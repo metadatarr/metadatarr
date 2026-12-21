@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { api } from '#lib/api.ts';
-	import { flag, langName } from '#lib/flags.ts';
-	import PlanSheet from '#lib/components/PlanSheet.svelte';
+	import Dialog from '#lib/components/Dialog.svelte';
+	import GetSubtitles from '#lib/components/GetSubtitles.svelte';
+	import StatusChip from '#lib/components/StatusChip.svelte';
+	import { langName } from '#lib/flags.ts';
+	import type { Status } from '#lib/library.ts';
+	import { clock } from '#lib/review.ts';
 
-	// Import subtitle files (#253, storyboard 20a–20g): files, a folder or a zip are
-	// chosen in the browser, matched to a show's or season's episodes, shown as a
-	// preview to fix, and uploaded to Plex as the episodes' own tracks on the
-	// "Upload" click only. The done screen opens the ✦ Translate plan.
+	// Import subtitle files (#253): files, a folder or a zip are matched to a show's
+	// episodes, shown to be corrected, and uploaded to Plex as the episodes' own
+	// tracks on the "Upload" click only.
 	type Row = {
 		id: string; name: string; cues: number; episode: string; code: string; title: string; reason: string;
 		lang: string; name_lang: string; text_lang: string;
@@ -30,32 +33,30 @@
 		scopeKey: string; importId?: string; scopeTitle?: string; onclose: () => void; ondone?: () => void;
 	} = $props();
 
-	let plan = $state(false);
-	let dialog = $state<HTMLDialogElement>();
-	$effect(() => {
-		if (dialog && !plan) dialog.showModal();
-	});
+	let translating = $state(false);
 	let view = $state<View | null>(null);
 	let busy = $state('');
-	let error = $state<string | null>(null);
+	let error = $state('');
 	let over = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	onDestroy(() => clearTimeout(timer));
 
-	const tr = (key: string) => (view?.counts[key] ?? 0);
+	const count = (key: string) => view?.counts[key] ?? 0;
 	const langs = ['en', 'fr', 'es', 'de', 'it', 'pt', 'nl', 'ja'];
-	const numberings = $derived([
-		{ v: 'episode', l: 'Episode number' },
-		{ v: 'absolute', l: 'Absolute number' },
-		{ v: 'order', l: 'Order of the files' }
-	]);
-	const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
-	const resultStatus = (r: Row) => r.result?.Status ?? r.result?.status ?? '';
+	const numberings = { episode: 'Episode number', absolute: 'Number in the whole show', order: 'Order of the files' };
+	const actions: Record<string, string> = { upload: 'Upload it', skip: 'Leave it out', alongside: 'Add beside the old one', replace: 'Replace the old one' };
+	const chips: Record<Row['status'], Status> = {
+		ready: { tone: 'ok', label: 'Ready' }, held: { tone: 'warn', label: 'Look at it' }, conflict: { tone: 'danger', label: 'Same episode twice' },
+		unmatched: { tone: 'warn', label: 'No episode' }, skipped: { tone: 'neutral', label: 'Left out' }, unreadable: { tone: 'danger', label: 'Not readable' }
+	};
+	const results: Record<string, Status> = { uploaded: { tone: 'ok', label: 'In Plex' }, failed: { tone: 'danger', label: 'Failed' } };
+	const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+	const statusOf = (r: Row) => r.result?.Status ?? r.result?.status ?? '';
 
 	async function send(files: File[]) {
 		if (!files.length) return;
 		busy = 'Reading the files…';
-		error = null;
+		error = '';
 		const fd = new FormData();
 		for (const f of files) fd.append('file', f, f.name);
 		try {
@@ -82,7 +83,7 @@
 
 	async function patch(body: unknown) {
 		if (!view) return;
-		error = null;
+		error = '';
 		try {
 			view = await api<View>('PUT', `/api/subtitle-imports/${view.id}`, body);
 		} catch (e) {
@@ -94,7 +95,7 @@
 	async function upload() {
 		if (!view) return;
 		busy = 'Starting…';
-		error = null;
+		error = '';
 		try {
 			view = await api<View>('POST', `/api/subtitle-imports/${view.id}/upload`);
 			poll();
@@ -127,141 +128,103 @@
 			.catch((e) => (error = (e as Error).message));
 	}
 
-	async function close() {
+	function close() {
 		if (view && view.state === 'preview') api('DELETE', `/api/subtitle-imports/${view.id}`).catch(() => {});
-		dialog?.close();
 		onclose();
 	}
-	const planItems = $derived(
+	const wanted = $derived(
 		(view?.translate_items ?? []).map((x) => ({ rating_key: x.rating_key, lang: x.lang, state: 'missing' as const, label: `${scopeTitle || view?.show_title} ${x.label}` }))
 	);
-	const rowClass = (s: Row['status']) =>
-		s === 'conflict' || s === 'unreadable' ? 'bg-danger-soft' : s === 'held' || s === 'unmatched' ? 'bg-warn-soft' : s === 'skipped' ? 'opacity-60' : '';
+	const heading = $derived(view?.state === 'done' ? 'The files are in Plex' : view?.state === 'uploading' ? 'Uploading to Plex…' : 'Import subtitle files');
+	const where = $derived(`${view?.show_title ?? scopeTitle}${view?.scope === 'season' ? `, season ${view.season}` : ''}`);
 </script>
 
-{#if plan}
-	<PlanSheet title="Translate the imported subtitles" subtitle={`${planItems.length} episodes of ${view?.show_title ?? ''}`} items={planItems} mode="translate" onclose={() => { plan = false; onclose(); }} />
+{#if translating}<GetSubtitles items={wanted} way="translate" {onclose} />
 {:else}
-<dialog bind:this={dialog} onclose={onclose} class="m-auto w-[min(60rem,96vw)] card-sticker p-5 text-ink backdrop:bg-night/60" aria-labelledby="import-title">
-	<h2 id="import-title" class="text-2xl font-semibold">
-		{#if view?.state === 'done'}Import finished{:else if view?.state === 'uploading'}Uploading to Plex…{:else}Import subtitle files{/if}
-		<span class="text-base font-normal text-muted">· {view?.show_title ?? scopeTitle}{view?.scope === 'season' ? ` · season ${view.season}` : ''}</span>
-	</h2>
-
-	<!-- svelte-ignore state_referenced_locally -->
-	{#if !view && !importId}
-		<!-- 20a: choose the files -->
-		<p class="mt-2 text-sm text-muted">Choose the subtitle files of {scopeTitle || 'the season'}: several files, a folder or one .zip (.srt, .ass, .ssa, .vtt, up to 200 files and 30 MB). Nothing is sent to Plex yet.</p>
-		<div role="presentation" class="mt-3 rounded-2xl border border-dashed border-line p-6 text-center {over ? 'bg-warn-soft' : 'bg-paper'}"
-			ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={drop}>
-			<p class="font-semibold">Drop the files or the folder here</p>
-			<div class="mt-3 flex flex-wrap justify-center gap-2">
-				<label class="btn-sticker cursor-pointer px-3 py-1.5 text-ink">Choose files…
-					<input type="file" multiple accept=".srt,.ass,.ssa,.vtt,.zip" class="sr-only" onchange={pickFiles} />
-				</label>
-				<label class="btn-sticker cursor-pointer bg-card px-3 py-1.5 text-ink">Choose a folder…
-					<input type="file" multiple class="sr-only" onchange={pickFiles} {...{ webkitdirectory: true }} />
-				</label>
+	<Dialog title={heading} width={view ? 'md:w-[62rem]' : 'md:w-[36rem]'} onclose={close}>
+		<p class="mb-3 text-muted">{where}</p>
+		{#if !view && !importId}
+			<div role="presentation" class="rounded-[10px] border border-dashed p-6 text-center {over ? 'border-accent bg-select' : 'border-line bg-paper'}"
+				ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={drop}>
+				<p class="max-md:hidden">Drop the files, a folder or a .zip here</p>
+				<div class="flex flex-wrap justify-center gap-2.5 md:mt-3">
+					<label class="btn btn-main {busy ? 'pointer-events-none opacity-50' : ''}">{busy || 'Choose files…'}<input type="file" multiple accept=".srt,.ass,.ssa,.vtt,.zip" class="sr-only" disabled={!!busy} onchange={pickFiles} /></label>
+					<label class="btn max-md:hidden">Choose a folder…<input type="file" multiple class="sr-only" disabled={!!busy} onchange={pickFiles} {...{ webkitdirectory: true }} /></label>
+				</div>
 			</div>
-		</div>
-		{#if busy}<p class="mt-3 text-muted">{busy}</p>{/if}
-	{:else if !view}
-		{#if !error}<p class="mt-3 text-muted">Loading…</p>{/if}
-	{:else if view.state === 'preview'}
-		<!-- 20b–20e: the preview -->
-		<div class="mt-3 flex flex-wrap items-end gap-3 text-sm">
-			<label class="flex flex-col gap-0.5 font-semibold">Match by
-				<select class="rounded-lg border border-line bg-card px-2 py-1 font-normal" value={view.numbering} onchange={(e) => patch({ numbering: e.currentTarget.value })}>
-					{#each numberings as n (n.v)}<option value={n.v}>{n.l}</option>{/each}
-				</select>
-			</label>
-			<label class="flex flex-col gap-0.5 font-semibold">Language of the files
-				<select class="rounded-lg border border-line bg-card px-2 py-1 font-normal" value={view.language} onchange={(e) => patch({ language: e.currentTarget.value })}>
-					<option value="">{view.detected_lang ? `${langName(view.detected_lang)} · detected in ${view.detected_in} of ${view.files}` : 'Detect for each file'}</option>
-					{#each langs as l (l)}<option value={l}>{flag(l)} {langName(l)}</option>{/each}
-				</select>
-			</label>
-			<span class="ml-auto text-muted">{view.files} file{view.files === 1 ? '' : 's'}{view.ignored ? ` · ${view.ignored} other file${view.ignored === 1 ? '' : 's'} left out` : ''}</span>
-		</div>
-		<div class="mt-3 max-h-[55vh] overflow-auto rounded-xl border border-line">
-			<table class="w-full text-left text-sm">
-				<thead class="sticky top-0 bg-card text-xs text-muted"><tr><th class="p-2">File</th><th class="p-2">Episode</th><th class="p-2">Language</th><th class="p-2">Checks</th><th class="p-2">What to do</th></tr></thead>
-				<tbody>
-					{#each view.rows as r (r.id)}
-						<tr class="border-t border-line align-top {rowClass(r.status)}">
-							<td class="max-w-56 p-2"><span class="block truncate font-mono text-xs" title={r.name}>{r.name}</span><span class="text-xs text-muted">{r.cues} lines</span></td>
-							<td class="p-2">
-								{#if r.status === 'unreadable'}<span class="text-danger">{r.reason}</span>
-								{:else}
-									<select class="max-w-48 rounded-lg border border-line bg-card px-1 py-0.5" aria-label="Episode of {r.name}" value={r.status === 'skipped' && !r.episode ? 'skip' : r.episode}
-										onchange={(e) => row(r.id, { episode: e.currentTarget.value })}>
-										<option value="">— not matched —</option>
-										{#each view.episodes as ep (ep.key)}<option value={ep.key}>{ep.code} {ep.title}</option>{/each}
-										<option value="skip">Skip this file</option>
-									</select>
-									<span class="mt-0.5 block text-xs text-muted">{r.reason}</span>
-								{/if}
-							</td>
-							<td class="p-2">
-								<select class="rounded-lg border border-line bg-card px-1 py-0.5" aria-label="Language of {r.name}" value={r.lang} onchange={(e) => row(r.id, { lang: e.currentTarget.value })}>
-									<option value="">?</option>
-									{#each langs as l (l)}<option value={l}>{flag(l)} {langName(l)}</option>{/each}
+			<p class="mt-3 text-sm text-muted">.srt, .ass, .ssa or .vtt, up to 200 files and 30 MB. You see which file goes with which episode first: nothing goes to Plex yet.</p>
+		{:else if !view}
+			{#if !error}<p class="text-muted" role="status">Loading…</p>{/if}
+		{:else if view.state === 'preview'}
+			<div class="flex flex-wrap items-end gap-3">
+				<label class="text-sm text-muted max-md:flex-1">Match by
+					<select class="field mt-1 block w-full" value={view.numbering} onchange={(e) => patch({ numbering: e.currentTarget.value })}>
+						{#each Object.entries(numberings) as [v, label] (v)}<option value={v}>{label}</option>{/each}
+					</select></label>
+				<label class="text-sm text-muted max-md:flex-1">Language of the files
+					<select class="field mt-1 block w-full" value={view.language} onchange={(e) => patch({ language: e.currentTarget.value })}>
+						<option value="">{view.detected_lang ? `${langName(view.detected_lang)}, seen in ${view.detected_in} of ${view.files}` : 'Read from each file'}</option>
+						{#each langs as l (l)}<option value={l}>{langName(l)}</option>{/each}
+					</select></label>
+				<p class="ml-auto text-sm text-muted">{plural(view.files, 'file')}{view.ignored ? `, ${plural(view.ignored, 'other file')} left out` : ''}</p>
+			</div>
+			<ul class="mt-3 divide-y divide-line rounded-lg border border-line">
+				{#each view.rows as r (r.id)}
+					<li class="grid gap-x-4 gap-y-2 px-3 py-2.5 md:grid-cols-[minmax(0,1fr)_13rem_8rem_13rem] {r.status === 'skipped' ? 'opacity-60' : ''}">
+						<div class="min-w-0">
+							<p class="truncate font-mono text-sm" title={r.name}>{r.name}</p>
+							<div class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-muted"><StatusChip {...chips[r.status]} />
+								{#if r.sync}<span title="Compared with {r.sync.against}">Sync {r.sync.score} %{r.sync.offset_ms ? `, moved by ${(r.sync.offset_ms / 1000).toFixed(1)} s` : ''}</span>{/if}
+								{#if r.fit.film && !r.fit.ok}<span class="text-warn">Ends at {clock(r.fit.last_end)} of {clock(r.fit.film)}</span>{/if}</div>
+							{#each r.warnings as w (w)}<p class="mt-1 text-sm text-warn">{w}</p>{/each}
+							{#if r.status === 'held' || r.checked}<label class="mt-1 flex items-center gap-2 text-sm max-md:min-h-11"><input type="checkbox" class="size-4" checked={r.checked} onchange={(e) => row(r.id, { checked: e.currentTarget.checked })} />Upload it anyway</label>{/if}
+						</div>
+						{#if r.status === 'unreadable'}<p class="text-danger md:col-span-3">{r.reason}</p>
+						{:else}
+							<div class="min-w-0"><select class="field w-full" aria-label="Episode of {r.name}" value={r.status === 'skipped' && !r.episode ? 'skip' : r.episode} onchange={(e) => row(r.id, { episode: e.currentTarget.value })}>
+									<option value="">Choose the episode</option>
+									{#each view.episodes as ep (ep.key)}<option value={ep.key}>{ep.code} {ep.title}</option>{/each}
+									<option value="skip">Leave this file out</option>
 								</select>
-							</td>
-							<td class="p-2 text-xs">
-								{#if r.fit.film}<span class={r.fit.ok ? '' : 'font-semibold text-danger'}>ends {mmss(r.fit.last_end)} of {mmss(r.fit.film)}</span><br />{/if}
-								{#if r.sync}<span title="Scored against {r.sync.against}">sync {r.sync.score} %{r.sync.offset_ms ? ` · ${r.sync.offset_ms > 0 ? '+' : ''}${(r.sync.offset_ms / 1000).toFixed(1)} s fixed` : ''}</span><br />{/if}
-								{#each r.warnings as w (w)}<span class="block text-danger">{w}</span>{/each}
-								{#if r.status === 'held'}
-									<label class="mt-0.5 flex items-center gap-1"><input type="checkbox" checked={r.checked} onchange={(e) => row(r.id, { checked: e.currentTarget.checked })} /> keep it anyway</label>
-								{/if}
-							</td>
-							<td class="p-2 text-xs">
-								{#if r.existing.length}<span class="mb-0.5 block text-muted">has {langName(r.lang)} already: {r.existing.map((t) => `${t.kind === 'embedded' ? 'Embedded' : 'External'} · ${t.codec.toUpperCase()}`).join(', ')}</span>{/if}
-								{#if r.actions.length}
-									<select class="rounded-lg border border-line bg-card px-1 py-0.5" aria-label="Action for {r.name}" value={r.action} onchange={(e) => row(r.id, { action: e.currentTarget.value })}>
-										{#each r.actions as a (a)}<option value={a}>{({ upload: 'Upload', skip: 'Skip', alongside: 'Add alongside', replace: 'Replace the old track' })[a]}</option>{/each}
-									</select>
-								{/if}
-								<span class="mt-0.5 block font-semibold">{({ ready: 'ready', held: 'held', conflict: 'conflict', unmatched: 'not matched', skipped: 'skipped', unreadable: 'unreadable' })[r.status]}</span>
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-		{#if tr('conflict')}<p class="mt-2 text-sm text-danger" role="alert">{tr('conflict')} files are on the same episode: change or skip one.</p>{/if}
-		<p class="mt-2 text-xs text-muted">Upload sends each ready file to Plex as the episode's own {view.language ? langName(view.language) : ''} track and leaves Plex's subtitle selection as it is.</p>
-		<div class="mt-3 flex flex-wrap justify-end gap-2">
-			<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={close}>Cancel</button>
-			<button type="button" class="btn-sticker px-4 py-1.5 font-semibold text-ink" disabled={!view.can_upload || !!busy} onclick={upload}>
-				{busy || `Upload ${tr('ready')} subtitle${tr('ready') === 1 ? '' : 's'} to Plex`}</button>
-		</div>
-	{:else}
-		<!-- 20f: upload progress and the done screen -->
-		<ul class="mt-3 max-h-[45vh] overflow-auto text-sm">
-			{#each view.rows.filter((r) => resultStatus(r)) as r (r.id)}
-				<li class="flex items-center gap-2 border-b border-line py-1">
-					<span class="w-16 font-mono text-xs text-muted">{r.code}</span><span class="min-w-0 flex-1 truncate">{r.name}</span>
-					<span class="text-xs font-semibold {resultStatus(r) === 'failed' ? 'text-danger' : ''}">{resultStatus(r) === 'uploaded' ? '✓ uploaded' : resultStatus(r) === 'failed' ? `failed: ${r.result.error}` : 'waiting…'}</span>
-				</li>
-			{/each}
-		</ul>
-		{#if view.state === 'done'}
-			<p class="mt-3">{view.uploaded} uploaded · {view.skipped} skipped · {view.failed} failed. They are now these episodes' reference.</p>
+								<p class="mt-1 text-xs text-muted">{r.reason}</p></div>
+							<select class="field w-full self-start" aria-label="Language of {r.name}" value={r.lang} onchange={(e) => row(r.id, { lang: e.currentTarget.value })}>
+								<option value="">Language?</option>
+								{#each langs as l (l)}<option value={l}>{langName(l)}</option>{/each}
+							</select>
+							<div class="min-w-0">
+								{#if r.actions.length}<select class="field w-full" aria-label="What to do with {r.name}" value={r.action} onchange={(e) => row(r.id, { action: e.currentTarget.value })}>
+										{#each r.actions as a (a)}<option value={a}>{actions[a]}</option>{/each}
+									</select>{/if}
+								{#if r.existing.length}<p class="mt-1 text-xs text-muted">Plex has {langName(r.lang)} already{r.existing.every((t) => t.kind === 'embedded') ? ', in the video' : ''}</p>{/if}
+							</div>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+			{#if count('conflict')}<p class="mt-3 text-danger" role="alert">{plural(count('conflict'), 'file')} on the same episode: change or leave out one.</p>{/if}
+			<p class="mt-3 text-sm text-muted">Each file goes to Plex as the episode's own subtitle. What Plex plays does not change.</p>
+		{:else}
+			{#if view.state === 'done'}<p class="mb-3" role="status">{plural(view.uploaded, 'file')} uploaded{view.skipped ? `, ${view.skipped} left out` : ''}{view.failed ? `, ${view.failed} failed` : ''}.{view.uploaded ? ' They can now be translated, and used to check the timing of other subtitles.' : ''}</p>{/if}
+			<ul class="divide-y divide-line rounded-lg border border-line">
+				{#each view.rows.filter(statusOf) as r (r.id)}
+					<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"><span class="w-16 font-mono text-sm text-muted">{r.code}</span><span class="min-w-0 flex-1 truncate">{r.name}</span>
+						<StatusChip {...results[statusOf(r)] ?? { tone: 'run', label: 'Waiting' }} />
+						{#if statusOf(r) === 'failed'}<p class="w-full text-sm text-danger">{r.result.error}</p>{/if}</li>
+				{/each}
+			</ul>
 		{/if}
-		<div class="mt-3 flex flex-wrap justify-end gap-2">
-			{#if view.state === 'done' && view.failed}<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={upload}>Retry the failed</button>{/if}
-			<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={close}>{view.state === 'done' ? 'Done' : 'Close'}</button>
-			{#if view.state === 'done' && view.uploaded && view.translate_to}
-				<button type="button" class="btn-sticker px-4 py-1.5 font-semibold text-ink" onclick={() => { dialog?.close(); plan = true; }}>
-					✦ Translate these {view.uploaded} into {langName(view.translate_to)}…</button>
+		{#if error}<p class="mt-3 text-danger" role="alert">{error}</p>{/if}
+		{#snippet foot()}
+			{#if !view || view.state === 'preview'}
+				<button type="button" class="btn" onclick={close}>Cancel</button>
+				{#if view}<button type="button" class="btn btn-main" disabled={!view.can_upload || !!busy} onclick={upload}>{busy || `Upload ${plural(count('ready'), 'subtitle')} to Plex`}</button>{/if}
+			{:else}
+				{#if view.state === 'done' && view.failed}<button type="button" class="btn" onclick={upload}>Try the failed ones again</button>{/if}
+				{#if view.state === 'done' && view.uploaded && view.translate_to}
+					<button type="button" class="btn" onclick={close}>Done</button>
+					<button type="button" class="btn btn-main" onclick={() => (translating = true)}>Translate {view.uploaded === 1 ? 'it' : `these ${view.uploaded}`} to {langName(view.translate_to)}…</button>
+				{:else}<button type="button" class="btn {view.state === 'done' ? 'btn-main' : ''}" onclick={close}>{view.state === 'done' ? 'Done' : 'Close'}</button>{/if}
 			{/if}
-		</div>
-	{/if}
-	{#if error}<p class="mt-3 text-sm text-danger" role="alert">{error}</p>{/if}
-	{#if !view || view.state === 'preview'}
-		{#if !view}<div class="mt-3 flex justify-end"><button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={close}>Cancel</button></div>{/if}
-	{/if}
-</dialog>
+		{/snippet}
+	</Dialog>
 {/if}

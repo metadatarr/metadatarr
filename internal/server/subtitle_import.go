@@ -299,7 +299,7 @@ func importRows(d subtitles.ImportData) []importRow {
 		}
 		held := false
 		if len(f.Cues) < 20 {
-			row.Warnings = append(row.Warnings, "too short for a reference")
+			row.Warnings = append(row.Warnings, "very few lines for an episode")
 			held = true
 		}
 		if row.Key != "" {

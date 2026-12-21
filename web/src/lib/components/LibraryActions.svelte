@@ -2,12 +2,14 @@
 	import { goto } from '$app/navigation';
 	import { api, episodeCode, type BulkAction } from '#lib/api.ts';
 	import AITextDialog from '#lib/components/AITextDialog.svelte';
+	import CheckLines from '#lib/components/CheckLines.svelte';
 	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
+	import GetSubtitles, { type Way } from '#lib/components/GetSubtitles.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import IgnoreDialog from '#lib/components/IgnoreDialog.svelte';
 	import Menu from '#lib/components/Menu.svelte';
-	import PlanSheet, { type PlanItem, type PlanMode } from '#lib/components/PlanSheet.svelte';
 	import { needsOf, type Entry, type Sub } from '#lib/library.ts';
+	import type { Wanted } from '#lib/subtitles.ts';
 
 	// What can be done with the ticked items. A button counts the items that
 	// need it; nothing is written before the dialog or the review that follows.
@@ -23,7 +25,8 @@
 	const needs = $derived(needsOf(entries));
 	const n = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : /(ch|x)$/.test(word) ? 'es' : 's'}`;
 
-	let plan = $state<{ mode: PlanMode; subs: Sub[] } | null>(null);
+	let getting = $state<{ way?: Way } | null>(null);
+	let checking = $state(false);
 	let texts = $state(false);
 	let deleting = $state(false);
 	let ignoring = $state(false);
@@ -70,7 +73,7 @@
 	}
 
 	type Action = { id: string; count: number; label: string; run: () => void };
-	const getSubs = $derived<Action>({ id: 'subs', count: needs.getSubs.length, label: `Get subtitles for ${needs.getSubs.length}…`, run: () => (plan = { mode: 'ai_checks', subs: needs.subs }) });
+	const getSubs = $derived<Action>({ id: 'subs', count: needs.getSubs.length, label: `Get subtitles for ${needs.getSubs.length}…`, run: () => (getting = {}) });
 	const logos = $derived<Action>({ id: 'logos', count: needs.logos.length, label: `Add ${n(needs.logos.length, 'logo')}…`, run: () => bulk('logo', needs.logos) });
 	const translate = $derived<Action>({ id: 'texts', count: needs.texts.length, label: `Translate ${n(needs.texts.length, 'text')}…`, run: () => (texts = true) });
 	const match = $derived<Action>({ id: 'match', count: needs.matches.length, label: `Confirm ${n(needs.matches.length, 'match')}…`, run: () => bulk('match', needs.matches) });
@@ -80,8 +83,12 @@
 	const rest = $derived(offered.slice(shown.length));
 	const keys = $derived(needs.titles.map((t) => t.rating_key));
 
-	const asPlan = ({ row: r }: Sub): PlanItem => ({ rating_key: r.rating_key, lang: r.lang, state: r.state, label: r.type === 'episode' ? `${r.show_title} ${episodeCode(r)}` : r.title });
-	const planTitles = { ai_checks: 'Get subtitles', manual: 'Get subtitles', translate: 'Translate with AI', check: 'Check with AI' };
+	const wanted = $derived<Wanted[]>(needs.subs.map(({ row: r }) => ({ rating_key: r.rating_key, lang: r.lang, state: r.state, label: r.type === 'episode' ? `${r.show_title} ${episodeCode(r)}` : r.title })));
+	// Files can be matched to episodes when they are all from one show.
+	const show = $derived.by(() => {
+		const [first] = needs.subs;
+		return first?.row.show_key && needs.subs.every((s) => s.row.show_key === first.row.show_key) ? { key: first.row.show_key, title: first.row.show_title ?? '' } : undefined;
+	});
 </script>
 
 {#snippet row(label: string, run: () => void, hint = '')}
@@ -95,8 +102,8 @@
 	{#snippet button()}<Icon name="more" /><span class="max-md:sr-only">More</span>{/snippet}
 	{#each rest as a (a.id)}{@render row(a.label, a.run)}{/each}
 	{#if needs.subs.length}
-		{@render row('Translate with AI…', () => (plan = { mode: 'translate', subs: needs.subs }), 'From the subtitle in another language')}
-		{@render row('Check the lines with AI…', () => (plan = { mode: 'check', subs: needs.subs }), 'Gives a score, writes nothing to Plex')}
+		{@render row('Translate with AI…', () => (getting = { way: 'translate' }), 'From the subtitle in another language')}
+		{@render row('Check the lines with AI…', () => (checking = true), 'Gives a score, writes nothing to Plex')}
 		{@render row('Measure the sync again', measure, 'In the background, reads only')}
 		{#if needed.length}{@render row('No subtitle needed…', () => (ignoring = true))}{/if}
 		{#if needs.ignored.length}{@render row('A subtitle is needed again', unignore)}{/if}
@@ -112,10 +119,8 @@
 </Menu>
 {#if error}<p class="w-full text-sm text-danger" role="alert">{error}</p>{/if}
 
-{#if plan}
-	<PlanSheet mode={plan.mode} title="{planTitles[plan.mode]} · {n(plan.subs.length, plan.subs.every((s) => s.row.type === 'episode') ? 'episode' : 'item')}"
-		subtitle={entries.length === 1 ? (entries[0].show?.title ?? entries[0].item.title) : `${entries.length} selected`} items={plan.subs.map(asPlan)} onclose={() => (plan = null)} />
-{/if}
+{#if getting}<GetSubtitles items={wanted} way={getting.way} {show} onclose={() => (getting = null)} />{/if}
+{#if checking}<CheckLines items={wanted} onclose={() => (checking = false)} />{/if}
 {#if texts}<AITextDialog items={entries.map((e) => e.item)} onclose={() => (texts = false)} />{/if}
 {#if deleting}
 	<DeleteExternalDialog keys={needs.subs.map((s) => s.row.rating_key)} lang={needs.subs[0].row.lang} ondone={onchanged} onclose={() => (deleting = false)} />

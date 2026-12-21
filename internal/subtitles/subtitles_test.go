@@ -253,3 +253,21 @@ func TestFormatSRTSkipsEmptyLines(t *testing.T) {
 		t.Errorf("FormatSRT = %q", got)
 	}
 }
+
+// A file made for 25 fps played at 23.976: later and later over the film.
+func TestDrift(t *testing.T) {
+	t.Parallel()
+	var cand []Cue
+	for i := range 3 {
+		cand = append(cand, Cue{Start: i * 60_000, End: i*60_000 + 1000, Text: "x"})
+	}
+	got := Fit{Ratio: 0.96, Segments: []Segment{{Offset: -500}}}.Drift(cand)
+	if want := []DriftPoint{{At: -500, Late: 500}, {At: 114_700, Late: 5300}}; !slices.Equal(got, want) {
+		t.Errorf("drift = %v, want %v", got, want)
+	}
+	// Two parts with their own shift, the second of one line.
+	got = Fit{Ratio: 1, Segments: []Segment{{Offset: -1000}, {From: 2, Offset: 2000}}}.Drift(cand)
+	if want := []DriftPoint{{At: -1000, Late: 1000}, {At: 59_000, Late: 1000}, {At: 122_000, Late: -2000}}; !slices.Equal(got, want) {
+		t.Errorf("drift = %v, want %v", got, want)
+	}
+}

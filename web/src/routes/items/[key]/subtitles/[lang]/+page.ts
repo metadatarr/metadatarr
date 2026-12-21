@@ -2,7 +2,7 @@ import { redirect } from '@sveltejs/kit';
 import { subtitlesHref } from '#lib/api.ts';
 import type { PageLoad } from './$types';
 
-// The studio moved into the item page's Subtitles tab (#157): old links keep working.
+// The editor of one draft; without one, the item's Subtitles tab.
 export const load: PageLoad = ({ params, url }) => {
-	redirect(307, subtitlesHref(params.key, params.lang, url.searchParams.get('draft') ?? undefined));
+	if (!url.searchParams.get('draft')) redirect(307, subtitlesHref(params.key, params.lang));
 };
