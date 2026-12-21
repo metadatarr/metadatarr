@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api, usd, type AIPreset, type ApiError, type ImageTextEstimate, type SubtitleAIEstimate, type SubtitleState } from '#lib/api.ts';
-	import { modelsLine, presetLine, presetTint } from '#lib/presets.ts';
+	import { api, type ApiError, type SubtitleState } from '#lib/api.ts';
+	import TranslatePlan from './TranslatePlan.svelte';
 	import { langName } from '#lib/flags.ts';
 
 	// The plan (#96, storyboard 01b; 03b, #115): how to get subtitles for the rows picked in
@@ -43,127 +43,27 @@
 	let busy = $state('');
 	let error = $state<string | null>(null);
 
-	// AI translation: each item is estimated first (free, it only reads the reference from Plex).
-	// pgs: items whose reference is a PGS track (timing only): their text can be read with AI first (#104, storyboard 02c).
-	// Each item is priced with its show's or film's preset (#180, storyboard 14d); a group's
-	// preset can be changed for this job only (override, by the show's or film's key).
-	type Priced = { r: PlanItem; cost: number; batch: boolean; preset: NonNullable<SubtitleAIEstimate['preset']> };
-	let estimate = $state<{ items: Priced[]; skipped: string[]; pgs: PlanItem[]; pgsCost: number } | null>(null);
-	let readPgs = $state(true);
-	let presets = $state<AIPreset[]>([]);
-	let override = $state<Record<string, number>>({});
+	// AI translation (#222): the plan lives on the server, which prices it in the background (the
+	// reference reads kept), so the sheet can be closed and reopened; it only shows the progress.
+	let planId = $state('');
+	let planError = $state<string | null>(null);
 	$effect(() => {
-		if (mode === 'translate' && !estimate && !busy) estimateAll();
+		if (mode === 'translate' && !planId && !planError) openPlan();
 	});
-	$effect(() => {
-		if (mode === 'translate') api<{ presets: AIPreset[] }>('GET', '/api/ai/presets').then((x) => (presets = x.presets)).catch(() => {});
-	});
-	async function price(r: PlanItem, preset = 0): Promise<Priced> {
-		const x = await api<SubtitleAIEstimate>('GET', `/api/items/${r.rating_key}/subtitles/translate?lang=${r.lang}${preset ? `&preset=${preset}` : ''}`);
-		const batch = x.mode !== 'now'; // the preset's Batch API (#102, #180)
-		return { r, batch, cost: batch ? x.estimate.batch_cost : x.estimate.cost, preset: x.preset! };
-	}
-	async function estimateAll() {
-		const e = { items: [] as Priced[], skipped: [] as string[], pgs: [] as PlanItem[], pgsCost: 0 };
-		for (const [i, r] of translatable.entries()) {
-			busy = `Estimating ${i + 1} / ${translatable.length}…`;
-			try {
-				e.items.push(await price(r));
-			} catch (err) {
-				const pgs = (err as ApiError).body?.pgs as { estimate: ImageTextEstimate } | undefined;
-				if (pgs) {
-					e.pgs.push(r);
-					e.pgsCost += Math.max(0, pgs.estimate.cost);
-				} else e.skipped.push(`${r.label}: ${(err as Error).message}`);
-			}
+	async function openPlan() {
+		try {
+			const p = await api<{ id: string }>('POST', '/api/subtitles/translate/plans', { items: translatable.map((x) => ({ rating_key: x.rating_key, lang: x.lang })) });
+			planId = p.id;
+		} catch (e) {
+			planError = (e as Error).message;
 		}
-		busy = '';
-		estimate = e;
 	}
-
-	// A group per show or film, with its preset and cost.
-	type Group = { key: string; title: string; type: string; presetID: number; name: string; steps: Priced['preset']['steps']; n: number; cost: number; chosen: boolean; was: string };
-	const groups = $derived.by<Group[]>(() => {
-		const m = new Map<string, Group>();
-		for (const x of estimate?.items ?? []) {
-			const k = x.preset.owner?.rating_key ?? x.r.rating_key;
-			const g = m.get(k) ?? { key: k, title: x.preset.owner?.title ?? x.r.label, type: x.preset.owner?.type ?? '', presetID: x.preset.id, name: x.preset.name,
-				steps: x.preset.steps, n: 0, cost: 0, chosen: x.preset.chosen, was: '' };
-			g.n++;
-			g.cost += Math.max(0, x.cost);
-			m.set(k, g);
-		}
-		return [...m.values()];
-	});
-	let was = $state<Record<string, string>>({}); // a group's own preset before this job's change
-	let repricing = $state<Record<string, string>>({}); // a group's progress while it is priced again
-	let groupError = $state<Record<string, string>>({});
-	// A show can have hundreds of episodes: they are priced again a few at a time, with
-	// the progress on the group, and the plan's cost follows (#191).
-	async function repick(g: Group, id: number) {
-		if (!estimate) return;
-		was[g.key] ??= g.name;
-		const original = presets.find((p) => p.name === was[g.key])?.id;
-		if (id === original) delete override[g.key];
-		else override[g.key] = id;
-		delete groupError[g.key];
-		const keyOf = (x: Priced) => x.preset.owner?.rating_key ?? x.r.rating_key;
-		const items = [...estimate.items];
-		const mine = items.flatMap((x, i) => (keyOf(x) === g.key ? [i] : []));
-		let next = 0;
-		let done = 0;
-		let failed = 0;
-		busy = 'Estimating…';
-		repricing[g.key] = `Estimating 0 / ${mine.length}…`;
-		const worker = async () => {
-			while (next < mine.length) {
-				const i = mine[next++];
-				try {
-					items[i] = await price(items[i].r, override[g.key] ?? 0);
-				} catch {
-					failed++;
-				}
-				repricing[g.key] = `Estimating ${++done} / ${mine.length}…`;
-			}
-		};
-		await Promise.all(Array.from({ length: Math.min(4, mine.length) }, worker));
-		estimate = { ...estimate, items };
-		if (failed) groupError[g.key] = `${failed} of ${mine.length} could not be priced again: their price is still the old preset's.`;
-		delete repricing[g.key];
-		busy = '';
-	}
-	const totalCost = $derived((estimate?.items ?? []).reduce((c, x) => c + Math.max(0, x.cost), 0));
-	const allBatch = $derived((estimate?.items ?? []).every((x) => x.batch));
-	const noneBatch = $derived((estimate?.items ?? []).every((x) => !x.batch));
-	const toTranslate = $derived(estimate ? [...estimate.items.map((x) => x.r), ...(readPgs ? estimate.pgs : [])] : []);
-	const presetOf = (r: PlanItem) => {
-		const x = estimate?.items.find((y) => y.r === r);
-		return x ? override[x.preset.owner?.rating_key ?? r.rating_key] ?? 0 : 0;
-	};
-	const count = $derived(mode === 'translate' ? (estimate ? toTranslate.length : translatable.length) : mode === 'check' ? toCheck.length : downloadable.length);
+	const count = $derived(mode === 'translate' ? translatable.length : mode === 'check' ? toCheck.length : downloadable.length);
 	const unit = $derived(items.every((x) => /S\d+E\d+/.test(x.label)) ? 'episode' : 'item');
 	const lang = $derived(langName(items[0]?.lang ?? ''));
 
 	async function start() {
 		error = null;
-		if (mode === 'translate') {
-			// One plan is one job (#157): its translations share a batch id.
-			const batch = crypto.randomUUID();
-			const failed: string[] = [];
-			for (const [i, r] of toTranslate.entries()) {
-				busy = `Starting ${i + 1} / ${toTranslate.length}…`;
-				try {
-					// A PGS item: its text is read first, then the translation starts (#104).
-					await api('POST', `/api/items/${r.rating_key}/subtitles/translate`, { lang: r.lang, reference: 0, read_images: estimate!.pgs.includes(r), auto_write: !reviewAll, batch, preset: presetOf(r) });
-				} catch (e) {
-					failed.push(`${r.label}: ${(e as Error).message}`);
-				}
-			}
-			busy = '';
-			if (failed.length) error = `Not started: ${failed.join('; ')}`;
-			else goto(`/jobs/batch/${batch}`);
-			return;
-		}
 		if (mode === 'check') {
 			busy = 'Starting…';
 			try {
@@ -214,39 +114,17 @@
 	{:else if mode === 'translate'}
 		<ol class="mt-4 list-decimal space-y-1 pl-5 text-sm">
 			<li><b>Plan</b>: each show's preset, the cost below.</li>
-			{#if estimate?.pgs.length && readPgs}<li><b>Read the picture subtitles' text</b> with AI.</li>{/if}
+			<li><b>Read the picture subtitles' text</b> with AI, for the items that only have those.</li>
 			<li><b>Translate</b> the reference track, then review it line by line.</li>
 			<li><b>✦ AI checks</b>: its sync and the AI's confidence give the score.</li>
-			<li><b>{reviewAll ? 'Review' : 'Write'}</b>: {reviewAll ? 'every translation waits in Review.' : '85 or more to Plex, the rest to Review.'}</li>
+			<li><b>Write or Review</b>: 85 or more to Plex, the rest to Review (or every one to Review).</li>
 		</ol>
-		<p class="mt-3 rounded-xl border-2 border-line bg-sun/30 p-3 text-sm">
-			{#if !reviewAll}Goes to Plex on its own when the translation <b>passes the AI checks</b> (an AI checks score of 85 or more: its sync and the AI's confidence that it says what the reference says).
-				The others wait in Review, flagged lines first.
-			{:else}Every translation waits in Review, flagged lines first.{/if}
-		</p>
-		<label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={reviewAll} /> Send every one to Review instead</label>
-		{#if groups.length}
-			<p class="mt-4 text-sm text-muted">Each item uses its show's preset. Change one here for this job only; to keep it, set it on the show.</p>
-			<ul class="mt-2 space-y-2">
-				{#each groups as g (g.key)}
-					<li class="grid grid-cols-1 items-center gap-x-3 gap-y-1 rounded-xl border-[3px] border-line bg-card px-3 py-2 sm:grid-cols-[minmax(0,1fr)_13rem_4.5rem]">
-						<div class="flex min-w-0 flex-wrap items-center gap-2">
-							<span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold {presetTint(presets, g.presetID)}">{g.name}</span>
-							<b class="truncate">{g.title}{g.type === 'movie' ? ' (film)' : ''}</b>
-							<span class="text-xs text-muted">{g.n} {g.type === 'show' ? (g.n === 1 ? 'episode' : 'episodes') : g.n === 1 ? 'item' : 'items'}</span>
-						</div>
-						<label for="plan-preset-{g.key}" class="sr-only">Preset of {g.title}</label>
-						<select id="plan-preset-{g.key}" class="input-sticker px-2 py-1 text-sm" value={g.presetID} disabled={!!busy || !presets.length}
-							onchange={(e) => repick(g, +e.currentTarget.value)}>
-							{#if !presets.some((p) => p.id === g.presetID)}<option value={g.presetID}>{g.name}</option>{/if}
-							{#each presets as p (p.id)}<option value={p.id}>{p.name}{override[g.key] === p.id ? ' · this job only' : ''}</option>{/each}
-						</select>
-						<b class="text-right" aria-live="polite">{#if repricing[g.key]}<span class="text-xs font-normal text-muted">{repricing[g.key]}</span>{:else}~{usd(g.cost)}{/if}</b>
-						<span class="text-xs text-muted sm:col-span-3">{#if override[g.key] && was[g.key]}Was {was[g.key]}, changed for this job{' · '}{/if}{modelsLine(g.steps)} · {presetLine(g)}</span>
-						{#if groupError[g.key]}<span class="text-xs text-danger sm:col-span-3" role="alert">{groupError[g.key]}</span>{/if}
-					</li>
-				{/each}
-			</ul>
+		{#if planError}
+			<p class="mt-3 text-sm text-danger" role="alert">{planError}</p>
+		{:else if planId}
+			<TranslatePlan {planId} onclose={close} onstarted={(id) => { dialog?.close(); if (id) goto(`/jobs/batch/${id}`); else onclose(); }} />
+		{:else}
+			<p class="mt-3 text-sm text-muted">Opening the plan…</p>
 		{/if}
 	{:else}
 		<ol class="mt-4 list-decimal space-y-1 pl-5 text-sm">
@@ -273,6 +151,7 @@
 		{/if}
 	{/if}
 
+	{#if mode !== 'translate'}
 	<dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-1 rounded-xl sm:grid-cols-[auto_1fr] border-2 border-line bg-paper p-3 text-sm">
 		{#if mode === 'check'}
 			<dt class="text-muted">AI</dt>
@@ -281,7 +160,7 @@
 				<dt class="text-muted">Left out</dt>
 				<dd>{items.length - toCheck.length} with no {lang} subtitle or no reference</dd>
 			{/if}
-		{:else if mode !== 'translate'}
+		{:else}
 			<dt class="text-muted">Downloads</dt>
 			<dd>up to {downloadable.length * 3} (3 tries each); Plex's search first, then your OpenSubtitles.com quota
 				<span class="block text-xs text-muted">Plex downloads each result onto the item; one not kept is deleted again (needs "Allow media deletion" in Plex).</span></dd>
@@ -297,22 +176,6 @@
 				<dt class="text-muted">Left out</dt>
 				<dd>{items.length - downloadable.length} with no reference or already in sync</dd>
 			{/if}
-		{:else}
-			{#if estimate?.pgs.length}
-				<dt class="text-muted">Picture subtitles</dt>
-				<dd class="rounded-xl border-2 border-line bg-card p-3">
-					<b>{estimate.pgs.length === 1 ? '1 item has' : `${estimate.pgs.length} items have`} only picture subtitles (PGS)</b>
-					<span class="block text-xs">Their text is read with AI first, then translated. Items already read are not read again.</span>
-					<label class="mt-1 flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={readPgs} /> Read the text of {estimate.pgs.length === 1 ? 'this one' : `these ${estimate.pgs.length}`} · about {usd(estimate.pgsCost)}</label>
-					{#if !readPgs}<span class="block text-xs text-muted">Unchecked: they are left out of this plan.</span>{/if}
-				</dd>
-			{/if}
-			<dt class="text-muted">Cost</dt>
-			<dd>{#if Object.keys(repricing).length}{Object.values(repricing)[0]}{:else if estimate}about <b>{usd(totalCost + (readPgs ? estimate.pgsCost : 0))}</b> on OpenRouter {allBatch ? '(batch mode: usually minutes, up to 24 h)' : noneBatch ? '(run at once)' : '(some in batch mode: usually minutes, up to 24 h)'}{#if readPgs && estimate.pgs.length}<span class="block text-xs text-muted">reading {usd(estimate.pgsCost)}, then their translation (priced once read)</span>{/if}{:else}{busy || 'Estimating…'}{/if}</dd>
-			{#if estimate?.skipped.length}
-				<dt class="text-muted">Left out</dt>
-				<dd><ul class="list-disc pl-4 text-xs text-muted">{#each estimate.skipped as m (m)}<li>{m}</li>{/each}</ul></dd>
-			{/if}
 		{/if}
 		<dt class="text-muted">Runs in the background</dt>
 		<dd>you can close this page; its job page shows it; drafts wait in Review</dd>
@@ -320,18 +183,17 @@
 
 	{#if error}<p class="mt-3 text-sm text-danger" role="alert">{error}</p>{/if}
 	<div class="mt-4 flex items-center justify-end gap-2">
-		{#if busy && mode !== 'translate'}<span class="mr-auto text-sm text-muted">{busy}</span>{/if}
+		{#if busy}<span class="mr-auto text-sm text-muted">{busy}</span>{/if}
 		<button type="button" class="btn-sticker bg-card px-4 py-1.5 text-ink" onclick={close}>Cancel</button>
-		<button type="button" class="btn-sticker px-4 py-1.5 font-semibold" disabled={!!busy || count === 0 || (mode === 'translate' && !estimate) || (mode === 'check' && aiReady === false)}
+		<button type="button" class="btn-sticker px-4 py-1.5 font-semibold" disabled={!!busy || count === 0 || (mode === 'check' && aiReady === false)}
 			onclick={start}>Start · {count} {unit}{count === 1 ? '' : 's'}</button>
 	</div>
 	{#if mode === 'check'}
 		<p class="mt-3 text-xs text-muted">Nothing is written to Plex.</p>
-	{:else if mode !== 'translate' && downloadMode === 'ai_checks'}
+	{:else if downloadMode === 'ai_checks'}
 		<p class="mt-3 text-xs text-muted">Start is your confirmation for the {lang} files written without a review. Each one can be kept or deleted later from its {unit}.</p>
-	{:else if mode === 'translate' && !reviewAll}
-		<p class="mt-3 text-xs text-muted">Start is your confirmation for the {lang} translations written without a review. Each one can be kept or deleted later from its {unit}.</p>
 	{:else}
 		<p class="mt-3 text-xs text-muted">Nothing is written to Plex before you review it.</p>
+	{/if}
 	{/if}
 </dialog>

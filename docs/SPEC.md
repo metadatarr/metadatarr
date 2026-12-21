@@ -1038,15 +1038,32 @@ the source of an **AI translation** (#20).
   - After a poor sync, "Try the next one" takes the next candidate in one click.
 - **Translate a selection with AI** (#46, #119): the table has a checkbox per row,
   per season (its group row) and for every row shown. "✦ Translate with AI…"
-  opens the plan sheet (as the list's), which first estimates each selected
-  item, one at a time (`GET /api/items/{key}/subtitles/translate`, its default
-  reference; free, no AI call), then shows one row per show or film with its
-  preset (changeable for this job) and cost, the total cost and the items
-  skipped (e.g. no reference). On Start, each item gets a job (`POST
-  …/subtitles/translate` `{"lang", "reference": 0, "read_images", "auto_write":
+  opens the plan sheet (as the list's). **The plan lives on the server** (#222,
+  storyboard 18, `specs/222-async-plan-estimate/`): opening the sheet creates it
+  (`POST /api/subtitles/translate/plans` `{"items": [{"rating_key", "lang"}]}`; the
+  same selection reopens the open plan), and the server prices its items in the
+  background, 4 at a time, one plan at a time (free, no AI call, nothing written
+  to Plex), so the sheet only shows the progress and can be closed or the page left.
+  What pricing reads from Plex, the reference cues of an item and language, is kept
+  in `ref_reads` (migration 0042; dropped when the reference stream changes, or
+  after 30 days) and reused by pricing again, by Start and by the single-item
+  estimate (`GET /api/items/{key}/subtitles/translate`). `GET …/plans/{id}` gives the
+  state (`pricing`, `priced`, `starting`, `started`), one group per show or film
+  with its preset (changeable for this job: `PATCH …/plans/{id}` `{"preset":
+  {"<show or film key>": id}}` prices the group again at once) and cost, the total,
+  the projected total while pricing and the items skipped (e.g. no reference). The
+  plan stays until started or discarded (`DELETE`, or 7 days): on Jobs (step "Plan",
+  "120 / 195 priced", *Running* then *Waiting for you*, cost "~$3.05") and on its job
+  page `/jobs/batch/{id}`. **Start is one request** (`POST …/plans/{id}/start`
+  `{"review_all", "read_pgs", "limit"}`): the server makes the jobs of the plan's
+  batch, one per item (`POST …/subtitles/translate` still starts a single item with
+  `{"lang", "reference": 0, "read_images", "auto_write":
   true, "preset"}`; the item's AI translation preset, or the one picked in the plan
   for this job (#180), picks the steps and the mode), and the page opens
-  Jobs. **Written without a review** (#119): with `auto_write`, a finished
+  the plan's job page. While pricing, Start reads "Start when priced · up to $X"
+  (X = the projected total + 25 %, rounded up to the cent): the server starts the
+  jobs when pricing ends at or under X, else the plan waits on Jobs ("Priced $4.10,
+  over your $3.83 limit") for a new Start. **Written without a review** (#119): with `auto_write`, a finished
   translation whose AI checks score (#158: the same score as a download, below
   "AI checks score": its sync against the reference and the AI match check's
   confidence, stored on its draft and shown on the job page; a failed check

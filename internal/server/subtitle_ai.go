@@ -105,10 +105,38 @@ func (src translationSrc) lyricCount() int {
 	return n
 }
 
+// keptReference is readReference with the read kept (#222): the reference of
+// an item and language is read from Plex once, and again only when its stream
+// changed or after 30 days. The kept cues are what the plan priced.
+func (st *studio) keptReference(ctx context.Context, refID int, lang string) ([]subtitles.Cue, int, *apiError) {
+	s := st.srv
+	if s.subtitles == nil {
+		return st.readReference(ctx, refID, lang)
+	}
+	id := refID
+	if id == 0 {
+		if streams, err := st.streams(ctx); err == nil {
+			id = pickReference(streams, st.prefs, lang)
+		}
+	}
+	if id != 0 {
+		if cues, ok, err := s.subtitles.RefRead(ctx, st.item.RatingKey, lang, id); err == nil && ok {
+			return cues, id, nil
+		}
+	}
+	cues, id, apiErr := st.readReference(ctx, id, lang)
+	if apiErr == nil && !subtitles.TimingOnly(cues) { // a PGS track's text may be read later (#104)
+		if err := s.subtitles.SaveRefRead(ctx, st.item.RatingKey, lang, id, cues); err != nil {
+			slog.Warn("keep the reference read", "item", st.item.RatingKey, "err", err)
+		}
+	}
+	return cues, id, apiErr
+}
+
 // translationSource reads the reference to translate (?reference= or the
 // preferred one) and its language, and merges roll-up captions.
 func (st *studio) translationSource(ctx context.Context, refID int, lang string) (translationSrc, *apiError) {
-	ref, refID, apiErr := st.readReference(ctx, refID, lang)
+	ref, refID, apiErr := st.keptReference(ctx, refID, lang)
 	if apiErr == nil && subtitles.TimingOnly(ref) {
 		return translationSrc{refID: refID}, errTimingOnly // refID: the PGS track whose text could be read (#104)
 	}

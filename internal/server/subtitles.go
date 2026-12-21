@@ -143,6 +143,10 @@ type studio struct {
 	// noWholeFile: an embedded track the file's index doesn't list is not read
 	// (a 409), instead of reading the whole file (the background sync measure).
 	noWholeFile bool
+	// memo: the item's streams are read from Plex once for this studio (a plan
+	// pricing or starting reads nothing it changes, #222).
+	memo        bool
+	memoStreams []subtitleStream
 }
 
 func (s *Server) openStudio(w http.ResponseWriter, r *http.Request) (*studio, bool) {
@@ -180,11 +184,18 @@ func (s *Server) newStudio(ctx context.Context, d checks.ItemDetail) (*studio, e
 }
 
 func (st *studio) streams(ctx context.Context) ([]subtitleStream, error) {
+	if st.memo && st.memoStreams != nil {
+		return st.memoStreams, nil
+	}
 	m, err := st.pms.Item(ctx, st.item.RatingKey)
 	if err != nil {
 		return nil, err
 	}
-	return st.withAIText(ctx, subtitleStreams(m)), nil
+	out := st.withAIText(ctx, subtitleStreams(m))
+	if st.memo {
+		st.memoStreams = out
+	}
+	return out, nil
 }
 
 // withAIText marks the PGS tracks whose text was read by AI (#104): text references.

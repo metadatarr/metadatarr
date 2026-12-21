@@ -609,7 +609,41 @@ export type AIJobBatch = { id: string; model: string; state: string; provider: s
 export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJobBatch[]; prefix: string; calls?: JobCalls };
 // The jobs one plan started (#157) with their OpenRouter calls (#199).
 export type AIJobGroup = { jobs: AIJob[]; calls: JobCalls };
-export type AIJobList = { jobs: AIJob[]; others: OtherJob[]; running: number; spent_month: number; balance: number | null };
+// The AI translation plan kept on the server (#222, storyboard page 18): priced in the
+// background, listed on Jobs until it is started or discarded.
+export type PlanGroup = {
+	key: string; // the show's or film's rating key
+	title: string;
+	type: string;
+	preset_id: number;
+	name: string;
+	steps: AIPresetSteps;
+	n: number;
+	cost: number;
+	chosen: boolean; // a preset picked for this job only
+	batch: boolean;
+};
+export type TranslatePlan = {
+	id: string;
+	state: 'pricing' | 'priced' | 'starting' | 'started';
+	lang: string;
+	items: number;
+	priced: number; // looked at so far
+	groups: PlanGroup[];
+	skipped: string[];
+	pgs: number;
+	pgs_cost: number;
+	total: number;
+	projected: number;
+	all_batch: boolean;
+	none_batch: boolean;
+	failed: string[];
+	started: number;
+	created_at: string;
+	priced_at?: string;
+	start?: { review_all: boolean; read_pgs: boolean; limit: number; over?: number }; // "start when priced"
+};
+export type AIJobList = { jobs: AIJob[]; others: OtherJob[]; plans: TranslatePlan[]; running: number; spent_month: number; balance: number | null };
 // Background work listed beside the AI translations (#59): the Find subtitles run and the batch action.
 export type OtherJob = {
 	kind: 'find_subtitles' | 'bulk' | 'ai_check';

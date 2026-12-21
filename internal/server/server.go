@@ -79,6 +79,8 @@ type Server struct {
 	// clips are the HLS sessions of "Watch this moment" (#125).
 	clips clipSessions
 	batch batchRunner
+	// plans prices and starts the AI translation plans (#222).
+	plans planRunner
 	bulk  bulkRunner
 	// checkRun is the ✦ AI check job (#157).
 	checkRun checkRunner
@@ -111,6 +113,7 @@ func New(ui fs.FS, d Deps) http.Handler {
 	if s.ai != nil {
 		s.ai.OnJobReady = s.jobDraft
 		s.ai.StartJobs(context.Background())
+		s.startPlanRunner(context.Background())
 		if held := s.heldByFailedCheck(context.Background()); len(held) > 0 {
 			go s.recheckHeld(context.Background(), held)
 		}
@@ -207,6 +210,11 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("POST /api/items/{key}/subtitles/validated", s.requireSession(s.handleValidateSubtitle))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/scores", s.requireSession(s.handleSubtitleScores))
 	mux.HandleFunc("DELETE /api/items/{key}/subtitles/streams/{id}", s.requireSession(s.handleDeleteSubtitleStream))
+	mux.HandleFunc("POST /api/subtitles/translate/plans", s.requireSession(s.handleCreatePlan))
+	mux.HandleFunc("GET /api/subtitles/translate/plans/{id}", s.requireSession(s.handleGetPlan))
+	mux.HandleFunc("PATCH /api/subtitles/translate/plans/{id}", s.requireSession(s.handlePatchPlan))
+	mux.HandleFunc("POST /api/subtitles/translate/plans/{id}/start", s.requireSession(s.handleStartPlan))
+	mux.HandleFunc("DELETE /api/subtitles/translate/plans/{id}", s.requireSession(s.handleDiscardPlan))
 	mux.HandleFunc("GET /api/items/{key}/subtitles/translate", s.requireSession(s.handleSubtitleTranslateEstimate))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/translate", s.requireSession(s.handleSubtitleTranslate))
 	mux.HandleFunc("POST /api/items/{key}/subtitles/drafts/{id}/match", s.requireSession(s.handleSubtitleMatch))

@@ -2,7 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
-	import { api, usd, type AIJob, type AIJobList } from '#lib/api.ts';
+	import { api, usd, type AIJob, type AIJobList, type TranslatePlan } from '#lib/api.ts';
 	import { listLine } from '#lib/calls.ts';
 
 	// Jobs (#157, storyboard 10d): one row per job, never per file. A job is one of
@@ -27,6 +27,7 @@
 		updated: string;
 		until?: string;
 		failed: number[]; // failed AI jobs, which can be retried
+		estimated?: boolean; // the cost is a plan's estimate, not spent
 		calls?: { text: string; warn: boolean } | null; // where its OpenRouter requests are (#199)
 	};
 
@@ -49,7 +50,7 @@
 		} catch (e) {
 			error = (e as Error).message;
 		}
-		if (data?.running) timer = setTimeout(load, 5000);
+		if (data?.running || data?.plans?.some((p) => p.state !== 'priced')) timer = setTimeout(load, 5000);
 	}
 	load().then(restoreScroll);
 	onDestroy(() => clearTimeout(timer));
@@ -104,6 +105,22 @@
 		const shows = new Set(titles.map((t) => t.replace(/\s+(?:[—-]\s+)?S\d+E\d+.*$/, '')));
 		return shows.size === 1 ? [...shows][0] : `${titles[0]} and ${titles.length - 1} more`;
 	}
+	// The plans not started (#222, storyboard 18c): the "Plan" step of an ✦ AI translation, priced by the server.
+	function planRows(plans: TranslatePlan[]): Row[] {
+		return plans.map((p) => {
+			const running = p.state === 'pricing' || p.state === 'starting';
+			const titles = [...new Set(p.groups.map((g) => g.title))];
+			const unit = p.groups.length && p.groups.every((g) => g.type === 'show') ? 'episodes' : 'items';
+			return {
+				key: `plan:${p.id}`, kind: 'translate', lab: false, id: 'Plan',
+				title: `${titles.length ? (titles.length === 1 ? titles[0] : `${titles[0]} and ${titles.length - 1} more`) : '✦ AI translation'} · ${p.items} ${unit}`,
+				items: p.items, step: p.state === 'starting' ? 'Starting' : 'Plan',
+				progress: p.state === 'pricing' ? `${p.priced} / ${p.items} priced` : p.state === 'starting' ? 'making the jobs' : p.start?.over ? `Priced · over your ${usd(p.start.limit)} limit` : `Priced · ${p.items} ${unit}`,
+				state: running ? 'running' : 'waiting', label: running ? 'Running' : 'Waiting for you', href: `/jobs/batch/${p.id}`,
+				cost: p.total, estimated: true, updated: p.priced_at || p.created_at, failed: []
+			} satisfies Row;
+		});
+	}
 	const rows = $derived.by<Row[]>(() => {
 		if (!data) return [];
 		const others: Row[] = data.others.map((o) => ({
@@ -113,7 +130,7 @@
 			label: o.state === 'running' ? (o.until ? 'Paused' : 'Running') : o.waiting ? 'Waiting for you' : 'Done',
 			href: o.href, cost: null, updated: o.updated_at, until: o.until, failed: []
 		}));
-		return [...others, ...translationRows(data.jobs)].toSorted((a, b) => b.updated.localeCompare(a.updated));
+		return [...others, ...planRows(data.plans ?? []), ...translationRows(data.jobs)].toSorted((a, b) => b.updated.localeCompare(a.updated));
 	});
 	const kinds: { key: Kind | ''; label: string }[] = [
 		{ key: '', label: 'All' },
@@ -239,7 +256,7 @@
 						<td class="max-w-[16rem] truncate text-muted" title={r.progress}>{r.progress}
 							{#if r.until}<span class="block text-xs">resumes at {new Date(r.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>{/if}</td>
 						<td><span class="badge-sticker whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {badge[r.state]}">{r.label}</span></td>
-						<td class="text-right font-mono">{r.cost === null ? '' : usd(r.cost)}</td>
+						<td class="text-right font-mono {r.estimated ? 'text-muted' : ''}" title={r.estimated ? 'An estimate: nothing is spent before Start' : ''}>{r.cost === null ? '' : `${r.estimated ? '~' : ''}${usd(r.cost)}`}</td>
 						<td class="whitespace-nowrap text-xs text-muted">{ago(r.updated)}</td>
 					</tr>
 				{/each}
