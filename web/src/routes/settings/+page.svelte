@@ -244,6 +244,12 @@
 	});
 </script>
 
+{#snippet managed(setting: Setting | undefined)}
+	{#if setting?.read_only}
+		<span class="block text-xs text-muted [overflow-wrap:anywhere]">Set by {setting.env ?? 'the server'}.</span>
+	{/if}
+{/snippet}
+
 {#snippet outcome(key: string)}
 	{#if feedback?.key === key}
 		<p class="mt-2 text-sm {feedback.state === 'failed' ? 'text-danger' : feedback.state === 'ok' ? 'text-ok' : 'text-muted'}"
@@ -488,6 +494,8 @@
 			</div>
 			<p class="mt-1 text-xs text-muted">OpenRouter charges each web search on top of the model; more results cost more.</p>
 
+			{@render managed(aiWeb)}
+			{@render managed(aiMax)}
 			{@render outcome(aiWeb?.read_only ? 'ai_web_max_results' : 'ai_web_search')}
 			<details class="mt-6">
 				<summary class="cursor-pointer font-semibold">AI models</summary>
@@ -520,6 +528,7 @@
 								<button class="btn-sticker bg-card px-2 py-0.5 text-xs text-ink" disabled={!reasoning[rs.key] || reasoning[rs.key] === rs.value}
 									onclick={() => saveAI({ [rs.key]: reasoning[rs.key] }, `${c.label} reasoning saved`)}>Save</button>
 							{/if}
+							{@render managed(rs)}
 							{@render outcome(rs.key)}
 							<span class="text-xs text-muted">Reasoning tokens are billed as output.</span>
 						</div>
@@ -548,6 +557,7 @@
 							onclick={() => saveAI({ subtitle_ai_checks_min: String(checksMin) }, 'AI checks score saved')}>Save</button>
 					{/if}
 				</div>
+				{@render managed(checksMinSetting)}
 				{@render outcome('subtitle_ai_checks_min')}
 				<p class="mt-1 text-xs text-muted">Score = sync and the AI's confidence that the lines are the same (70 to 100). Below it, the file waits in Review.</p>
 			{/if}
@@ -580,6 +590,7 @@
 							onclick={() => saveAI({ openrouter_base_url: baseURL || null }, 'Endpoint saved')}>Save</button>
 					{/if}
 				</div>
+				{@render managed(aiBaseURL)}
 				{@render outcome('openrouter_base_url')}
 			</details>
 		{/if}
@@ -608,12 +619,12 @@
 		</p>
 		<div class="mt-3 grid grid-cols-[8rem_minmax(0,1fr)] items-center gap-2 text-sm">
 			{#each artKinds as k (k.key)}
-				<label for={k.key}>{k.label}</label>
+				<label for={k.key}>{k.label}{@render managed(find(k.key))}</label>
 				<input id={k.key} class="input-sticker px-3 py-1.5" placeholder="all languages"
 					disabled={find(k.key)?.read_only} bind:value={artLangs[k.key]} />
 			{/each}
 		</div>
-		<button class="mt-3 btn-sticker bg-card text-ink px-3 py-1.5 text-sm" onclick={saveArtLangs}>Save</button>
+		<button class="mt-3 btn-sticker bg-card text-ink px-3 py-1.5 text-sm" disabled={artKinds.every((k) => find(k.key)?.read_only)} onclick={saveArtLangs}>Save</button>
 		{@render outcome('artwork')}
 	</section>
 
@@ -637,6 +648,7 @@
 					onclick={() => save({ log_level: logLevel }, 'Log level saved')}>Save</button>
 			{/if}
 		</div>
+		{@render managed(logSetting)}
 		{@render outcome('log_level')}
 	</section>
 	</fieldset>
