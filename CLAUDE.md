@@ -45,7 +45,7 @@ reaches that minimum; those held before #203 by an AI check that never answered 
 start-up and written the same way (#205, `recheckHeld`). A subtitle made from the audio (#239, `internal/server/subtitle_audio.go`, `internal/ai/audio_job.go`) is
 uploaded the same way when its AI checks score reaches that minimum (the plan's Start is the confirmation; its
 "send every one to Review" box turns it off); the audio is read through Plex's transcoder (a read-only
-session, stopped at the end) and sent to OpenRouter on a click only. Do not add other writes unless an issue asks for it.
+session, stopped at the end) and sent to OpenRouter on a click only. The import of a season's subtitle files (#253, `internal/server/subtitle_import.go`) uploads each confirmed file as the episode's own track (`uploadDraft`) when the dialog's Upload button is clicked, and deletes an old external track only when the user chose "Replace". Do not add other writes unless an issue asks for it.
 
 ## Layout
 

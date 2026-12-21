@@ -3,6 +3,7 @@
 	import { keepScroll, listParams } from '#lib/nav.svelte.ts';
 	import PlanSheet, { type PlanItem, type PlanMode } from '#lib/components/PlanSheet.svelte';
 	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
+	import ImportSubtitleFiles from '#lib/components/ImportSubtitleFiles.svelte';
 	import IgnoreDialog from '#lib/components/IgnoreDialog.svelte';
 	import { flag, langName } from '#lib/flags.ts';
 	import { api, episodeCode, shortDate, type SubtitleBatch, type SubtitleOverviewRow, type SubtitleState, subtitlesHref } from '#lib/api.ts';
@@ -277,6 +278,11 @@
 
 	// A show's row opens in place on its episodes.
 	let open = $state(new Set<string>());
+	// Import subtitle files… (#253): one season's dialog, also opened from a job's link (?import=id).
+	let importing = $state<{ key: string; title: string; id?: string } | null>(null);
+	const bySeason = (a: SubtitleOverviewRow, b: SubtitleOverviewRow) => (a.season_index ?? 0) - (b.season_index ?? 0) || (a.episode_index ?? 0) - (b.episode_index ?? 0);
+	const importParam = new URLSearchParams(location.search).get('import');
+	if (importParam) importing = { key: '', title: '', id: importParam };
 	function toggleOpen(key: string) {
 		const next = new Set(open);
 		if (!next.delete(key)) next.add(key);
@@ -526,8 +532,20 @@
 					</div>
 					{#if opened}
 						<ul class="border-t border-line/20 bg-paper/50 pb-1" aria-label="Episodes of {g.title}">
-							{#each g.rows.toSorted((a, b) => (a.season_index ?? 0) - (b.season_index ?? 0) || (a.episode_index ?? 0) - (b.episode_index ?? 0)) as r (r.rating_key)}
+							{#each g.rows.toSorted((a, b) => (a.season_index ?? 0) - (b.season_index ?? 0) || (a.episode_index ?? 0) - (b.episode_index ?? 0)) as r, ri (r.rating_key)}
 								{@const st = badge(r)}
+								{#if ri === 0 || g.rows.toSorted(bySeason)[ri - 1].season_index !== r.season_index}
+									{@const sr = g.rows.filter((x) => x.season_index === r.season_index)}
+									{@const lacking = sr.filter((x) => ['no_reference', 'missing_no_ref', 'missing'].includes(x.state)).length}
+									<!-- A season line with its shortcut to import subtitle files (#253, storyboard 20g) -->
+									<li class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/20 bg-card/60 py-1.5 pr-4 pl-10 text-sm font-semibold first:border-t-0 sm:pl-[5.75rem]">
+										<span>Season {r.season_index} · {sr.length} episode{sr.length === 1 ? '' : 's'}{lacking ? ` · ${lacking} with no reference` : ''}</span>
+										{#if r.season_key}
+											<button type="button" class="ml-auto rounded-full border-2 border-line px-3 py-0.5 text-xs {lacking ? 'bg-sun text-ink' : 'bg-card font-normal underline'}"
+												onclick={() => (importing = { key: r.season_key ?? '', title: `${g.title} · season ${r.season_index}` })}>⇪ Import subtitle files…</button>
+										{/if}
+									</li>
+								{/if}
 								{@const vs = r.versions ?? []}
 								<li class="flex items-center gap-3 py-1.5 pr-4 pl-10 text-sm sm:pl-[5.75rem]">
 									<span class="w-16 shrink-0 font-mono text-xs text-muted">{episodeCode(r)}</span>
@@ -581,6 +599,7 @@
 {#if plan}
 	<PlanSheet title={plan.title} subtitle={plan.subtitle} items={plan.items} mode={plan.mode} onclose={() => (plan = null)} />
 {/if}
+{#if importing}<ImportSubtitleFiles scopeKey={importing.key} scopeTitle={importing.title} importId={importing.id ?? ''} onclose={() => (importing = null)} ondone={load} />{/if}
 {#if ignoring}
 	<IgnoreDialog {...ignoring} ondone={ignored} onclose={() => (ignoring = null)} />
 {/if}

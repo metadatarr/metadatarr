@@ -117,7 +117,7 @@ func (st *studio) keptReference(ctx context.Context, refID int, lang string) ([]
 	id := refID
 	if id == 0 {
 		if streams, err := st.streams(ctx); err == nil {
-			id = pickReference(streams, st.prefs, lang)
+			id = st.pickRef(streams, lang)
 		}
 	}
 	if id != 0 {

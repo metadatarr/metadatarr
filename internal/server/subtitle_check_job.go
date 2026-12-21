@@ -196,7 +196,7 @@ func (s *Server) aiCheckItem(ctx context.Context, key string, step func(string))
 	}
 	ref := c.ReferenceID
 	if ref == 0 {
-		ref = pickReference(streams, st.prefs, c.Lang)
+		ref = st.pickRef(streams, c.Lang)
 	}
 	i := slices.IndexFunc(streams, func(x subtitleStream) bool { return x.ID == ref })
 	if ref == 0 || i < 0 {

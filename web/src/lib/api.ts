@@ -676,7 +676,7 @@ export type TranslatePlan = {
 export type AIJobList = { jobs: AIJob[]; others: OtherJob[]; plans: TranslatePlan[]; running: number; spent_month: number; balance: number | null };
 // Background work listed beside the AI translations (#59): the Find subtitles run and the batch action.
 export type OtherJob = {
-	kind: 'find_subtitles' | 'bulk' | 'ai_check';
+	kind: 'find_subtitles' | 'bulk' | 'ai_check' | 'import_subtitles';
 	title: string;
 	state: 'running' | 'ready';
 	step: string;

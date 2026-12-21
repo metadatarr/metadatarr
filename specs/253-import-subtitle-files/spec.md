@@ -1,6 +1,6 @@
 # Feature Specification: Import a season's subtitle files as the reference
 
-**Issue**: #253 | **Created**: 2026-12-21 | **Status**: Approved by the maintainer 2026-12-21 ("Let's go"), storyboard 20a–20g; ready to build
+**Issue**: #253 | **Created**: 2026-12-21 | **Status**: Approved by the maintainer 2026-12-21 ("Let's go"), storyboard 20a–20g; built in PR #254 (the preview has no "Check on video" yet: FR-12 is left for a follow-up)
 
 ## Why
 
