@@ -424,6 +424,49 @@ func (s *Service) cached(ctx context.Context, ratingKey, field, lang, basis stri
 	return d, true, nil
 }
 
+// DraftsOfItem lists the texts drafted for an item, newest first (no citations).
+func (s *Service) DraftsOfItem(ctx context.Context, ratingKey string) ([]Draft, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT field, lang, basis, text, not_found, source_lang, model, cost, created_at
+		FROM ai_drafts WHERE rating_key = ? ORDER BY created_at DESC`, ratingKey)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []Draft{}
+	for rows.Next() {
+		var d Draft
+		if err := rows.Scan(&d.Field, &d.Lang, &d.Basis, &d.Text, &d.NotFound, &d.SourceLang, &d.Model, &d.Cost, &d.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// TypicalCosts is what one draft per basis, and one logo ("logo"), cost on
+// average over the last 20 (USD). A kind never made is absent.
+func (s *Service) TypicalCosts(ctx context.Context) (map[string]float64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, AVG(cost) FROM (
+			SELECT basis AS kind, cost, ROW_NUMBER() OVER (PARTITION BY basis ORDER BY created_at DESC) AS n FROM ai_drafts WHERE cost > 0
+			UNION ALL
+			SELECT 'logo', cost, ROW_NUMBER() OVER (ORDER BY created_at DESC) FROM ai_logos WHERE cost > 0
+		) WHERE n <= 20 GROUP BY kind`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]float64{}
+	for rows.Next() {
+		var kind string
+		var cost float64
+		if err := rows.Scan(&kind, &cost); err != nil {
+			return nil, err
+		}
+		out[kind] = cost
+	}
+	return out, rows.Err()
+}
+
 func (s *Service) save(ctx context.Context, ratingKey string, d Draft) error {
 	cites, err := json.Marshal(d.Citations)
 	if err != nil {

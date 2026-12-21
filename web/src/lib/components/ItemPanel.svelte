@@ -30,9 +30,9 @@
 		<a {href} class="text-sm text-link underline underline-offset-2">Open full page ↗</a>
 		<button type="button" class="ml-auto grid size-8 place-items-center rounded-lg text-muted hover:text-ink" aria-label="Close the details" title="Close (Esc)" onclick={onclose}><Icon name="close" /></button>
 	</div>
-	<div class="@container min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-8">
-		{#if error}<p class="mt-2 text-danger" role="alert">{error}</p>
-		{:else if !item}<p class="mt-2 text-muted">Loading…</p>
-		{:else}{#key item.rating_key}<ItemDetailView {item} onchanged={() => { load(itemKey); onchanged(); }} />{/key}{/if}
+	<div class="@container min-h-0 flex-1 overflow-y-auto">
+		{#if error}<p class="p-4 text-danger" role="alert">{error}</p>
+		{:else if !item}<p class="p-4 text-muted">Loading…</p>
+		{:else}{#key item.rating_key}<ItemDetailView {item} onchanged={(updated) => { item = updated; onchanged(); }} />{/key}{/if}
 	</div>
 </aside>

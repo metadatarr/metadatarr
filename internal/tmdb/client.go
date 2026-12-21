@@ -176,6 +176,7 @@ type Result struct {
 	Year         int     `json:"year"`
 	PosterPath   string  `json:"poster_path"`
 	Popularity   float64 `json:"popularity"`
+	Overview     string  `json:"overview,omitempty"`
 }
 
 type rawResult struct {
@@ -188,6 +189,7 @@ type rawResult struct {
 	FirstAirDate  string  `json:"first_air_date"`
 	PosterPath    string  `json:"poster_path"`
 	Popularity    float64 `json:"popularity"`
+	Overview      string  `json:"overview"`
 }
 
 func yearOf(date string) int {
@@ -206,6 +208,7 @@ func (r rawResult) result() Result {
 		Year:         yearOf(firstNonEmpty(r.ReleaseDate, r.FirstAirDate)),
 		PosterPath:   r.PosterPath,
 		Popularity:   r.Popularity,
+		Overview:     r.Overview,
 	}
 }
 

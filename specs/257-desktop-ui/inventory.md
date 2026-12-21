@@ -46,17 +46,17 @@ Subtitles:
 
 ## Item page (4)
 
-- [ ] Film, show, season, episode, collection; breadcrumb; links to Plex, TMDB, IMDb, TVDB, fanart.tv
-- [ ] TMDB match: state, candidates, search by title and year, link, reset to automatic
-- [ ] Images: poster, background, logo, square art; missing, too small, "Use the suggestion"
-- [ ] Image chooser: language groups, show all, full size, preview over background or square art, use in Plex
-- [ ] AI logos: sharper, translated, designed from the poster; cost; list, preview, delete, use
-- [ ] Text: edit title, sort title, original title, year, tagline, summary; TMDB text beside it, "Use TMDB"
-- [ ] AI text: draft, without web search, regenerate, undo, sources, cost
-- [ ] Checks with their result and weight, link to the settings; score
-- [ ] Seasons with missing episodes, episodes with score and failing checks
-- [ ] AI translation preset of a show or film
-- [ ] Subtitles needed or ignored, with the reason
+- [x] Film, show, season, episode, collection; breadcrumb; links to Plex, TMDB, IMDb, TVDB, fanart.tv
+- [x] TMDB match: state, candidates, search by title and year, link, reset to automatic
+- [x] Images: poster, background, logo, square art; missing, too small, "Use the suggestion"
+- [x] Image chooser: language groups, show all, full size, preview over background or square art, use in Plex
+- [x] AI logos: sharper, translated, designed from the poster; cost; list, preview, delete, use
+- [x] Text: edit title, sort title, original title, year, tagline, summary; TMDB text beside it, "Use TMDB"
+- [x] AI text: draft, without web search, regenerate, undo, sources, cost
+- [x] Checks with their result and weight, link to the settings; score
+- [x] Seasons with missing episodes, episodes with score and failing checks
+- [x] AI translation preset of a show or film
+- [x] Subtitles needed or ignored, with the reason
 
 ## Batch metadata and Review (5)
 
@@ -75,11 +75,11 @@ Subtitles:
 - [ ] Search by hand: automatic or typed (title, season, episode), candidates with match hints, try this one
 - [ ] Upload a file; write by hand; import season files (conflicts, language, replace or keep, retry, translate next)
 
-## Subtitle tab and editor (4, 7)
+## Subtitle tab and editor (6, 7)
 
-- [ ] 4 · Track used for timing: choose, file versions, copy file name
-- [ ] 4 · Tracks in Plex with score and origin; keep "checked by me", mark as validated, Plex sync, delete from Plex
-- [ ] 4 · Image subtitles: read the text with AI (price), lines to look at, fix a line, download, translate from it
+- [ ] 6 · Track used for timing: choose, file versions, copy file name
+- [ ] 6 · Tracks in Plex with score and origin; keep "checked by me", mark as validated, Plex sync, delete from Plex
+- [ ] 6 · Image subtitles: read the text with AI (price), lines to look at, fix a line, download, translate from it
 - [ ] 7 · Drafts: open, discard, download, save to Plex (forced, hearing impaired, select it), confirmation under the limit
 - [ ] 7 · Sync view: zoom, pan, drag a line, fix a drifting part, watch this moment
 - [ ] 7 · Lines: edit text and times, split, merge, add, delete, shift all, snap, undo, redo, reset (aligned, original), re-align

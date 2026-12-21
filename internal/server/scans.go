@@ -117,3 +117,29 @@ func (s *Server) handleGetScan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"scan": scan})
 	}
 }
+
+// handleRescanItem reads one item from Plex again. A movie or a show is also
+// looked up on TMDB and fanart.tv, a show with its seasons and episodes.
+func (s *Server) handleRescanItem(w http.ResponseWriter, r *http.Request) {
+	d, ok := s.editableItem(w, r)
+	if !ok {
+		return
+	}
+	var err error
+	if d.Type == "movie" || d.Type == "show" {
+		err = s.scanner.UpdateItem(r.Context(), d.LibraryKey, d.RatingKey)
+	} else if err = s.scanner.RefreshItem(r.Context(), d.RatingKey); err == nil {
+		s.recomputeItem(r, d.RatingKey)
+	}
+	switch {
+	case errors.Is(err, scanner.ErrRunning):
+		writeError(w, http.StatusConflict, "a scan is running: it will read this item too")
+	case errors.Is(err, auth.ErrNoServer):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		slog.Warn("rescan item", "item", d.RatingKey, "err", err)
+		writeError(w, http.StatusBadGateway, "could not read the item from Plex")
+	default:
+		s.handleItemDetail(w, r)
+	}
+}

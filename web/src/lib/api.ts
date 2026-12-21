@@ -96,7 +96,8 @@ export type AICase = 'translate' | 'web' | 'draft' | 'logo' | 'subtitle' | 'subt
 
 // models: each case's effective model (a step under the Saver mix: the mix's model);
 // replaced: a case whose configured model OpenRouter no longer lists -> that model (#81).
-export type AIStatus = { configured: boolean; web_search: boolean; models?: Record<AICase, string>; replaced?: Partial<Record<AICase, string>> | null };
+export type AIStatus = { configured: boolean; web_search: boolean; models?: Record<AICase, string>; replaced?: Partial<Record<AICase, string>> | null;
+	costs?: Partial<Record<AIDraft['basis'] | 'logo', number>> }; // what one costs on average, once some were made
 
 export type AIModel = {
 	id: string;
@@ -160,6 +161,7 @@ export type Candidate = {
 	year: number;
 	poster_path: string;
 	popularity: number;
+	overview?: string;
 };
 
 export type LinkStatus = 'linked' | 'suggested' | 'unmatched' | 'pending';
@@ -243,15 +245,6 @@ export type ListItem = {
 	missing_episodes?: number; // seasons in a show's detail: aired TMDB episodes not in Plex
 };
 
-export const scoreClass = (s: number | null) =>
-	s === null
-		? 'badge-sticker bg-card text-ink'
-		: s >= 80
-			? 'badge-sticker bg-grass'
-			: s >= 50
-				? 'badge-sticker bg-sun'
-				: 'badge-sticker bg-cherry';
-
 export type TMDBImage = {
 	type: string;
 	file_path: string;
@@ -288,10 +281,6 @@ export const logoBody = (c: LogoCandidate) =>
 		: c.source === 'plex'
 			? { kind: 'logo', source: 'plex', id: c.id }
 			: { kind: 'logo', file_path: c.file_path };
-
-// A candidate's size, when the provider gives one.
-export const candSize = (c: { width?: number; height?: number }) =>
-	c.width && c.height ? `${c.width}×${c.height}` : 'size unknown';
 
 export type LogoBucket = 'in_language' | 'other_language' | 'none_on_tmdb' | 'not_linked';
 
@@ -361,6 +350,16 @@ export type ItemDetail = {
 	episodes?: ListItem[]; // a season's
 	missing_episodes?: MissingEpisode[]; // a season's aired TMDB episodes not in Plex
 	missing_count?: number; // seasons and shows
+};
+
+// What Metadatarr did for an item, from what it keeps (GET /api/items/{key}/history).
+export type HistoryEvent = {
+	at: string;
+	kind: 'draft' | 'saved' | 'checked' | 'ai_check' | 'job' | 'text' | 'logo' | 'bulk';
+	text: string;
+	cost?: number;
+	href?: string;
+	lang?: string;
 };
 
 export type MissingEpisode = { season: number; number: number; title: string; air_date: string };

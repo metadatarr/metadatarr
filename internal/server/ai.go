@@ -30,8 +30,14 @@ func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 	for _, c := range ai.Cases {
 		models[c] = cfg.Model(c)
 	}
+	costs, err := s.ai.TypicalCosts(r.Context())
+	if err != nil {
+		slog.Error("ai costs", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not read the past costs")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"configured": cfg.APIKey.IsSet(), "web_search": cfg.WebSearch, "models": models,
-		"replaced": cfg.Replaced})
+		"replaced": cfg.Replaced, "costs": costs})
 }
 
 // aiError answers an AI failure with a message the user can act on. Errors

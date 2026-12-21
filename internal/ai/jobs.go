@@ -494,6 +494,11 @@ func (s *Service) JobsOfBatch(ctx context.Context, batch string) ([]Job, error) 
 	return s.listJobs(ctx, `SELECT `+jobColumns+` FROM ai_jobs WHERE batch = ? ORDER BY id`, batch)
 }
 
+// JobsOfItem lists an item's jobs, newest first.
+func (s *Service) JobsOfItem(ctx context.Context, ratingKey string) ([]Job, error) {
+	return s.listJobs(ctx, `SELECT `+jobColumns+` FROM ai_jobs WHERE rating_key = ? ORDER BY id DESC`, ratingKey)
+}
+
 func (s *Service) listJobs(ctx context.Context, q string, args ...any) ([]Job, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { afterNavigate, goto, snapshot } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, snapshot } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, type CheckView } from '#lib/api.ts';
 	import { catalog, loadCatalog, loadSubtitles } from '#lib/catalog.svelte.ts';
@@ -22,7 +22,7 @@
 		applyFilters, columnNames, facets, facetShort, fill, fixedOptions, fromQuery, misses, needsOf, OTHER_AUDIO, sameFilters, sortRows, subStates, toQuery, toRows,
 		views as builtIn, type Column, type Facet, type Filters, type Option, type Row, type SortKey, type View
 	} from '#lib/library.ts';
-	import { savedQuery, saveQuery } from '#lib/nav.svelte.ts';
+	import { leave, savedQuery, saveQuery, setTrail } from '#lib/nav.svelte.ts';
 
 	// Every item of every library, in one list (#257): a view is a set of
 	// filters, a sort and columns; a row opens beside the list.
@@ -219,8 +219,9 @@
 	media.addEventListener('change', resized);
 	onDestroy(() => media.removeEventListener('change', resized));
 	// The part of the item the view is about.
-	const tabOf = (r: Row) => (r.open.type !== 'movie' && r.open.type !== 'episode' ? '' : view.id === 'subtitles' ? 'subtitles' : view.id === 'logos' ? 'art' : '');
-	function open(r: Row) {
+	const tabOf = (r: Row) => (r.open.type !== 'movie' && r.open.type !== 'episode' ? '' : view.id === 'subtitles' ? 'subtitles' : view.id === 'logos' ? 'images' : '');
+	const open = (r: Row) => leave(() => show(r));
+	function show(r: Row) {
 		const tab = tabOf(r);
 		if (phone) {
 			goto(`/items/${r.open.rating_key}${tab ? `?tab=${tab}` : ''}`);
@@ -234,6 +235,10 @@
 		saveQuery(STORE, qs, toQuery(view, filters, sort, query));
 		opened = r.open.rating_key;
 	}
+	// Previous and Next on the item's page walk through these rows.
+	beforeNavigate((nav) => {
+		if (nav.to?.url.pathname.startsWith('/items/')) setTrail({ name: view.name, keys: [...new Set(rows.map((r) => r.open.rating_key))] });
+	});
 	const panelTab = $derived(page.url.searchParams.get('tab'));
 
 	// ---- Dialogs and notices
@@ -369,7 +374,7 @@
 
 {#snippet panel()}
 	{#if opened && !phone}
-		<ItemPanel itemKey={opened} href="/items/{opened}{panelTab ? `?tab=${panelTab}` : ''}" onclose={() => (opened = '')} onchanged={load} />
+		<ItemPanel itemKey={opened} href="/items/{opened}{panelTab ? `?tab=${panelTab}` : ''}" onclose={() => leave(() => (opened = ''))} onchanged={load} />
 	{/if}
 {/snippet}
 
