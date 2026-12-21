@@ -839,24 +839,33 @@ func (s *Service) latest(ctx context.Context, j Job) ([]JobRequest, error) {
 // StartJobs runs the job worker until ctx ends: it works whenever a job is
 // created and every PollInterval (OpenRouter batches are polled, not called back).
 func (s *Service) StartJobs(ctx context.Context) {
-	s.jobs.once.Do(func() {
-		go func() {
-			for {
-				if err := s.TickJobs(ctx); err != nil && ctx.Err() == nil {
-					slog.Error("ai jobs", "err", err)
-				}
-				t := time.NewTimer(s.PollInterval)
-				select {
-				case <-ctx.Done():
-					t.Stop()
-					return
-				case <-s.jobs.wake:
-				case <-t.C:
-				}
-				t.Stop()
-			}
-		}()
-	})
+	go s.RunJobs(ctx)
+}
+
+// RunJobs is StartJobs' worker, run in the caller's goroutine so it can wait
+// for it: it returns once ctx ends and the tick in flight has stopped (the
+// requests it left are pending in the database and resume at the next start).
+// Only the first call runs; later ones return at once.
+func (s *Service) RunJobs(ctx context.Context) {
+	first := false
+	s.jobs.once.Do(func() { first = true })
+	if !first {
+		return
+	}
+	for {
+		if err := s.TickJobs(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("ai jobs", "err", err)
+		}
+		t := time.NewTimer(s.PollInterval)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-s.jobs.wake:
+		case <-t.C:
+		}
+		t.Stop()
+	}
 }
 
 // TickJobs moves every running job as far as it can now: it makes each

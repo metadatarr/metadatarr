@@ -104,9 +104,9 @@ func (s *Server) resumeBulk() {
 			s.saveBulkLocked(job, all...)
 			return
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(s.bg.Context())
 		s.bulk.cancel = cancel
-		go s.prepareBulk(ctx, job)
+		s.bg.Go(func() { s.prepareBulk(ctx, job) })
 	case bulkApplying:
 		var todo []int
 		for i, it := range job.Items {
@@ -115,7 +115,7 @@ func (s *Server) resumeBulk() {
 			}
 		}
 		slog.Info("resuming batch action", "action", job.Action, "rows", len(todo))
-		go s.applyBulk(job, todo)
+		s.bg.Go(func() { s.applyBulk(s.bg.Context(), job, todo) })
 	}
 }
 
@@ -167,9 +167,9 @@ func (s *Server) handleStartBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.bulk.job = job
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.bg.Context())
 	s.bulk.cancel = cancel
-	go s.prepareBulk(ctx, job)
+	s.bg.Go(func() { s.prepareBulk(ctx, job) })
 	writeJSON(w, http.StatusOK, map[string]any{"job": job})
 }
 
@@ -228,7 +228,7 @@ func (s *Server) handleApplyBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	job.State, job.UpdatedAt = bulkApplying, stamp()
 	s.saveBulkLocked(job, todo...)
-	go s.applyBulk(job, todo)
+	s.bg.Go(func() { s.applyBulk(s.bg.Context(), job, todo) })
 	writeJSON(w, http.StatusOK, map[string]any{"job": job})
 }
 
@@ -349,9 +349,13 @@ func setBulkRoute(it *bulkItem, method, path string, body any) {
 var bulkSession = &auth.Session{Username: "batch action"}
 
 // applyBulk replays each row's write route through the server's own routes,
-// one at a time.
-func (s *Server) applyBulk(job *bulkJob, todo []int) {
+// one at a time. Stopped by a shutdown, it leaves the rows left queued: the
+// next start carries on with them.
+func (s *Server) applyBulk(ctx context.Context, job *bulkJob, todo []int) {
 	for _, i := range todo {
+		if ctx.Err() != nil {
+			return // shutting down: the rows left stay unwritten
+		}
 		s.bulk.mu.Lock()
 		it := job.Items[i]
 		s.bulk.mu.Unlock()
