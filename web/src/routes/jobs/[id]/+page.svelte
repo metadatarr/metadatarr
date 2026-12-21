@@ -46,12 +46,12 @@
 	const job = $derived(data?.job);
 	// A translation ends on "in review" then "uploaded" (#138, storyboard 05a/05b):
 	// written by the AI checks, it skips the review; otherwise it waits for you.
-	type Stage = AIStep | 'checks' | 'ready' | 'in review' | 'uploaded';
+	type Stage = AIStep | 'listen' | 'correct' | 'checks' | 'ready' | 'in review' | 'uploaded';
 	const isLab = $derived(job?.kind === 'subtitle_lab');
-	const stages = $derived<Stage[]>(['prepare', 'translate', 'checks', 'review', 'escalate', ...(isLab ? ['ready' as const] : ['in review' as const, 'uploaded' as const])]);
+	const stages = $derived<Stage[]>([...(job?.audio ? ['listen' as const, 'correct' as const] : []), 'prepare', 'translate', 'checks', 'review', 'escalate', ...(isLab ? ['ready' as const] : ['in review' as const, 'uploaded' as const])]);
 	const outcome = $derived(job?.state === 'ready' ? job.outcome : undefined);
 	const byStep = $derived.by(() => {
-		const m: Partial<Record<AIStep, AIJobRequest[]>> = {};
+		const m: Partial<Record<AIStep | 'listen' | 'correct', AIJobRequest[]>> = {};
 		for (const r of data?.requests ?? []) (m[r.step] ??= []).push(r);
 		return m;
 	});
@@ -70,7 +70,7 @@
 			if (s === 'in review') return outcome === 'uploaded' && job.written_by === 'ai_checks' ? 'skipped' : 'done';
 			if (s === 'uploaded') return outcome === 'uploaded' ? 'done' : 'skipped';
 			if (s === 'checks' || s === 'ready') return 'done';
-			return byStep[s as AIStep] || reused ? 'done' : 'skipped';
+			return byStep[s as AIStep | 'listen' | 'correct'] || reused ? 'done' : 'skipped';
 		}
 		if (i === at) return job.state === 'failed' ? 'failed' : job.state === 'running' || outcome === 'in_review' ? 'current' : 'waiting';
 		return 'waiting';
@@ -94,7 +94,9 @@
 			if (outcome === 'discarded') return 'draft discarded';
 			return '';
 		}
-		const rs = latest(byStep[s as AIStep] ?? []);
+		if (s === 'listen' && st === 'current' && job.step_total) return `${job.step_done} / ${job.step_total} min`;
+		if (s === 'correct' && job.audio && st === 'done') return `${Object.keys(job.audio.name_fixes ?? {}).length} names · ${job.audio.fixed} fixed · ${job.audio.dropped} dropped`;
+		const rs = latest(byStep[s as AIStep | 'listen' | 'correct'] ?? []);
 		if (!rs.length) return st === 'skipped' ? 'nothing to do' : '';
 		return `${rs.filter((r) => r.state === 'done').length}/${rs.length}`;
 	}
@@ -161,7 +163,11 @@
 	</div>
 	<p class="mt-1 text-muted">
 		<a href="/items/{job.rating_key}" class="font-semibold text-ink hover:underline">{job.title || job.rating_key}</a>
+		{#if job.audio}
+			· <span class="badge-sticker rounded-full px-2 py-0.5 text-xs font-semibold">From the audio</span> {Math.round(job.audio.seconds / 60)} min, track #{job.audio.stream} → <span class="font-mono">{job.lang}</span>
+		{:else}
 		· track #{job.reference_id} → <span class="font-mono">{job.lang}</span>
+		{/if}
 		· {job.mode === 'batch' ? 'background job (OpenRouter Batch API)' : 'translated now'}
 		· started {new Date(job.created_at).toLocaleString()}
 	</p>
@@ -182,6 +188,17 @@
 			</li>
 		{/each}
 	</ol>
+
+	{#if job.audio && job.audio.lines}
+		<section class="mt-4 card-sticker p-4 text-sm" aria-label="What was heard">
+			<h2 class="font-semibold">✦ What was heard</h2>
+			<p class="mt-1">{job.audio.lines.toLocaleString()} lines · {job.audio.doubtful} doubted by the speech checks{#each Object.entries(job.audio.flags ?? {}) as [f, n] (f)} · {f} {n}{/each}</p>
+			{#if job.audio.name_fixes && Object.keys(job.audio.name_fixes).length}
+				<p class="mt-1 text-muted">Names corrected: {#each Object.entries(job.audio.name_fixes) as [a, b], i (a)}{i ? ', ' : ''}<span class="font-mono">{a} → {b}</span>{/each}</p>
+			{/if}
+			<p class="mt-1 text-muted">Timing score {job.audio.timing}%{#if job.audio.fixed || job.audio.dropped} · ✦ Correct fixed {job.audio.fixed} and dropped {job.audio.dropped} lines{/if}</p>
+		</section>
+	{/if}
 
 	{#if data?.calls}<OpenRouterCalls calls={data.calls} />{/if}
 

@@ -42,7 +42,10 @@ spec §8 "AI checks score"): a Find subtitles run set to "Write good matches to 
 more, the plan's Start being the confirmation; the iOS app (`metadatarr/metadatarr-ios`) does the same. AI translations started from the list's plan with `auto_write` (#119, `internal/server/subtitle_ai.go`
 `autoWriteTranslation`) are uploaded the same way when their AI checks score (share of unflagged lines)
 reaches that minimum; those held before #203 by an AI check that never answered are checked again once at
-start-up and written the same way (#205, `recheckHeld`). Do not add other writes unless an issue asks for it.
+start-up and written the same way (#205, `recheckHeld`). A subtitle made from the audio (#239, `internal/server/subtitle_audio.go`, `internal/ai/audio_job.go`) is
+uploaded the same way when its AI checks score reaches that minimum (the plan's Start is the confirmation; its
+"send every one to Review" box turns it off); the audio is read through Plex's transcoder (a read-only
+session, stopped at the end) and sent to OpenRouter on a click only. Do not add other writes unless an issue asks for it.
 
 ## Layout
 

@@ -32,7 +32,9 @@
 
 	// The editor (14b): a copy of the preset, saved on "Save preset".
 	type Draft = { id: number; name: string; is_default: boolean; batch: boolean; review: 'off' | 'doubtful' | 'flagged' | 'all'; escalate: boolean;
-		steps: Record<AIStep, { model: string; reasoning: string }> };
+		steps: Record<AIStep, { model: string; reasoning: string }>;
+		// From the audio (#239): the speech-to-text model and the ✦ Correct step.
+		listen: string; correct: { model: string; reasoning: string; scope: 'doubtful' | 'all' } };
 	let draft = $state<Draft | null>(null);
 	let saving = $state(false);
 	const stepInfo: Record<AIStep, string> = {
@@ -41,13 +43,19 @@
 		review: 'Corrections only',
 		escalate: 'Lines that still break a rule'
 	};
+	type ListenModel = { id: string; name: string; per_hour: number };
+	let listenModels = $state<ListenModel[]>([]);
+	api<{ models: ListenModel[] }>('GET', '/api/ai/listen-models').then((r) => (listenModels = r.models ?? [])).catch(() => {});
 	const reasoningLevels = ['', 'none', 'low', 'medium', 'high'];
 	function edit(p: AIPreset | null, copy = false) {
 		const src = p ?? defaultPreset;
 		const steps = Object.fromEntries(aiSteps.map((s) => [s, { model: src?.steps[s]?.model ?? '', reasoning: src?.steps[s]?.reasoning ?? '' }])) as Draft['steps'];
 		// An off step keeps a model to come back to.
 		for (const s of ['review', 'escalate'] as AIStep[]) if (!steps[s].model) steps[s].model = src?.steps.translate?.model ?? '';
+		const c = (src?.steps as Record<string, { model: string; reasoning: string; scope?: string } | undefined> | undefined)?.correct;
 		draft = {
+			listen: (src?.steps as Record<string, { model: string } | undefined> | undefined)?.listen?.model ?? '',
+			correct: { model: c?.model ?? '', reasoning: c?.reasoning ?? '', scope: c?.scope === 'all' ? 'all' : 'doubtful' },
 			id: p && !copy ? p.id : 0,
 			name: p ? (copy ? `${p.name} (copy)` : p.name) : 'New preset',
 			is_default: !!(p && !copy && p.is_default),
@@ -64,6 +72,9 @@
 		if (d.review === 'off') steps.review.model = '';
 		else Object.assign(steps.review, { scope: d.review });
 		if (!d.escalate) steps.escalate.model = '';
+		// listen and correct only when set: an empty model falls back to the defaults (#239).
+		if (d.listen) (steps as Record<string, unknown>).listen = { model: d.listen };
+		if (d.correct.model) (steps as Record<string, unknown>).correct = { ...d.correct };
 		return { name: d.name, is_default: d.is_default, batch: d.batch, steps };
 	}
 	async function save() {
@@ -264,6 +275,33 @@
 						</select>
 					</div>
 				{/each}
+			</section>
+			<section class="overflow-hidden card-sticker" aria-label="From the audio">
+				<div class="grid grid-cols-1 items-center gap-2 border-b-2 border-line/10 px-4 py-2.5 text-sm sm:grid-cols-[5.5rem_minmax(0,1fr)_13rem_10.5rem]">
+					<b>✦ Listen</b><span class="text-muted">Speech to text, for a subtitle made from the audio</span>
+					<select class="input-sticker px-2 py-1 text-sm" bind:value={draft.listen} aria-label="Listen model">
+						<option value="">Default (Whisper large v3)</option>
+						{#each listenModels as m (m.id)}<option value={m.id}>{m.name}{m.per_hour >= 0 ? ` · $${m.per_hour.toFixed(3)} / h` : ''}</option>{/each}
+						{#if draft.listen && !listenModels.some((m) => m.id === draft?.listen)}<option value={draft.listen}>{draft.listen}</option>{/if}
+					</select>
+					<span></span>
+				</div>
+				<div class="grid grid-cols-1 items-center gap-2 px-4 py-2.5 text-sm sm:grid-cols-[5.5rem_minmax(0,1fr)_13rem_10.5rem]">
+					<b>✦ Correct</b><span class="text-muted">Names from the cast and context, then doubtful lines</span>
+					<select class="input-sticker px-2 py-1 text-sm" bind:value={draft.correct.model} aria-label="Correct model">
+						<option value="">Default</option>
+						{#each modelOptions as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+						{#if draft.correct.model && !modelOptions.some((m) => m.id === draft?.correct.model)}<option value={draft.correct.model}>{modelShort(draft.correct.model)}</option>{/if}
+					</select>
+					<span class="flex gap-1">
+						<select class="input-sticker px-2 py-1 text-sm" bind:value={draft.correct.reasoning} aria-label="Correct reasoning" disabled={!draft.correct.model}>
+							{#each reasoningLevels as l (l)}<option value={l}>reasoning {l || 'default'}</option>{/each}
+						</select>
+						<select class="input-sticker px-2 py-1 text-sm" bind:value={draft.correct.scope} aria-label="Correct reads" disabled={!draft.correct.model}>
+							<option value="doubtful">doubtful lines</option><option value="all">every line</option>
+						</select>
+					</span>
+				</div>
 			</section>
 			<p class="text-xs text-muted">Prepare can be off: no season bible. Reasoning tokens are billed as output.{draft.batch ? ' Only models with a batch endpoint are listed while Batch API is on.' : ''}</p>
 			<fieldset class="flex flex-col gap-2">
