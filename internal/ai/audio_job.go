@@ -78,8 +78,6 @@ type AudioReader func(ctx context.Context, j Job, fn func(AudioChunk) error) err
 // ErrNoAudioReader is returned when no server reads audio.
 var ErrNoAudioReader = errors.New("this server cannot read a video's audio")
 
-func isAudio(j Job) bool { return j.Input.Audio != nil }
-
 // ---- the models ----
 
 // listenModels is the transcription model list, cached in memory.
@@ -222,13 +220,6 @@ func (s *Service) EstimateAudio(ctx context.Context, in JobInput, steps map[stri
 }
 
 // ---- Listen ----
-
-// listenRow is a chunk's request row: its answer is the compact transcription.
-type listenRow struct {
-	id    int64
-	state string
-	text  string
-}
 
 // listenJob hears a job's audio, builds its lines, and moves the job to Correct.
 // It runs in a goroutine of its own, one per job (a film takes minutes).

@@ -100,13 +100,6 @@ func pickAudio(tracks []audioTrack, original string, want int) int {
 	return 0
 }
 
-// audioQuery is what the plan and the start read from the request.
-type audioQuery struct {
-	version, stream int
-	outputs         []string
-	preset          int64
-}
-
 // handleAudioEstimate prices a job made from the audio, with no AI request:
 // GET …/subtitles/translate?source=audio&audio_stream=&version=&outputs=target,audio&preset=.
 func (s *Server) handleAudioEstimate(w http.ResponseWriter, r *http.Request, st *studio) {
@@ -315,12 +308,12 @@ func (s *Server) readAudio(ctx context.Context, j ai.Job, fn func(ai.AudioChunk)
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("Plex could not stream the audio: %w", err)
+		return fmt.Errorf("could not stream the audio from Plex: %w", err)
 	}
 	master, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()
 	if err != nil {
-		return errors.New("Plex's stream stopped")
+		return errors.New("the Plex stream stopped")
 	}
 	rd := &hls.Reader{Src: plexSource{pms: pms, master: master}}
 	return rd.Read(ctx, func(c hls.Chunk) error {

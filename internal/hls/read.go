@@ -72,7 +72,7 @@ func (r *Reader) Read(ctx context.Context, fn func(Chunk) error) error {
 	}
 	pl := ParsePlaylist(body)
 	if len(pl.Segments) == 0 {
-		return errors.New("Plex's stream has no segments")
+		return errors.New("the Plex stream has no segments")
 	}
 	r.Segment = pl.Target
 	if r.Segment <= 0 {
