@@ -61,7 +61,7 @@
 		{:else if pgs?.estimate}
 			<p class="mt-2 text-muted">{pgs.estimate.captions.toLocaleString()} pictures are sent to {modelShort(pgs.estimate.model)}, for about {usd(pgs.estimate.cost)}. They are read once and kept. Nothing goes to Plex.</p>
 			{#if pgs.state === 'failed' && p?.error}<p class="mt-3 text-danger">It stopped: {p.error}</p>{/if}
-		{:else if pgs?.ai_error}<p class="mt-3 text-warn">{pgs.ai_error}. <a href="/settings" class="underline underline-offset-2">Open Settings</a></p>
+		{:else if pgs?.ai_error}<p class="mt-3 text-warn">{pgs.ai_error}. <a href="/settings/ai" class="underline underline-offset-2">Open Settings</a></p>
 		{:else if !error}<p class="mt-3 text-muted" role="status">Counting the pictures…</p>{/if}
 	{/if}
 	{#if error}<p class="mt-3 text-danger" role="alert">{error}</p>{/if}

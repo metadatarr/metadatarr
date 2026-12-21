@@ -1,21 +1,27 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { api, type WebhookInfo } from '#lib/api.ts';
+	import StatusChip from '#lib/components/StatusChip.svelte';
+	import { ago } from '#lib/time.ts';
 
+	// The address Plex calls when it adds something, so that the item is rescanned.
 	let info = $state<WebhookInfo | null>(null);
-	let error = $state<string | null>(null);
+	let error = $state('');
 	let copied = $state(false);
-	let confirming = $state(false);
+	let more = $state(page.url.hash === '#webhook');
+	let replacing = $state(false);
 
-	const url = $derived(info ? window.location.origin + info.path : '');
+	const url = $derived(info ? location.origin + info.path : '');
 
 	async function load(method = 'GET', path = '/api/webhooks/plex') {
-		error = null;
+		error = '';
 		try {
 			info = await api<WebhookInfo>(method, path);
 		} catch (e) {
 			error = (e as Error).message;
 		}
 	}
+	load();
 
 	async function copy() {
 		try {
@@ -23,68 +29,48 @@
 			copied = true;
 			setTimeout(() => (copied = false), 2000);
 		} catch {
-			error = 'Could not copy: select the address and copy it by hand.';
+			more = true;
+			error = 'The browser did not allow the copy: select the address and copy it by hand.';
 		}
 	}
-
-	async function rotate() {
-		confirming = false;
+	async function replace() {
 		await load('POST', '/api/webhooks/plex/rotate');
+		replacing = false;
 	}
-
-	$effect(() => {
-		load();
-	});
 </script>
 
-<section class="mt-6 max-w-2xl card-sticker p-5">
-	<h2 class="text-lg font-semibold">Plex webhook <span class="text-sm font-normal text-muted">(optional, Plex Pass)</span></h2>
-	<p class="mt-1 text-sm text-muted">
-		Keeps the audit fresh without full rescans: when Plex adds a movie, a show or an episode, Metadatarr
-		rescans that item about 30 seconds later (events for one show are grouped). Paste this address in Plex,
-		under <span class="font-medium">Settings → Webhooks</span>.
-	</p>
-	{#if info}
-		<div class="mt-3 flex flex-wrap gap-2">
-			<input readonly value={url} aria-label="Webhook address" onfocus={(e) => e.currentTarget.select()}
-				class="min-w-0 flex-1 input-sticker px-3 py-1.5 font-mono text-xs" />
-			<button class="btn-sticker px-3 py-1.5 text-sm" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+<section id="webhook" class="panel mt-4" aria-labelledby="webhook-title">
+	<h2 id="webhook-title" class="border-b border-line px-4 py-2.5 text-base">Plex webhook</h2>
+	<div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+		<p class="min-w-0 flex-1 basis-52 text-sm text-muted">Rescans an item as soon as Plex adds it. Needs Plex Pass.</p>
+		{#if info}
+			{#if info.last_event_at}<StatusChip tone="ok" label="Last event {ago(info.last_event_at)}" title={info.last_event} />{:else}<StatusChip tone="neutral" label="No event yet" />{/if}
+			<button type="button" class="btn" onclick={copy}>{copied ? 'Copied' : 'Copy address'}</button>
+			<button type="button" class="btn" aria-expanded={more} onclick={() => (more = !more)}>{more ? 'Less' : 'How to set it up'}</button>
+		{/if}
+	</div>
+	{#if info && more}
+		<div class="border-t border-line px-4 py-3 text-sm">
+			<input readonly value={url} aria-label="Webhook address" onfocus={(e) => e.currentTarget.select()} class="field w-full font-mono" />
+			<ol class="mt-3 list-decimal space-y-1 pl-5">
+				<li>Scan your libraries once here.</li>
+				<li>In Plex, open Settings, then Webhooks, and paste the address.</li>
+				<li>Add something to Plex: it is rescanned here about 30 seconds later.</li>
+			</ol>
+			<p class="mt-3 text-muted">Plex must be able to reach the address: use the server's address on your network rather than localhost. Plex sends nothing when a text or an image is edited by hand, so scan the library for those.</p>
+			{#if info.queued}<p class="mt-2">{info.queued} item{info.queued === 1 ? '' : 's'} waiting for a rescan.</p>{/if}
+			<div class="mt-3 flex flex-wrap items-center gap-2">
+				{#if replacing}
+					<span>The present address stops working in Plex.</span>
+					<button type="button" class="btn btn-danger" onclick={replace}>Replace it</button>
+					<button type="button" class="btn" onclick={() => (replacing = false)}>Keep it</button>
+				{:else}
+					<span class="text-muted">Anyone who has the address can start rescans.</span>
+					<button type="button" class="btn" onclick={() => (replacing = true)}>New address…</button>
+					<button type="button" class="btn" onclick={() => load()}>Refresh</button>
+				{/if}
+			</div>
 		</div>
-		<p class="mt-2 text-sm">
-			<span class="font-medium">Last event:</span>
-			{#if info.last_event && info.last_event_at}
-				<span class="text-ok">{info.last_event}</span>
-				<span class="text-muted">at {new Date(info.last_event_at).toLocaleString()}</span>
-			{:else}
-				<span class="text-muted">none received yet</span>
-			{/if}
-			{#if info.queued > 0}
-				<span class="text-muted">· {info.queued} item{info.queued === 1 ? '' : 's'} waiting for a rescan</span>
-			{/if}
-			<button class="ml-1 text-link underline" onclick={() => load()}>Refresh</button>
-		</p>
-		<ul class="mt-3 list-disc pl-5 text-sm text-muted">
-			<li>Plex must reach this address: if Metadatarr is behind <span class="font-mono">localhost</span> or
-				another host only your browser knows, use one Plex can reach (e.g. the server's LAN address).</li>
-			<li>The address contains a secret: anyone who has it can trigger rescans. Replace it if it leaks.</li>
-			<li>Plex sends no webhook when artwork or text is edited by hand: scan the library again for those.</li>
-			<li>Run a full scan of a library once before its webhooks are used.</li>
-		</ul>
-		<div class="mt-3">
-			{#if confirming}
-				<span class="text-sm">The current address will stop working.</span>
-				<button class="ml-2 rounded-xl px-3 py-1.5 text-sm text-danger hover:bg-paper" onclick={rotate}>Replace it</button>
-				<button class="rounded-xl px-3 py-1.5 text-sm hover:bg-paper" onclick={() => (confirming = false)}>Cancel</button>
-			{:else}
-				<button class="btn-sticker bg-card text-ink px-3 py-1.5 text-sm" onclick={() => (confirming = true)}>
-					New secret
-				</button>
-			{/if}
-		</div>
-	{:else if !error}
-		<p class="mt-3 text-sm text-muted">Loading…</p>
 	{/if}
-	{#if error}
-		<p class="mt-3 text-sm text-danger">{error}</p>
-	{/if}
+	{#if error}<p class="border-t border-line px-4 py-3 text-sm text-danger" role="alert">{error}</p>{/if}
 </section>

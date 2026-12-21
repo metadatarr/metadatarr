@@ -94,11 +94,11 @@ Subtitles:
 
 ## Settings (8)
 
-- [ ] Plex webhook: address, copy, last event, new secret
-- [ ] TMDB, fanart.tv (two keys), OpenSubtitles.com, OpenRouter: save, test, remove, "set by the environment"
-- [ ] AI: model per use, web search, batch prices, refresh the model list, replaced-model notice, subtitle steps and reasoning
-- [ ] AI presets: create, edit, duplicate, default, delete, give a show a preset; listen and correct models
-- [ ] Translation lab: sample, variants, estimate, run, compare, use a variant
-- [ ] Subtitles: sync limit, minimum score to write, languages skipped by audio, download source
-- [ ] Checks: on or off, weight, minimum sizes, restore defaults
-- [ ] Log level
+- [x] Plex webhook: address, copy, last event, new secret
+- [x] TMDB, fanart.tv (two keys), OpenSubtitles.com, OpenRouter: save, test, remove, "set by the environment"
+- [x] AI: model per use, web search, batch prices, refresh the model list, replaced-model notice, subtitle steps and reasoning
+- [x] AI presets: create, edit, duplicate, default, delete, give a show a preset; listen and correct models
+- [x] Translation lab: sample, variants, estimate, run, compare, use a variant
+- [x] Subtitles: sync limit, minimum score to write, languages skipped by audio, download source
+- [x] Checks: on or off, weight, minimum sizes, restore defaults
+- [x] Log level

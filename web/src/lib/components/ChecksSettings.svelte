@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { api, type CheckView } from '#lib/api.ts';
 
+	// The checks of the health score: on or off, how much each counts, and from
+	// which size an image is sharp. Saving works out every score again.
 	let checks = $state<CheckView[] | null>(null);
 	// Edited copy: id -> {enabled, weight, minimum image size (resolution checks)}.
 	type Draft = { enabled: boolean; weight: number; minW: number; minH: number };
@@ -46,7 +48,7 @@
 		);
 		try {
 			reset((await api<{ checks: CheckView[] }>('PUT', '/api/checks', changes)).checks);
-			message = { ok: true, text: 'Checks saved and scores recomputed.' };
+			message = { ok: true, text: 'Saved. Every score is up to date.' };
 		} catch (e) {
 			message = { ok: false, text: (e as Error).message };
 		} finally {
@@ -66,64 +68,31 @@
 	});
 </script>
 
-<section class="mt-6 max-w-3xl card-sticker p-5">
-	<h2 class="text-lg font-semibold">Checks</h2>
-	<p class="mt-1 text-sm text-muted">
-		Each item gets a health score: the weighted share of enabled checks it passes. Checks that don't
-		apply to an item (wrong type, or not enough data) are left out of its score.
-	</p>
-
+<section id="checks" class="panel mt-4" aria-labelledby="checks-title">
+	<div class="border-b border-line px-4 py-2.5"><h2 id="checks-title" class="text-base">Checks</h2>
+		<p class="text-sm text-muted">An item's health is the share of these it passes, each counted by its weight from 0 to 10. A check that does not apply to an item is left out.</p></div>
 	{#if checks}
-		<table class="mt-4 w-full text-sm">
-			<thead class="text-left text-xs text-muted">
-				<tr>
-					<th class="pb-2 font-normal">On</th>
-					<th class="pb-2 font-normal">Check</th>
-					<th class="pb-2 font-normal">Weight</th>
-				</tr>
-			</thead>
-			<tbody class="divide-y divide-line">
-				{#each checks as c (c.id)}
-					<tr class="align-top">
-						<td class="py-2 pr-3">
-							<input type="checkbox" bind:checked={draft[c.id].enabled} aria-label="Enable {c.name}"
-								class="h-4 w-4 accent-sun" />
-						</td>
-						<td class="py-2 pr-3">
-							<div class="font-medium {draft[c.id].enabled ? '' : 'text-muted'}">{c.name}</div>
-							<div class="text-xs text-muted">{c.description}</div>
-							<div class="text-xs text-muted">Applies to: {c.applies_to.join(', ')}</div>
-							{#if c.min_size}
-								<div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
-									<span class="text-muted">Warn below</span>
-									<input type="number" min="0" max="10000" step="10" bind:value={draft[c.id].minW}
-										disabled={!draft[c.id].enabled} aria-label="Minimum width of {c.name}, in pixels"
-										class="w-20 input-sticker px-2 py-0.5 disabled:opacity-40" />
-									<span aria-hidden="true">×</span>
-									<input type="number" min="0" max="10000" step="10" bind:value={draft[c.id].minH}
-										disabled={!draft[c.id].enabled} aria-label="Minimum height of {c.name}, in pixels"
-										class="w-20 input-sticker px-2 py-0.5 disabled:opacity-40" />
-									<span class="text-muted">px (width × height, 0 = any)</span>
-								</div>
-							{/if}
-						</td>
-						<td class="py-2">
-							<input type="number" min="0" max="10" bind:value={draft[c.id].weight}
-								disabled={!draft[c.id].enabled} aria-label="Weight of {c.name}"
-								class="w-16 input-sticker px-2 py-1 disabled:opacity-40" />
-						</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-		<div class="mt-4 flex flex-wrap gap-2">
-			<button class="btn-sticker px-3 py-1.5 text-sm"
-				disabled={!dirty || saving} onclick={save}>{saving ? 'Saving…' : 'Save checks'}</button>
-			<button class="btn-sticker bg-card text-ink px-3 py-1.5 text-sm"
-				onclick={restoreDefaults}>Restore defaults</button>
+		<ul class="divide-y divide-line">
+			{#each checks as c (c.id)}
+				{@const d = draft[c.id]}
+				<li class="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3">
+					<label class="flex min-w-0 flex-1 basis-64 items-start gap-3"><input type="checkbox" class="mt-0.5" bind:checked={d.enabled} />
+						<span class={d.enabled ? '' : 'text-muted'}><b class="font-semibold">{c.name}</b><span class="block text-sm text-muted">{c.description}</span></span></label>
+					<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted max-md:pl-7">
+						{#if c.min_size}
+							<span class="flex items-center gap-1.5">At least
+								<input type="number" min="0" max="10000" step="10" bind:value={d.minW} disabled={!d.enabled} aria-label="Minimum width of {c.name}, in pixels" class="field w-20 disabled:opacity-50" />×<input
+									type="number" min="0" max="10000" step="10" bind:value={d.minH} disabled={!d.enabled} aria-label="Minimum height of {c.name}, in pixels" class="field w-20 disabled:opacity-50" /></span>
+						{/if}
+						<label class="flex items-center gap-1.5">Weight <input type="number" min="0" max="10" bind:value={d.weight} disabled={!d.enabled} aria-label="Weight of {c.name}" class="field w-16 disabled:opacity-50" /></label>
+					</div>
+				</li>
+			{/each}
+		</ul>
+		<div class="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-b-[10px] border-t border-line bg-card px-4 py-3">
+			<button type="button" class="btn btn-main" disabled={!dirty || saving} onclick={save}>{saving ? 'Saving…' : 'Save the checks'}</button>
+			<button type="button" class="btn" disabled={saving} onclick={restoreDefaults}>Put back the usual values</button>
+			{#if message}<p class="text-sm {message.ok ? 'text-ok' : 'text-danger'}" role={message.ok ? 'status' : 'alert'}>{message.text}</p>{/if}
 		</div>
-	{/if}
-	{#if message}
-		<p class="mt-3 text-sm {message.ok ? 'text-ok' : 'text-danger'}">{message.text}</p>
-	{/if}
+	{:else if message}<p class="px-4 py-3 text-danger" role="alert">{message.text}</p>{/if}
 </section>

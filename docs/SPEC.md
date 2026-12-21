@@ -439,9 +439,25 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   blue running, violet waiting for review, grey neutral. Amber is for the main
   button, ticks and links. Both themes meet WCAG AA contrast; Settings holds
   the theme, else the system's is used. Keyboard users can skip to the content.
-- Settings has links to Providers, Preferences and Administration. AI models
-  expand on demand. Save feedback appears at the affected setting. Unrelated
-  edits survive a save and failed requests leave the draft available for retry.
+- **Settings** (#279) has five sections, beside the content on a computer and a
+  list of their own on a phone (`/settings`; a computer goes to the first one):
+  - *Connections* (`/settings/connections`): one row per service (Plex, TMDB,
+    fanart.tv, OpenSubtitles.com, OpenRouter) with its state. A service that is
+    set up is tested when the page opens: Connected (OpenRouter: the balance),
+    Does not work, or Not set up. Its form opens in place; saving tests what was
+    saved and closes the form when it works. "Remove…" asks first. Changing the
+    Plex server says that a scan is needed. Under them, the Plex webhook.
+  - *AI* (`/settings/ai`): the model of each use, web search, the models OpenRouter
+    no longer lists, and the way to the presets and the lab.
+  - *Subtitles*: the score to write to Plex, skipping by audio, the timing score
+    from which a subtitle is in sync (`subtitle_sync_threshold`) and the languages
+    the timing comes from (`subtitle_reference_langs`).
+  - *Checks and artwork*: the language of each library, artwork languages, checks.
+  - *Account and system*: sign out, theme, version and release notes, log level.
+  - A choice saves by itself and its row says Saved; a failed save says so and
+    can be tried again. Keys and the checks (which work out every score again)
+    have a Save button. "Find a setting…" opens the row of a setting. A setting
+    that comes from the environment names its variable and cannot be changed.
 - If a status read fails, Libraries retains the last scan result and offers
   Refresh status. Automatic retries back off from two seconds to thirty.
   Neither retry path starts a new scan. Scan buttons stay disabled while
@@ -1518,11 +1534,11 @@ checks.
 
 ### Translation lab (#42)
 
-`/settings/lab`, linked from the AI section of Settings: 1 to 4 configurations
+`/settings/lab`, linked from Settings → AI: 1 to 4 configurations
 (**variants**) of the AI subtitle translation tried on the same sample, then
 compared, so models and reasoning are picked on measurements. It reads Plex
 (the reference and a human subtitle) and calls the AI only on "Run"; it never
-writes to Plex, and Settings change only on "Use in Settings".
+writes to Plex, and changes no preset: a mix becomes one on "Save as a preset".
 
 - **What to test:** an item (searched among the movies and episodes), its
   reference track and the target language; a **sample** of the cues sent to
@@ -1534,10 +1550,8 @@ writes to Plex, and Settings change only on "Use in Settings".
   (`subtitles.Analyze`). The estimate says for how many sample cues it has a
   line.
 - **Variants:** a model (empty = the step off; translate is required) and a
-  reasoning level per step. Variant A starts from Settings as a job resolves
-  them. A model field suggests the listed models as you type (any id can
-  still be typed); "Batch only" (#44) keeps the suggestions to models with a
-  `:batch` variant. `POST /api/items/{key}/lab/estimate` (no AI request) answers the
+  reasoning level per step. The first starts as the default preset, and each can
+  be filled from any preset. Models are picked as in Settings → AI. `POST /api/items/{key}/lab/estimate` (no AI request) answers the
   sample (`from`, `to`, `total`), `human_lines` and each variant's estimate;
   the body: `{"lang", "reference", "from", "to", "whole", "human",
   "new_bible", "mode", "variants": [{"name", "steps": {"translate": {"model",
@@ -1559,9 +1573,10 @@ writes to Plex, and Settings change only on "Use in Settings".
   β = 2, spaces and tags left out, F per order averaged as in sacreBLEU 2,
   over the sample cues with a human line, once the job is ready), the best one
   starred. Then every sample cue: source, each variant, the human line, with
-  "only cues that differ". chrF is a guide: several good translations exist.
-- **Use in Settings** writes a variant's model and reasoning of each step
-  (off as `off`, the model's own reasoning as `default`) after a confirmation.
+  "only the lines that differ" (between the mixes; with one mix, from the human
+  line). chrF is a guide: several good translations exist.
+- **Save as a preset** makes a translation preset of a finished variant's steps,
+  under a name asked for (`POST /api/ai/presets`).
 - **Past runs** (`GET /api/lab/runs`): item, sample, each variant's state, cost.
 
 ### AI assist (#67)
@@ -1570,8 +1585,7 @@ Optional, through OpenRouter (§4). Every call follows a click: **nothing is
 sent during scans**. Requests are throttled (4 per second) and 429/5xx are
 retried with backoff.
 
-- **Models per case**, each a setting picked from a dropdown in Settings → AI
-  assist:
+- **Models per case**, each a setting picked in Settings → AI:
 
   | Case | Setting / env var | Default |
   |---|---|---|
@@ -1595,7 +1609,7 @@ retried with backoff.
   (the default: the steps the settings above gave, so nothing changes) and
   **Best quality** (Claude Sonnet 5.5 every step, reasoning medium/low/medium/medium,
   every line reviewed, escalate). Settings → AI links to `/settings/presets`:
-  the presets as cards (cost of a 600-line episode, calibrated, batch or at once;
+  the presets as rows (cost of a 600-line episode, calibrated, batch or at once;
   models; review; who uses it), New, Edit, Duplicate, Make default, Delete (not
   the default; its shows go back to the default), and the shows and films with a
   preset of their own. A show or a film is given a preset on its item page or
@@ -1612,16 +1626,15 @@ retried with backoff.
   `GET/POST /api/items/{key}/subtitles/translate` take `preset` for the plan's choice
   and answer the preset used.
 
-  Settings → AI keeps the Find subtitles AI checks score, a link to the
-  translation lab, and the models OpenRouter no longer lists with the one used
+  Settings → AI also shows the models OpenRouter no longer lists with the one used
   instead (`GET /api/ai/status` `replaced`).
 
-  The dropdowns list the endpoint's models (`GET {base}/models`, cached in
-  SQLite for 24 h, "Refresh list" reloads it) that fit the case: text cases
+  A model is picked in a dialog that lists the endpoint's models (`GET {base}/models`, cached in
+  SQLite for 24 h, "Read them again" reloads it) that fit the case: text cases
   need `text` and not `image` in `architecture.output_modalities` (a model
   without modalities counts as text); the logo model needs `image` in both
   `input_modalities` and `output_modalities`. They are searchable and show each model's
-  price. A "Batch only" checkbox (#44, shown when some listed model has a
+  price. An "Only with a batch price" checkbox (#44, shown when some listed model has a
   `:batch` variant) keeps only the models that can run through the Batch API. A saved model that is no longer listed stays selected with a
   warning, and calls use a **fallback** instead (#81): the case's default
   (translation, web, logo) when the cached list has it, else, for a case

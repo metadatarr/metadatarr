@@ -1,100 +1,63 @@
 <script lang="ts">
-	import { modelPrice, type AIModel, type Setting } from '#lib/api.ts';
+	import { modelPrice, type AIModel } from '#lib/api.ts';
+	import Dialog from '#lib/components/Dialog.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import { modelShort } from '#lib/presets.ts';
 
-	// A searchable dropdown of the AI endpoint's models for one setting.
-	// models: the list for this case; null = the endpoint has no model list
-	// (free text instead); undefined = still loading.
-	let {
-		setting,
-		label,
-		help,
-		models,
-		emptyLabel,
-		emptyValue = '',
-		batch,
-		disabled = false,
-		onsave
-	}: {
-		setting: Setting;
-		label: string;
-		help: string;
+	// An AI model: a button with its name that opens the list, with prices.
+	// models: null = the service has no list, undefined = still loading; an id can always be typed.
+	let { value, models, label, none, batch = false, disabled = false, class: cls = '', onpick }: {
+		value: string;
 		models: AIModel[] | null | undefined;
-		emptyLabel?: string; // an option for emptyValue (e.g. "Same as Translation")
-		emptyValue?: string; // "" (the default) or e.g. "off"
-		batch?: boolean; // set: list only models with a batch variant (the page's "Run through the Batch API")
-		disabled?: boolean; // shown greyed, e.g. a step the Saver mix chooses
-		onsave: (value: string | null) => void;
+		label: string; // what it is for
+		none?: { value: string; label: string }; // a choice that is no model, e.g. "Off"
+		batch?: boolean; // only models with a batch price
+		disabled?: boolean;
+		class?: string;
+		onpick: (value: string) => void;
 	} = $props();
 
-	const id = $derived(`model-${setting.key}`);
-	const current = $derived(setting.value ?? '');
-	let value = $state('');
+	let open = $state(false);
 	let query = $state('');
-	let batchFilter = $state(false);
-	const batchOnly = $derived(batch ?? batchFilter);
-	// Only models with a ":batch" variant can run as an OpenRouter batch (#44).
-	const hasBatch = $derived(!!models?.some((m) => m.batch));
-	$effect(() => {
-		value = current;
-	});
-
-	const listed = $derived(models?.find((m) => m.id === value));
-	// The saved model is no longer offered: keep it, and say so.
-	const missing = $derived(!!models && value !== '' && value !== emptyValue && !listed);
-	const filtered = $derived.by(() => {
-		if (!models) return [];
-		const q = query.trim().toLowerCase();
-		const list = models.filter((m) => (!batchOnly || m.batch) && (!q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)));
-		return list.slice(0, 200);
-	});
+	let cheap = $state(false);
+	const at = (id: string) => models?.find((m) => m.id === id);
+	const isNone = $derived(!!none && value === none.value);
+	const q = $derived(query.trim().toLowerCase());
+	const fits = $derived((models ?? []).filter((m) => ((!batch && !cheap) || m.batch)));
+	const shown = $derived(fits.filter((m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)));
+	const typed = $derived(query.trim().includes('/') && !at(query.trim()) ? query.trim() : '');
+	function pick(v: string) {
+		open = false;
+		query = '';
+		if (v !== value) onpick(v);
+	}
 </script>
 
-<div class="mt-4" class:opacity-50={disabled}>
-	<label class="block text-sm font-medium" for={id}>{label}</label>
-	<p class="text-xs text-muted">{help}</p>
-	{#if setting.read_only}
-		<p class="mt-1 text-sm">
-			<span class="font-mono">{current && current !== emptyValue ? current : emptyLabel || '—'}</span>
-			<span class="text-muted">(from {setting.env})</span>
-		</p>
-	{:else}
-		<div class="mt-1 flex flex-wrap gap-2">
-			{#if models === null}
-				<input {id} class="min-w-0 flex-1 input-sticker px-3 py-1.5 font-mono text-sm" bind:value
-					placeholder={setting.default || 'vendor/model'} />
-			{:else}
-				<input type="search" aria-label="Filter {label} models" placeholder="Filter…" bind:value={query}
-					class="w-32 input-sticker px-3 py-1.5 text-sm" disabled={!models || disabled} />
-				<select {id} bind:value class="min-w-0 flex-1 basis-56 input-sticker px-3 py-1.5 text-sm" disabled={!models || disabled}>
-					{#if emptyLabel}<option value={emptyValue}>{emptyLabel}</option>{/if}
-					{#if missing || (!models && value && value !== emptyValue)}<option value={value}>{value}{missing ? ' (no longer listed)' : ''}</option>{/if}
-					{#if listed && !filtered.includes(listed)}<option value={listed.id}>{listed.name}</option>{/if}
-					{#each filtered as m (m.id)}
-						<option value={m.id}>{m.name}{modelPrice(m) ? ` · ${modelPrice(m)}` : ''}</option>
-					{/each}
-				</select>
-				{#if hasBatch && batch === undefined}
-					<label class="flex items-center gap-1 text-xs text-muted" title="Only models that can run through OpenRouter's Batch API (about half the price)">
-						<input type="checkbox" bind:checked={batchFilter} /> Batch only
-					</label>
-				{/if}
-			{/if}
-			<button class="btn-sticker px-3 py-1.5 text-sm" disabled={value === current || disabled}
-				onclick={() => onsave(value)}>Save</button>
-			{#if setting.source === 'db'}
-				<button class="rounded-xl px-3 py-1.5 text-sm text-muted hover:bg-paper" {disabled} onclick={() => onsave(null)}
-					title="Back to {setting.default || emptyLabel || 'the default'}">Default</button>
-			{/if}
-		</div>
-		{#if models === undefined}
-			<p class="mt-1 text-xs text-muted">Loading the model list…</p>
+{#snippet row(v: string, name: string, price = '', id = '')}
+	<li><button type="button" aria-pressed={v === value} class="flex min-h-11 w-full flex-wrap items-center gap-x-3 rounded-lg px-3 py-1.5 text-left {v === value ? 'bg-select' : 'hover:bg-subtle'}" onclick={() => pick(v)}>
+		<span class="min-w-0 flex-1 basis-40"><span class="font-semibold">{name}</span>{#if id}<span class="block font-mono text-xs [overflow-wrap:anywhere] text-muted">{id}</span>{/if}</span>
+		<span class="text-sm text-muted">{price}</span></button></li>
+{/snippet}
+
+<button type="button" class="field flex items-center gap-2 text-left disabled:opacity-50 {cls}" aria-haspopup="dialog" aria-label="{label}: {isNone ? none?.label : (at(value)?.name ?? modelShort(value)) || 'choose a model'}" title={value} {disabled} onclick={() => (open = true)}>
+	<span class="min-w-0 flex-1 truncate">{isNone ? none?.label : (at(value)?.name ?? modelShort(value)) || 'Choose a model…'}</span><Icon name="down" size={16} class="text-muted" /></button>
+
+{#if open}
+	<Dialog title={label} width="md:w-[40rem]" onclose={() => (open = false)}>
+		<input type="search" class="field w-full" aria-label="Find a model" placeholder={models === null ? 'vendor/model' : 'Find a model…'} bind:value={query} />
+		{#if models === null}<p class="mt-2 text-sm text-muted">The list of models could not be read. Type the id of one.</p>
+		{:else if !models}<p class="mt-2 text-muted">Loading the models…</p>
+		{:else}
+			<div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted"><span>Prices are for a million tokens, read / written.</span>
+				{#if batch}<span>Only models with a batch price.</span>
+				{:else if models.some((m) => m.batch)}<label class="flex items-center gap-2"><input type="checkbox" bind:checked={cheap} />Only with a batch price</label>{/if}</div>
 		{/if}
-	{/if}
-	{#if listed}
-		<p class="mt-1 text-xs text-muted">
-			<span class="font-mono">{listed.id}</span>{modelPrice(listed) ? ` · ${modelPrice(listed)}` : ''}{listed.context_length ? ` · ${Math.round(listed.context_length / 1000)}k context` : ''}{listed.pricing.web_search ? ` · web search $${listed.pricing.web_search}/request` : ''}
-		</p>
-	{:else if missing}
-		<p class="mt-1 text-xs text-warn">⚠ {value} is no longer in the model list: drafts with it will probably fail.</p>
-	{/if}
-</div>
+		<ul class="mt-2">
+			{#if none && !q}{@render row(none.value, none.label)}{/if}
+			{#if value && !isNone && !q && !fits.some((m) => m.id === value)}{@render row(value, at(value)?.name ?? modelShort(value), models ? (at(value) ? 'No batch price' : 'No longer listed') : '', value)}{/if}
+			{#if typed}{@render row(typed, `Use ${typed}`)}{/if}
+			{#each shown.slice(0, 200) as m (m.id)}{@render row(m.id, m.name, modelPrice(m), m.id)}{/each}
+		</ul>
+		{#if models && q && !shown.length && !typed}<p class="mt-2 text-muted">No model by that name.</p>{/if}
+	</Dialog>
+{/if}

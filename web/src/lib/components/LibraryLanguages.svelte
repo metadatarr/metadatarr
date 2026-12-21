@@ -28,19 +28,17 @@
 </script>
 
 {#if libraries.length || error}
-	<section class="panel mt-6 p-4" aria-labelledby="library-languages">
-		<h2 id="library-languages" class="text-lg">Language of each library</h2>
-		<p class="mt-1 text-sm text-muted">The language texts, images and subtitles are checked in. A code such as fr, en or de.</p>
-		<ul class="mt-3 divide-y divide-line">
-			{#each libraries as l (l.key)}
-				<li class="flex flex-wrap items-center gap-2 py-2">
-					<span class="min-w-32 flex-1"><b class="font-semibold">{l.title}</b> <span class="text-muted">{l.effective_language ? langName(l.effective_language) : 'No language'}{l.target_language ? '' : ', from Plex'}</span></span>
-					<input class="field w-20" aria-label="Language of {l.title}" placeholder={l.effective_language} bind:value={input[l.key]} />
-					<button type="button" class="btn" disabled={busy === l.key || !input[l.key]?.trim() || input[l.key].trim() === l.target_language} onclick={() => save(l, input[l.key].trim())}>{busy === l.key ? 'Checking…' : 'Save'}</button>
-					{#if l.target_language}<button type="button" class="btn" disabled={busy === l.key} onclick={() => save(l, '')}>Use Plex's</button>{/if}
-				</li>
-			{/each}
-		</ul>
-		{#if error}<p class="mt-2 text-sm text-danger" role="alert">{error}</p>{/if}
+	<section id="languages" class="panel divide-y divide-line" aria-labelledby="library-languages">
+		<div class="px-4 py-2.5"><h2 id="library-languages" class="text-base">Language of each library</h2>
+			<p class="text-sm text-muted">The language its texts, images and subtitles should be in. A code such as fr, en or de.</p></div>
+		{#each libraries as l (l.key)}
+			<div class="flex flex-wrap items-center gap-2 px-4 py-3">
+				<span class="min-w-32 flex-1"><b class="font-semibold">{l.title}</b> <span class="text-sm text-muted">{l.effective_language ? langName(l.effective_language) : 'No language'}{l.target_language ? '' : ', from Plex'}</span></span>
+				{#if l.target_language}<button type="button" class="text-sm text-link underline underline-offset-2" disabled={busy === l.key} onclick={() => save(l, '')}>Use Plex's</button>{/if}
+				<input class="field w-20" aria-label="Language of {l.title}" placeholder={l.effective_language} bind:value={input[l.key]} />
+				<button type="button" class="btn" disabled={busy === l.key || !input[l.key]?.trim() || input[l.key].trim() === l.target_language} onclick={() => save(l, input[l.key].trim())}>{busy === l.key ? 'Checking…' : 'Save'}</button>
+			</div>
+		{/each}
+		{#if error}<p class="px-4 py-2.5 text-sm text-danger" role="alert">{error}</p>{/if}
 	</section>
 {/if}
