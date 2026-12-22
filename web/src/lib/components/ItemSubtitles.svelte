@@ -2,7 +2,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api, editorHref, episodeCode, isAISource, type HistoryEvent, type ItemDetail, type SubtitleDraft, type SubtitleInfo, type SubtitleScores, type SubtitleStream } from '#lib/api.ts';
+	import { api, editorHref, episodeCode, isAISource, isAudioSource, type HistoryEvent, type ItemDetail, type SubtitleDraft, type SubtitleInfo, type SubtitleScores, type SubtitleStream } from '#lib/api.ts';
 	import { loadSubtitles } from '#lib/catalog.svelte.ts';
 	import { checksMin } from '#lib/checksMin.svelte.ts';
 	import CheckLines from '#lib/components/CheckLines.svelte';
@@ -105,14 +105,17 @@
 	function madeBy(s: SubtitleStream): string {
 		const d = draftOf(s);
 		if (!d) return s.title && s.title !== name ? s.title : '';
-		return `${d.source.startsWith('AI from the audio') ? 'Made from the audio by AI' : isAISource(d.source) ? 'Translated by AI' : 'Found file'}${d.written_by === 'ai_checks' ? `, scored ${d.ai_score}` : ''}`;
+		return `${isAudioSource(d.source) ? 'Made from the audio by AI' : isAISource(d.source) ? 'Translated by AI' : 'Found file'}${d.written_by === 'ai_checks' ? `, scored ${d.ai_score}` : ''}`;
 	}
+	// A track made from the audio is timed on it: it needs no other subtitle to compare with.
+	const fromAudio = (s: SubtitleStream) => isAudioSource(draftOf(s)?.source ?? '');
 	function chipOf(s: SubtitleStream): Status | null {
 		if (s.reading !== undefined) return { tone: 'run', label: `Reading the file, ${s.reading} %` };
 		if (s.id === reference?.id) return { tone: 'neutral', label: 'Used for timing' };
 		if (!isOwn(s)) return s.kind === 'image' || s.timing_only ? { tone: 'neutral', label: 'Image subtitles' } : null;
 		if (s.kind !== 'external') return { tone: 'ok', label: 'Part of the video' };
 		if (info?.validated === s.id) return { tone: 'ok', label: 'Checked by you' };
+		if (!reference && fromAudio(s)) return { tone: 'ok', label: 'Timed on the audio' };
 		if (scoreOf(s) === undefined) return { tone: 'neutral', label: reference ? 'Not measured' : 'Not compared' };
 		return poor(s) ? { tone: 'warn', label: 'Out of sync' } : { tone: 'ok', label: 'In sync' };
 	}
@@ -201,6 +204,7 @@
 		const another = get('Get another…');
 		if (!reference) {
 			if (info?.validated === main.id) return { title: `You checked the ${name} subtitle`, why: 'There is no other subtitle to compare its timing with.', other: another };
+			if (fromAudio(main)) return { title: `The ${name} subtitle was made from the audio`, why: 'So its timing follows what is said.', other: another };
 			return { title: 'Its timing was not compared', why: `Plex has no other subtitle for this ${noun}. Watch a few lines, then say if it is right.`, act: { label: 'It is right', run: () => right(main!) }, other: another };
 		}
 		if (scoreOf(main) === undefined) return fits ? { title: `The ${name} subtitle could not be read`, why: 'Plex did not give its lines. Measure it again, or get another one.', act: { label: 'Measure it again', run: measure }, other: another } : { title: `Comparing ${name} with the ${other} subtitle…`, why: 'This takes a few seconds.' };
