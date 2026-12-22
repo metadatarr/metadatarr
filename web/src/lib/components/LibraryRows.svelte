@@ -2,16 +2,17 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import Poster from '#lib/components/Poster.svelte';
 	import StatusChip from '#lib/components/StatusChip.svelte';
+	import { bytes } from '#lib/api.ts';
 	import { langName } from '#lib/flags.ts';
 	import {
-		addedOf, aiOf, audioOf, columnNames, failingOf, fill, fixedOptions, healthOf, imagesOf, kidsOf, subHint, subsOf, subStatus, syncOf, textOf, trackLabel,
+		addedOf, aiOf, audioOf, columnNames, failingOf, fill, fixedOptions, healthOf, imagesOf, kidsOf, linksOfRow, linkStatus, sizeOf, subHint, subsOf, subStatus, syncOf, textOf, trackLabel,
 		updatedOf, type Column, type Entry, type Row, type Sort, type SortKey, type Status, type Sub
 	} from '#lib/library.ts';
 	import { ago } from '#lib/time.ts';
 
 	// The list's lines: a table, or on a phone two-line rows. A line with
 	// several episodes opens on them. A click opens the item beside the list.
-	let { rows, entries, columns, sort, selected, opened, lang, min, threshold, phone, picking, checkNames, onopen, onselect, onsort }: {
+	let { rows, entries, columns, sort, selected, opened, lang, min, threshold, phone, picking, checkNames, unlinkedOnly, onopen, onselect, onsort }: {
 		rows: Row[];
 		entries: Entry[]; // every item, for the seasons and episodes of an opened line
 		columns: Column[];
@@ -24,6 +25,7 @@
 		phone: boolean;
 		picking: boolean; // phone: a tap selects
 		checkNames: Record<string, string>;
+		unlinkedOnly: boolean; // the "No hard link" view: sizes of the files without one
 		onopen: (r: Row) => void;
 		onselect: (keys: string[], on: boolean) => void;
 		onsort: (by: SortKey) => void;
@@ -67,7 +69,14 @@
 		else onopen(r);
 	}
 
-	const right: Column[] = ['sync', 'ai', 'health', 'updated'];
+	const right: Column[] = ['sync', 'ai', 'health', 'updated', 'size'];
+	const size = (r: Row) => {
+		const n = sizeOf(r, unlinkedOnly);
+		return n === null ? '–' : bytes(n);
+	};
+	// "2 files" beside a film that has several, where hard links are shown.
+	const several = (r: Row) => (columns.includes('hardlink') && r.entries.length === 1 && r.entries[0].links?.items.length === 1 && r.entries[0].links.files > 1 ? r.entries[0].links.files : 0);
+	const detailOf = (r: Row) => [r.detail, several(r) ? `${several(r)} files` : ''].filter(Boolean).join(' · ');
 	const heading = (c: Column) => (c === 'state' && !columns.includes('track') ? fill('{lang} subtitle', min, lang) : fill(columnNames[c], min, lang));
 	const aria = (by: SortKey) => (sort.by === by ? (sort.desc ? 'descending' : 'ascending') : 'none');
 	const when = (t: number) => (t ? ago(new Date(t * 1000).toISOString()).replace(' ago', '') : '–');
@@ -85,7 +94,8 @@
 	const chips = (r: Row): Status[] => {
 		const sub = subStatus(subsOf(r), min);
 		const has = (c: Column) => columns.includes(c);
-		const list = [...(has('images') ? imagesOf(r) : []), ...(has('text') ? textOf(r) : []), ...(has('logo') ? [choice('logo', r.open.logo)] : []), ...(has('link') ? [choice('link', r.open.link)] : [])];
+		const link = has('hardlink') ? linkStatus(linksOfRow(r)) : null;
+		const list = [...(link ? [link] : []), ...(has('images') ? imagesOf(r) : []), ...(has('text') ? textOf(r) : []), ...(has('logo') ? [choice('logo', r.open.logo)] : []), ...(has('link') ? [choice('link', r.open.link)] : [])];
 		if (has('state') && sub && (sub.tone !== 'ok' || !list.length)) list.unshift(sub);
 		const out = list.filter((s) => s !== null);
 		return out.length || !has('images') ? out : [{ tone: 'ok', label: 'Nothing missing' }];
@@ -127,6 +137,10 @@
 				{#each Object.entries(s.n) as [k, n] (k)}{#if n}<span class={bars[k as keyof typeof bars]} style="flex:{n};min-width:4px"></span>{/if}{/each}
 			</span>
 		{:else}<span class={trackLabel(subs) === 'None' ? 'text-muted' : ''}>{trackLabel(subs) || '–'}</span>{/if}
+	{:else if c === 'hardlink'}
+		{@const st = linkStatus(linksOfRow(r))}
+		{#if st}<StatusChip {...st} />{:else}<span class="text-muted">–</span>{/if}
+	{:else if c === 'size'}{size(r)}
 	{:else if c === 'library'}{r.entries[0].library}
 	{:else if c === 'type'}{typeNames[r.open.type]}
 	{:else if c === 'audio'}<span class="block max-w-40 truncate" title={audioOf(r)}>{audioOf(r) || '–'}</span>
@@ -165,10 +179,11 @@
 				<Poster row={r} width={80} class="h-[50px] w-[34px] rounded" />
 				<div class="min-w-0 flex-1">
 					<a data-open href="/items/{r.open.rating_key}" class="block truncate text-lg leading-5 font-semibold">{r.title}</a>
-					<span class="block truncate text-xs leading-5 text-muted">{r.detail}{columns.includes('added') && addedOf(r) ? ` · added ${ago(new Date(addedOf(r) * 1000).toISOString())}` : ''}</span>
+					<span class="block truncate text-xs leading-5 text-muted">{detailOf(r)}{columns.includes('added') && addedOf(r) ? ` · added ${ago(new Date(addedOf(r) * 1000).toISOString())}` : ''}</span>
 					<span class="flex flex-wrap gap-1">{#each chips(r).slice(0, 3) as s (s.label)}<StatusChip {...s} />{/each}{#if chips(r).length > 3}<span class="text-xs leading-5 text-muted">+{chips(r).length - 3}</span>{/if}</span>
 				</div>
 				{#if columns.includes('ai') && aiOf(r) !== null}<span class="font-mono text-xs">{aiOf(r)}</span>{/if}
+				{#if columns.includes('size')}<span class="shrink-0 font-mono text-xs">{size(r)}</span>{/if}
 				{#if r.kids}{@render unfold(r)}{:else}<Icon name="right" size={16} class="text-muted" />{/if}
 			</li>
 		{/each}
@@ -195,7 +210,7 @@
 						<div class="flex items-center gap-2.5" style="padding-left:{depth * 22}px">
 							<Poster row={r} width={80} class="h-8 w-[22px] rounded-[3px]" />
 							<a data-open href="/items/{r.open.rating_key}" class="max-w-[calc(100%-4rem)] shrink-0 truncate font-semibold hover:underline" title={r.title}>{r.title}</a>
-							<span class="min-w-0 truncate text-muted" title={r.detail}>{r.detail}</span>
+							<span class="min-w-0 truncate text-muted" title={detailOf(r)}>{detailOf(r)}</span>
 							{#if vs.length > 1}<span class="shrink-0 text-xs text-muted" title={vs.map((v) => `${v.resolution || 'Version'}: ${v.external.map(langName).join(', ') || 'no external subtitle'}`).join('\n')}>{vs.length} versions</span>{/if}
 							{@render unfold(r)}
 						</div>

@@ -16,10 +16,11 @@
 	import Menu from '#lib/components/Menu.svelte';
 	import Screen from '#lib/components/Screen.svelte';
 	import StatesHelp from '#lib/components/StatesHelp.svelte';
+	import { bytes } from '#lib/api.ts';
 	import { langName } from '#lib/flags.ts';
 	import { frame, refreshStatus } from '#lib/frame.svelte.ts';
 	import {
-		applyFilters, columnNames, facets, facetShort, fill, fixedOptions, fromQuery, misses, needsOf, OTHER_AUDIO, sameFilters, sortRows, subStates, toQuery, toRows,
+		applyFilters, columnNames, facets, facetShort, fill, fixedOptions, fromQuery, misses, needsOf, OTHER_AUDIO, sameFilters, sizeOf, sortRows, subStates, toQuery, toRows,
 		views as builtIn, type Column, type Facet, type Filters, type Option, type Row, type SortKey, type View
 	} from '#lib/library.ts';
 	import { leave, savedQuery, saveQuery, setTrail } from '#lib/nav.svelte.ts';
@@ -83,7 +84,8 @@
 
 	// ---- View, filters and sort, kept in the URL
 	let own = $state<View[]>(stored('views', []));
-	const views = $derived([...builtIn, ...own]);
+	// Nothing about hard links shows without the media folders (#287).
+	const views = $derived([...builtIn.filter((v) => v.id !== 'hardlink' || catalog.hardlinks), ...own]);
 	const first = new URLSearchParams(location.search);
 	const start = fromQuery(['view', ...facets, 'q'].some((k) => first.has(k)) ? first : savedQuery(STORE), [...builtIn, ...stored<View[]>('views', [])]);
 	let view = $state.raw(start.view);
@@ -132,7 +134,7 @@
 	const changed = $derived(!sameFilters(filters, view.filters));
 	function setSort(by: SortKey) {
 		// Figures and dates start from what matters most: the lowest score, the newest.
-		sort = { by, desc: sort.by === by ? !sort.desc : by === 'added' || by === 'updated' };
+		sort = { by, desc: sort.by === by ? !sort.desc : by === 'added' || by === 'updated' || by === 'size' };
 	}
 
 	// ---- The list
@@ -140,7 +142,8 @@
 	const { entries, libraries, lang } = $derived(catalog);
 	const byKey = $derived(new Map(entries.map((e) => [e.item.rating_key, e])));
 	const result = $derived(applyFilters(entries, filters, query));
-	const rows = $derived(sortRows(toRows(result.kept, view.id === 'new'), sort));
+	const unlinkedOnly = $derived(view.id === 'hardlink');
+	const rows = $derived(sortRows(toRows(result.kept, view.id === 'new'), sort, unlinkedOnly));
 	const visible = $derived(rows.slice(0, limit));
 	const viewCounts = $derived(Object.fromEntries(views.map((v) => [v.id, applyFilters(entries, v.filters, '').kept.length])));
 	const inLang = $derived(lang || "the library's language");
@@ -149,6 +152,7 @@
 		const fixed = (f: Facet) => fixedOptions[f]!.map((o) => ({ ...o, label: fill(o.label, min, inLang) }));
 		const audio = Object.keys(result.counts.audio).concat(filters.audio ?? []).filter((l) => l !== OTHER_AUDIO);
 		return {
+			hardlink: catalog.hardlinks ? fixed('hardlink') : [],
 			state: subStates.map((s) => ({ value: s.value, label: fill(s.label, min, ''), tone: s.tone })),
 			missing: fixed('missing'), type: fixed('type'), added: fixed('added'), link: fixed('link'), logo: fixed('logo'), score: fixed('score'),
 			library: libraries.map((l) => ({ value: l.key, label: l.title })),
@@ -161,6 +165,10 @@
 		const n = result.kept.length;
 		if (loading) return '';
 		if (view.id === 'new' && !changed) return `${n} added in the last 7 days, newest first`;
+		if (view.id === 'hardlink') {
+			const size = rows.reduce((s, r) => s + (sizeOf(r, true) ?? 0), 0);
+			return `${n.toLocaleString()} film${n === 1 ? '' : 's'} and episodes · ${bytes(size)}`.replace('films and episodes', n === 1 ? 'film or episode' : 'films and episodes');
+		}
 		return `${view.id === 'subtitles' && lang ? `${lang} · ` : ''}${n.toLocaleString()} item${n === 1 ? '' : 's'}`;
 	});
 
@@ -175,12 +183,18 @@
 
 	// ---- Columns, kept per view
 	let chosen = $state<Record<string, Column[]>>(stored('columns', {}));
-	const columns = $derived(chosen[view.id] ?? view.columns);
+	const linkColumns: Column[] = ['hardlink', 'size'];
+	const columns = $derived((chosen[view.id] ?? view.columns).filter((c) => catalog.hardlinks || !linkColumns.includes(c)));
 	function toggleColumn(c: Column) {
 		const all = Object.keys(columnNames) as Column[];
 		chosen = { ...chosen, [view.id]: columns.includes(c) ? columns.filter((x) => x !== c) : all.filter((x) => x === c || columns.includes(x)) };
 		store('columns', chosen);
 	}
+
+	// A link to the view from before the folders were removed.
+	$effect(() => {
+		if (catalog.loaded && view.id === 'hardlink' && !catalog.hardlinks) setView(builtIn[0]);
+	});
 
 	// ---- Selection
 	let selected = $state.raw(new Set<string>());
@@ -196,7 +210,7 @@
 	const picked = $derived([...selected].flatMap((k) => byKey.get(k) ?? []));
 	const needy = $derived.by(() => {
 		const n = needsOf(picked);
-		return n.getSubs.length + n.logos.length + n.texts.count + n.matches.length > 0;
+		return view.id === 'hardlink' || n.getSubs.length + n.logos.length + n.texts.count + n.matches.length > 0;
 	});
 	function select(keys: string[], on: boolean) {
 		const next = new Set(selected);
@@ -243,7 +257,7 @@
 
 	// ---- Dialogs and notices
 	let sheet = $state<Facet | 'views' | null>(null);
-	let help = $state(false);
+	let help = $state<Facet | null>(null);
 	let choosing = $state(false);
 	let naming = $state(false);
 	let name = $state('');
@@ -309,7 +323,7 @@
 {/snippet}
 {#snippet filterList(first?: Facet | 'views')}
 	<LibraryFilters {views} {view} {filters} counts={result.counts} {viewCounts} {options} sheet={first} onview={setView} onfilters={setFilters}
-		onsave={() => { sheet = null; naming = true; }} ondelete={deleteView} onhelp={() => (help = true)} />
+		onsave={() => { sheet = null; naming = true; }} ondelete={deleteView} onhelp={(f) => (help = f)} />
 {/snippet}
 {#snippet theActions()}
 	<LibraryActions entries={picked} view={view.id} lang={inLang} {phone} onnotice={notify} onmeasuring={(keys) => { catalog.measuring = keys; stopPicking(); }} onchanged={() => { stopPicking(); load(); }} />
@@ -392,7 +406,7 @@
 		<button type="button" class="btn lg:hidden" onclick={() => (sheet = 'views')}><Icon name="filter" size={16} />Filters</button>
 		<Menu stay label="Columns" width="w-56">
 			{#snippet button()}<Icon name="columns" size={16} /><span class="max-xl:hidden">Columns</span>{/snippet}
-			{#each Object.entries(columnNames) as [c, label] (c)}
+			{#each Object.entries(columnNames).filter(([c]) => catalog.hardlinks || !linkColumns.includes(c as Column)) as [c, label] (c)}
 				<label class="flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md px-2 hover:bg-subtle"><input type="checkbox" checked={columns.includes(c as Column)} onchange={() => toggleColumn(c as Column)} />{c === 'state' ? 'Subtitle state' : fill(label, min, lang || 'Library')}</label>
 			{/each}
 		</Menu>
@@ -414,7 +428,7 @@
 			{#if query || changed}<button type="button" class="btn mt-4" onclick={() => { setFilters(view.filters); query = ''; }}>Clear the search and filters</button>{/if}
 		</div>
 	{:else}
-		<LibraryRows rows={visible} {entries} columns={opened && !phone ? columns.filter((c) => view.compact.includes(c)) : columns} {sort} {selected} opened={phone ? '' : opened} {lang} {min} threshold={catalog.threshold} {phone} {picking} {checkNames}
+		<LibraryRows rows={visible} {entries} columns={opened && !phone ? columns.filter((c) => view.compact.includes(c)) : columns} {sort} {selected} opened={phone ? '' : opened} {lang} {min} threshold={catalog.threshold} {phone} {picking} {checkNames} {unlinkedOnly}
 			onopen={open} onselect={select} onsort={setSort} />
 		{#if rows.length > limit}<div bind:this={more} class="p-4 text-center text-sm text-muted">Loading more…</div>{/if}
 	{/if}
@@ -432,7 +446,7 @@
 		</Dialog>
 	{/key}
 {/if}
-{#if help}<StatesHelp lang={lang} {min} onclose={() => (help = false)} />{/if}
+{#if help}<StatesHelp lang={lang} {min} links={help === 'hardlink'} onclose={() => (help = null)} />{/if}
 {#if naming}
 	<Dialog title="Save the current filters" onclose={() => (naming = false)}>
 		<form id="save-view" onsubmit={saveView}>

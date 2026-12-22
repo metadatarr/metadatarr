@@ -73,6 +73,8 @@ internal/ai/aitest/ fake OpenRouter API (models, chat, batches, web citations) a
                     translator for tests
 internal/webhook/   Plex webhooks: URL secret, multipart payload parsing, event -> item, rate limiter
 internal/webhook/webhooktest/  recorded-shape Plex payloads (testdata) encoded as Plex sends them
+internal/hardlink/  files without a hard link (#287): reads size and link count only, when the library
+                    folders are mounted read-only; nothing is written
 internal/bulk/      the list batch action (#59) kept in SQLite, row by row, so a restart resumes it
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
 internal/subtitles/ subtitles of an item: SRT/VTT/ASS parsing and encoding detection, alignment

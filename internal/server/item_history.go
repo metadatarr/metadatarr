@@ -147,5 +147,15 @@ func (s *Server) handleItemFile(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"files": files, "duration_ms": duration})
+	out := map[string]any{"files": files, "duration_ms": duration}
+	// With the media folders in the container, each file's hard links (#287).
+	if active, err := s.hardlinks.Active(r.Context()); err == nil && active {
+		links, err := s.itemLinks(r.Context(), r.PathValue("key"))
+		if err != nil {
+			slog.Warn("item hard links", "err", err)
+		} else if len(links) > 0 {
+			out["links"] = links
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }

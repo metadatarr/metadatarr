@@ -17,6 +17,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/bulk"
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/fanart"
+	"github.com/metadatarr/metadatarr/internal/hardlink"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
 	"github.com/metadatarr/metadatarr/internal/releasenotes"
 	"github.com/metadatarr/metadatarr/internal/scanner"
@@ -36,8 +37,10 @@ type Deps struct {
 	TMDB     *tmdb.Linker
 	Fanart   *fanart.Fetcher
 	Checks   *checks.Engine
-	AI       *ai.Service // nil: AI assist unavailable
-	Webhooks *webhook.Store
+	// Hardlinks checks the media files' hard links (#287).
+	Hardlinks *hardlink.Checker
+	AI        *ai.Service // nil: AI assist unavailable
+	Webhooks  *webhook.Store
 	// Subtitles keeps the subtitle drafts.
 	Subtitles *subtitles.Store
 	// Bulk keeps the batch action from the lists (#233).
@@ -73,6 +76,7 @@ type Server struct {
 	tmdb      *tmdb.Linker
 	fanart    *fanart.Fetcher
 	checks    *checks.Engine
+	hardlinks *hardlink.Checker
 	ai        *ai.Service
 	webhooks  *webhook.Store
 	subtitles *subtitles.Store
@@ -113,7 +117,7 @@ type Server struct {
 // the auth endpoints and the Plex webhook (authenticated by the secret in its
 // URL) requires a Plex session.
 func New(ui fs.FS, d Deps) http.Handler {
-	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, ai: d.AI,
+	s := &Server{settings: d.Settings, auth: d.Auth, scanner: d.Scanner, tmdb: d.TMDB, fanart: d.Fanart, checks: d.Checks, hardlinks: d.Hardlinks, ai: d.AI,
 		fetchImage: d.FetchImage, webhooks: d.Webhooks, subtitles: d.Subtitles, opensubs: d.OpenSubtitles, plexDownloadWait: cmp.Or(d.PlexDownloadWait, 30*time.Second), plexSearchTimeout: cmp.Or(d.PlexSearchTimeout, 20*time.Second), hookLimit: d.WebhookLimit, badHookLimit: d.BadWebhookLimit, bg: cmp.Or(d.Lifecycle, NewLifecycle(context.Background())), apiToken: d.APIToken, imageReads: imageReads{jobs: map[string]*imageRead{}},
 		bulk: bulkRunner{store: d.Bulk}, batch: batchRunner{wake: make(chan struct{}, 1), refWait: 30 * time.Minute, settle: 2 * time.Second}}
 	s.reads = newFullReads(s.bg)
@@ -172,6 +176,10 @@ func New(ui fs.FS, d Deps) http.Handler {
 	mux.HandleFunc("PUT /api/checks", s.requireSession(s.handleConfigureChecks))
 	mux.HandleFunc("GET /api/items", s.requireSession(s.handleItems))
 	mux.HandleFunc("GET /api/items/{key}", s.requireSession(s.handleItemDetail))
+	mux.HandleFunc("GET /api/hardlinks", s.requireSession(s.handleHardlinks))
+	mux.HandleFunc("POST /api/hardlinks/check", s.requireSession(s.handleCheckHardlinks))
+	mux.HandleFunc("POST /api/hardlinks/ignore", s.requireSession(s.handleIgnoreHardlinks))
+	mux.HandleFunc("POST /api/items/{key}/hardlinks/check", s.requireSession(s.handleCheckItemHardlinks))
 	mux.HandleFunc("GET /api/items/{key}/history", s.requireSession(s.handleItemHistory))
 	mux.HandleFunc("GET /api/items/{key}/file", s.requireSession(s.handleItemFile))
 	mux.HandleFunc("POST /api/items/{key}/rescan", s.requireSession(s.handleRescanItem))

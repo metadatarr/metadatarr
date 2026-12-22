@@ -226,6 +226,7 @@ func (m *Manager) UpdateItem(ctx context.Context, libraryKey, ratingKey string) 
 			return fmt.Errorf("checks: %w", err)
 		}
 	}
+	m.checkFiles(ctx, keys)
 	slog.Info("incremental rescan", "item", ratingKey, "title", full.Title)
 	return nil
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { api, usd } from '#lib/api.ts';
+	import MediaFiles from '#lib/components/MediaFiles.svelte';
 	import PlexWebhook from '#lib/components/PlexWebhook.svelte';
 	import ServerList from '#lib/components/ServerList.svelte';
 	import ServiceRow, { type Check } from '#lib/components/ServiceRow.svelte';
@@ -51,6 +52,7 @@
 			test={(api_key) => api('POST', '/api/ai/test', api_key ? { api_key } : {})}>
 			{#snippet help()}Create a key on {@render out('https://openrouter.ai/settings/keys', 'openrouter.ai')}. AI is optional: it writes missing texts, makes logos and translates subtitles, and each use is billed to your account there. Scans never use it. It is sent only what the task needs: titles, texts, the image or the subtitle.{/snippet}
 		</ServiceRow>
+		<MediaFiles bind:open />
 	</div>
 	<PlexWebhook />
 </SettingsScreen>

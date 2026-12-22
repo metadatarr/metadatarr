@@ -22,6 +22,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/fanart"
 	"github.com/metadatarr/metadatarr/internal/fanart/fanarttest"
+	"github.com/metadatarr/metadatarr/internal/hardlink"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles/opensubtitlestest"
 	"github.com/metadatarr/metadatarr/internal/plex"
@@ -80,6 +81,8 @@ func newEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(sm.Close)
+	links := hardlink.New(db, am.ServerClient)
+	sm.Files = links
 	fakeTMDB := tmdbtest.New(t, "tmdb-token")
 	linker := tmdb.NewLinker(db, func(ctx context.Context) (secret.String, error) {
 		return st.GetSecret(ctx, settings.KeyTMDBToken)
@@ -120,7 +123,7 @@ func newEnv(t *testing.T) *testEnv {
 	// rate-limit tests don't depend on how fast the machine runs.
 	frozen := func() time.Time { return time.Unix(1_700_000_000, 0) }
 	e.deps = Deps{WebhookLimit: webhook.NewLimiterWithClock(10, 100, frozen), BadWebhookLimit: webhook.NewLimiterWithClock(1, 10, frozen), Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher,
-		Checks: engine, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db), Bulk: bulk.NewStore(db),
+		Checks: engine, Hardlinks: links, AI: aiSvc, FetchImage: fetch, Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db), Bulk: bulk.NewStore(db),
 		OpenSubtitles: osSvc, PlexDownloadWait: time.Second, PlexSearchTimeout: 300 * time.Millisecond}
 	e.srv = httptest.NewServer(New(testUI(), e.deps))
 	t.Cleanup(e.srv.Close)

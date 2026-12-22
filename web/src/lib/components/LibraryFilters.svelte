@@ -16,11 +16,12 @@
 		onfilters: (f: Filters) => void;
 		onsave: () => void;
 		ondelete: (v: View) => void;
-		onhelp: () => void;
+		onhelp: (of: Facet) => void;
 	} = $props();
 
 	// The view's own groups first and open; the others follow, open once used.
-	const groups = $derived([...view.facets, ...facets.filter((f) => !view.facets.includes(f))]);
+	// Hard links are a group only with the media folders in the container.
+	const groups = $derived([...view.facets, ...facets.filter((f) => !view.facets.includes(f))].filter((f) => f !== 'hardlink' || options.hardlink.length));
 	let toggled = $state<Partial<Record<Facet, boolean>>>({});
 	const isOpen = (f: Facet) => toggled[f] ?? (view.facets.includes(f) || !!filters[f]?.length);
 	// svelte-ignore state_referenced_locally
@@ -53,7 +54,7 @@
 {/snippet}
 
 {#snippet choices(f: Facet)}
-	{#if f === 'state'}<button type="button" class="px-1 pb-1 text-xs text-muted underline-offset-2 hover:text-ink hover:underline max-md:min-h-11 max-md:text-sm" onclick={onhelp}>What do these mean?</button>{/if}
+	{#if f === 'state' || f === 'hardlink'}<button type="button" class="px-1 pb-1 text-xs text-muted underline-offset-2 hover:text-ink hover:underline max-md:min-h-11 max-md:text-sm" onclick={() => onhelp(f)}>What do these mean?</button>{/if}
 	{#each shown(f) as o (o.value)}
 		<label class="flex cursor-pointer items-center gap-2.5 rounded-md px-1 hover:bg-subtle {line}">
 			<input type="checkbox" checked={filters[f]?.includes(o.value) ?? false} onchange={() => toggle(f, o.value)} />

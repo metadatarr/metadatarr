@@ -7,7 +7,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { beforeNavigate, goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api, episodeCode, type ItemDetail } from '#lib/api.ts';
+	import { api, episodeCode, type FileLink, type ItemDetail } from '#lib/api.ts';
 	import { catalog, loadCatalog, loadSubtitles } from '#lib/catalog.svelte.ts';
 	import ConfirmWrite from '#lib/components/ConfirmWrite.svelte';
 	import Dialog from '#lib/components/Dialog.svelte';
@@ -23,7 +23,7 @@
 	import { checksMin } from '#lib/checksMin.svelte.ts';
 	import { langName } from '#lib/flags.ts';
 	import { failingChecks, isVideo, plexImage, textFields, titleOf, type TextKey } from '#lib/item.ts';
-	import { imageStatus, subStatus, textStatus } from '#lib/library.ts';
+	import { imageStatus, linkStatus, subStatus, textStatus, type Links } from '#lib/library.ts';
 	import { holdLeaving } from '#lib/nav.svelte.ts';
 	import { PlexWrite } from '#lib/plexWrite.svelte.ts';
 
@@ -115,8 +115,19 @@
 	const subs = $derived(catalog.entries.find((e) => e.item.rating_key === item.rating_key)?.subs ?? []);
 	const failing = $derived({ failing: failingChecks(item) });
 	const subtitle = $derived(subStatus(subs, checksMin.value));
-	const chips = $derived([...(subtitle && subtitle.tone !== 'neutral' ? [subtitle] : []), ...imageStatus(failing), ...textStatus(failing, item.target_language)]);
-	let file = $state.raw<{ files: string[]; duration_ms: number } | null>(null);
+	let file = $state.raw<{ files: string[]; duration_ms: number; links?: FileLink[] } | null>(null);
+	// The header flags a file without a hard link (#287).
+	const unlinked = $derived.by(() => {
+		const links = file?.links ?? [];
+		const bad = links.filter((f) => f.state === 'unlinked').length;
+		if (!bad) return null;
+		return linkStatus({ state: 'unlinked', items: [item.rating_key], unlinked: [item.rating_key], files: links.length, unlinkedFiles: bad } as Links);
+	});
+	const chips = $derived([...(unlinked ? [unlinked] : []), ...(subtitle && subtitle.tone !== 'neutral' ? [subtitle] : []), ...imageStatus(failing), ...textStatus(failing, item.target_language)]);
+	function setLinks(links: FileLink[]) {
+		file = { ...file!, links };
+		onchanged(item); // the list beside reads again
+	}
 	let alive = true;
 	onDestroy(() => (alive = false));
 	$effect(() => {
@@ -177,7 +188,7 @@
 
 <div id="tab-body" role="tabpanel" aria-labelledby="tab-{tab}" class="px-4 py-4 @3xl:px-6">
 	{#if plex.error}<p class="mb-3 rounded-lg bg-danger-soft px-3 py-2 text-danger" role="alert">{plex.error}</p>{/if}
-	{#if tab === 'overview'}<ItemOverview {item} {subtitle} files={file?.files ?? []} ontab={setTab} />
+	{#if tab === 'overview'}<ItemOverview {item} {subtitle} files={file?.files ?? []} links={file?.links} onlinks={setLinks} ontab={setTab} />
 	{:else if tab === 'images'}<ItemImages {item} busy={plex.busy} {write} />
 	{:else if tab === 'text'}<ItemText {item} {fields} bind:drafts {changed} busy={plex.busy} {write} {onchanged} />
 	{:else if tab === 'checks'}<ItemChecks {item} ontab={setTab} {onchanged} />

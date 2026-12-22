@@ -22,6 +22,7 @@ TMDB has what's missing.
 - Each item linked to TMDB (via Plex GUIDs, with a confirmable search fallback)
 - Configurable checks with a health score per item
 - A **"Missing logo"** view: which items TMDB can fix, in your language, with previews
+- Optionally, a **"No hard link"** view: films and episodes that take their own space
 - Rescans triggered by Plex webhooks, plus manual scans
 - A tiny multi-arch Docker image (~17 MB, `amd64` / `arm64` / `arm/v7`)
 
@@ -74,6 +75,23 @@ admin, and from then on only it can sign in.
 Every variable except `METADATARR_ADDR`, `METADATARR_CONFIG_DIR` and `METADATARR_API_TOKEN` can also be set
 in the UI (the translation steps in their presets, which these variables only start). When a variable is set in the environment, it wins and the UI shows that
 setting as read-only.
+
+### Files without a hard link (optional)
+
+To find films and episodes that were copied instead of hard linked (from a
+torrent), Metadatarr must see your media files. Mount each folder of your Plex
+libraries **read-only, at the same path as in Plex**:
+
+```yaml
+volumes:
+  - /your/folder/for/films:/media/films:ro
+  - /your/folder/for/series:/media/series:ro
+```
+
+Settings → Connections → Media files shows the exact lines for your server, and
+which folders were found. Only each file's size and number of links are read,
+never its content. The container's user must be able to go through the folders.
+Some network shares report every file as not linked: remove the lines then.
 
 ## Development
 
