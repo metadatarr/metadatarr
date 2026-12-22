@@ -1,5 +1,4 @@
 import { isAISource, type BulkJob, type SubtitleDraftView, type SubtitleFix, type SubtitleRow } from '#lib/api.ts';
-import type { Moment } from '#lib/components/ClipDialog.svelte';
 import { langName } from '#lib/flags.ts';
 
 // What the Review inbox shows of a result, in plain words.
@@ -98,24 +97,6 @@ export function linesOf(view: SubtitleDraftView, ai: AIReview | null): Line[] {
 			kind: check ? 'check' : fix ? 'fixed' : ''
 		};
 	});
-}
-
-/** The moments to watch: the start, up to 3 doubtful lines, the middle and the end. */
-export function momentsOf(view: SubtitleDraftView, lines: Line[]): Moment[] {
-	const cues = view.draft.cues;
-	if (!cues.length) return [];
-	const note = (i: number) => [`Line ${i + 1}`, lines.find((l) => l.cue === i)?.why].filter(Boolean).join(': ');
-	const bad = lines.filter((l) => l.kind === 'check' && l.cue >= 0).map((l) => l.cue);
-	const step = bad.length / 3;
-	const some = Array.from({ length: Math.min(3, bad.length) }, (_, k) => bad[Math.floor(k * step + step / 2)]);
-	const mid = Math.floor(cues.length / 2), end = cues.length - 1;
-	const all = [
-		{ at: cues[0].start, label: 'Start', note: note(0) },
-		...some.map((i) => ({ at: cues[i].start, label: `Line ${i + 1}, to check`, note: note(i) })),
-		{ at: cues[mid].start, label: 'Middle', note: note(mid) },
-		{ at: cues[end].start, label: 'End', note: note(end) }
-	].sort((a, b) => a.at - b.at);
-	return all.reduce<Moment[]>((kept, m) => (kept.some((x) => Math.abs(x.at - m.at) < 30_000) ? kept : [...kept, m]), []);
 }
 
 /** What the AI settled before translating: who is who, how they talk to each other, terms. */

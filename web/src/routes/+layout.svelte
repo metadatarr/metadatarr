@@ -45,13 +45,15 @@
 {#if ready && !session.error}
 	<div class="flex h-dvh overflow-hidden">
 		<a class="sr-only z-50 bg-card focus:not-sr-only focus:absolute focus:p-3" href="#main-content">Skip to content</a>
-		<SideMenu />
+		{#if !frame.full}<SideMenu />{/if}
 		<div class="flex min-w-0 flex-1 flex-col">
 			<main id="main-content" tabindex="-1" class="flex min-h-0 flex-1 flex-col outline-none">
 				{@render children()}
 			</main>
-			<StatusBar />
-			<PhoneTabs />
+			{#if !frame.full}
+				<StatusBar />
+				<PhoneTabs />
+			{/if}
 		</div>
 	</div>
 {:else}

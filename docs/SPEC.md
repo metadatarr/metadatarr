@@ -804,7 +804,7 @@ the source of an **AI translation** (#20).
   wrong with it in a sentence, then its score, sync, lines and cost, then its
   lines beside the subtitle it is compared with: *To check* (each with why),
   *Fixed by AI*, *All lines*, a search, a click to edit (kept in the draft),
-  "Watch" for the moment on the video; J and K move, Enter edits. After "Write
+  "Watch" opens the editor on that line; J and K move, Enter edits. After "Write
   to Plex" or "Reject…" (a dialog) the next one opens. A found file
   adds "Check the meaning with AI" (the match check). Since #155 the lines
   come in **rows**: a downloaded line joins its best-matching reference line and
@@ -908,7 +908,7 @@ the source of an **AI translation** (#20).
   external track. `POST …/upload` (the dialog's button is the confirmation) uploads each
   ready file as the episode's own track through `uploadDraft` as a job of the Jobs page
   ("Import subtitles"); the done screen offers to translate them. The preview is
-  read-only for Plex; free checks only (no audio timing check, no "Check on video" in the
+  read-only for Plex; free checks only (no audio timing check, no look at the video in the
   preview yet).
 - **Subtitles from the audio** (#239, `specs/239-subtitles-from-audio/`, storyboard
   page 19): "Make it from the audio" in Get subtitles, for one movie or episode (never a
@@ -1374,35 +1374,62 @@ the source of an **AI translation** (#20).
   reference) starts a draft with `blank=1`: the reference's timing with empty
   lines to fill in, a count of the lines written, and empty lines never saved
   (`FormatSRT` skips them).
-  Its screen (#257, storyboard 22u, 22v) has the **video** on the left, the
-  **list of lines** on the right and the **whole film** below; on a phone the
-  video, what is late, the list, and "Write to Plex…" at the bottom. The bar
-  has the draft's saved state, Undo, Redo, *More* (the check on the video, "Is
-  it the right film? Ask AI", "Line it all up again", "Back to the file as it
-  was" (#123: the file's own timing and text, one undoable edit), "Download the
-  .srt file") and **Write to Plex…**, whose dialog says what is written and
-  what is still late, and asks for the forced and SDH marks, whether Plex plays
-  it from now on, and "Write it anyway" under the threshold.
-  - **The list** shows each line beside the one it is compared with and what is
-    wrong with it ("0.8 s late", "no English line here"); *All lines* / *To
-    check* and a search narrow it. The selected line is edited in place: its
-    text, start and end (−/+ 0.1 s, 1 s with Shift, or typed), "Move: only this
-    line / this line and all after it", start with the other subtitle's line,
-    split, join, add, delete; it also tells its time in the file. Edits are
-    saved to the draft (SQLite) after a short pause; the score and what is
-    wrong come back with each save. J and K change line, Enter edits, P plays.
-  - **The whole film**: a strip, green on time and orange where three or more
-    lines in a row are over 0.3 s off on the same side, with the sentence "One
-    part is 0.8 s late, from 08:35 to 11:54" and **Fix this part** (those lines
-    only, by their median offset, undoable) or "Fix the N parts". Under it the
-    two subtitles on the same time, 35 s around the selected line, zoomed with
-    −/+ or "Whole film"; a block is dragged to move the line, by its edge to
-    make it shorter or longer.
-  - **The video** loads only on "Play this line" (#125) or a click on the
-    timeline (#292), then goes anywhere in the film: a click on the timeline, on
-    a line or in the video's own bar moves it there. "Play this line" stops after
-    the line, and Play goes on. A tap on a line only selects it; the keyboard
-    opens on a tap in its text. The real video with
+  Its screen (#294, storyboard 26a–26j, spec `specs/294-subtitle-editor/`)
+  takes the whole window (no side menu): the **video** beside the **list of
+  lines**, under them what can be done to the current line, then the
+  **timeline**; on a phone the video, the timeline, the actions and the list.
+  There is **one playhead and one current line**: the line under the playhead,
+  or the last one passed, for the video, the list and the timeline; it stays
+  current while it is edited or repeats. The bar has the draft's saved state,
+  Undo, Redo, *More* ("It is right: mark it as checked" when the track can be
+  recorded so (an AI checks upload not checked yet, or a track without a
+  reference), local only; "Start with the … line" for a late current line; "Is
+  it the right film? Ask AI"; "Line it all up again"; "Back to the file as it
+  was" (#123); "Download the .srt file"; the keyboard shortcuts; and *About
+  this subtitle*: compared with, from, sync) and **Write to Plex…**, whose
+  dialog says what is written and what is still late, and asks for the forced
+  and SDH marks, whether Plex plays it from now on, and "Write it anyway" under
+  the threshold.
+  - **The list** shows each line with the one it is compared with and what is
+    wrong with it ("0.8 s late"); *All lines* / *To check* (and *To write*).
+    A tap on a line goes there and **never opens the keyboard**: that takes
+    "Edit text", a double tap or click on the words, or Enter. The list follows
+    the current line until it is scrolled, then offers "Back to the line
+    playing". **Editing** repeats the line in the video and shows its reading
+    speed (characters a second, "too fast to read" over 21): inline on a
+    desktop (Enter saves, Shift Enter breaks, Esc cancels), and on a touch
+    screen a box under the video that stays above the keyboard, with Done,
+    Next line and Cancel.
+  - **The current line's times** have −/+ 0.1 s (1 s with Shift; a move of the
+    start moves the whole line), a value to type with a mouse, and **Set here**
+    (the start or the end goes to the playhead, also while playing). Split (at
+    the playhead), Join, Add, Delete. On a phone these are in a *Timing* panel,
+    with "Only this line / This and all after".
+  - **Select** ticks lines, "From here to the end" ticks the rest: they move by
+    0.1 or 1 s, or so that the first starts at the playhead, join (when they
+    follow each other) or are deleted, each as one undoable change.
+  - **Find and replace** (behind the search, which alone still filters the
+    list): whole words by default, each match shown before and after with a
+    tick, replaced in one undoable change; a small-letter search matches any
+    case and a capital keeps its capital.
+  - **The timeline**: a bar of the whole film (green on time, orange where
+    three or more lines in a row are over 0.3 s off on the same side, with "One
+    part is 0.8 s late, …" and **Fix this part** / "Fix all N": those lines by
+    their median offset, undoable); under it the **sound wave** and the two
+    subtitles, the playhead in the middle and the film sliding under it. Drag
+    the film to move it; tap a block to go there; only the current block (or
+    the selected ones) can be dragged, by its handles (44 px to the finger) to
+    change its start or end; a move under 4 px is a tap. −/+, Ctrl or a pinch
+    wheel zoom. Keys: Space play, J / K line, Enter edit, [ and ] set start and
+    end, ← → 0.1 s (Shift 1 s), R repeat, P play the line, Ctrl Z undo.
+  - **The sound wave** is drawn in the browser from the audio the player
+    already loads (MP3 decoded per segment): no server work, no extra stream,
+    and a stretch not loaded has no wave.
+  - **The video** loads on the first tap on a line, on the timeline or on
+    Play, then goes anywhere in the film (#292); a drag on the timeline moves
+    the words at once and the picture when the finger rests. It has its own
+    controls (line before, play, next line, time, Repeat, speed 0.5× to 1.5×,
+    the other subtitle on or off, full screen), not the browser's. The real video with
     the draft's line at the bottom and the reference line on top (can be
     hidden), drawn over the picture from the film's time. It is Plex's HLS
     transcode (720p H.264, AAC, the chosen version's media index) of the whole
@@ -1419,19 +1446,9 @@ the source of an **AI translation** (#20).
     (`DELETE /api/items/{key}/clip`), and a start Plex still refuses with HTTP
     400 is retried once after Plex's `/video/:/transcode/universal/decision`
     (as Plex Web does).
-  - **Check it on the video…** (#168) is the final check, in a dialog: a few
-    moments in film order, the start (first line), up to 3 doubtful lines
-    spread over the film (AI meaning mismatch first, then no reference line,
-    then the other issues), the middle and the end (last line), moments in the
-    same 30 s merged. "Looks right" goes to the next, "0.5 s earlier / later"
-    moves the draft's lines of those 30 s (undoable), a moment Plex can't
-    stream offers "Try again" or "Skip". The last one opens a summary ("5 of 6
-    moments look right") that can count the track as checked by the user: an
-    AI checks upload not checked yet, or a track without a reference
-    (validated), both local. Nothing goes to Plex from the check. Review opens
-    the same dialog from "Watch" on a line and from More, on the version that
-    holds the draft's reference track; for an AI translation (its timing is the
-    reference's) it has no move buttons.
+  - There is no separate check-on-the-video dialog (#294, it replaces #168):
+    "Watch" on a line in Review opens the editor on that line (`&line=`, or
+    `&at=` in ms), and Back returns to the same place in Review.
 - **API** (all behind the session):
   - `GET /api/subtitles`: the overview rows (movies and episodes, target language, whether the scan saw it, last check) and the threshold.
   - `POST /api/items/{key}/subtitles/sync`: check one movie or episode (read only), store and return the result.

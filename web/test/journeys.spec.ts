@@ -137,7 +137,7 @@ test('Review: correct a doubtful line, write the subtitle, then the next one ope
 		if (path.includes('/image/')) return r.fulfill({ status: 404 });
 		if (path.endsWith('/fix')) return r.fulfill({ json: { offered: false } });
 		if (path.endsWith('/subtitles')) return r.fulfill({ json: { streams: [], versions: [] } });
-		if (method !== 'GET') calls.push(`${method} ${path}`);
+		if (method !== 'GET' && !path.endsWith('/clip')) calls.push(`${method} ${path}`);
 		if (method === 'PATCH') text = r.request().postDataJSON().cues[0].text;
 		return r.fulfill({ json: draft() });
 	});
@@ -145,6 +145,14 @@ test('Review: correct a doubtful line, write the subtitle, then the next one ope
 	if (isMobile) await page.getByRole('link', { name: /North/ }).click(); // a phone shows the list first
 	await expect(page.getByRole('heading', { name: /North/ })).toBeVisible(); // the oldest first
 	await expect(page.getByText('1 line looks doubtful.')).toBeVisible();
+	// "Watch" opens the editor on that line, and Back returns to the same place.
+	await page.route('/api/ai/status', (r) => r.fulfill({ json: { configured: false } }));
+	await page.getByRole('tab', { name: 'All lines 1' }).click();
+	await page.getByRole('button', { name: 'Watch 00:00:01' }).click();
+	await expect(page).toHaveURL(/\/items\/1\/subtitles\/fr\?draft=d1&line=0/);
+	await expect(page.getByRole('heading', { name: /French subtitle/ })).toBeVisible();
+	await page.getByRole('link', { name: /^Back to/ }).click();
+	await expect(page.getByRole('tab', { name: 'All lines 1' })).toHaveAttribute('aria-selected', 'true');
 	await page.getByLabel('French line at 00:00:01').fill('Salut');
 	await page.getByRole('button', { name: 'Write to Plex' }).click();
 	await expect(page.getByRole('heading', { name: /South/ })).toBeVisible();
@@ -515,7 +523,7 @@ test.describe('the item page', () => {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 	});
 
-	test('a late subtitle: the tab says so, and one button opens it lined up, where a late part is fixed and written', async ({ page }) => {
+	test('a late subtitle: the tab says so, and one button opens it lined up, where a late part is fixed and written', async ({ page, isMobile }) => {
 		const track = (id: number, language: string) => ({ id, language, codec: 'srt', kind: 'external', title: '', readable: true, forced: false, hearing_impaired: false, selected: language === 'fr', part_id: 1 });
 		// Eight lines, the last four 0.8 s late.
 		const lines = [...Array(8).keys()].map((i) => ({ start: 5000 * i + 1000, end: 5000 * i + 3000, text: `Ligne ${i + 1}` }));
@@ -528,6 +536,8 @@ test.describe('the item page', () => {
 		const written: unknown[] = [];
 		const made: string[] = [];
 		await page.route('/api/items/1/history', (r) => r.fulfill({ json: { events: [] } }));
+		await page.route('/api/items/1/clip**', (r) => r.fulfill({ status: 404, json: { error: 'no video here' } }));
+		await page.route('/api/items/1/clip/**', (r) => r.fulfill({ status: 404, json: { error: 'no video here' } }));
 		await page.route('/api/items/1/ignore', (r) => r.fulfill({ json: {} }));
 		await page.route('/api/ai/presets', (r) => r.fulfill({ json: { presets: [] } }));
 		await page.route('/api/items/1/ai-preset', (r) => r.fulfill({ status: 404, json: { error: 'none' } }));
@@ -557,13 +567,54 @@ test.describe('the item page', () => {
 		expect(made).toEqual(['POST']);
 
 		await expect(page.getByText('One part is 0.8 s late, from 00:00:21 to 00:00:38.').filter({ visible: true })).toBeVisible();
+		// A tap on a line goes there and opens no keyboard; "Edit text" does.
 		await page.getByRole('list').getByRole('button', { name: /Ligne 2/ }).click();
+		await expect(page.getByRole('textbox', { name: 'French text' })).toHaveCount(0);
+		await page.getByRole('button', { name: 'Edit text' }).click();
 		await page.getByRole('textbox', { name: 'French text' }).fill('Ligne deux');
-		await page.getByRole('textbox', { name: 'French text' }).blur();
+		if (isMobile) await page.getByRole('button', { name: 'Done' }).click();
+		else await page.getByRole('textbox', { name: 'French text' }).press('Enter');
+		await expect(page.getByRole('textbox', { name: 'French text' })).toHaveCount(0);
 		await page.getByRole('button', { name: 'Fix this part' }).filter({ visible: true }).click();
 		await expect(page.getByText('Every part is on time.').filter({ visible: true })).toBeVisible();
+		// A name is replaced everywhere at once, and one undo brings it back.
+		await page.getByRole('button', { name: 'Find and replace' }).click();
+		await page.getByRole('button', { name: 'Replace…' }).click();
+		const box = page.getByRole('dialog', { name: 'Find and replace' });
+		await box.getByLabel('Find in the French lines').fill('Ligne');
+		await box.getByLabel('Replace with').fill('Phrase');
+		await box.getByRole('button', { name: 'Replace 8' }).click();
+		await expect(page.getByRole('list').getByRole('button', { name: /Phrase 1/ })).toBeVisible();
+		await page.getByRole('button', { name: 'Undo' }).click();
+		await expect(page.getByRole('list').getByRole('button', { name: /Ligne 1/ })).toBeVisible();
+		// Several lines move together, in one change.
+		// The keyboard alone: the next line, its end at the playhead, back again.
+		if (!isMobile) {
+			await page.getByRole('list').getByRole('button', { name: /Ligne deux/ }).click();
+			await page.locator('body').press('j');
+			await expect(page.getByRole('list').locator('[aria-current="true"]')).toContainText('Ligne 3');
+			await page.locator('body').press('ArrowRight');
+			await page.locator('body').press('[');
+			await expect(page.locator('input#starts')).toHaveValue('0:00:11.1');
+			await page.locator('body').press('Control+z');
+			await page.locator('body').press('Enter');
+			await expect(page.getByRole('textbox', { name: 'French text' })).toBeFocused();
+			await page.getByRole('textbox', { name: 'French text' }).press('Escape');
+			// Typing, then a click on a line below: the words are kept, and it goes there.
+			await page.locator('body').press('Enter');
+			await page.getByRole('textbox', { name: 'French text' }).fill('Ligne trois');
+			await page.getByRole('list').getByRole('button', { name: /Ligne 6/ }).click();
+			await expect(page.getByRole('textbox', { name: 'French text' })).toHaveCount(0);
+			await expect(page.getByRole('list').locator('[aria-current="true"]')).toContainText('Ligne 6');
+			await page.getByRole('button', { name: 'Undo' }).click();
+		}
+		await page.getByRole('button', { name: 'Select', exact: true }).click();
+		await page.getByRole('button', { name: 'From here to the end' }).click();
+		await page.getByRole('button', { name: '1 s later', exact: true }).click();
+		await page.getByRole('button', { name: 'Done' }).click();
+		await page.getByRole('button', { name: 'Undo' }).click();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
-		await page.getByRole('button', { name: 'Write to Plex…' }).filter({ visible: true }).click();
+		await page.getByRole('button', { name: isMobile ? 'Write…' : 'Write to Plex…' }).click();
 		const ask = page.getByRole('dialog', { name: 'Write this subtitle to Plex?' });
 		await expect(ask.getByRole('checkbox', { name: 'Plex plays this one from now on' })).toBeChecked();
 		expect(edits.at(-1)?.cues).toEqual(lines.map((c, i) => (i === 1 ? { ...c, text: 'Ligne deux' } : c)));

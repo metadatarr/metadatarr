@@ -984,7 +984,9 @@ export type PGSText = {
 export const subtitlesHref = (key: string, lang: string, extra: Record<string, string> = {}) => `/items/${key}?${new URLSearchParams({ tab: 'subtitles', lang, ...extra })}`;
 
 // The editor of one draft (#257).
-export const editorHref = (key: string, lang: string, draft: string) => `/items/${key}/subtitles/${encodeURIComponent(lang)}?draft=${encodeURIComponent(draft)}`;
+// at: open on a line of the draft, or a moment of the film (ms).
+export const editorHref = (key: string, lang: string, draft: string, at?: { line: number } | { at: number }) =>
+	`/items/${key}/subtitles/${encodeURIComponent(lang)}?draft=${encodeURIComponent(draft)}${!at ? '' : 'line' in at ? `&line=${at.line}` : `&at=${at.at}`}`;
 
 // How a track fits the subtitle it is timed against, as it is: its sync, how late it is over the
 // film (ms, below 0: early) and its sync once lined up.
