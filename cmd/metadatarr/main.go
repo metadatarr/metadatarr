@@ -115,6 +115,12 @@ func main() {
 	}
 	// Every background worker of the server runs under this lifecycle.
 	life := server.NewLifecycle(context.Background()) // ended by life.Shutdown, after the HTTP server drained
+	// The results stored by an older version may follow older rules (#283).
+	life.Go(func() {
+		if err := engine.Recompute(life.Context(), nil); err != nil && life.Context().Err() == nil {
+			slog.Error("recompute the checks at start-up", "err", err)
+		}
+	})
 	srv := &http.Server{
 		Addr: addr,
 		Handler: server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/metadatarr/metadatarr/internal/fanart"
 	"github.com/metadatarr/metadatarr/internal/plex"
@@ -172,10 +173,8 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 	d.HasSquareArt = urls["backgroundSquare"] != ""
 	d.ImageSizes = parseSizes(sizes)
 	d.PlexLogos = plexCandidates(d.RatingKey, plexLogos)
-	d.TargetLanguage = NormLang(target)
-	if d.TargetLanguage == "" {
-		d.TargetLanguage = NormLang(libLang)
-	}
+	var region string
+	d.TargetLanguage, region = targetOf(target, libLang)
 	if parentKey != "" {
 		d.Parent = &Ref{RatingKey: parentKey, Title: parentTitle}
 	}
@@ -201,10 +200,10 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 			trs := episodeTranslations(eEpisodes.String, l.EpisodeNumber)
 			raw, _ := json.Marshal(trs)
 			d.TMDB = tmdbSide(l, episodeTitle(trs, d.TargetLanguage), "", "", 0, "[]", string(raw),
-				eFetched.String, d.TargetLanguage)
+				eFetched.String, d.TargetLanguage, region)
 		case eFetched.Valid:
 			d.TMDB = tmdbSide(l, eTitle.String, eOrigTitle.String, eLang.String, int(eYear.Int64),
-				eImages.String, eTrans.String, eFetched.String, d.TargetLanguage)
+				eImages.String, eTrans.String, eFetched.String, d.TargetLanguage, region)
 		}
 	}
 
@@ -311,7 +310,25 @@ func (e *Engine) missingEpisodes(ctx context.Context, where string, arg any, tar
 	return out, rows.Err()
 }
 
-func tmdbSide(l *tmdb.LinkView, title, origTitle, origLang string, year int, imagesJSON, transJSON, fetched, target string) *TMDBSide {
+// targetTranslation is the translation in the target language, the library's
+// region first; nil if there is none.
+func targetTranslation(trs []tmdb.Translation, target, region string) *tmdb.Translation {
+	var first *tmdb.Translation
+	for i := range trs {
+		if target == "" || NormLang(trs[i].Language) != target {
+			continue
+		}
+		if region != "" && strings.EqualFold(trs[i].Region, region) {
+			return &trs[i]
+		}
+		if first == nil {
+			first = &trs[i]
+		}
+	}
+	return first
+}
+
+func tmdbSide(l *tmdb.LinkView, title, origTitle, origLang string, year int, imagesJSON, transJSON, fetched, target, region string) *TMDBSide {
 	side := &TMDBSide{Kind: l.Kind, ID: l.ID, SeasonNumber: l.SeasonNumber, URL: l.URL, Title: title,
 		OriginalTitle: origTitle, OriginalLanguage: origLang, Year: year, FetchedAt: fetched,
 		Images: map[string][]tmdb.Image{}, ImageCounts: map[string]int{}, Languages: []string{}}
@@ -326,9 +343,19 @@ func tmdbSide(l *tmdb.LinkView, title, origTitle, origLang string, year int, ima
 			seen[lang] = true
 			side.Languages = append(side.Languages, lang)
 		}
-		if lang == target && side.Target == nil {
-			side.Target = &trs[i]
+	}
+	side.Target = targetTranslation(trs, target, region)
+	// TMDB leaves the title out when it is the original one: a French film has
+	// no French title of its own. A collection has no original language.
+	noTitle := side.Target == nil || side.Target.Title == ""
+	untitled := l.Kind == "collection" && origLang == "" && side.Target != nil
+	if target != "" && noTitle && (NormLang(origLang) == target || untitled) {
+		t := tmdb.Translation{Language: target}
+		if side.Target != nil {
+			t = *side.Target
 		}
+		t.Title = origTitle
+		side.Target = &t
 	}
 	slices.Sort(side.Languages)
 

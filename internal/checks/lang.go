@@ -39,6 +39,20 @@ func NormLang(s string) string {
 	return ""
 }
 
+// targetOf returns the language and region a library is checked in: the
+// override when set, else its Plex language. An override has no region of its
+// own; it takes Plex's when both are the same language.
+func targetOf(override, libLang string) (lang, region string) {
+	plexLang := NormLang(libLang)
+	if lang = NormLang(override); lang == "" {
+		lang = plexLang
+	}
+	if i := strings.IndexAny(libLang, "-_"); i >= 0 && lang == plexLang && len(libLang)-i == 3 {
+		region = strings.ToUpper(libLang[i+1:])
+	}
+	return lang, region
+}
+
 // normText makes titles and summaries comparable: lower case, letters and
 // digits only, single spaces.
 func normText(s string) string {
