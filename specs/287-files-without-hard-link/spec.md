@@ -1,6 +1,6 @@
 # Feature Specification: Flag media files that have no hard link
 
-**Issue**: #287 | **Created**: 2026-12-22 | **Status**: Draft, storyboard pending (canvas page 25, boards 25a–25k)
+**Issue**: #287 | **Created**: 2026-12-22 | **Status**: Approved (storyboard 25a–25k, 2026-12-22)
 
 ## Why
 
