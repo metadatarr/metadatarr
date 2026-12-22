@@ -16,6 +16,27 @@ const MIN_RUN = 3; // lines off in a row that make a part
 export const lateText = (ms: number) => `${(Math.abs(ms) / 1000).toFixed(1)} s ${ms > 0 ? 'late' : 'early'}`;
 export const plain = (s: string) => s.replace(/<[^>]+>/g, '');
 
+export const MAX_CPS = 21; // as the server's "too fast to read"
+/** Characters a second of a line. */
+export function readingSpeed(c: Cue): number {
+	const chars = plain(c.text).split('\n').reduce((n, l) => n + [...l.trim()].length, 0);
+	return (chars * 1000) / Math.max(1, c.end - c.start);
+}
+
+/** The line a moment belongs to: the one it is in (keep first), else the last one passed. */
+export function lineAt(cues: Cue[], t: number, keep: number | null = null): number | null {
+	if (!cues.length) return null;
+	const k = keep === null ? undefined : cues[keep];
+	if (k && k.start <= t && t < k.end) return keep;
+	let lo = 0, hi = cues.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (cues[mid].start <= t) lo = mid + 1;
+		else hi = mid;
+	}
+	return Math.max(0, lo - 1);
+}
+
 /** h:mm:ss.t */
 export function stamp(ms: number): string {
 	const t = Math.round(ms / 100);
@@ -197,13 +218,57 @@ export class Editor {
 		});
 		this.#commit(moved, this.selected === null ? undefined : moved[this.selected]);
 	}
-	/** Two halves, at a line break when there is one. */
-	split(i: number) {
+	/** Puts the start or the end of a line at a moment; a start past the end takes it along. */
+	setEdge(i: number, edge: 'start' | 'end', at: number) {
+		const { start, end } = this.cues[i];
+		const t = Math.max(0, Math.round(at / 10) * 10);
+		if (edge === 'start') this.change(i, { start: t, end: t > end - 100 ? t + (end - start) : end });
+		else this.change(i, { end: Math.max(100, t), start: Math.min(start, Math.max(0, t - 100)) });
+	}
+	/** Moves some lines together; returns them as they are now. */
+	shiftRows(rows: Set<Row>, ms: number): Set<Row> {
+		if (!rows.size) return rows;
+		const by = Math.max(ms, -Math.min(...this.cues.filter((c) => rows.has(c)).map((c) => c.start)));
+		if (!by) return rows;
+		const moved = new Set<Row>();
+		const keep = this.selected === null ? undefined : this.cues[this.selected];
+		let now = keep;
+		const next = this.cues.map((c) => {
+			if (!rows.has(c)) return c;
+			const row = { ...c, start: c.start + by, end: c.end + by };
+			moved.add(row);
+			if (c === keep) now = row;
+			return row;
+		});
+		this.#commit(next, now);
+		return moved;
+	}
+	removeRows(rows: Set<Row>) {
+		const first = this.cues.findIndex((c) => rows.has(c));
+		if (first < 0) return;
+		this.#commit(this.cues.filter((c) => !rows.has(c)));
+		this.selected = this.cues.length ? Math.min(first, this.cues.length - 1) : null;
+	}
+	/** Lines in a row become one. */
+	joinRows(rows: Set<Row>) {
+		const some = this.cues.filter((c) => rows.has(c));
+		if (some.length < 2) return;
+		const one = { start: some[0].start, end: Math.max(...some.map((c) => c.end)), text: some.map((c) => c.text).join('\n') };
+		this.#commit(this.cues.toSpliced(this.cues.indexOf(some[0]), some.length, one), one);
+	}
+	/** New texts for some lines, as one change. */
+	rewrite(texts: Map<number, string>) {
+		if (!texts.size) return;
+		const next = this.cues.map((c, i) => (texts.has(i) ? { ...c, text: texts.get(i)! } : c));
+		this.#commit(next, this.selected === null ? undefined : next[this.selected]);
+	}
+	/** Two halves, at a line break when there is one; at a moment inside the line, else its middle. */
+	split(i: number, at?: number) {
 		const { start, end, text } = this.cues[i];
 		const by = text.includes('\n') ? '\n' : ' ';
 		const parts = text.split(by);
 		const half = Math.ceil(parts.length / 2);
-		const mid = Math.round((start + end) / 2);
+		const mid = at !== undefined && at > start + 100 && at < end - 100 ? at : Math.round((start + end) / 2);
 		const first = { start, end: mid, text: parts.slice(0, half).join(by) };
 		this.#commit(this.cues.toSpliced(i, 1, first, { start: mid, end, text: parts.slice(half).join(by) }), first);
 	}

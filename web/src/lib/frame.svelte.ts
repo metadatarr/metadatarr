@@ -29,8 +29,9 @@ export const frame = $state<{
 	collapsed: boolean;
 	dark: boolean;
 	busy: boolean; // a page's own bar replaces the phone tabs (selecting rows)
+	full: boolean; // a page takes the whole window: no menu, status bar or tabs (the editor)
 }>({
-	status: null, failed: false, version: null, openNotes: null, listed: '', collapsed: savedCollapsed(), busy: false,
+	status: null, failed: false, version: null, openNotes: null, listed: '', collapsed: savedCollapsed(), busy: false, full: false,
 	dark: document.documentElement.dataset.theme === 'dark' // set by app.html before first paint
 });
 

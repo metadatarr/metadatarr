@@ -27,7 +27,14 @@
 		play: '<path d="M7 5l12 7-12 7z"/>',
 		minus: '<path d="M5 12h14"/>',
 		full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
-		back: '<path d="M15 5l-7 7 7 7"/>'
+		back: '<path d="M15 5l-7 7 7 7"/>',
+		pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
+		prev: '<path d="M6 5v14M19 5l-10 7 10 7z"/>',
+		next: '<path d="M18 5v14M5 5l10 7-10 7z"/>',
+		repeat: '<path d="M17 3l4 4-4 4"/><path d="M3 11v-1a3 3 0 0 1 3-3h15M7 21l-4-4 4-4"/><path d="M21 13v1a3 3 0 0 1-3 3H3"/>',
+		check: '<path d="M5 12l5 5L19 7"/>',
+		pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M13 8l3 3"/>',
+		trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'
 	};
 	export type IconName = keyof typeof paths;
 </script>

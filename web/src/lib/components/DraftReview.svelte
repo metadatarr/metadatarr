@@ -1,16 +1,16 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { api, editorHref, episodeCode, isAISource, subtitlesHref, usd, type Cue, type SubtitleBatchItem, type SubtitleDraftView, type SubtitleFixEstimate, type SubtitleInfo, type SubtitleOverviewRow } from '#lib/api.ts';
 	import { checksMin, loadChecksMin } from '#lib/checksMin.svelte.ts';
-	import ClipDialog, { type Moment } from '#lib/components/ClipDialog.svelte';
 	import Dialog from '#lib/components/Dialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Menu from '#lib/components/Menu.svelte';
 	import Thumb from '#lib/components/Thumb.svelte';
 	import { langName } from '#lib/flags.ts';
 	import { frame } from '#lib/frame.svelte.ts';
-	import { clock, linesOf, momentsOf, notesOf, type AIReview } from '#lib/review.ts';
+	import { clock, linesOf, notesOf, type AIReview } from '#lib/review.ts';
 
 	// One subtitle waiting in the Review inbox: what is wrong first, the lines to
 	// check, then "Write to Plex". Nothing is written before that click.
@@ -44,7 +44,7 @@
 			const v = await api<SubtitleDraftView>('GET', url);
 			if (isAISource(v.draft.source)) ai = await api<AIReview>('GET', `${url}/ai`).catch(() => null);
 			view = v;
-			if (!toCheck) tab = 'all';
+			if (!toCheck && tab === 'check') tab = 'all';
 			if (!isAISource(v.draft.source)) loadOffer();
 		} catch (e) {
 			error = (e as Error).message;
@@ -69,7 +69,17 @@
 	const right = $derived(count('ok'));
 	const notes = $derived(notesOf(ai));
 	type Tab = 'check' | 'fixed' | 'ok' | 'all' | 'heard' | 'notes';
-	let tab = $state<Tab>('check');
+	// The tab stays when the editor is opened from a line and left again.
+	// svelte-ignore state_referenced_locally
+	const kept = `metadatarr.review.${draftId}`;
+	let tab = $state<Tab>(remembered() ?? 'check');
+	function remembered(): Tab | null {
+		try {
+			return sessionStorage.getItem(kept) as Tab | null;
+		} catch {
+			return null;
+		}
+	}
 	const tabs = $derived<{ id: Tab; label: string; n?: number }[]>([
 		{ id: 'check', label: 'To check', n: toCheck },
 		...(fixed ? [{ id: 'fixed' as const, label: 'Fixed by AI', n: fixed }] : []),
@@ -89,6 +99,11 @@
 	function open(t: Tab) {
 		tab = t;
 		at = 0;
+		try {
+			sessionStorage.setItem(kept, t);
+		} catch {
+			// storage unavailable: the tab starts over
+		}
 	}
 	async function onkeydown(e: KeyboardEvent) {
 		if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
@@ -132,13 +147,6 @@
 	}
 	$effect(() => () => void flush()); // leaving saves what was just typed
 
-	async function shift(first: number, last: number, ms: number) {
-		if (!view) return;
-		edited = view.draft.cues.map((c, i) => (i >= first && i <= last ? { ...c, start: Math.max(0, c.start + ms), end: Math.max(0, c.end + ms) } : c));
-		view.draft.cues = edited;
-		await flush();
-	}
-
 	// ---- Actions
 	async function run(doing: string, what: () => Promise<unknown>) {
 		busy = doing;
@@ -174,11 +182,11 @@
 		loadOffer();
 	});
 
-	// ---- On the video
-	let clip = $state.raw<{ at?: number; moments?: Moment[] } | null>(null);
-	const version = $derived(Math.max(0, (info?.versions ?? []).findIndex((v) => reference && v.part_ids.includes(reference.part_id))));
-	const pictures = $derived(reference?.codec.toLowerCase() === 'pgs' && reference.readable ? reference.id : undefined);
-
+	// ---- On the video: the editor, on that line
+	async function watch(l: (typeof lines)[number]) {
+		await flush();
+		await goto(editorHref(row.rating_key, row.lang, draftId, l.cue >= 0 ? { line: l.cue } : { at: l.t }));
+	}
 	const poor = $derived(!!view && !made && view.poor);
 	const wrongFile = $derived(found?.ai_verdict === 'wrong_file');
 	const editor = $derived(editorHref(row.rating_key, row.lang, draftId));
@@ -209,7 +217,6 @@
 {/snippet}
 {#snippet menu()}
 	{@const item = 'flex min-h-9 w-full flex-col justify-center rounded-md px-2.5 py-1 text-left hover:bg-subtle max-md:min-h-11'}
-	<button type="button" class={item} disabled={!lines.length} onclick={() => (clip = { moments: momentsOf(view!, lines) })}>Check it on the video…</button>
 	{#if view && !made && !view.match && !found?.ai_verdict}<button type="button" class={item} disabled={!!busy} onclick={checkMeaning}>Check the meaning with AI<span class="text-xs text-muted">Compares some lines, a fraction of a cent</span></button>{/if}
 	{#if view?.draft.ai_fixes?.length}<button type="button" class={item} disabled={!!busy} onclick={() => undo(0)}>Undo everything AI fixed</button>{/if}
 	{#if poor}<button type="button" class={item} disabled={!!busy} onclick={() => write(true)}>Write it to Plex anyway</button>{/if}
@@ -287,7 +294,7 @@
 					{#each shown as l, i (`${l.cue}-${l.t}-${i}`)}
 						<tr data-line={i} onpointerdown={() => (at = i)} class="group border-b border-line align-top max-md:grid max-md:grid-cols-[1fr_auto] max-md:gap-x-3 max-md:px-4 max-md:py-3 md:*:px-3 md:*:py-2.5 {i === at && !phone.current ? 'bg-select' : ''}">
 							<td class="font-mono text-sm text-muted">{clock(l.t)}
-								<button type="button" class="block font-sans text-link underline underline-offset-2 max-md:ml-3 max-md:inline {i === at ? '' : 'md:invisible md:group-hover:visible'} focus-visible:visible" aria-label="Watch {clock(l.t)}" onclick={() => (clip = { at: l.t })}>Watch</button></td>
+								<button type="button" class="block font-sans text-link underline underline-offset-2 max-md:ml-3 max-md:inline {i === at ? '' : 'md:invisible md:group-hover:visible'} focus-visible:visible" aria-label="Watch {clock(l.t)}" onclick={() => watch(l)}>Watch</button></td>
 							<td class="whitespace-pre-line max-md:order-3 max-md:col-span-2 max-md:mt-1 max-md:text-muted">{l.from}</td>
 							<td class="max-md:order-4 max-md:col-span-2 max-md:mt-1">
 								{#if l.cue >= 0 && !l.several}
@@ -312,10 +319,6 @@
 	</div>
 </div>
 
-{#if clip && view}
-	<ClipDialog itemKey={row.rating_key} {version} at={clip.at} moments={clip.moments} reference={view.draft.reference} cues={view.draft.cues}
-		refLabel={from} {pictures} label={lang} onnudge={made ? undefined : shift} onclose={() => (clip = null)} />
-{/if}
 {#if rejecting}
 	<Dialog title="Reject this subtitle?" width="md:w-[28rem]" onclose={() => (rejecting = false)}>
 		<p>It is deleted here. Plex has not changed. You can get another one from the Library.</p>
