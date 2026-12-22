@@ -80,11 +80,15 @@
 	let follow = $state(false); // moving also moves every line after it
 	async function select(i: number, focus = false) {
 		ed.selected = i;
+		if (watched) player?.seek(ed.cues[i].start);
 		await tick();
 		const row = document.getElementById(`line-${i}`);
 		row?.scrollIntoView({ block: 'nearest' });
 		if (focus) row?.querySelector('textarea')?.focus({ preventScroll: true });
 	}
+	// A mouse click is ready to type; a finger's would open the keyboard each time.
+	const touch = new MediaQuery('pointer: coarse');
+	const byTouch = (e: MouseEvent) => ((e as PointerEvent).pointerType ? (e as PointerEvent).pointerType !== 'mouse' : touch.current);
 	const nudge = (i: number, e: MouseEvent, sign: 1 | -1) => move(i, sign * (e.shiftKey ? 1000 : 100));
 	const move = (i: number, ms: number) => ed.shift(i, follow ? ed.cues.length - 1 : i, ms);
 	const stretch = (i: number, end: number) => ed.change(i, { end: Math.max(ed.cues[i].start + 100, end) });
@@ -104,9 +108,13 @@
 	function playLine() {
 		const c = line ?? ed.cues[0];
 		if (!c) return;
-		if (!line) select(0);
 		watched = true;
+		if (!line) select(0);
 		player?.play(Math.max(0, c.start - 500), c.end + 700);
+	}
+	function seek(ms: number) {
+		watched = true;
+		player?.seek(ms);
 	}
 	// Until it plays, the picture shows the selected line.
 	$effect(() => {
@@ -261,7 +269,7 @@
 		{/each}
 		<label class="relative ml-auto w-48"><span class="sr-only">Find a line</span><Icon name="search" size={15} class="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" /><input type="search" class="field w-full pl-8" placeholder="Find a line…" bind:value={find} /></label>
 	</div>
-	<div class="{cols} shrink-0 border-b border-line px-4 py-2 text-sm font-semibold text-muted max-md:hidden"><span>Time</span><span>{ed.reference.length ? refName : ''}</span><span>{name}, click to edit</span><span></span></div>
+	<div class="{cols} shrink-0 border-b border-line px-4 py-2 text-sm font-semibold text-muted max-md:hidden"><span>Time</span><span>{ed.reference.length ? refName : ''}</span><span>{name}, {touch.current ? 'tap twice to edit' : 'click to edit'}</span><span></span></div>
 {/snippet}
 
 {#snippet stepper(id: string, name: string, value: number, less: (e: MouseEvent) => void, more: (e: MouseEvent) => void, set: (ms: number) => void)}
@@ -274,8 +282,8 @@
 {#snippet dock()}
 	<div class="relative shrink-0 border-t border-line bg-menu px-4 pt-3 pb-2 max-md:hidden">
 		<div class="mb-2.5 flex min-h-9 items-center gap-3 pr-64">{@render timing()}</div>
-		<Timeline {ed} film={watched ? film : null} refLabel={refName} label={name} />
-		<p class="mt-1 text-sm text-muted">Drag a {name} block to move it, or drag its edge to make it shorter or longer. J and K change line, Enter edits, P plays.</p>
+		<Timeline {ed} film={watched ? film : null} onseek={seek} onselect={(i) => select(i)} refLabel={refName} label={name} />
+		<p class="mt-1 text-sm text-muted">{touch.current ? 'Tap' : 'Click'} the timeline to move the video. Drag a {name} block to move it, or drag its edge to make it shorter or longer. J and K change line, Enter edits, P plays.</p>
 	</div>
 	<div class="shrink-0 border-t border-line bg-menu px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] md:hidden"><button type="button" class="btn btn-main w-full" disabled={!doc || !!ed.busy} onclick={openWrite}>Write to Plex…</button></div>
 {/snippet}
@@ -295,7 +303,7 @@
 				{@const why = flag(i)}
 				<li id="line-{i}" class="scroll-my-12 border-b border-line {on ? 'bg-select' : '[contain-intrinsic-size:auto_46px] [content-visibility:auto]'}">
 					{#if !on}
-						<button type="button" class="{cols} min-h-[46px] w-full items-center px-4 py-2.5 text-left hover:bg-subtle" onclick={() => select(i, !phone.current)}>
+						<button type="button" class="{cols} min-h-[46px] w-full items-center px-4 py-2.5 text-left hover:bg-subtle" onclick={(e) => select(i, !byTouch(e))}>
 							<span class="font-mono text-sm text-muted">{clock(c.start)}</span>
 							<span class="whitespace-pre-line text-muted max-md:hidden">{#if ref && pictures}<PgsCaption {itemKey} stream={pictures} at={Math.round((ref.start + ref.end) / 2)} fallback={plain(ref.text)} />{:else}{plain(ref?.text ?? '')}{/if}</span>
 							<span class="whitespace-pre-line max-md:order-4 max-md:col-span-2">{plain(c.text) || '(empty)'}</span>

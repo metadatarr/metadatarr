@@ -42,7 +42,7 @@
 
 	$effect(() => {
 		const [here, moment] = [player, list[now]];
-		untrack(() => here?.play(moment.at, Infinity, 5000));
+		untrack(() => here?.play(Math.max(0, moment.at - 5000), moment.at + 25_000));
 	});
 	function go(i: number) {
 		done = i >= list.length;

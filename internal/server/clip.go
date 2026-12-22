@@ -20,13 +20,13 @@ import (
 	"github.com/metadatarr/metadatarr/internal/plex"
 )
 
-// "▶ Watch this moment" (#125, storyboard 03e): a short stretch of the video
+// "▶ Watch this moment" (#125, storyboard 03e): the video from a moment on,
 // with both subtitles, as in the iOS app. The browser plays Plex's HLS
 // transcode streamed through Metadatarr: the Plex token never reaches it.
 // Only the sessions this server started are proxied, and only under Plex's
 // transcode session path. Nothing in the library changes.
 
-const clipTTL = 30 * time.Minute
+const clipTTL = 30 * time.Minute // since its last file
 
 // clipSessions are the HLS sessions started for the page, by id.
 type clipSessions struct {
@@ -77,7 +77,12 @@ func (c *clipSessions) valid(id, key string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.byID[id]
-	return ok && v.key == key && time.Now().Before(v.expires)
+	if !ok || v.key != key || time.Now().After(v.expires) {
+		return false
+	}
+	v.expires = time.Now().Add(clipTTL) // a long edit keeps its video
+	c.byID[id] = v
+	return true
 }
 
 // Plex may write a playlist URI as an absolute path, with its token: they

@@ -1398,13 +1398,17 @@ the source of an **AI translation** (#20).
     two subtitles on the same time, 35 s around the selected line, zoomed with
     −/+ or "Whole film"; a block is dragged to move the line, by its edge to
     make it shorter or longer.
-  - **The video** loads only on "Play this line" (#125): the real video with
+  - **The video** loads only on "Play this line" (#125) or a click on the
+    timeline (#292), then goes anywhere in the film: a click on the timeline, on
+    a line or in the video's own bar moves it there. "Play this line" stops after
+    the line, and Play goes on. A tap on a line only selects it; the keyboard
+    opens on a tap in its text. The real video with
     the draft's line at the bottom and the reference line on top (can be
     hidden), drawn over the picture from the film's time. It is Plex's HLS
-    transcode (720p H.264, AAC, the chosen version's media index), 30 s at a
-    time, **streamed through Metadatarr**: `GET
+    transcode (720p H.264, AAC, the chosen version's media index) of the whole
+    film, **streamed through Metadatarr**: `GET
     /api/items/{key}/clip/start.m3u8?at=&version=` starts a session (an id the
-    server makes, kept 30 min) and answers its playlist, and `GET
+    server makes, kept 30 min after its last file) and answers its playlist, and `GET
     /api/items/{key}/clip/session/{session}/…` proxies its playlists and
     segments, only for a session this server started for that item; playlist
     URIs are rewritten to those routes without the token, which never reaches
