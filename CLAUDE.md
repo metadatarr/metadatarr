@@ -15,7 +15,7 @@ a scan; an AI draft only fills the text field, and an AI logo is only stored unt
 the user applies it.
 
 Metadatarr writes to Plex only from the item edit routes
-(`internal/server/edit.go`, spec §8 "Editing in Plex") and the subtitle studio's
+(`internal/server/edit.go`, spec §8 "Editing in Plex") and the subtitle editor's
 save route (`internal/server/subtitles.go`: the subtitle upload, then restoring
 the subtitle selection Plex changes) and its "Use this one" on a Plex search
 result (`internal/server/subtitle_sources.go`: `PUT …/subtitles?key=` makes Plex
@@ -75,13 +75,13 @@ internal/webhook/   Plex webhooks: URL secret, multipart payload parsing, event 
 internal/webhook/webhooktest/  recorded-shape Plex payloads (testdata) encoded as Plex sends them
 internal/bulk/      the list batch action (#59) kept in SQLite, row by row, so a restart resumes it
 internal/checks/    check catalog, engine (scores, results), item listing + library summary
-internal/subtitles/ subtitle studio: SRT/VTT/ASS parsing and encoding detection, alignment
+internal/subtitles/ subtitles of an item: SRT/VTT/ASS parsing and encoding detection, alignment
                     (FFT offset, frame-rate ratio, split fit), quality score and issues, drafts,
                     MKV/MP4 text-track demuxers, MKV PGS timing (embedded references) and PGS
                     pictures (pgsimage.go, read by AI on a click, #104),
                     candidate ranking
 internal/opensubtitles/  OpenSubtitles.com client (throttle, retries, login, quota), movie hash,
-                    search cache (studio candidates, on demand only)
+                    search cache (subtitle candidates, on demand only)
 internal/opensubtitles/opensubtitlestest/  fake OpenSubtitles.com API for tests
 internal/version/   build info injected via -ldflags
 internal/releasenotes/  GitHub release notes embedded at release time (releases.jsonl), parsed for the UI
@@ -211,6 +211,10 @@ then check that the constitution and this section still agree.
 - Frontend: Svelte 5 runes (`$state`, `$effect`, `$props`) and TypeScript.
   SvelteKit 3 config lives in `vite.config.ts` (`sveltekit({...})`), not in
   `svelte.config.js`. The app is a pure SPA (`ssr = false`) served by the Go binary.
+- UI rules (#257, spec §8): one `btn-main` per screen; a problem is shown with its next step; plain words; color
+  only for a status, with its label; every page works at 360 px. Build with the parts there are: the tokens and
+  `btn`, `field`, `panel` in `web/src/app.css`, and `Screen`, `Dialog`, `Menu`, `StatusChip`, `SettingRow` in
+  `web/src/lib/components/`. Delete what a change replaces: unused locals fail `svelte-check`.
 - SvelteKit 3 uses `#lib` (Node subpath imports declared in `web/package.json`)
   instead of `$lib`. Import with explicit extensions: `#lib/api.ts`,
   `#lib/session.svelte.ts`, `#lib/components/Login.svelte`.

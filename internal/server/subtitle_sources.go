@@ -19,7 +19,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
-// Subtitle studio sources (#108): Plex's own subtitle search and
+// Sources of subtitles (#108): Plex's own subtitle search and
 // OpenSubtitles.com. Listing only reads; a download happens only when the
 // user picks a candidate (handleCreateSubtitleDraft).
 

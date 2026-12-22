@@ -1,7 +1,7 @@
 // The state of a job's OpenRouter calls (#199): types of the
 // API's "calls" fields and how they read.
 
-export type CallCounts = { waiting: number; sending: number; in_batch: number; done: number; failed: number; retried: number };
+type CallCounts = { waiting: number; sending: number; in_batch: number; done: number; failed: number; retried: number };
 export type StepCalls = CallCounts & {
 	step: 'listen' | 'correct' | 'prepare' | 'translate' | 'review' | 'escalate';
 	model?: string;
@@ -26,7 +26,7 @@ export type BatchCalls = {
 	expires_at?: string;
 	slow?: boolean;
 };
-export type InFlight = { job_id: number; step: string; chunk: number; attempt: number; sent_at: string; retry?: string };
+type InFlight = { job_id: number; step: string; chunk: number; attempt: number; sent_at: string; retry?: string };
 export type JobCalls = CallCounts & {
 	requests: number;
 	steps: StepCalls[];
@@ -37,7 +37,7 @@ export type JobCalls = CallCounts & {
 	last_answer_at?: string;
 	now: string;
 };
-export type OpenBatch = { id: string; provider: string; progress_at: string; slow?: boolean };
+type OpenBatch = { id: string; provider: string; progress_at: string; slow?: boolean };
 export type CallSummary = CallCounts & { requests: number; last_answer_at?: string; open?: OpenBatch[] };
 
 const ms = (at?: string) => (at ? new Date(at).getTime() : NaN);

@@ -101,9 +101,6 @@ type ImportStore struct {
 	now func() time.Time
 }
 
-// NewImportStore returns the import store on db.
-func NewImportStore(db *sql.DB) *ImportStore { return &ImportStore{db: db, now: time.Now} }
-
 func (s *ImportStore) stamp() string { return s.now().UTC().Format(time.RFC3339) }
 
 // Create stores a new preview and drops the imports older than 24 h.

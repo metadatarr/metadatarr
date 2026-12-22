@@ -8,7 +8,7 @@ export type Status = { tone: Tone; label: string };
 
 // ---- Subtitle states
 
-export type SubState = 'missing' | 'desync' | 'low' | 'unmeasured' | 'progress' | 'review' | 'no_reference' | 'forced' | 'ignored' | 'synced';
+type SubState = 'missing' | 'desync' | 'low' | 'unmeasured' | 'progress' | 'review' | 'no_reference' | 'forced' | 'ignored' | 'synced';
 export const subStates: { value: SubState; label: string; tone: Tone; means: string; todo: string }[] = [
 	{ value: 'missing', label: 'No subtitle', tone: 'danger', means: 'There is no {lang} subtitle.', todo: 'Get one' },
 	{ value: 'desync', label: 'Out of sync', tone: 'warn', means: 'The lines appear too early or too late.', todo: 'Fix the timing' },
@@ -24,7 +24,7 @@ export const subStates: { value: SubState; label: string; tone: Tone; means: str
 const metaOf = Object.fromEntries(subStates.map((s) => [s.value, s])) as Record<SubState, (typeof subStates)[number]>;
 export const fill = (text: string, min: number, lang: string) => text.replace('{min}', String(min)).replace('{lang}', lang);
 
-export function subStateOf(r: SubtitleOverviewRow, min: number): SubState {
+function subStateOf(r: SubtitleOverviewRow, min: number): SubState {
 	switch (r.state) {
 		case 'missing':
 		case 'missing_audio': return 'missing';
@@ -157,7 +157,7 @@ export function lacks(check: { id: string; name: string; count: number }, lang: 
 const DAY = 86_400;
 const scoreRange = (s: number | null) => (s === null ? 'none' : s >= 100 ? 'full' : s >= 80 ? 'high' : s >= 50 ? 'mid' : 'low');
 
-export type LibraryInfo = { key: string; title: string; effective_language: string };
+type LibraryInfo = { key: string; title: string; effective_language: string };
 
 export function buildEntries(items: ListItem[], rows: SubtitleOverviewRow[], libraries: LibraryInfo[], min: number, now = Date.now()): Entry[] {
 	const byKey = new Map(items.map((it) => [it.rating_key, it]));

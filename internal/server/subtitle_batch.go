@@ -25,8 +25,8 @@ import (
 
 // Batch fix of missing subtitles (#38). The prepare phase runs in the
 // background, one item at a time: candidates are downloaded, aligned against
-// the reference track and kept as studio drafts. Drafts reach Plex only
-// through the studio's save route, on the user's click in the review list.
+// the reference track and kept as drafts. Drafts reach Plex only
+// through the page's save route, on the user's click in the review list.
 // From OpenSubtitles.com it only reads from Plex. From Plex's own search
 // (#65, its own start click, confirmed) it writes: Plex only hands over a
 // result's file by attaching it to the item, so a file in sync as it is stays
@@ -770,7 +770,7 @@ func (s *Server) handleResumeSubtitleBatch(w http.ResponseWriter, r *http.Reques
 	s.handleSubtitleBatch(w, r)
 }
 
-// handleClearSubtitleBatch stops the job and drops its list; drafts stay in the studio.
+// handleClearSubtitleBatch stops the job and drops its list; the drafts stay.
 func (s *Server) handleClearSubtitleBatch(w http.ResponseWriter, r *http.Request) {
 	s.batch.mu.Lock()
 	defer s.batch.mu.Unlock()

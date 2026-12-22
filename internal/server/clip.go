@@ -28,7 +28,7 @@ import (
 
 const clipTTL = 30 * time.Minute
 
-// clipSessions are the HLS sessions started for the studio, by id.
+// clipSessions are the HLS sessions started for the page, by id.
 type clipSessions struct {
 	mu   sync.Mutex
 	byID map[string]clipSession

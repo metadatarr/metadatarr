@@ -59,7 +59,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) status(ctx context.Context) (statusView, error) {
-	v := statusView{Running: runningOthers(s.otherJobs(ctx, "")), Libraries: []statusLibrary{}}
+	v := statusView{Running: runningOthers(s.otherJobs(ctx)), Libraries: []statusLibrary{}}
 	libs, err := s.scanner.Libraries(ctx)
 	if err != nil {
 		return v, err

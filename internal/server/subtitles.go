@@ -23,7 +23,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
-// Subtitle studio (#105). Reads go through Plex's stream route, or the part
+// Subtitles of an item (#105). Reads go through Plex's stream route, or the part
 // route for tracks embedded in the file (embedded.go); the writes
 // are the upload from handleSaveSubtitle and Plex downloading a picked search
 // result (subtitle_sources.go), each restoring the subtitle selection Plex
@@ -39,7 +39,7 @@ var langParam = regexp.MustCompile(`^[a-z]{2}$`)
 var textCodecs = map[string]bool{"srt": true, "subrip": true, "ass": true, "ssa": true, "vtt": true, "webvtt": true,
 	"mov_text": true, "tx3g": true, "smi": true, "sami": true}
 
-// subtitleStream is a subtitle track of the item, as the studio shows it.
+// subtitleStream is a subtitle track of the item, as the page shows it.
 type subtitleStream struct {
 	ID              int    `json:"id"`
 	PartID          int    `json:"part_id"`
@@ -371,7 +371,7 @@ func (s *Server) handleSubtitles(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// An item Plex holds more than once (#121): each file, for the studio's version switch.
+	// An item Plex holds more than once (#121): each file, for the page's version switch.
 	type version struct {
 		Resolution string `json:"resolution"`
 		File       string `json:"file"`
@@ -534,7 +534,7 @@ func (s *Server) handleCreateSubtitleDraft(w http.ResponseWriter, r *http.Reques
 }
 
 // createBlankDraft starts a draft to write by hand (blank=1): the reference's
-// timing with empty lines, filled in the studio; empty ones are never saved.
+// timing with empty lines, filled in the page; empty ones are never saved.
 func (s *Server) createBlankDraft(w http.ResponseWriter, r *http.Request, lang string, refID int) {
 	st, ok := s.openStudio(w, r)
 	if !ok {
@@ -587,7 +587,7 @@ func (s *Server) handleGetSubtitleDraft(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// handleEditSubtitleDraft replaces the draft's cues (the studio edits them
+// handleEditSubtitleDraft replaces the draft's cues (the page edits them
 // locally, with undo/redo, and saves the whole list). Body: {"cues": [...]}.
 func (s *Server) handleEditSubtitleDraft(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
@@ -886,7 +886,7 @@ func deleteStreamError(err error) error {
 }
 
 // handleSubtitleScores scores each external subtitle in ?lang= against the
-// reference (?reference=, default the preferred one), as is: the studio's
+// reference (?reference=, default the preferred one), as is: the page's
 // chips show it. It only reads; 409 when there is no readable reference.
 func (s *Server) handleSubtitleScores(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.openStudio(w, r)
@@ -930,7 +930,7 @@ func (s *Server) handleSubtitleScores(w http.ResponseWriter, r *http.Request) {
 		}
 		data, apiErr := st.readTrackOf(ctx, streams, x.ID)
 		if apiErr != nil {
-			continue // left out: the studio shows "—"
+			continue // left out: the page shows "—"
 		}
 		if cand, err := subtitles.Parse(data); err == nil {
 			id := strconv.Itoa(x.ID)

@@ -2,7 +2,7 @@
 // bar (polled from /api/status), the running version and what the page lists.
 import { api, type Scan } from '#lib/api.ts';
 
-export type FrameStatus = {
+type FrameStatus = {
 	running: number;
 	review: number;
 	spent_month: number;

@@ -16,7 +16,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
-// Subtitle studio statuses (#57): each overview row's status includes the
+// Subtitle statuses (#57): each overview row's status includes the
 // work in flight (AI translations, the batch fix) and the drafts waiting to
 // be applied; sync is measured in the background, not from a click.
 

@@ -36,7 +36,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 	return data as T;
 }
 
-export type ServerView = { id: string; name: string; url: string; version: string };
+type ServerView = { id: string; name: string; url: string; version: string };
 
 export type Me = {
 	authenticated: boolean;
@@ -164,11 +164,11 @@ export type Candidate = {
 	overview?: string;
 };
 
-export type LinkStatus = 'linked' | 'suggested' | 'unmatched' | 'pending';
+type LinkStatus = 'linked' | 'suggested' | 'unmatched' | 'pending';
 
-export type ItemType = 'movie' | 'show' | 'season' | 'collection' | 'episode';
+type ItemType = 'movie' | 'show' | 'season' | 'collection' | 'episode';
 
-export type ItemView = {
+type ItemView = {
 	rating_key: string;
 	type: ItemType;
 	title: string;
@@ -245,7 +245,7 @@ export type ListItem = {
 	missing_episodes?: number; // seasons in a show's detail: aired TMDB episodes not in Plex
 };
 
-export type TMDBImage = {
+type TMDBImage = {
 	type: string;
 	file_path: string;
 	lang: string;
@@ -270,7 +270,7 @@ export type LogoCandidate = {
 	likes: number; // fanart.tv
 };
 
-export type FanartRef = { kind: 'movie' | 'tv' | 'collection'; id: string; url: string };
+type FanartRef = { kind: 'movie' | 'tv' | 'collection'; id: string; url: string };
 
 export const sourceLabel = { tmdb: 'TMDB', fanart: 'fanart.tv', plex: 'Plex' } as const;
 
@@ -362,21 +362,21 @@ export type HistoryEvent = {
 	lang?: string;
 };
 
-export type MissingEpisode = { season: number; number: number; title: string; air_date: string };
+type MissingEpisode = { season: number; number: number; title: string; air_date: string };
 
 // "S01E05": an episode's number in its show.
 export const episodeCode = (it: { season_index?: number; episode_index?: number }) =>
 	`S${String(it.season_index ?? 0).padStart(2, '0')}E${String(it.episode_index ?? 0).padStart(2, '0')}`;
 
-export type LibraryHealth = {
+type LibraryHealth = {
 	average_score: number | null;
 	top_failing: { id: string; name: string; count: number }[];
 };
 
 export type VersionInfo = { version: string; commit: string; date: string };
 
-export type ReleaseLink = { label: string; url: string; kind: 'pr' | 'issue' | 'commit' };
-export type ReleaseChange = { scope?: string; text: string; breaking?: boolean; links?: ReleaseLink[] };
+type ReleaseLink = { label: string; url: string; kind: 'pr' | 'issue' | 'commit' };
+type ReleaseChange = { scope?: string; text: string; breaking?: boolean; links?: ReleaseLink[] };
 export type Release = {
 	version: string;
 	date: string;
@@ -388,7 +388,7 @@ export type ReleaseNotes = { current: string; repo_url: string; releases: Releas
 // Plex webhook (#9): path holds the secret; last_event is the last event received.
 export type WebhookInfo = { path: string; last_event?: string; last_event_at?: string; queued: number };
 
-// Subtitle studio (#105). Times are in milliseconds.
+// Subtitles of an item (#105). Times are in milliseconds.
 export type Cue = { start: number; end: number; text: string };
 export type SubtitleStream = {
 	id: number;
@@ -406,7 +406,7 @@ export type SubtitleStream = {
 	reading?: number; // % of the whole-file read of an embedded track, while it runs
 	can_auto_sync: boolean; // Plex can re-time it from its voice-activity analysis ("Plex sync")
 };
-export type SubtitleFit = { ratio: number; fps: string; segments: { from: number; at: number; offset: number }[] };
+type SubtitleFit = { ratio: number; fps: string; segments: { from: number; at: number; offset: number }[] };
 export type SubtitleDraft = {
 	id: string;
 	lang: string;
@@ -438,7 +438,7 @@ export type SubtitleFix = { id: number; kind: 'ok' | 'retime' | 'rewrite' | 'add
 export type SubtitleRow = { start: number; refs: number[]; cues: number[]; issues: string[]; fix: number; fix_kind: SubtitleFix['kind'] | ''; doubt: boolean };
 // Whether the AI fix is offered for a draft, and its estimate (cost -1: price unknown).
 export type SubtitleFixEstimate = { offered: boolean; reason: string; rows: number; requests: number; model: string; cost: number };
-export type SubtitleReport = {
+type SubtitleReport = {
 	score: number;
 	coverage: number;
 	matched: number;
@@ -467,7 +467,7 @@ export type SubtitleDraftView = {
 };
 // The expected size and cost of an AI translation of the reference (#40),
 // step by step; costs -1: the model's price is unknown. Reasoning tokens are not counted.
-export type AIStepEstimate = {
+type AIStepEstimate = {
 	step: AIStep;
 	model: string;
 	reasoning: string;
@@ -495,10 +495,10 @@ export type SubtitleAIEstimate = {
 
 // AI translation presets (#180, storyboard page 14).
 export type AIPresetSteps = Partial<Record<AIStep, AIStepConfig>>;
-export type AIPresetUse = { rating_key: string; title: string; type: string; preset_id: number };
+type AIPresetUse = { rating_key: string; title: string; type: string; preset_id: number };
 // Cost of a typical episode (600 lines): cost/batch_cost with the season bible made,
 // bible/bible_batch added for the first episode of a season.
-export type AIPresetEstimate = { cost: number; batch_cost: number; bible: number; bible_batch: number };
+type AIPresetEstimate = { cost: number; batch_cost: number; bible: number; bible_batch: number };
 export type AIPreset = {
 	id: number;
 	name: string;
@@ -555,7 +555,7 @@ export type AIJob = {
 // What a job made from the audio heard and corrected (#239, storyboard 19).
 // A draft made by an AI job: translated from a track, or made from the audio (#239).
 export const isAISource = (source: string) => source.startsWith('AI translation') || source.startsWith('AI from the audio');
-export type AIJobAudio = {
+type AIJobAudio = {
 	lang: string;
 	stream: number;
 	seconds: number;
@@ -568,7 +568,7 @@ export type AIJobAudio = {
 	dropped: number;
 	timing: number;
 };
-export type AudioTrack = { id: number; language: string; codec?: string; channels: number; title?: string; default?: boolean };
+type AudioTrack = { id: number; language: string; codec?: string; channels: number; title?: string; default?: boolean };
 export type AudioEstimate = {
 	estimate: {
 		cues: number; sent: number; wordless: number; steps: (Omit<AIStepEstimate, 'step'> & { step: string })[];
@@ -606,13 +606,13 @@ export type AIJobRequest = {
 	created_at: string;
 	finished_at: string;
 };
-export type AIJobBatch = { id: string; model: string; state: string; provider: string; requests: number; cost: number; submitted_at: string; finished_at: string };
+type AIJobBatch = { id: string; model: string; state: string; provider: string; requests: number; cost: number; submitted_at: string; finished_at: string };
 export type AIJobDetail = { job: AIJob; requests: AIJobRequest[]; batches: AIJobBatch[]; prefix: string; calls?: JobCalls };
 // The jobs one plan started (#157) with their OpenRouter calls (#199).
 export type AIJobGroup = { jobs: AIJob[]; calls: JobCalls };
 // The AI translation plan kept on the server (#222, storyboard page 18): priced in the
 // background, listed on Jobs until it is started or discarded.
-export type PlanGroup = {
+type PlanGroup = {
 	key: string; // the show's or film's rating key
 	title: string;
 	type: string;
@@ -689,7 +689,7 @@ export type LabEstimate = {
 	human_lines: number; // sample cues the human subtitle has a line for; -1: no human subtitle
 	estimates: SubtitleAIEstimate['estimate'][];
 };
-export type LabStep = {
+type LabStep = {
 	step: AIStep;
 	model: string;
 	reasoning: string;
@@ -765,14 +765,14 @@ export type SubtitleInfo = {
 };
 
 // Right-film check without a reference (#73): mentions of the TMDB character names.
-export type NameMatch = {
+type NameMatch = {
 	verdict: 'right' | 'wrong' | 'unknown';
 	names: string[];
 	found: string[];
 	mentions: number;
 };
 
-export type SyncCheck = {
+type SyncCheck = {
 	lang: string;
 	status: 'checked' | 'missing' | 'not_external' | 'no_reference' | 'error';
 	stream_id: number;
@@ -819,7 +819,7 @@ export type SubtitleOverviewRow = {
 };
 
 // The ✦ AI check of the subtitle Plex has (#157): its sync as it is, the AI's verdict, the final score.
-export type SubtitleAICheck = {
+type SubtitleAICheck = {
 	stream_id: number;
 	sync: number;
 	verdict: 'match' | 'partial' | 'wrong_file' | string;
@@ -860,7 +860,7 @@ export type SubtitleState =
 	| 'ready';
 
 // An AI translation or a batch-fix result for an overview row.
-export type SubtitleWork = {
+type SubtitleWork = {
 	kind: 'ai' | 'batch';
 	state: 'running' | 'ready' | 'skipped';
 	job_id?: number;
@@ -941,7 +941,7 @@ export type BulkJob = {
 
 // Reading a PGS track's text with AI (#104).
 export type ImageLine = { start: number; end: number; text: string; sure: boolean; fixed: boolean };
-export type ImageTextEstimate = { captions: number; requests: number; model: string; cost: number; batch_cost: number; calibrated: number };
+type ImageTextEstimate = { captions: number; requests: number; model: string; cost: number; batch_cost: number; calibrated: number };
 export type PGSText = {
 	stream: SubtitleStream;
 	state: 'none' | 'reading' | 'ready' | 'failed';

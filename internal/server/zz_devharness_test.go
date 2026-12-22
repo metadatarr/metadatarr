@@ -28,7 +28,7 @@ import (
 )
 
 // TestDevHarness serves the built UI (web/build) and the API backed by a fake
-// Plex with six movies (for trying the subtitle studio by hand) and a TV show
+// Plex with six movies (for trying subtitles by hand) and a TV show
 // with episodes linked to a fake TMDB, signed in:
 //
 //	make web && PORT=8788 DEV_HARNESS=1 go test -run DevHarness -timeout 0 ./internal/server

@@ -7,7 +7,7 @@ import { clock, plainIssue } from '#lib/review.ts';
 /** A line; file: its time in the file it comes from (none for a line added, split or joined). */
 export type Row = Cue & { file?: number };
 /** Lines in a row that are late (ms over 0) or early. */
-export type Slip = { from: number; to: number; start: number; end: number; ms: number };
+type Slip = { from: number; to: number; start: number; end: number; ms: number };
 
 const TOLERANCE = 300; // ms off that nobody notices
 const MIN_RUN = 3; // lines off in a row that make a part

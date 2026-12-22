@@ -147,7 +147,7 @@ func (s *Server) handleLabRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // humanTexts reads a target-language track, aligns it with the reference
-// (as the studio does) and answers, per cue of the sample (from..to in the
+// (as the page does) and answers, per cue of the sample (from..to in the
 // cues sent), the human text that overlaps it ("" when none does).
 func (st *studio) humanTexts(ctx context.Context, src translationSrc, id, from, to int) ([]string, *apiError) {
 	data, apiErr := st.readTrack(ctx, id)
