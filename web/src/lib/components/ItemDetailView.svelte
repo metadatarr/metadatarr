@@ -179,8 +179,8 @@
 	{#if plex.error}<p class="mb-3 rounded-lg bg-danger-soft px-3 py-2 text-danger" role="alert">{plex.error}</p>{/if}
 	{#if tab === 'overview'}<ItemOverview {item} {subtitle} files={file?.files ?? []} ontab={setTab} />
 	{:else if tab === 'images'}<ItemImages {item} busy={plex.busy} {write} />
-	{:else if tab === 'text'}<ItemText {item} {fields} bind:drafts {changed} busy={plex.busy} {write} />
-	{:else if tab === 'checks'}<ItemChecks {item} ontab={setTab} />
+	{:else if tab === 'text'}<ItemText {item} {fields} bind:drafts {changed} busy={plex.busy} {write} {onchanged} />
+	{:else if tab === 'checks'}<ItemChecks {item} ontab={setTab} {onchanged} />
 	{:else if tab === 'history'}<ItemHistory {item} />
 	{:else if tab === 'subtitles'}{#key lang}<ItemSubtitles {item} {lang} sub={subs.find((s) => s.row.lang === lang)} onhistory={() => setTab('history')} />{/key}
 	{:else}

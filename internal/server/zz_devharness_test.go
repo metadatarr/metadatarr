@@ -105,9 +105,23 @@ func TestDevHarness(t *testing.T) {
 	metropolis.Media[0].Part[0] = plex.Part{ID: 508, Key: "/library/parts/508/1/Metropolis.mkv", Container: "mkv", Size: int64(len(pgsMKV)),
 		Stream: []plex.Stream{{ID: 18, StreamType: 3, Codec: "pgs", LanguageTag: "en", Index: 0}}}
 	e.pms.SetPartData(508, pgsMKV)
+	// #285: titles and summaries left in English, on TMDB in French (Copper
+	// Hill's summary only in Canadian French: AI writes that one).
+	english := func(key string, id int, title, summary string, year int, fr ...tmdb.Translation) plex.Metadata {
+		m := movie(key, title, year)
+		m.Summary, m.Guids = summary, []plex.GUID{{ID: fmt.Sprintf("tmdb://%d", id)}}
+		e.tmdb.Add(tmdbtest.Entry{Kind: "movie", ID: int64(id), Title: title, Year: year, Language: "en",
+			Translations: append([]tmdb.Translation{{Language: "en", Region: "US", Title: title, Overview: summary}}, fr...)})
+		return m
+	}
+	harbour := english("120", 9120, "The Quiet Harbour", "A harbour master finds a boat nobody reported missing.", 2019,
+		tmdb.Translation{Language: "fr", Region: "FR", Title: "Le Port tranquille", Overview: "Une capitaine de port trouve un bateau que personne n'a déclaré disparu."})
+	copper := english("121", 9121, "Copper Hill", "A mine closes and a town looks for a new name.", 2011,
+		tmdb.Translation{Language: "fr", Region: "FR", Title: "La Colline de cuivre"},
+		tmdb.Translation{Language: "fr", Region: "CA", Overview: "Une mine ferme."})
 	e.pms.AddSection(plex.Section{Key: "1", Type: "movie", Title: "Films", Language: "fr-FR"})
 	e.pms.SetItems("1",
-		alien,
+		alien, harbour, copper,
 		movie("102", "Blade Runner", 1982, st(12, "en", true)),
 		movie("103", "Casablanca", 1942, st(13, "en", true), st(23, "fr", false)),
 		movie("104", "Dune", 2021, st(14, "en", true), st(24, "fr", true)),

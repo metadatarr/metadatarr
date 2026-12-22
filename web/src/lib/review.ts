@@ -148,13 +148,18 @@ const batchWords: Record<BulkJob['action'], { title: string; one: string; many: 
 	poster: { title: 'Add posters', one: 'poster', many: 'posters' },
 	background: { title: 'Add backgrounds', one: 'background', many: 'backgrounds' },
 	match: { title: 'Confirm TMDB matches', one: 'match', many: 'matches' },
-	ai_text: { title: 'Translate texts', one: 'text', many: 'texts' }
+	ai_text: { title: 'Translate texts', one: 'text', many: 'texts' },
+	fix_texts: { title: 'Texts', one: 'text', many: 'texts' }
 };
 export function batchName(job: BulkJob): { title: string; one: string; many: string } {
+	const lang = job.items.find((it) => it.lang)?.lang;
+	if (job.action === 'fix_texts') return { ...batchWords.fix_texts, title: lang ? `${langName(lang)} texts` : 'Texts' };
 	if (job.action !== 'ai_text' || !job.field) return batchWords[job.action];
 	const many = { summary: 'summaries', tagline: 'taglines', title: 'titles' }[job.field];
 	return { title: `Translate ${many}`, one: job.field, many };
 }
+/** A row's name in its job: the item, and the text when an item has several. */
+export const rowId = (it: { rating_key: string; field?: string }) => (it.field ? `${it.rating_key}/${it.field}` : it.rating_key);
 export const countOf = (n: number, name: { one: string; many: string }) => `${n} ${n === 1 ? name.one : name.many}`;
 
 /** Why a change starts unticked. */

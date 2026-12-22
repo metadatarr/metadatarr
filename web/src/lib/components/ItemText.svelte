@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { api, usd, type AIDraft, type AIStatus, type ItemDetail } from '#lib/api.ts';
 	import Icon from '#lib/components/Icon.svelte';
@@ -6,18 +7,19 @@
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import { langName } from '#lib/flags.ts';
 	import { frame } from '#lib/frame.svelte.ts';
-	import { aiFields, type TextField, type TextKey } from '#lib/item.ts';
+	import { aiFields, setKept, type TextField, type TextKey } from '#lib/item.ts';
 	import type { PlexWrite } from '#lib/plexWrite.svelte.ts';
 
 	// Every text of the item, edited in place. A fix only fills the field; one
 	// bar writes all the changes to Plex.
-	let { item, fields, drafts = $bindable(), changed, busy, write }: {
+	let { item, fields, drafts = $bindable(), changed, busy, write, onchanged }: {
 		item: ItemDetail;
 		fields: TextField[];
 		drafts: Partial<Record<TextKey, string>>;
 		changed: number;
 		busy: boolean;
 		write: (...a: Parameters<PlexWrite['write']>) => Promise<boolean>;
+		onchanged: (updated: ItemDetail) => void; // a text was kept, or checked again
 	} = $props();
 
 	const phone = new MediaQuery('max-width: 767px');
@@ -59,6 +61,30 @@
 		d.basis === 'translation' ? `Translated by AI from TMDB's ${langName(d.source_lang ?? '')} text.`
 			: d.basis === 'web' ? (d.unverified ? 'Written by AI from a web search, without a source: check it.' : 'Written by AI from a web search:')
 				: 'Written by AI from the title, year and genres only: check it.';
+
+	// ---- Keep a text as it is (#285): Metadatarr only, undone from the notice.
+	let notice = $state<{ text: string; undo: () => void } | null>(null);
+	let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(noticeTimer));
+	let keeping = $state(false);
+	async function keep(f: TextField, on: boolean) {
+		keeping = true;
+		failed[f.key] = '';
+		clearTimeout(noticeTimer);
+		notice = null;
+		try {
+			const key = item.rating_key;
+			onchanged(await setKept(key, f.key, on));
+			if (on) {
+				notice = { text: `${f.label} kept. Nothing was written to Plex.`, undo: () => keep(f, false) };
+				noticeTimer = setTimeout(() => (notice = null), 10_000);
+			}
+		} catch (e) {
+			failed[f.key] = (e as Error).message;
+		} finally {
+			keeping = false;
+		}
+	}
 
 	function undo(f: TextField) {
 		delete drafts[f.key];
@@ -102,7 +128,10 @@
 					{/if}
 					<div class="mt-1.5 flex flex-wrap items-start justify-between gap-x-4 gap-y-2 text-sm">
 						<div class="min-w-0 flex-1 basis-60 text-muted">
-							{#if mine}
+							{#if f.kept && !mine}
+								<p>You keep this {f.label.toLowerCase()}. It is not checked for {lang} again unless it changes in Plex.</p>
+								{#if f.tmdb && f.tmdb !== f.value}<p class="line-clamp-2">TMDB, in {lang}: <span class="text-ink">{f.tmdb}</span></p>{/if}
+							{:else if mine}
 								{#if d && !d.not_found && now(f) === d.text}<p class={d.unverified || d.basis === 'metadata' ? 'text-warn' : ''}>{basis(d)} {d.cached ? 'Kept from before, no cost.' : d.cost > 0 ? `It cost ${usd(d.cost)}.` : ''} Read it before saving.</p>
 									{#each d.citations as c (c.url)}<a class="block truncate text-link underline underline-offset-2" href={c.url} target="_blank" rel="noopener noreferrer">{c.title}</a>{/each}{/if}
 								<p class="line-clamp-3">Was: {f.value || 'empty'}</p>
@@ -117,8 +146,10 @@
 							{#if mine}
 								{#if f.tmdb && now(f) !== f.tmdb}<button type="button" class="btn" onclick={() => (drafts[f.key] = f.tmdb)}>Use TMDB</button>{/if}
 								<button type="button" class="btn" onclick={() => undo(f)}>Undo</button>
-							{:else if f.tmdb && f.tmdb !== f.value}
-								<button type="button" class="btn" onclick={() => (drafts[f.key] = f.tmdb)}>Use it</button>
+							{:else}
+								{#if f.kept}<button type="button" class="btn" disabled={keeping} onclick={() => keep(f, false)}>Check it again</button>
+								{:else if f.foreign}<button type="button" class="btn" disabled={keeping} onclick={() => keep(f, true)}>Keep this {f.label.toLowerCase()}</button>{/if}
+								{#if f.tmdb && f.tmdb !== f.value}<button type="button" class="btn" onclick={() => (drafts[f.key] = f.tmdb)}>Use it</button>{/if}
 							{/if}
 							{#if status?.configured && aiFields.includes(f.key)}
 								{#if f.needs && !mine && !f.tmdb}
@@ -140,6 +171,12 @@
 			</div>
 		{/each}
 	</form>
+	{#if notice}
+		<div class="fixed inset-x-3 bottom-[calc(72px+env(safe-area-inset-bottom))] z-30 mx-auto flex w-fit max-w-full items-center gap-4 rounded-lg border border-line bg-menu px-4 py-2.5 shadow-lg md:bottom-10" role="status">
+			<span>{notice.text}</span>
+			<button type="button" class="min-h-11 font-semibold text-link underline" onclick={() => notice?.undo()}>Undo</button>
+		</div>
+	{/if}
 	{#if item.tmdb && !item.tmdb.target}<p class="mt-3 text-sm text-muted">TMDB has nothing in {lang || 'the library\'s language'} for it. It has: {item.tmdb.languages.map(langName).join(', ') || 'no translation'}.</p>{/if}
 </div>
 

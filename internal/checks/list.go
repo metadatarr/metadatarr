@@ -30,6 +30,7 @@ type ListItem struct {
 	Failing       []string `json:"failing"`                    // checks, in catalog order
 	Missing       int      `json:"missing_episodes,omitempty"` // a season in a show's detail: aired episodes Plex doesn't have
 	Logo          string   `json:"logo,omitempty"`             // without a Plex logo: what can be found (a Bucket constant)
+	Kept          bool     `json:"kept,omitempty"`             // a text the user keeps out of its language (#285)
 }
 
 // List returns every item of every library, newest first.
@@ -56,7 +57,8 @@ func (e *Engine) listItems(ctx context.Context, clause string, args ...any) ([]L
 			CASE WHEN i.original_title = i.title THEN '' ELSE i.original_title END, i.year, i.season_index, i.episode_index,
 			i.scanned_at, i.plex_added_at, i.plex_updated_at, COALESCE(t.status, '`+tmdb.StatusPending+`'), h.score,
 			COALESCE((SELECT group_concat(c.check_id) FROM item_checks c
-				WHERE c.rating_key = i.rating_key AND c.result = 'fail'), '')
+				WHERE c.rating_key = i.rating_key AND c.result = 'fail'), ''),
+			EXISTS (SELECT 1 FROM kept_texts k WHERE k.rating_key = i.rating_key)
 		FROM items i
 		LEFT JOIN tmdb_links t ON t.rating_key = i.rating_key
 		LEFT JOIN item_health h ON h.rating_key = i.rating_key `+clause, args...)
@@ -70,7 +72,7 @@ func (e *Engine) listItems(ctx context.Context, clause string, args ...any) ([]L
 		var score sql.NullFloat64
 		var failing string
 		if err := rows.Scan(&it.RatingKey, &it.LibraryKey, &it.ParentKey, &it.Type, &it.Title, &it.OriginalTitle, &it.Year,
-			&it.SeasonIndex, &it.EpisodeIndex, &it.ScannedAt, &it.AddedAt, &it.UpdatedAt, &it.Link, &score, &failing); err != nil {
+			&it.SeasonIndex, &it.EpisodeIndex, &it.ScannedAt, &it.AddedAt, &it.UpdatedAt, &it.Link, &score, &failing, &it.Kept); err != nil {
 			return nil, err
 		}
 		if score.Valid {
