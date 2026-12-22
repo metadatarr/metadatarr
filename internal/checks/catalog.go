@@ -4,6 +4,7 @@ package checks
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/tmdb"
@@ -33,6 +34,7 @@ type Input struct {
 	AudioLanguages    []string // normalised ISO 639-1
 	SubtitleLanguages []string // normalised ISO 639-1
 	TargetLanguage    string   // ISO 639-1, "" if unknown
+	TargetRegion      string   // ISO 3166-1 region of TargetLanguage ("FR" in fr-FR), "" if unknown
 
 	ImageSizes map[string]plex.Size // measured Plex poster, background, logo; absent: unknown
 	MinSizes   map[string]plex.Size // configured minimum size per image kind; absent: default
@@ -269,11 +271,47 @@ func inTargetLang(in Input, plex string, byLang map[string]string) Result {
 	return Pass
 }
 
+// titleInTargetLang adds two rules to inTargetLang. The title may be the target
+// language's in any region, or the original one when the work is in that
+// language. And a work often keeps its original title in one region only
+// (Jurassic Park is "Le Parc jurassique" in fr-CA, untranslated in fr-FR): the
+// original title fails only when the library's own region has another one.
 func titleInTargetLang(in Input) Result {
-	if in.Entity == nil {
+	if in.Entity == nil || in.TargetLanguage == "" {
+		return NA
+	}
+	p, original := normText(in.Title), normText(in.Entity.OriginalTitle)
+	originalInTarget := NormLang(in.Entity.OriginalLanguage) == in.TargetLanguage
+	if p != "" && p == original && originalInTarget {
+		return Pass
+	}
+	for _, t := range in.Entity.Translations {
+		if p != "" && NormLang(t.Language) == in.TargetLanguage && normText(t.Title) == p {
+			return Pass
+		}
+	}
+	if p != "" && p == original && !regionHasTitle(in) {
 		return NA
 	}
 	return inTargetLang(in, in.Title, texts(in.Entity, func(t tmdb.Translation) string { return t.Title }, in.Entity.OriginalTitle))
+}
+
+// regionHasTitle reports whether TMDB translates the title for the library's
+// region. When the region is not known, one region without a title is enough
+// to say that the original title may be right.
+func regionHasTitle(in Input) bool {
+	has := false
+	for _, t := range in.Entity.Translations {
+		if NormLang(t.Language) != in.TargetLanguage ||
+			(in.TargetRegion != "" && t.Region != "" && !strings.EqualFold(t.Region, in.TargetRegion)) {
+			continue
+		}
+		if normText(t.Title) == "" {
+			return false
+		}
+		has = true
+	}
+	return has
 }
 
 func summaryInTargetLang(in Input) Result {

@@ -21,6 +21,8 @@
     {"id": "subtitle_target_lang", "applies_to": ["movie", "episode"], "default_enabled": false, "default_weight": 1}
   ],
   "entities": {
+    "kept_in_france": {"original_title": "Lost Harbour", "original_language": "en", "translations": [{"lang": "en", "title": "Lost Harbour"}, {"lang": "de", "title": "Verlorener Hafen"}, {"lang": "fr", "region": "FR", "overview": "Un port oublié."}, {"lang": "fr", "region": "CA", "title": "Le port perdu", "overview": "Un port oublié."}]},
+    "french_film": {"original_title": "La marée", "original_language": "fr", "translations": [{"lang": "en", "title": "The Tide"}, {"lang": "fr", "region": "FR", "overview": "Une île."}]},
     "the_matrix": {"original_title": "The Matrix", "original_language": "en", "translations": [{"lang": "en", "title": "The Matrix", "overview": "A hacker learns the truth."}, {"lang": "fr", "title": "Matrix", "overview": "Un pirate découvre la vérité."}, {"lang": "de", "overview": "Ein Hacker erfährt die Wahrheit."}]},
     "episode_secrets": {"translations": [{"lang": "en", "title": "Secrets", "overview": "A boy vanishes."}, {"lang": "fr", "title": "Les Secrets", "overview": "Un garçon disparaît."}]},
     "episode_english_only": {"translations": [{"lang": "en", "title": "Secrets"}]}
@@ -74,6 +76,13 @@
     {"check": "title_in_target_lang", "input": {"entity": "the_matrix", "target_language": "de", "title": "The Matrix", "type": "movie"}, "name": "no TMDB title in target language", "want": "na"},
     {"check": "title_in_target_lang", "input": {"target_language": "fr", "title": "The Matrix", "type": "movie"}, "name": "not linked", "want": "na"},
     {"check": "title_in_target_lang", "input": {"entity": "the_matrix", "title": "The Matrix", "type": "movie"}, "name": "no target language", "want": "na"},
+    {"check": "title_in_target_lang", "input": {"entity": "kept_in_france", "target_language": "fr", "target_region": "FR", "title": "Lost Harbour", "type": "movie"}, "name": "original title, translated in another region only", "want": "na"},
+    {"check": "title_in_target_lang", "input": {"entity": "kept_in_france", "target_language": "fr", "target_region": "CA", "title": "Lost Harbour", "type": "movie"}, "name": "original title in the region that translates it", "want": "fail"},
+    {"check": "title_in_target_lang", "input": {"entity": "kept_in_france", "target_language": "fr", "title": "Lost Harbour", "type": "movie"}, "name": "original title, region unknown, one region keeps it", "want": "na"},
+    {"check": "title_in_target_lang", "input": {"entity": "kept_in_france", "target_language": "fr", "target_region": "FR", "title": "Le port perdu", "type": "movie"}, "name": "another region's title", "want": "pass"},
+    {"check": "title_in_target_lang", "input": {"entity": "kept_in_france", "target_language": "fr", "target_region": "FR", "title": "Verlorener Hafen", "type": "movie"}, "name": "a third language's title, another region has one", "want": "fail"},
+    {"check": "title_in_target_lang", "input": {"entity": "french_film", "target_language": "fr", "target_region": "FR", "title": "La marée", "type": "movie"}, "name": "original title of a work in the target language", "want": "pass"},
+    {"check": "title_in_target_lang", "input": {"entity": "french_film", "target_language": "fr", "target_region": "FR", "title": "The Tide", "type": "movie"}, "name": "english title of a french work", "want": "fail"},
     {"check": "title_in_target_lang", "input": {"entity": "the_matrix", "target_language": "fr", "title": "Season 1", "type": "season"}, "name": "season n/a", "want": "na"},
     {"check": "summary_in_target_lang", "input": {"entity": "the_matrix", "summary": "Un pirate découvre la vérité.", "target_language": "fr", "type": "movie"}, "name": "french summary", "want": "pass"},
     {"check": "summary_in_target_lang", "input": {"entity": "the_matrix", "summary": "A hacker learns the truth.", "target_language": "fr", "type": "movie"}, "name": "english summary in french library", "want": "fail"},

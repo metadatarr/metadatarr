@@ -279,10 +279,7 @@ func (e *Engine) recompute(ctx context.Context, where string, args []any) error 
 		in.MinSizes = minSizes
 		in.AudioLanguages = normLangs(audio)
 		in.SubtitleLanguages = normLangs(subs)
-		in.TargetLanguage = NormLang(target)
-		if in.TargetLanguage == "" {
-			in.TargetLanguage = NormLang(libLang)
-		}
+		in.TargetLanguage, in.TargetRegion = targetOf(target, libLang)
 		in.Linked = status == tmdb.StatusLinked
 		switch {
 		case in.Linked && eTitle.Valid && in.Type == "episode":

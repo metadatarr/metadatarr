@@ -384,6 +384,15 @@ Plex text equals TMDB's text in **another** language. Comparisons ignore case,
 punctuation and spacing. A custom title or summary passes, and without TMDB
 data in the target language the check is n/a. TMDB often omits a translated
 title that would be identical to the original, which is why (a) is required.
+For a **title**, regions count: a film can have a title in Quebec and keep its
+original one in France (Jurassic Park is "Le Parc jurassique" in fr-CA only). The
+library's region is that of its Plex language (`fr-FR`). A title in the target
+language of any region passes, and so does the original title of a work in the
+target language. The original title of another work fails only when TMDB has a
+title for the library's region; otherwise the check is n/a. When the region is
+not known, one region without a title is enough for n/a. The TMDB text offered
+on the item page is that of the library's region, with the original title when
+the work is in the target language.
 
 **Image resolution** (#59): a small image looks pixelated on a big screen.
 The scan measures each Plex poster, background and logo (see §9). A
@@ -405,7 +414,8 @@ others, but the UI shows a failure as ⚠ rather than ✗.
 - Each check can be **enabled/disabled and weighted (0–10)** in Settings.
 - **Score** = Σ weights of passed checks ÷ Σ weights of applicable enabled
   checks, from 0 to 100 % with one decimal. It is empty if no enabled check applies.
-- **When results are computed:** at the end of every scan, after a
+- **When results are computed:** at start-up (the rules may have changed with
+  the version), at the end of every scan, after a
   configuration change, after a target-language change, and after a manual
   TMDB match (the item, its seasons and episodes).
 - Each item of `GET /api/items` carries its score and its failing checks; the

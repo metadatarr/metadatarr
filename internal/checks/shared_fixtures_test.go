@@ -39,6 +39,7 @@ type fixtureInput struct {
 	AudioLanguages    []string             `json:"audio_languages"`
 	SubtitleLanguages []string             `json:"subtitle_languages"`
 	TargetLanguage    string               `json:"target_language"`
+	TargetRegion      string               `json:"target_region"`
 	ImageSizes        map[string]plex.Size `json:"image_sizes"`
 	MinSizes          map[string]plex.Size `json:"min_sizes"`
 	Linked            bool                 `json:"linked"`
@@ -103,7 +104,7 @@ func (f fixtures) input(t *testing.T, in fixtureInput) Input {
 		Type: in.Type, Title: in.Title, OriginalTitle: in.OriginalTitle, Summary: in.Summary,
 		Tagline: in.Tagline, Thumb: in.Thumb, Art: in.Art, Images: in.Images,
 		AudioLanguages: in.AudioLanguages, SubtitleLanguages: in.SubtitleLanguages,
-		TargetLanguage: in.TargetLanguage, ImageSizes: in.ImageSizes, MinSizes: in.MinSizes, Linked: in.Linked,
+		TargetLanguage: in.TargetLanguage, TargetRegion: in.TargetRegion, ImageSizes: in.ImageSizes, MinSizes: in.MinSizes, Linked: in.Linked,
 	}
 	if in.Entity != "" {
 		e, ok := f.Entities[in.Entity]
