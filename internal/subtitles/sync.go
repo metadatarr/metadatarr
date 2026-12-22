@@ -118,7 +118,7 @@ type OverviewRow struct {
 	// AppliedAt is when Metadatarr last uploaded a subtitle for the item ("" = never).
 	AppliedAt string `json:"applied_at,omitempty"`
 	// Validated is how the subtitle was validated without a reference ("auto",
-	// "manual"; "" = not validated): only while the checked track is the one validated.
+	// "manual", "audio"; "" = not validated): only while the checked track is the one validated.
 	Validated string `json:"validated,omitempty"`
 	// IgnoredAt is when the user ignored the row's show or movie (#195; "": not ignored).
 	IgnoredAt string `json:"ignored_at,omitempty"`
@@ -142,12 +142,20 @@ const (
 	StateUnchecked    = "unchecked"
 	StateSynced       = "synced"
 	StateNoReference  = "no_reference"
-	StateValidated    = "validated" // no reference, but validated (Plex sync + character names, or by hand)
+	StateValidated    = "validated" // no reference, but validated (Plex sync + character names, by hand, or made from the audio)
 	StateForcedOnly   = "forced_only"
 	StateError        = "error"
 	StateInProgress   = "in_progress" // an AI translation or a batch-fix search is running
 	StateReady        = "ready"       // a draft waits to be reviewed and applied
 )
+
+// AudioSourcePrefix starts the source of a draft made from the audio (#239).
+// Its times are those of the audio, so the track uploaded from it needs no
+// reference: it counts as validated (ValidatedAudio).
+const AudioSourcePrefix = "AI from the audio"
+
+// ValidatedAudio is OverviewRow.Validated for such a track.
+const ValidatedAudio = "audio"
 
 // Work kinds and states.
 const (
@@ -289,7 +297,9 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 			l.language, l.target_language, i.subtitle_languages, i.audio_languages, i.subtitle_embedded, i.subtitle_external, i.versions, COALESCE(i.scanned_at, ''),
 			c.lang, c.status, c.stream_id, c.stream_title, c.reference_id, c.reference_lang, c.reference_kind, c.reference_codec, c.score, c.aligned_score, c.fit, c.checked_at,
 			(SELECT COALESCE(MAX(d.saved_at), '') FROM subtitle_drafts d WHERE d.rating_key = i.rating_key),
-			COALESCE(v.lang, ''), COALESCE(v.stream_id, 0), COALESCE(v.source, '')
+			COALESCE(v.lang, ''), COALESCE(v.stream_id, 0), COALESCE(v.source, ''),
+			EXISTS (SELECT 1 FROM subtitle_drafts d WHERE d.rating_key = i.rating_key AND d.lang = c.lang
+				AND c.stream_id > 0 AND d.plex_stream_id = c.stream_id AND d.saved_at != '' AND instr(d.source, ?) = 1)
 		FROM items i
 		JOIN libraries l ON l.key = i.library_key
 		LEFT JOIN items p ON i.type = 'episode' AND p.rating_key = i.parent_key
@@ -298,7 +308,7 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 		LEFT JOIN subtitle_validated v ON v.rating_key = i.rating_key
 		WHERE i.type IN ('movie', 'episode')
 		ORDER BY COALESCE(gp.sort_title, i.sort_title) COLLATE NOCASE, COALESCE(gp.title, i.title) COLLATE NOCASE,
-			i.season_index, i.episode_index, i.title COLLATE NOCASE`)
+			i.season_index, i.episode_index, i.title COLLATE NOCASE`, AudioSourcePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -308,12 +318,13 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 		var r OverviewRow
 		var libLang, target, subs, audio, embedded, external, versions, vLang, vSource string
 		var vStream int
+		var fromAudio bool
 		var cLang, cStatus, cTitle, cFit, cAt, cRefLang, cRefKind, cRefCodec sql.NullString
 		var cStream, cRef, cScore, cAligned sql.NullInt64
 		if err := rows.Scan(&r.RatingKey, &r.Type, &r.Title, &r.Year, &r.LibraryKey, &r.LibraryTitle,
 			&r.ShowKey, &r.ShowTitle, &r.SeasonKey, &r.SeasonIndex, &r.EpisodeIndex, &libLang, &target, &subs, &audio, &embedded, &external, &versions,
 			&r.ScannedAt, &cLang, &cStatus, &cStream, &cTitle, &cRef, &cRefLang, &cRefKind, &cRefCodec, &cScore, &cAligned, &cFit, &cAt, &r.AppliedAt,
-			&vLang, &vStream, &vSource); err != nil {
+			&vLang, &vStream, &vSource, &fromAudio); err != nil {
 			return nil, err
 		}
 		r.Lang = norm(target)
@@ -354,6 +365,9 @@ func (s *Store) Overview(ctx context.Context, norm func(string) string) ([]Overv
 		}
 		if r.Check != nil && r.Check.Status == SyncNoReference && vLang == r.Lang && vStream == r.Check.StreamID {
 			r.Validated = vSource
+		}
+		if r.Check != nil && r.Check.Status == SyncNoReference && r.Validated == "" && fromAudio {
+			r.Validated = ValidatedAudio
 		}
 		if r.Check != nil && r.Check.Status == SyncChecked {
 			r.Source = "external"

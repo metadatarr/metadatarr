@@ -556,7 +556,8 @@ export type AIJob = {
 };
 // What a job made from the audio heard and corrected (#239, storyboard 19).
 // A draft made by an AI job: translated from a track, or made from the audio (#239).
-export const isAISource = (source: string) => source.startsWith('AI translation') || source.startsWith('AI from the audio');
+export const isAudioSource = (source: string) => source.startsWith('AI from the audio');
+export const isAISource = (source: string) => source.startsWith('AI translation') || isAudioSource(source);
 type AIJobAudio = {
 	lang: string;
 	stream: number;
@@ -813,7 +814,7 @@ export type SubtitleOverviewRow = {
 	scanned_at: string;
 	check: SyncCheck | null;
 	applied_at?: string; // when Metadatarr last uploaded a subtitle for it
-	validated?: 'auto' | 'manual'; // no reference, but the checked track was validated (#73)
+	validated?: 'auto' | 'manual' | 'audio'; // no reference, but the checked track was validated (#73) or made from the audio
 	// The row's status, computed by the server (includes the work in flight).
 	state: SubtitleState;
 	work?: SubtitleWork;
