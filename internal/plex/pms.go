@@ -21,6 +21,8 @@ import (
 const (
 	TypeMovie = 1
 	TypeShow  = 2
+	// TypeEpisode lists a show library's episodes, all seasons together.
+	TypeEpisode = 4
 )
 
 // PMS is a client for one Plex Media Server.
@@ -44,6 +46,13 @@ type Section struct {
 	Title    string `json:"title"`
 	Language string `json:"language"`
 	Agent    string `json:"agent"`
+	// Location are the folders the library reads, as the server sees them.
+	Location []Location `json:"Location"`
+}
+
+// Location is a folder of a library.
+type Location struct {
+	Path string `json:"path"`
 }
 
 // Tag is a named tag (genre, ...).
@@ -258,6 +267,15 @@ func (p *PMS) Item(ctx context.Context, ratingKey string) (Metadata, error) {
 // Children returns the children of an item (a show's seasons, a season's episodes).
 func (p *PMS) Children(ctx context.Context, ratingKey string) ([]Metadata, error) {
 	mc, err := p.get(ctx, "/library/metadata/"+url.PathEscape(ratingKey)+"/children", nil)
+	if err != nil {
+		return nil, err
+	}
+	return mc.MediaContainer.Metadata, nil
+}
+
+// AllLeaves returns every episode of a show, with its files.
+func (p *PMS) AllLeaves(ctx context.Context, ratingKey string) ([]Metadata, error) {
+	mc, err := p.get(ctx, "/library/metadata/"+url.PathEscape(ratingKey)+"/allLeaves", nil)
 	if err != nil {
 		return nil, err
 	}

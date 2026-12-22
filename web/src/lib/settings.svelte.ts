@@ -41,6 +41,7 @@ const index: { label: string; words?: string; href: string }[] = [
 	{ label: 'fanart.tv', words: 'key logos personal', href: '/settings/connections#fanart' },
 	{ label: 'OpenSubtitles.com', words: 'key username password download source', href: '/settings/connections#opensubtitles' },
 	{ label: 'OpenRouter', words: 'ai key balance endpoint address gateway', href: '/settings/connections#openrouter' },
+	{ label: 'Media files', words: 'hard link torrent volumes folders disk docker', href: '/settings/connections#media' },
 	{ label: 'Plex webhook', words: 'address secret rescan', href: '/settings/connections#webhook' },
 	{ label: 'Model that translates texts', words: 'ai translation title summary', href: '/settings/ai#ai_model_translate' },
 	{ label: 'Model that writes from the web', words: 'ai description', href: '/settings/ai#ai_model_web' },

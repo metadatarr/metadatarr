@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/metadatarr/metadatarr/internal/checks"
+	"github.com/metadatarr/metadatarr/internal/hardlink"
 )
 
 func (s *Server) handleListChecks(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +51,18 @@ func (s *Server) handleItems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not list items")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	// The files' hard links, only with the media folders in the container (#287).
+	var links map[string]hardlink.Summary
+	active, err := s.hardlinks.Active(r.Context())
+	if err == nil && active {
+		links, err = s.hardlinks.Summaries(r.Context())
+	}
+	if err != nil {
+		slog.Error("list hard links", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not list items")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "hardlinks": links})
 }
 
 // handleTargetLanguage sets {"language": "fr"} ("" resets to the library's

@@ -29,6 +29,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
 | Subtitles of an item: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes, #20 AI translation and match check, #40 translation in steps as jobs, OpenRouter Batch API, #42 translation lab) | |
 | Batch actions from the lists (e.g. every fixable missing logo), after a review | ✅ (#59) | |
+| Flag media files that have no hard link (optional, read-only mount) | ✅ (#287) | |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
 Metadatarr writes to Plex **only** after an explicit user action; scans and
@@ -74,6 +75,9 @@ by Find subtitles, the AI check job and Re-check, and not sync-measured. The
 setting skips ("Ignored · French audio"); Stop ignoring there or on the page
 undoes it. Routes: `GET`/`PUT`/`DELETE /api/items/{key}/ignore`, `POST
 /api/subtitles/ignore` `{"keys": […], "ignore": true|false}`.
+
+**The only media mount is optional** (#287): to flag files without a hard link
+(§9b), the Plex library folders are mounted read-only. Nothing else reads them.
 
 **Subtitles go through the Plex API, with no media mount** (#105): Plex
 accepts uploads, serves sidecar subtitles as SRT, and answers `Range`
@@ -1881,6 +1885,49 @@ retried with backoff.
     Metadatarr. Plex doesn't send a webhook when someone edits artwork or text
     by hand, and none when an item is removed, so manual scans are still
     needed for those changes.
+
+## 9b. Files without a hard link (#287, spec `specs/287-files-without-hard-link`)
+
+A file imported from a torrent should be a hard link, sharing its data with the
+torrent client's copy. Metadatarr flags the films' and episodes' files whose
+link count is 1. It looks at the files only, with no torrent client.
+
+- **On** when a folder of the Plex movie and show libraries (`Location` of
+  `/library/sections`) is in the container at the same path (no path mapping, no
+  switch). An empty or unreadable folder counts as not there. Without any, only
+  Settings mentions the feature, and no file is read.
+- **Reads only** a file's information (size, link count), never its content.
+  The documented mount is `:ro`. Nothing is written to the disk or to Plex.
+- **When:** every file of a library at the end of its scan (listing its films,
+  and its episodes with `type=4`), an item's files after a webhook rescan or an
+  item read again, one item on "Check again", all on "Check the files now"
+  (in the background). A failure never fails a scan.
+- **States of a file:** *No hard link* (count 1, orange), *Hard linked* (2 or
+  more, green), *No link needed* (count 1 and the user said so), *File not
+  found* (its folder is there, the file is not) and *Not checked* (its folder is
+  not in the container, or the file cannot be read; grey). An item's state is
+  the first of No hard link, File not found, Not checked, No link needed, Hard
+  linked that one of its files has. A missing disk never flags anything.
+- **Library:** the view *No hard link* (films and episodes, largest first, with
+  their number and size), the filter *Hard link* ("What do these mean?") and the
+  columns *Hard link* and *File size* (the files without a link in this view,
+  all of them elsewhere; a line of several episodes adds them up). The
+  selection offers "Copy N file paths" and "No link needed for N".
+- **Item page:** the File box shows each file's state, size and full path, with
+  "No link needed" / "Flag it again", "Check again" and "Copy the path".
+- **No link needed** is kept in Metadatarr for that item and exact file (path
+  and size); a replaced file is checked again.
+- **Outside the score:** not a check; health, shared check cases and the iOS app
+  are unchanged.
+- **Settings → Connections → Media files:** the Docker Compose lines to add, the
+  folders found or not with their counts, "Check the files now".
+- **API:** `GET /api/hardlinks`, `POST /api/hardlinks/check`, `POST
+  /api/hardlinks/ignore` (`{"keys", "ignore": true}` or `{"rows", "ignore"}`),
+  `POST /api/items/{key}/hardlinks/check`; `GET /api/items` gains `hardlinks`
+  (by rating key, `null` when off) and `GET /api/items/{key}/file` gains
+  `links`. Stored in `media_folders`, `file_links` and `link_ignored`.
+- **Limits:** the count does not say what the other link is; a removed torrent
+  leaves a file flagged; some network shares always answer 1.
 
 ## 10. Architecture
 

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { ItemDetail } from '#lib/api.ts';
+	import type { FileLink, ItemDetail } from '#lib/api.ts';
+	import FileLinks from '#lib/components/FileLinks.svelte';
 	import Icon, { type IconName } from '#lib/components/Icon.svelte';
 	import TmdbLink from '#lib/components/TmdbLink.svelte';
 	import type { Tab } from '#lib/components/ItemDetailView.svelte';
@@ -8,7 +9,14 @@
 	import type { Status } from '#lib/library.ts';
 
 	// What to fix first, then the facts.
-	let { item, subtitle, files, ontab }: { item: ItemDetail; subtitle: Status | null; files: string[]; ontab: (t: Tab) => void } = $props();
+	let { item, subtitle, files, links, onlinks, ontab }: {
+		item: ItemDetail;
+		subtitle: Status | null;
+		files: string[];
+		links?: FileLink[]; // with the media folders in the container (#287)
+		onlinks: (links: FileLink[]) => void;
+		ontab: (t: Tab) => void;
+	} = $props();
 
 	const noun = $derived(nounOf(item));
 	const lang = $derived(item.target_language ? langName(item.target_language) : '');
@@ -92,7 +100,9 @@
 				</div>
 			{:else}<p class="px-4 py-3 text-muted">Nothing to fix for this {noun}.</p>{/each}
 		</section>
-		{#if files.length}
+		{#if links?.length}
+			<FileLinks itemKey={item.rating_key} {links} onchange={onlinks} />
+		{:else if files.length}
 			<section class="panel px-4 py-3" aria-labelledby="file-title">
 				<h3 id="file-title" class="text-lg">{files.length > 1 ? 'Files' : 'File'}</h3>
 				{#each files as f (f)}

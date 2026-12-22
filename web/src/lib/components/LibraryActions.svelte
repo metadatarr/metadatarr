@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api, episodeCode, type BulkAction } from '#lib/api.ts';
+	import { api, episodeCode, type BulkAction, type LinkRow } from '#lib/api.ts';
 	import AITextDialog from '#lib/components/AITextDialog.svelte';
 	import CheckLines from '#lib/components/CheckLines.svelte';
 	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
@@ -10,7 +10,7 @@
 	import IgnoreDialog from '#lib/components/IgnoreDialog.svelte';
 	import KeepTextsDialog from '#lib/components/KeepTextsDialog.svelte';
 	import Menu from '#lib/components/Menu.svelte';
-	import { needsOf, type Entry, type Sub } from '#lib/library.ts';
+	import { mergeLinks, needsOf, type Entry, type Sub } from '#lib/library.ts';
 	import type { Wanted } from '#lib/subtitles.ts';
 
 	// What can be done with the ticked items. A button counts the items that
@@ -90,6 +90,28 @@
 		onchanged();
 	}
 
+	// In "No hard link" (#287): the paths, and "No link needed".
+	const links = $derived(view === 'hardlink' ? mergeLinks(entries.flatMap((e) => e.links ?? [])) : undefined);
+	async function copyPaths() {
+		error = '';
+		const paths = links?.paths ?? [];
+		try {
+			await navigator.clipboard.writeText(paths.join('\n'));
+			onnotice(`${n(paths.length, 'file path')} copied`);
+		} catch {
+			error = 'The browser did not let us copy the paths.';
+		}
+	}
+	async function ignoreLinks(rows: LinkRow[], on: boolean) {
+		try {
+			const r = await api<{ rows: LinkRow[] }>('POST', '/api/hardlinks/ignore', on ? { keys: links!.unlinked, ignore: true } : { rows, ignore: false });
+			onchanged();
+			if (on) onnotice('No longer flagged. Nothing changed on the disk.', () => ignoreLinks(r.rows, false));
+		} catch (e) {
+			error = (e as Error).message;
+		}
+	}
+
 	type Action = { id: string; count: number; label: string; run: () => void };
 	const getSubs = $derived<Action>({ id: 'subs', count: needs.getSubs.length, label: `Get subtitles for ${needs.getSubs.length}…`, run: () => (getting = {}) });
 	const logos = $derived<Action>({ id: 'logos', count: needs.logos.length, label: `Add ${n(needs.logos.length, 'logo')}…`, run: () => bulk('logo', needs.logos) });
@@ -97,7 +119,7 @@
 	const match = $derived<Action>({ id: 'match', count: needs.matches.length, label: `Confirm ${n(needs.matches.length, 'match')}…`, run: () => bulk('match', needs.matches) });
 	// The view's own action first; a view about one thing shows that one only.
 	const offered = $derived((view === 'logos' ? [logos, getSubs, fix, match] : view === 'unmatched' ? [match, logos, getSubs, fix] : [getSubs, logos, fix, match]).filter((a) => a.count));
-	const shown = $derived(offered.slice(0, ['subtitles', 'logos', 'unmatched'].includes(view) ? 1 : 3));
+	const shown = $derived(offered.slice(0, view === 'hardlink' ? 0 : ['subtitles', 'logos', 'unmatched'].includes(view) ? 1 : 3));
 	const rest = $derived(offered.slice(shown.length));
 	const keys = $derived(needs.titles.map((t) => t.rating_key));
 
@@ -113,6 +135,10 @@
 	<button type="button" class="block w-full rounded-md px-2.5 py-1.5 text-left hover:bg-subtle max-md:min-h-11" onclick={run}>{label}{#if hint}<span class="block text-xs text-muted">{hint}</span>{/if}</button>
 {/snippet}
 
+{#if links?.unlinked.length}
+	<button type="button" class="btn max-md:flex-1" onclick={copyPaths}>{phone ? `Copy ${n(links.paths.length, 'path')}` : `Copy ${n(links.paths.length, 'file path')}`}</button>
+	<button type="button" class="btn max-md:flex-1" onclick={() => ignoreLinks([], true)}>{phone ? 'No link needed' : `No link needed for ${links.unlinked.length}`}</button>
+{/if}
 {#each shown as a, i (a.id)}
 	<button type="button" class="btn {i === 0 ? 'btn-main max-md:w-full' : ''} max-md:flex-1" onclick={a.run}>{a.label}</button>
 {/each}

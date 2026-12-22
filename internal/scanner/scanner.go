@@ -117,6 +117,13 @@ type Checker interface {
 	RecomputeItems(ctx context.Context, ratingKeys []string) error
 }
 
+// FileChecker checks the media files' hard links (implemented by
+// hardlink.Checker). It only reads; its failures never fail a scan.
+type FileChecker interface {
+	Check(ctx context.Context, libraryKeys []string) error
+	CheckItems(ctx context.Context, ratingKeys []string) error
+}
+
 // Manager starts scans and reports on them.
 type Manager struct {
 	db     *sql.DB
@@ -132,6 +139,9 @@ type Manager struct {
 	Fanart ArtFetcher
 	// Checker, if set, recomputes the checks at the end of every successful scan.
 	Checker Checker
+	// Files, if set, checks the files' hard links at the end of every
+	// successful scan and rescan.
+	Files FileChecker
 	// Debounce is how long an incremental rescan waits for more events on the
 	// same item; MaxDebounce caps that wait. MaxQueued bounds the queue.
 	Debounce, MaxDebounce time.Duration
@@ -365,6 +375,14 @@ func (m *Manager) scan(ctx context.Context, r *run, libraryKey string, pms *plex
 	if m.Checker != nil {
 		if err := m.Checker.Recompute(ctx, keys); err != nil {
 			return fmt.Errorf("checks: %w", err)
+		}
+	}
+	if m.Files != nil {
+		if err := m.Files.Check(ctx, keys); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			slog.Warn("hard link check", "scan", r.id, "err", err)
 		}
 	}
 	return nil
@@ -937,5 +955,19 @@ func (m *Manager) RefreshItem(ctx context.Context, ratingKey string) error {
 	rw := toRow(full, libKey, parentKey)
 	rw.ImageSizes = measure(ctx, pms, rw, prev[ratingKey])
 	rw.PlexLogos = plexLogos(ctx, pms, rw)
-	return m.saveRows(ctx, scanID, []row{rw})
+	if err := m.saveRows(ctx, scanID, []row{rw}); err != nil {
+		return err
+	}
+	m.checkFiles(ctx, []string{ratingKey})
+	return nil
+}
+
+// checkFiles checks the hard links of the files of rescanned items.
+func (m *Manager) checkFiles(ctx context.Context, ratingKeys []string) {
+	if m.Files == nil {
+		return
+	}
+	if err := m.Files.CheckItems(ctx, ratingKeys); err != nil && ctx.Err() == nil {
+		slog.Warn("hard link check", "items", ratingKeys, "err", err)
+	}
 }

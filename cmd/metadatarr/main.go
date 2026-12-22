@@ -18,6 +18,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/bulk"
 	"github.com/metadatarr/metadatarr/internal/checks"
 	"github.com/metadatarr/metadatarr/internal/fanart"
+	"github.com/metadatarr/metadatarr/internal/hardlink"
 	"github.com/metadatarr/metadatarr/internal/opensubtitles"
 	"github.com/metadatarr/metadatarr/internal/plex"
 	"github.com/metadatarr/metadatarr/internal/scanner"
@@ -107,6 +108,8 @@ func main() {
 	sm.Fanart = fetcher
 	engine := checks.NewEngine(db)
 	sm.Checker = engine
+	links := hardlink.New(db, am.ServerClient) // #287: on when the media folders are mounted
+	sm.Files = links
 
 	apiToken := secret.String(os.Getenv("METADATARR_API_TOKEN")) // #187: read-only, GET only
 	if n := len(apiToken.Reveal()); n > 0 && n < 32 {
@@ -123,7 +126,7 @@ func main() {
 	})
 	srv := &http.Server{
 		Addr: addr,
-		Handler: server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine,
+		Handler: server.New(web.FS(), server.Deps{Settings: st, Auth: am, Scanner: sm, TMDB: linker, Fanart: fetcher, Checks: engine, Hardlinks: links,
 			AI: ai.NewService(db, ai.SettingsConfig(st)), Webhooks: webhook.NewStore(db), Subtitles: subtitles.NewStore(db), Bulk: bulk.NewStore(db),
 			OpenSubtitles: opensubtitles.NewService(db, opensubtitles.SettingsConfig(st), "Metadatarr v"+version.Version),
 			APIToken:      apiToken, SyncMeasureIdle: 2 * time.Minute, Lifecycle: life}),

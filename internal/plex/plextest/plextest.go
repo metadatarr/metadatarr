@@ -268,6 +268,7 @@ func NewPMS(t *testing.T, machineID, token string) *PMS {
 	mux.HandleFunc("GET /library/sections/{key}/collections", p.auth(p.listCollections))
 	mux.HandleFunc("GET /library/metadata/{key}", p.auth(p.item))
 	mux.HandleFunc("GET /library/metadata/{key}/children", p.auth(p.listChildren))
+	mux.HandleFunc("GET /library/metadata/{key}/allLeaves", p.auth(p.listLeaves))
 	mux.HandleFunc("PUT /library/metadata/{key}", p.auth(p.editItem))
 	mux.HandleFunc("POST /library/metadata/{key}/{kind}", p.auth(p.uploadArtwork))
 	mux.HandleFunc("POST /library/metadata/{key}/subtitles", p.auth(p.uploadSubtitle))
@@ -439,6 +440,37 @@ func (p *PMS) AddSection(s plex.Section) {
 	p.sections = append(p.sections, s)
 }
 
+// SetLocations sets the folders a library reads.
+func (p *PMS) SetLocations(sectionKey string, paths ...string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.sections {
+		if p.sections[i].Key != sectionKey {
+			continue
+		}
+		p.sections[i].Location = nil
+		for _, path := range paths {
+			p.sections[i].Location = append(p.sections[i].Location, plex.Location{Path: path})
+		}
+	}
+}
+
+// EditItem changes one item's metadata.
+func (p *PMS) EditItem(ratingKey string, edit func(*plex.Metadata)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, group := range []map[string][]plex.Metadata{p.items, p.collections, p.children} {
+		for _, list := range group {
+			for i := range list {
+				if list[i].RatingKey == ratingKey {
+					edit(&list[i])
+				}
+			}
+		}
+	}
+	p.reindexLocked()
+}
+
 // SetItems replaces the movies/shows of a section (full metadata).
 func (p *PMS) SetItems(sectionKey string, items ...plex.Metadata) {
 	p.mu.Lock()
@@ -537,7 +569,8 @@ func container(metadata []plex.Metadata, total int) map[string]any {
 }
 
 // pageOf applies X-Plex-Container-Start/Size and strips what list views do
-// not include (images, GUIDs, streams), so callers must fetch details.
+// not include (images, GUIDs, streams), so callers must fetch details. The
+// files are listed, as Plex does.
 func pageOf(r *http.Request, all []plex.Metadata) ([]plex.Metadata, int) {
 	start, _ := strconv.Atoi(r.URL.Query().Get("X-Plex-Container-Start"))
 	size, err := strconv.Atoi(r.URL.Query().Get("X-Plex-Container-Size"))
@@ -548,10 +581,37 @@ func pageOf(r *http.Request, all []plex.Metadata) ([]plex.Metadata, int) {
 	end := min(start+size, len(all))
 	out := make([]plex.Metadata, 0, end-start)
 	for _, m := range all[start:end] {
-		m.Image, m.Guids, m.Media = nil, nil, nil
+		m.Image, m.Guids, m.Media = nil, nil, withoutStreams(m.Media)
 		out = append(out, m)
 	}
 	return out, len(all)
+}
+
+func withoutStreams(media []plex.Media) []plex.Media {
+	out := slices.Clone(media)
+	for i := range out {
+		out[i].Part = slices.Clone(out[i].Part)
+		for j := range out[i].Part {
+			out[i].Part[j].Stream = nil
+		}
+	}
+	return out
+}
+
+// episodesLocked are the episodes of a show's seasons; callers hold p.mu.
+func (p *PMS) episodesLocked(showKey string) []plex.Metadata {
+	var out []plex.Metadata
+	for _, season := range p.children[showKey] {
+		out = append(out, p.children[season.RatingKey]...)
+	}
+	return out
+}
+
+func (p *PMS) listLeaves(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	eps := p.episodesLocked(r.PathValue("key"))
+	writeJSON(w, container(eps, len(eps)))
 }
 
 func (p *PMS) listSections(w http.ResponseWriter, _ *http.Request) {
@@ -566,7 +626,9 @@ func (p *PMS) listItems(w http.ResponseWriter, r *http.Request) {
 	want := map[string]string{"1": "movie", "2": "show"}[r.URL.Query().Get("type")]
 	var all []plex.Metadata
 	for _, m := range p.items[r.PathValue("key")] {
-		if want == "" || m.Type == want {
+		if r.URL.Query().Get("type") == "4" {
+			all = append(all, p.episodesLocked(m.RatingKey)...)
+		} else if want == "" || m.Type == want {
 			all = append(all, m)
 		}
 	}

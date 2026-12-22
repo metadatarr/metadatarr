@@ -1,6 +1,6 @@
 // The Library list (#257): what each item lacks, the filters with their counts,
 // the views and the rows. No I/O and no state here; the page owns both.
-import { episodeCode, type ListItem, type LogoBucket, type SubtitleOverviewRow } from '#lib/api.ts';
+import { episodeCode, type LinkState, type LinkSummary, type ListItem, type LogoBucket, type SubtitleOverviewRow } from '#lib/api.ts';
 import { langName } from '#lib/flags.ts';
 
 export type Tone = 'ok' | 'warn' | 'danger' | 'run' | 'wait' | 'neutral';
@@ -100,6 +100,57 @@ export function trackLabel(subs: Sub[]): string {
 	return all.size > 1 ? 'Mixed' : ([...all][0] ?? '');
 }
 
+// ---- Hard links (#287)
+
+export const linkStates: { value: LinkState; label: string; tone: Tone; means: string; todo: string }[] = [
+	{ value: 'unlinked', label: 'No hard link', tone: 'warn', means: 'No other file shares its data. It was copied, or its torrent is gone.', todo: 'Import it again with hard links, or say no link is needed' },
+	{ value: 'linked', label: 'Hard linked', tone: 'ok', means: 'It shares its data with another file on the same disk.', todo: 'Nothing to do' },
+	{ value: 'ignored', label: 'No link needed', tone: 'neutral', means: 'You said it needs no hard link.', todo: 'Flag it again from its page' },
+	{ value: 'missing', label: 'File not found', tone: 'neutral', means: 'Plex lists it, but it was not there at the last check.', todo: 'Scan the library in Plex, then here' },
+	{ value: 'unchecked', label: 'Not checked', tone: 'neutral', means: 'Its folder is not in the container, or the file could not be read.', todo: 'Check the folders in Settings' }
+];
+// The order an item's state is taken in.
+const linkOrder: LinkState[] = ['unlinked', 'missing', 'unchecked', 'ignored', 'linked'];
+
+/** What the files of an item, or of the episodes of a show or season, have. */
+export type Links = {
+	state: LinkState;
+	items: string[]; // the films and episodes counted
+	unlinked: string[]; // those with a file without a hard link
+	files: number;
+	unlinkedFiles: number;
+	size: number;
+	unlinkedSize: number;
+	paths: string[]; // the files without a hard link
+};
+export function mergeLinks(list: Links[]): Links | undefined {
+	if (!list.length) return undefined;
+	const items = new Map<string, Links>();
+	for (const l of list) for (const k of l.items) if (!items.has(k)) items.set(k, l);
+	const all = [...new Set(items.values())];
+	const sum = (f: (l: Links) => number) => all.reduce((n, l) => n + f(l), 0);
+	return {
+		state: linkOrder[Math.min(...all.map((l) => linkOrder.indexOf(l.state)))],
+		items: [...items.keys()],
+		unlinked: [...new Set(all.flatMap((l) => l.unlinked))],
+		files: sum((l) => l.files), unlinkedFiles: sum((l) => l.unlinkedFiles),
+		size: sum((l) => l.size), unlinkedSize: sum((l) => l.unlinkedSize),
+		paths: all.flatMap((l) => l.paths)
+	};
+}
+const oneLinks = (key: string, s: LinkSummary): Links => ({
+	state: s.state, items: [key], unlinked: s.unlinked_files ? [key] : [], files: s.files, unlinkedFiles: s.unlinked_files,
+	size: s.size, unlinkedSize: s.unlinked_size, paths: s.paths ?? []
+});
+/** The words of a line's hard link state: "1 of 2 files", "6 without". */
+export function linkStatus(l: Links | undefined): Status | null {
+	if (!l) return null;
+	const m = linkStates.find((s) => s.value === l.state)!;
+	if (l.state !== 'unlinked') return { tone: m.tone, label: m.label };
+	if (l.items.length > 1) return { tone: m.tone, label: `${l.unlinked.length} without` };
+	return { tone: m.tone, label: l.unlinkedFiles < l.files ? `${l.unlinkedFiles} of ${l.files} files` : m.label };
+}
+
 // ---- Items
 
 export type Sub = { row: SubtitleOverviewRow; state: SubState };
@@ -113,6 +164,7 @@ export type Entry = {
 	images: Status[];
 	text: Status[];
 	noLogo?: ListItem; // the item without a logo: itself, or an episode's show
+	links?: Links; // with the media folders in the container
 	facets: Record<Facet, string[]>;
 };
 
@@ -159,8 +211,19 @@ const scoreRange = (s: number | null) => (s === null ? 'none' : s >= 100 ? 'full
 
 type LibraryInfo = { key: string; title: string; effective_language: string };
 
-export function buildEntries(items: ListItem[], rows: SubtitleOverviewRow[], libraries: LibraryInfo[], min: number, now = Date.now()): Entry[] {
+export function buildEntries(items: ListItem[], rows: SubtitleOverviewRow[], libraries: LibraryInfo[], min: number, hardlinks: Record<string, LinkSummary> | null = null, now = Date.now()): Entry[] {
 	const byKey = new Map(items.map((it) => [it.rating_key, it]));
+	// A season's and a show's files are their episodes'.
+	const linksOf = new Map<string, Links[]>();
+	for (const [key, s] of Object.entries(hardlinks ?? {})) {
+		const one = oneLinks(key, s);
+		let it = byKey.get(key);
+		for (let k: string | undefined = key; k; k = it?.parent_key, it = k ? byKey.get(k) : undefined) {
+			const l = linksOf.get(k);
+			if (l) l.push(one);
+			else linksOf.set(k, [one]);
+		}
+	}
 	const libs = new Map(libraries.map((l) => [l.key, l]));
 	const subs = new Map<string, Sub[]>();
 	for (const row of rows) {
@@ -191,8 +254,9 @@ export function buildEntries(items: ListItem[], rows: SubtitleOverviewRow[], lib
 		];
 		if (!missing.length && !images.length && !text.length && !states.includes('low')) missing.push('nothing');
 		if (it.kept) missing.push('kept');
+		const links = mergeLinks(linksOf.get(it.rating_key) ?? []);
 		return {
-			item: it, show, season, library: lib?.title ?? '', subs: mine, images, text, noLogo,
+			item: it, show, season, library: lib?.title ?? '', subs: mine, images, text, noLogo, links,
 			facets: {
 				state: states,
 				missing,
@@ -203,7 +267,8 @@ export function buildEntries(items: ListItem[], rows: SubtitleOverviewRow[], lib
 				link: [it.link],
 				logo: it.logo ? [it.logo] : [],
 				score: [scoreRange(it.score)],
-				check: it.failing
+				check: it.failing,
+				hardlink: links ? [links.state] : []
 			}
 		};
 	});
@@ -213,14 +278,14 @@ export const misses = (e: Entry) => !e.facets.missing.includes('nothing');
 
 // ---- Filters
 
-export type Facet = 'state' | 'missing' | 'library' | 'type' | 'added' | 'audio' | 'link' | 'logo' | 'score' | 'check';
+export type Facet = 'state' | 'missing' | 'library' | 'type' | 'added' | 'audio' | 'link' | 'logo' | 'score' | 'check' | 'hardlink';
 export const facetNames: Record<Facet, string> = {
 	state: 'Subtitle state', missing: 'What is missing', library: 'Library', type: 'Type', added: 'Added', audio: 'Audio',
-	link: 'TMDB', logo: 'Logo found', score: 'Health', check: 'Failing check'
+	link: 'TMDB', logo: 'Logo found', score: 'Health', check: 'Failing check', hardlink: 'Hard link'
 };
 // The same in one word, for the phone's filter buttons.
 export const facetShort: Record<Facet, string> = {
-	state: 'State', missing: 'Missing', library: 'Library', type: 'Type', added: 'Added', audio: 'Audio', link: 'TMDB', logo: 'Logo', score: 'Health', check: 'Check'
+	state: 'State', missing: 'Missing', library: 'Library', type: 'Type', added: 'Added', audio: 'Audio', link: 'TMDB', logo: 'Logo', score: 'Health', check: 'Check', hardlink: 'Hard link'
 };
 export const facets = Object.keys(facetNames) as Facet[];
 export const OTHER_AUDIO = 'other'; // no audio track in the library's language
@@ -228,6 +293,7 @@ export type Filters = Partial<Record<Facet, string[]>>;
 export type Option = { value: string; label: string; tone?: Tone };
 
 export const fixedOptions: Partial<Record<Facet, Option[]>> = {
+	hardlink: linkStates.map(({ value, label, tone }) => ({ value, label, tone })),
 	missing: [
 		{ value: 'logo', label: 'Logo', tone: 'danger' },
 		{ value: 'subtitle', label: 'Subtitle', tone: 'danger' },
@@ -286,10 +352,10 @@ export function applyFilters(entries: Entry[], filters: Filters, query: string):
 
 // ---- Views
 
-export type Column = 'library' | 'type' | 'added' | 'images' | 'text' | 'audio' | 'track' | 'sync' | 'ai' | 'state' | 'logo' | 'link' | 'health' | 'checks' | 'updated';
+export type Column = 'library' | 'type' | 'added' | 'images' | 'text' | 'audio' | 'track' | 'sync' | 'ai' | 'state' | 'logo' | 'link' | 'health' | 'checks' | 'updated' | 'hardlink' | 'size';
 export const columnNames: Record<Column, string> = {
 	library: 'Library', type: 'Type', added: 'Added', images: 'Images', text: 'Text', audio: 'Audio', track: '{lang} subtitle', sync: 'Sync',
-	ai: 'Score', state: 'State', logo: 'Logo found', link: 'TMDB', health: 'Health', checks: 'Failing checks', updated: 'Updated'
+	ai: 'Score', state: 'State', logo: 'Logo found', link: 'TMDB', health: 'Health', checks: 'Failing checks', updated: 'Updated', hardlink: 'Hard link', size: 'File size'
 };
 export type SortKey = 'title' | 'worst' | Column;
 export type Sort = { by: SortKey; desc: boolean };
@@ -313,6 +379,10 @@ export const views: View[] = [
 	{
 		id: 'unmatched', name: 'Unmatched on TMDB', filters: { link: ['suggested', 'unmatched', 'pending'], type: titles }, sort: { by: 'title', desc: false },
 		columns: ['library', 'type', 'link', 'added'], compact: ['link'], facets: ['link', 'library', 'type']
+	},
+	{
+		id: 'hardlink', name: 'No hard link', filters: { hardlink: ['unlinked'], type: ['movie', 'episode'] }, sort: { by: 'size', desc: true },
+		columns: ['library', 'hardlink', 'size', 'added'], compact: ['hardlink', 'size'], facets: ['hardlink', 'library']
 	},
 	{
 		id: 'all', name: 'Everything', filters: { type: titles }, sort: { by: 'added', desc: true },
@@ -445,17 +515,24 @@ export const aiOf = (r: Row) => {
 export const healthOf = (r: Row) => (r.entries.length === 1 ? r.entries[0].item.score : null);
 export const failingOf = (r: Row) => [...new Set(r.entries.flatMap((e) => e.item.failing))];
 
+export const linksOfRow = (r: Row) => mergeLinks(r.entries.flatMap((e) => e.links ?? []));
+/** The size of a line's files; with unlinkedOnly, of those without a hard link. */
+export function sizeOf(r: Row, unlinkedOnly: boolean): number | null {
+	const l = linksOfRow(r);
+	return l ? (unlinkedOnly ? l.unlinkedSize : l.size) : null;
+}
+
 // The worst subtitle first: none, then the lowest sync, then what needs less.
 const order: SubState[] = ['missing', 'desync', 'low', 'review', 'unmeasured', 'no_reference', 'progress', 'forced', 'synced', 'ignored'];
 const severity = (r: Row) =>
 	Math.min(9999, ...subsOf(r).map((s) => order.indexOf(s.state) * 1000 + (s.state === 'desync' ? (s.row.check?.score ?? 0) : s.state === 'low' ? (s.row.ai_check?.score ?? 0) : 0)));
 
-export function sortRows(rows: Row[], sort: Sort): Row[] {
+export function sortRows(rows: Row[], sort: Sort, unlinkedOnly = false): Row[] {
 	const libraryOf = (r: Row) => r.entries[0].library;
 	const value: Record<SortKey, (r: Row) => number | string | null> = {
 		title: (r) => r.title, library: libraryOf, type: (r) => r.open.type, audio: audioOf, track: (r) => trackLabel(subsOf(r)),
 		link: (r) => r.open.link, logo: (r) => r.open.logo ?? '', checks: (r) => failingOf(r).length, added: addedOf, updated: updatedOf,
-		sync: syncOf, ai: aiOf, health: healthOf, images: (r) => -imagesOf(r).length, text: (r) => -textOf(r).length, state: severity, worst: severity
+		sync: syncOf, ai: aiOf, health: healthOf, size: (r) => sizeOf(r, unlinkedOnly), hardlink: (r) => { const l = linksOfRow(r); return l ? linkOrder.indexOf(l.state) : null; }, images: (r) => -imagesOf(r).length, text: (r) => -textOf(r).length, state: severity, worst: severity
 	};
 	const get = value[sort.by] ?? value.title;
 	const dir = sort.desc ? -1 : 1;

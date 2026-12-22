@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/color"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -314,6 +316,7 @@ func TestDevHarness(t *testing.T) {
 	e.opensubs.SetQuota(1, "2099-01-01T06:30:00.000Z")
 	e.do(http.MethodPut, "/api/settings", `{"tmdb_token":"tmdb-token","openrouter_api_key":"sk-or-key",`+
 		`"opensubtitles_api_key":"os-key","opensubtitles_username":"neo","opensubtitles_password":"zion"}`)
+	harnessFiles(t, e)
 	e.scanAll()
 	// #150: three batch translations refused for a too-low balance, to retry
 	// together from the Jobs list once the "credits" are back.
@@ -437,4 +440,55 @@ func harnessCaptions(caps []subtitles.PGSCaption) func(ai.ChatRequest) aitest.An
 		b, _ := json.Marshal(out)
 		return aitest.Answer{Text: string(b), Cost: 0.0004 * float64(len(out)), PromptTokens: 300 * len(out), CompletionTokens: 20 * len(out)}
 	}
+}
+
+// harnessFiles gives the films files on disk, some hard linked, and the
+// libraries their folders (#287); the Animation folder stays absent.
+func harnessFiles(t *testing.T, e *testEnv) {
+	t.Helper()
+	root := t.TempDir()
+	films, torrents := filepath.Join(root, "films"), filepath.Join(root, "torrents")
+	for _, d := range []string{films, torrents} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := func(name string, size int64, linked bool) plex.Media {
+		path := filepath.Join(films, name)
+		f, err := os.Create(path)
+		if err == nil {
+			err = errors.Join(f.Truncate(size), f.Close()) // sparse: nothing is written
+		}
+		if err == nil && linked {
+			err = os.Link(path, filepath.Join(torrents, name))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plex.Media{Part: []plex.Part{{ID: 500, File: path, Size: size}}}
+	}
+	add := func(key string, media ...plex.Media) {
+		e.pms.EditItem(key, func(m *plex.Metadata) {
+			for i, x := range media {
+				if i < len(m.Media) && len(m.Media[i].Part) > 0 {
+					m.Media[i].Part[0].File, m.Media[i].Part[0].Size = x.Part[0].File, x.Part[0].Size
+				} else {
+					m.Media = append(m.Media, x)
+				}
+			}
+		})
+	}
+	add("120", file("The.Quiet.Harbour.2019.2160p.mkv", 58_200_000_000, false))
+	add("121", file("Copper.Hill.2011.2160p.mkv", 41_700_000_000, false))
+	add("105", file("Heat.1995.2160p.mkv", 31_000_000_000, false), file("Heat.1995.1080p.mkv", 9_200_000_000, true))
+	add("102", file("Blade.Runner.1982.mkv", 24_900_000_000, false))
+	add("104", file("Dune.2021.mkv", 18_000_000_000, true))
+	gone := filepath.Join(films, "Casablanca.1942.mkv")
+	add("103", plex.Media{Part: []plex.Part{{ID: 500, File: gone, Size: 5_400_000_000}}})
+	add("110", plex.Media{Part: []plex.Part{{ID: 500, File: filepath.Join(root, "animation", "Ronin.mkv"), Size: 12_300_000_000}}})
+	for i, key := range []string{"20111", "20112", "20113"} {
+		add(key, file(fmt.Sprintf("Dark.S01E0%d.mkv", i+1), 6_100_000_000, false))
+	}
+	e.pms.SetLocations("1", films, filepath.Join(root, "animation"))
+	e.pms.SetLocations("2", films)
 }

@@ -354,6 +354,22 @@ export type ItemDetail = {
 	missing_count?: number; // seasons and shows
 };
 
+// Files without a hard link (#287). A file's state, or an item's: the first of
+// these that one of its files has.
+export type LinkState = 'unlinked' | 'missing' | 'unchecked' | 'ignored' | 'linked';
+export type FileLink = { path: string; size: number; links: number; state: LinkState; ignored_at?: string; folder?: string };
+export type LinkSummary = {
+	state: LinkState;
+	files: number;
+	unlinked_files: number;
+	size: number;
+	unlinked_size: number;
+	paths?: string[]; // the files without a hard link
+};
+export type LinkRow = { rating_key: string; path: string };
+export type MediaFolder = { library: string; path: string; found: boolean; files: number; unlinked: number };
+export type HardlinkStatus = { active: boolean; checking: boolean; checked_at?: string; folders: MediaFolder[]; unlinked: number };
+
 // What Metadatarr did for an item, from what it keeps (GET /api/items/{key}/history).
 export type HistoryEvent = {
 	at: string;
@@ -724,6 +740,13 @@ export type LabRunDetail = { run: LabRun; source: string[]; human: string[]; res
 
 // usd prints a cost: -1 is unknown, tiny amounts keep two significant digits.
 export const usd = (n: number) => (n < 0 ? 'unknown' : n === 0 ? '$0' : n < 0.01 ? `$${n.toPrecision(2)}` : `$${n.toFixed(2)}`);
+/** A size in bytes, as people read it: "58.2 GB". */
+export const bytes = (n: number) => {
+	const unit = n >= 1e12 ? 'TB' : n >= 1e9 ? 'GB' : n >= 1e6 ? 'MB' : 'KB';
+	const v = n / { TB: 1e12, GB: 1e9, MB: 1e6, KB: 1e3 }[unit];
+	const digits = v < 100 ? 1 : 0;
+	return `${v.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits })} ${unit}`;
+};
 
 // A subtitle to try (#108): from Plex's own search or OpenSubtitles.com.
 export type SubtitleCandidate = {
