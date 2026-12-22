@@ -80,7 +80,7 @@ export function subHint(r: SubtitleOverviewRow, threshold: number): string {
 		case 'missing_no_ref': return `No ${lang} subtitle, and no other subtitle to time one against`;
 		case 'desync': return `Sync ${c?.score ?? 0} %, the limit is ${threshold} %${ai}`;
 		case 'synced': return (r.source === 'embedded' ? 'Part of the video file, so in sync' : `Sync ${c?.score ?? 0} %`) + ai;
-		case 'validated': return r.validated === 'manual' ? 'Checked by you' : 'Checked by Plex sync and the character names';
+		case 'validated': return r.validated === 'manual' ? 'Checked by you' : r.validated === 'audio' ? 'Made from the audio, so timed on it' : 'Checked by Plex sync and the character names';
 		case 'unchecked': return 'Measured in the background after a scan';
 		case 'error': return 'The last measure failed: measure it again';
 		case 'skipped_audio': return `The audio is ${lang}: Settings skips such videos`;

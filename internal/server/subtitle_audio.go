@@ -32,7 +32,7 @@ import (
 // minimum goes to Plex, the rest waits in review.
 
 // aiAudioPrefix starts the source of a draft made from the audio.
-const aiAudioPrefix = "AI from the audio"
+const aiAudioPrefix = subtitles.AudioSourcePrefix
 
 // aiDraftSource says whether a draft's source is an AI one (named "(AI)" in Plex).
 func aiDraftSource(src string) bool {

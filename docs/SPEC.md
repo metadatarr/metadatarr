@@ -840,7 +840,9 @@ the source of an **AI translation** (#20).
   leave out). *Not measured* (`unchecked`, or `error` after a failed measure).
   *Out of sync* (`desync`: sync quality below `subtitle_sync_threshold`).
   *In sync* (`synced`, or `validated`, #73: no reference, but the track was
-  validated by Plex sync and the character names, or by hand, see "Plex sync").
+  validated by Plex sync and the character names, or by hand, see "Plex sync";
+  or the track was uploaded from a subtitle made from the audio, #239, whose
+  times are those of the audio).
   *No reference* (`no_reference`: no readable text subtitle in another
   language, so the external subtitle can't be measured). *Forced only*. Work in
   flight (#57): *In progress* (a running AI translation with its lines done, or

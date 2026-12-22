@@ -143,6 +143,18 @@ func TestSubtitlesFromAudioSameLanguageInReview(t *testing.T) {
 	if tr.Draft.Lang != "fr" || len(tr.Draft.Reference) != 0 || tr.Draft.Cues[0].Text != "Where is Number 0 going?" {
 		t.Errorf("draft = lang %q reference %d cue %q", tr.Draft.Lang, len(tr.Draft.Reference), tr.Draft.Cues[0].Text)
 	}
+
+	// Written from Review: it has nothing to be compared with, but its times are the audio's.
+	if r := e.do(http.MethodPost, "/api/items/101/subtitles/drafts/"+tr.Draft.ID+"/save", `{}`); r.Code != http.StatusOK {
+		t.Fatalf("save = %d %s", r.Code, r.Body)
+	}
+	var o struct {
+		Items []subtitles.OverviewRow `json:"items"`
+	}
+	e.do(http.MethodGet, "/api/subtitles", "").decode(t, &o)
+	if len(o.Items) != 1 || o.Items[0].State != subtitles.StateValidated || o.Items[0].Validated != subtitles.ValidatedAudio {
+		t.Errorf("row = %+v", o.Items)
+	}
 }
 
 func TestSubtitlesFromAudioNeedsAnAudioTrack(t *testing.T) {

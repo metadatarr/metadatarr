@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { api, episodeCode, isAISource, subtitlesHref, usd, type AIStatus, type ItemDetail, type SubtitleInfo } from '#lib/api.ts';
+	import { api, episodeCode, isAISource, isAudioSource, subtitlesHref, usd, type AIStatus, type ItemDetail, type SubtitleInfo } from '#lib/api.ts';
 	import { loadSubtitles } from '#lib/catalog.svelte.ts';
 	import ClipDialog, { type Moment } from '#lib/components/ClipDialog.svelte';
 	import ClipPlayer from '#lib/components/ClipPlayer.svelte';
@@ -153,7 +153,7 @@
 		if (!track || ed.canUndo) return undefined;
 		const wrote = info!.drafts.find((d) => d.saved_at && d.plex_stream_id === track.id);
 		if (wrote?.written_by === 'ai_checks' && !wrote.checked_at) return () => ed.run('Saving…', () => api('POST', `${base}/drafts/${wrote.id}/keep`)).then(loadInfo);
-		if (!others.length && info!.validated !== track.id) return () => ed.run('Saving…', () => api('POST', `${base}/validated`, { lang, stream: track.id })).then(loadInfo);
+		if (!others.length && info!.validated !== track.id && !isAudioSource(wrote?.source ?? '')) return () => ed.run('Saving…', () => api('POST', `${base}/validated`, { lang, stream: track.id })).then(loadInfo);
 		return undefined;
 	});
 	const plexSync = $derived.by(() => {
