@@ -16,6 +16,7 @@ const test = base.extend({
 					case '/api/jobs': return route.fulfill({ json: { jobs: [], others: [], plans: [], running: 0, spent_month: 0, balance: null } });
 					case '/api/status': return route.fulfill({ json: { running: 0, review: 0, spent_month: 0, balance: null, scan: null, libraries: [] } });
 					case '/api/auth/me': return route.fulfill({ json: { authenticated: true, setup_required: false } });
+					case '/api/hardlinks': return route.fulfill({ json: { active: false, checking: false, folders: [], unlinked: 0 } });
 				}
 				if (!url.pathname.startsWith('/api/')) return route.continue();
 			}
