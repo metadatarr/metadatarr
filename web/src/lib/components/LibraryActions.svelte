@@ -4,18 +4,21 @@
 	import AITextDialog from '#lib/components/AITextDialog.svelte';
 	import CheckLines from '#lib/components/CheckLines.svelte';
 	import DeleteExternalDialog from '#lib/components/DeleteExternalDialog.svelte';
+	import FixTextsDialog from '#lib/components/FixTextsDialog.svelte';
 	import GetSubtitles, { type Way } from '#lib/components/GetSubtitles.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import IgnoreDialog from '#lib/components/IgnoreDialog.svelte';
+	import KeepTextsDialog from '#lib/components/KeepTextsDialog.svelte';
 	import Menu from '#lib/components/Menu.svelte';
 	import { needsOf, type Entry, type Sub } from '#lib/library.ts';
 	import type { Wanted } from '#lib/subtitles.ts';
 
 	// What can be done with the ticked items. A button counts the items that
 	// need it; nothing is written before the dialog or the review that follows.
-	let { entries, view, phone, onnotice, onmeasuring, onchanged }: {
+	let { entries, view, lang, phone, onnotice, onmeasuring, onchanged }: {
 		entries: Entry[];
 		view: string;
+		lang: string; // the library language, in words
 		phone: boolean;
 		onnotice: (text: string, undo?: () => void) => void;
 		onmeasuring: (keys: string[]) => void;
@@ -28,6 +31,8 @@
 	let getting = $state<{ way?: Way } | null>(null);
 	let checking = $state(false);
 	let texts = $state(false);
+	let fixing = $state(false);
+	let keeping = $state(false);
 	let deleting = $state(false);
 	let ignoring = $state(false);
 	let error = $state('');
@@ -72,13 +77,26 @@
 		if (!error) onnotice(`${rows.length === 1 ? (rows[0].show_title ?? rows[0].title) : `${rows.length} titles`}: subtitle needed again`);
 	}
 
+	// Keeps the failing texts of the selection, with an Undo notice.
+	function kept(rows: { rating_key: string; field: string }[]) {
+		onnotice(`${n(rows.length, 'text')} kept. Nothing was written to Plex.`, async () => {
+			try {
+				await api('POST', '/api/kept', { rows });
+				onchanged();
+			} catch (e) {
+				error = (e as Error).message;
+			}
+		});
+		onchanged();
+	}
+
 	type Action = { id: string; count: number; label: string; run: () => void };
 	const getSubs = $derived<Action>({ id: 'subs', count: needs.getSubs.length, label: `Get subtitles for ${needs.getSubs.length}…`, run: () => (getting = {}) });
 	const logos = $derived<Action>({ id: 'logos', count: needs.logos.length, label: `Add ${n(needs.logos.length, 'logo')}…`, run: () => bulk('logo', needs.logos) });
-	const translate = $derived<Action>({ id: 'texts', count: needs.texts.length, label: `Translate ${n(needs.texts.length, 'text')}…`, run: () => (texts = true) });
+	const fix = $derived<Action>({ id: 'texts', count: needs.texts.count, label: `Fix ${n(needs.texts.count, 'text')}…`, run: () => (fixing = true) });
 	const match = $derived<Action>({ id: 'match', count: needs.matches.length, label: `Confirm ${n(needs.matches.length, 'match')}…`, run: () => bulk('match', needs.matches) });
 	// The view's own action first; a view about one thing shows that one only.
-	const offered = $derived((view === 'logos' ? [logos, getSubs, translate, match] : view === 'unmatched' ? [match, logos, getSubs, translate] : [getSubs, logos, translate, match]).filter((a) => a.count));
+	const offered = $derived((view === 'logos' ? [logos, getSubs, fix, match] : view === 'unmatched' ? [match, logos, getSubs, fix] : [getSubs, logos, fix, match]).filter((a) => a.count));
 	const shown = $derived(offered.slice(0, ['subtitles', 'logos', 'unmatched'].includes(view) ? 1 : 3));
 	const rest = $derived(offered.slice(shown.length));
 	const keys = $derived(needs.titles.map((t) => t.rating_key));
@@ -101,6 +119,7 @@
 <Menu up={phone} class="btn" width="w-72" label="More actions">
 	{#snippet button()}<Icon name="more" /><span class="max-md:sr-only">More</span>{/snippet}
 	{#each rest as a (a.id)}{@render row(a.label, a.run)}{/each}
+	{#if needs.texts.count}{@render row('Keep these texts as they are…', () => (keeping = true), 'They stop counting as a problem')}{/if}
 	{#if needs.subs.length}
 		{@render row('Translate with AI…', () => (getting = { way: 'translate' }), 'From the subtitle in another language')}
 		{@render row('Check the lines with AI…', () => (checking = true), 'Gives a score, writes nothing to Plex')}
@@ -115,13 +134,15 @@
 		{@render row(`Best poster for ${keys.length}…`, () => bulk('poster', keys))}
 		{@render row(`Best background for ${keys.length}…`, () => bulk('background', keys))}
 	{/if}
-	{#if entries.length && !needs.texts.length}{@render row('Write texts with AI…', () => (texts = true))}{/if}
+	{#if entries.length}{@render row('Write texts with AI…', () => (texts = true))}{/if}
 </Menu>
 {#if error}<p class="w-full text-sm text-danger" role="alert">{error}</p>{/if}
 
 {#if getting}<GetSubtitles items={wanted} way={getting.way} {show} onclose={() => (getting = null)} />{/if}
 {#if checking}<CheckLines items={wanted} onclose={() => (checking = false)} />{/if}
 {#if texts}<AITextDialog items={entries.map((e) => e.item)} onclose={() => (texts = false)} />{/if}
+{#if fixing}<FixTextsDialog keys={needs.texts.keys} onclose={() => (fixing = false)} />{/if}
+{#if keeping}<KeepTextsDialog keys={needs.texts.keys} count={needs.texts.count} {lang} ondone={kept} onclose={() => (keeping = false)} />{/if}
 {#if deleting}
 	<DeleteExternalDialog keys={needs.subs.map((s) => s.row.rating_key)} lang={needs.subs[0].row.lang} ondone={onchanged} onclose={() => (deleting = false)} />
 {/if}

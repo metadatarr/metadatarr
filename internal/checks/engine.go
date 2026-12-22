@@ -249,6 +249,11 @@ func (e *Engine) recompute(ctx context.Context, where string, args []any) error 
 		}
 	}
 	minSizes := enabledMinSizes(checks)
+	kept, err := e.allKept(ctx)
+	if err != nil {
+		return err
+	}
+	var ended []keptKey
 
 	rows, err := e.db.QueryContext(ctx, `SELECT i.rating_key, i.type, i.title, i.original_title, i.summary, i.tagline,
 			i.thumb, i.art, i.images, i.image_sizes, i.audio_languages, i.subtitle_languages, l.language, l.target_language,
@@ -289,11 +294,18 @@ func (e *Engine) recompute(ctx context.Context, where string, args []any) error 
 			_ = json.Unmarshal([]byte(eTrans.String), &ent.Translations)
 			in.Entity = ent
 		}
-		out = append(out, evaluate(key, in, enabled))
+		applicable, stale := applyKept(kept, key, in, enabled)
+		ended = append(ended, stale...)
+		out = append(out, evaluate(key, in, applicable))
 	}
 	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	for _, k := range ended {
+		if _, err := e.db.ExecContext(ctx, `DELETE FROM kept_texts WHERE rating_key = ? AND field = ?`, k.ratingKey, k.field); err != nil {
+			return err
+		}
 	}
 	return e.save(ctx, out)
 }

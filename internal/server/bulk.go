@@ -37,6 +37,9 @@ const (
 	bulkPoster     = "poster"     // apply the best poster
 	bulkBackground = "background" // apply the best background
 	bulkAIText     = "ai_text"    // an AI draft of a text field (Field)
+	// The texts not in the library language, from TMDB or else AI (#285): one
+	// row per text. The job's Field lists the sources the user allowed.
+	bulkFixTexts = "fix_texts"
 )
 
 // Bulk job and item states.
@@ -49,6 +52,9 @@ const (
 	bulkSkipped   = "skipped" // nothing to apply (Reason)
 	bulkApplied   = "applied"
 	bulkFailed    = "failed" // Reason
+	bulkKept      = "kept"   // fix_texts: the user keeps the old text
+
+	sourceTMDB = "tmdb"
 )
 
 // bulkItem and bulkJob are kept in SQLite (internal/bulk, #233): each row is
@@ -128,7 +134,8 @@ func (s *Server) handleGetBulk(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"job": s.bulk.job})
 }
 
-// handleStartBulk prepares a job. Body: {"action": "...", "field": "summary", "keys": ["…"]}.
+// handleStartBulk prepares a job. Body: {"action": "...", "field": "summary", "keys": ["…"]};
+// fix_texts also takes {"tmdb": true, "ai": true}, the sources it may use.
 // A job being applied can't be replaced; any other is.
 func (s *Server) handleStartBulk(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
@@ -136,16 +143,50 @@ func (s *Server) handleStartBulk(w http.ResponseWriter, r *http.Request) {
 		Action string   `json:"action"`
 		Field  string   `json:"field"`
 		Keys   []string `json:"keys"`
+		TMDB   bool     `json:"tmdb"`
+		AI     bool     `json:"ai"`
 	}
-	valid := []string{bulkMatch, bulkLogo, bulkPoster, bulkBackground, bulkAIText}
+	valid := []string{bulkMatch, bulkLogo, bulkPoster, bulkBackground, bulkAIText, bulkFixTexts}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !slices.Contains(valid, body.Action) ||
 		len(body.Keys) == 0 || len(body.Keys) > 1000 || (body.Action == bulkAIText) != ai.IsField(body.Field) {
-		writeError(w, http.StatusBadRequest, `body must be {"action": "match|logo|poster|background|ai_text", "field": "summary|tagline|title" (ai_text only), "keys": ["…"] (1 to 1000)}`)
+		writeError(w, http.StatusBadRequest, `body must be {"action": "match|logo|poster|background|ai_text|fix_texts", "field": "summary|tagline|title" (ai_text only), "keys": ["…"] (1 to 1000)}`)
 		return
 	}
-	if body.Action == bulkAIText && s.ai == nil {
+	if body.Action == bulkFixTexts && !body.TMDB && !body.AI {
+		writeError(w, http.StatusBadRequest, "choose at least one source for the texts")
+		return
+	}
+	if (body.Action == bulkAIText || body.AI && body.Action == bulkFixTexts) && s.ai == nil {
 		writeError(w, http.StatusConflict, "AI assist is not available")
 		return
+	}
+	rows := []bulkItem{}
+	for _, k := range slices.Compact(body.Keys) {
+		if body.Action != bulkFixTexts {
+			rows = append(rows, bulkItem{Key: k, Title: k, Status: bulkPending})
+			continue
+		}
+		d, err := s.checks.Detail(r.Context(), k)
+		if err != nil {
+			continue // gone since the list was read
+		}
+		for _, field := range checks.FailingTexts(d) {
+			rows = append(rows, bulkItem{Key: k, Title: d.Title, Field: field, Status: bulkPending})
+		}
+	}
+	if len(rows) == 0 {
+		writeError(w, http.StatusBadRequest, "none of these items has a text to fix")
+		return
+	}
+	if body.Action == bulkFixTexts {
+		var sources []string
+		if body.TMDB {
+			sources = append(sources, sourceTMDB)
+		}
+		if body.AI {
+			sources = append(sources, sourceAI)
+		}
+		body.Field = strings.Join(sources, ",")
 	}
 	s.bulk.mu.Lock()
 	defer s.bulk.mu.Unlock()
@@ -160,10 +201,7 @@ func (s *Server) handleStartBulk(w http.ResponseWriter, r *http.Request) {
 	if s.bulk.job != nil {
 		id = s.bulk.job.ID + 1
 	}
-	job := &bulkJob{ID: id, Action: body.Action, Field: body.Field, State: bulkPreparing, Items: []bulkItem{}, UpdatedAt: stamp()}
-	for _, k := range slices.Compact(body.Keys) {
-		job.Items = append(job.Items, bulkItem{Key: k, Title: k, Status: bulkPending})
-	}
+	job := &bulkJob{ID: id, Action: body.Action, Field: body.Field, State: bulkPreparing, Items: rows, UpdatedAt: stamp()}
 	if err := s.bulk.store.Replace(r.Context(), job); err != nil {
 		slog.Error("store batch action", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not store the batch action")
@@ -218,7 +256,7 @@ func (s *Server) handleApplyBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	var todo []int
 	for i, it := range job.Items {
-		if it.Status == bulkReady && slices.Contains(body.Keys, it.Key) {
+		if it.Status == bulkReady && slices.Contains(body.Keys, it.ID()) {
 			todo = append(todo, i)
 		}
 	}
@@ -326,8 +364,92 @@ func (s *Server) prepareBulkItem(ctx context.Context, job *bulkJob, it *bulkItem
 		}
 		setBulkText(it, job.Field, draft.Text)
 		return draft.Cost
+	case bulkFixTexts:
+		return s.prepareTextFix(ctx, job, it, d)
 	}
 	return 0
+}
+
+// prepareTextFix fills one "Fix texts" row: TMDB's text in the library
+// language when allowed and there is one, else an AI draft when allowed.
+func (s *Server) prepareTextFix(ctx context.Context, job *bulkJob, it *bulkItem, d checks.ItemDetail) float64 {
+	it.Lang = d.TargetLanguage
+	if d.Year != 0 && d.Type != "episode" {
+		it.Title = fmt.Sprintf("%s (%d)", it.Title, d.Year)
+	}
+	if !slices.Contains(checks.FailingTexts(d), it.Field) {
+		bulkSkip(it, "no longer needs a change")
+		return 0
+	}
+	it.Before = map[string]string{"summary": d.Summary, "title": d.Title}[it.Field]
+	sources := strings.Split(job.Field, ",")
+	if slices.Contains(sources, sourceTMDB) {
+		if text := tmdbText(d, it.Field); text != "" && text != it.Before {
+			it.Source = sourceTMDB
+			setBulkText(it, it.Field, text)
+			return 0
+		}
+	}
+	if !slices.Contains(sources, sourceAI) {
+		bulkSkip(it, "TMDB has no "+it.Field+" in this language")
+		return 0
+	}
+	if s.ai == nil {
+		bulkSkip(it, "AI assist is not available")
+		return 0
+	}
+	draft, err := s.ai.Draft(ctx, it.Field, draftItem(d, it.Field), ai.Options{})
+	switch {
+	case err != nil:
+		bulkSkip(it, "AI draft failed: "+err.Error())
+		return 0
+	case draft.NotFound || draft.Text == "" || draft.Text == it.Before:
+		bulkSkip(it, "AI found nothing to write")
+	default:
+		it.Source = sourceAI
+		setBulkText(it, it.Field, draft.Text)
+	}
+	return draft.Cost
+}
+
+// tmdbText is TMDB's title or summary in the library language, "" if none.
+func tmdbText(d checks.ItemDetail, field string) string {
+	if d.TMDB == nil || d.TMDB.Target == nil {
+		return ""
+	}
+	if field == "summary" {
+		return strings.TrimSpace(d.TMDB.Target.Overview)
+	}
+	return strings.TrimSpace(d.TMDB.Target.Title)
+}
+
+// handleBulkTexts counts what "Fix N texts" would do with the selection, for
+// its dialog. Body: {"keys": ["…"]}; answers {"texts": N, "tmdb": M}: M of the
+// N texts are on TMDB in the library language.
+func (s *Server) handleBulkTexts(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	var body struct {
+		Keys []string `json:"keys"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Keys) == 0 || len(body.Keys) > 1000 {
+		writeError(w, http.StatusBadRequest, `body must be {"keys": ["…"]} (1 to 1000)`)
+		return
+	}
+	texts, onTMDB, lang := 0, 0, ""
+	for _, k := range slices.Compact(body.Keys) {
+		d, err := s.checks.Detail(r.Context(), k)
+		if err != nil {
+			continue
+		}
+		for _, field := range checks.FailingTexts(d) {
+			texts++
+			lang = d.TargetLanguage
+			if tmdbText(d, field) != "" {
+				onTMDB++
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"texts": texts, "tmdb": onTMDB, "lang": lang})
 }
 
 // setBulkImage makes c the row's change, unticked at first when it is in
@@ -388,7 +510,8 @@ func matchDoubt(d checks.ItemDetail, c tmdb.Result) string {
 // handleEditBulkItem changes one row of a prepared job: another image of the
 // item, the text as the user wants it, or a match just made by hand on the
 // item's page. Nothing is written to Plex. Body: {"id": <job id>} with
-// {"source", "file_path" | "url" | "id"} in "image", or "text".
+// {"source", "file_path" | "url" | "id"} in "image", or "text". A fix_texts row
+// is named by ?field= too, and takes "keep": keep the old text, or not any more.
 func (s *Server) handleEditBulkItem(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var body struct {
@@ -400,6 +523,7 @@ func (s *Server) handleEditBulkItem(w http.ResponseWriter, r *http.Request) {
 			ID       string `json:"id"`
 		} `json:"image"`
 		Text *string `json:"text"`
+		Keep *bool   `json:"keep"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, `body must be {"id": <job id>, "image": {...} or "text": "..."}`)
@@ -417,7 +541,8 @@ func (s *Server) handleEditBulkItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "this batch action can't be changed (any more)")
 		return
 	}
-	i := slices.IndexFunc(job.Items, func(it bulkItem) bool { return it.Key == d.RatingKey })
+	field := r.URL.Query().Get("field")
+	i := slices.IndexFunc(job.Items, func(it bulkItem) bool { return it.Key == d.RatingKey && it.Field == field })
 	if i < 0 {
 		writeError(w, http.StatusNotFound, "not a row of this batch action")
 		return
@@ -445,6 +570,20 @@ func (s *Server) handleEditBulkItem(w http.ResponseWriter, r *http.Request) {
 		setBulkImage(&it, d, job.Action, c)
 	case job.Action == bulkAIText && body.Text != nil && strings.TrimSpace(*body.Text) != "":
 		setBulkText(&it, job.Field, strings.TrimSpace(*body.Text))
+	case job.Action == bulkFixTexts && it.Status == bulkReady && body.Text != nil && strings.TrimSpace(*body.Text) != "":
+		setBulkText(&it, it.Field, strings.TrimSpace(*body.Text))
+	case job.Action == bulkFixTexts && it.Status == bulkReady && body.Keep != nil && *body.Keep:
+		if err := s.checks.Keep(r.Context(), it.Key, it.Field); err != nil {
+			writeKeepError(w, err)
+			return
+		}
+		it.Status = bulkKept
+	case job.Action == bulkFixTexts && it.Status == bulkKept && body.Keep != nil && !*body.Keep:
+		if err := s.checks.Unkeep(r.Context(), it.Key, it.Field); err != nil {
+			writeKeepError(w, err)
+			return
+		}
+		it.Status = bulkReady
 	case job.Action == bulkMatch && d.Link.Status == "linked":
 		it.Status, it.Reason = bulkApplied, "you chose its match"
 	default:

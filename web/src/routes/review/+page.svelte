@@ -91,7 +91,7 @@
 			{/each}
 			{#if batch}
 				<li><a href="/review/batch" class="flex items-center gap-3 px-3 py-3 hover:bg-subtle max-md:px-4">
-					<span class="grid h-[50px] w-[34px] shrink-0 place-items-center self-start rounded bg-subtle text-muted"><Icon name={batch.action === 'ai_text' ? 'settings' : batch.action === 'match' ? 'search' : 'image'} size={16} /></span>
+					<span class="grid h-[50px] w-[34px] shrink-0 place-items-center self-start rounded bg-subtle text-muted"><Icon name={batch.action === 'ai_text' || batch.action === 'fix_texts' ? 'settings' : batch.action === 'match' ? 'search' : 'image'} size={16} /></span>
 					<span class="min-w-0 flex-1"><b class="block truncate font-semibold">{batchName(batch).title}</b>
 						<span class="block truncate text-sm text-muted">Many items at once</span>
 						<StatusChip tone="neutral" label={countOf(changes, batchName(batch))} /></span>

@@ -190,6 +190,7 @@ export function buildEntries(items: ListItem[], rows: SubtitleOverviewRow[], lib
 			...(foreignText(it) ? ['text'] : [])
 		];
 		if (!missing.length && !images.length && !text.length && !states.includes('low')) missing.push('nothing');
+		if (it.kept) missing.push('kept');
 		return {
 			item: it, show, season, library: lib?.title ?? '', subs: mine, images, text, noLogo,
 			facets: {
@@ -232,6 +233,7 @@ export const fixedOptions: Partial<Record<Facet, Option[]>> = {
 		{ value: 'subtitle', label: 'Subtitle', tone: 'danger' },
 		{ value: 'desync', label: 'Subtitle out of sync', tone: 'warn' },
 		{ value: 'text', label: 'Text not in {lang}', tone: 'warn' },
+		{ value: 'kept', label: 'Text kept by you', tone: 'neutral' },
 		{ value: 'nothing', label: 'Nothing', tone: 'ok' }
 	],
 	type: [
@@ -469,7 +471,7 @@ export function sortRows(rows: Row[], sort: Sort): Row[] {
 
 // ---- What the selected items need
 
-export type Needs = { subs: Sub[]; getSubs: Sub[]; logos: string[]; texts: ListItem[]; matches: string[]; titles: ListItem[]; ignored: Sub[] };
+export type Needs = { subs: Sub[]; getSubs: Sub[]; logos: string[]; texts: { keys: string[]; count: number }; matches: string[]; titles: ListItem[]; ignored: Sub[] };
 export function needsOf(entries: Entry[]): Needs {
 	const subs = [...new Map(entries.flatMap((e) => e.subs).map((s) => [s.row.rating_key, s])).values()];
 	const items = entries.map((e) => e.item);
@@ -477,7 +479,10 @@ export function needsOf(entries: Entry[]): Needs {
 		subs,
 		getSubs: subs.filter((s) => s.state === 'missing' || s.state === 'desync' || s.row.state === 'error'),
 		logos: [...new Set(entries.flatMap((e) => e.noLogo?.rating_key ?? []))],
-		texts: items.filter((it) => foreignText(it) || it.failing.includes('has_summary')),
+		texts: {
+			keys: items.filter(foreignText).map((it) => it.rating_key),
+			count: items.reduce((n, it) => n + foreign.filter((c) => it.failing.includes(c)).length, 0)
+		},
 		matches: items.filter((it) => it.link === 'suggested').map((it) => it.rating_key),
 		titles: items.filter((it) => titles.includes(it.type)),
 		ignored: subs.filter((s) => s.row.state === 'ignored')

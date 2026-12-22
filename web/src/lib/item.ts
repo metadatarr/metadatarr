@@ -1,5 +1,5 @@
 // The item page (#267): its images, its texts and what to fix. No I/O here.
-import { episodeCode, logoBody, sizeText, sourceLabel, tmdbImage, type AILogo, type ArtKind, type ItemDetail, type LogoCandidate, type Resolution } from '#lib/api.ts';
+import { api, episodeCode, logoBody, sizeText, sourceLabel, tmdbImage, type AILogo, type ArtKind, type ItemDetail, type LogoCandidate, type Resolution } from '#lib/api.ts';
 import { langName } from '#lib/flags.ts';
 import type { Status } from '#lib/library.ts';
 
@@ -23,7 +23,14 @@ export const failingChecks = (it: ItemDetail) => it.checks.filter((c) => c.resul
 // ---- Texts
 
 export type TextKey = 'title' | 'tagline' | 'summary' | 'original_title' | 'sort_title' | 'year';
-export type TextField = { key: TextKey; label: string; value: string; tmdb: string; status: Status; needs: boolean };
+export type TextField = {
+	key: TextKey; label: string; value: string; tmdb: string; status: Status; needs: boolean;
+	foreign: boolean; // not in the library language: it can be kept as it is
+	kept: boolean; // the user keeps it (#285)
+};
+/** Keeps a title or summary as it is, or checks it again; gives the item back. */
+export const setKept = async (key: string, field: string, keep: boolean) =>
+	(await api<{ item: ItemDetail }>(keep ? 'PUT' : 'DELETE', `/api/items/${key}/kept/${field}`)).item;
 export const aiFields: TextKey[] = ['title', 'tagline', 'summary'];
 
 export function textFields(it: ItemDetail): TextField[] {
@@ -31,12 +38,15 @@ export function textFields(it: ItemDetail): TextField[] {
 	const failing = failingChecks(it);
 	const field = (key: TextKey, label: string, value: string, tmdb: string): TextField => {
 		const wanted = aiFields.includes(key);
-		const status: Status = !value
-			? wanted ? { tone: 'danger', label: 'Empty' } : { tone: 'neutral', label: 'Not set' }
+		const kept = !!it.kept?.some((k) => k.field === key);
+		const status: Status = kept
+			? { tone: 'neutral', label: 'Kept by you' }
+			: !value
+				? wanted ? { tone: 'danger', label: 'Empty' } : { tone: 'neutral', label: 'Not set' }
 			: failing.includes(`${key}_in_target_lang`)
 				? { tone: 'warn', label: `Not in ${langName(it.target_language)}` }
 				: key === 'title' && failing.includes('generic_title') ? { tone: 'warn', label: 'No real title' } : { tone: 'ok', label: 'Good' };
-		return { key, label, value, tmdb, status, needs: wanted && status.tone !== 'ok' };
+		return { key, label, value, tmdb, status, needs: wanted && !kept && status.tone !== 'ok', foreign: failing.includes(`${key}_in_target_lang`), kept };
 	};
 	const title = field('title', 'Title', it.title, target?.title || it.tmdb?.title || '');
 	const summary = field('summary', 'Summary', it.summary, target?.overview ?? '');

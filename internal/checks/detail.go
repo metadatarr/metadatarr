@@ -100,6 +100,7 @@ type ItemDetail struct {
 	PlexLogos []LogoCandidate `json:"plex_logos"`
 	Score     *float64        `json:"score"`
 	Checks    []CheckResult   `json:"checks"`
+	Kept      []Kept          `json:"kept,omitempty"` // texts the user keeps (#285)
 	Seasons   []ListItem      `json:"seasons,omitempty"`
 	// Episodes are a season's episodes; MissingEpisodes those TMDB has and
 	// Plex doesn't (aired, specials excluded): a season's list, a show's count.
@@ -215,6 +216,9 @@ func (e *Engine) Detail(ctx context.Context, ratingKey string) (ItemDetail, erro
 		return ItemDetail{}, err
 	}
 	if d.Checks, err = e.itemChecks(ctx, ratingKey, views); err != nil {
+		return ItemDetail{}, err
+	}
+	if d.Kept, err = e.keptOf(ctx, ratingKey); err != nil {
 		return ItemDetail{}, err
 	}
 	var tmdbImgs []tmdb.Image

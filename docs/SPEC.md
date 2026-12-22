@@ -394,6 +394,19 @@ not known, one region without a title is enough for n/a. The TMDB text offered
 on the item page is that of the library's region, with the original title when
 the work is in the target language.
 
+**Kept texts** (#285, storyboard 24): a title or summary that is not in the
+library language can be a choice. A text failing its "in the library language"
+check gets "Keep this title" / "Keep this summary" (no dialog, with "Undo").
+The check of a kept text is n/a, so it leaves the score, the counts and "Text
+not in French", and the item shows "Kept by you" with "Check it again" (Text and
+Checks tabs). The choice is for that exact text in that language: a new text in
+Plex, or another library language, ends it and the check runs again. It is kept
+in Metadatarr only (`kept_texts`); nothing is written to Plex. Routes:
+`PUT`/`DELETE /api/items/{key}/kept/{title|summary}`, and `POST /api/kept`
+`{"keys": [...]}` (keeps every failing text of those items, answers the rows) or
+`{"rows": [...]}` (undoes them). Keeping is per app: the shared check cases are
+unchanged.
+
 **Image resolution** (#59): a small image looks pixelated on a big screen.
 The scan measures each Plex poster, background and logo (see §9). A
 resolution check fails when the image is smaller than its **minimum size**
@@ -536,9 +549,10 @@ itself, so every count is right for the filters shown.
   each in a bottom sheet, a row shows its states and opens the item page, and
   "Select" turns taps into ticks with the actions at the bottom.
 - **Selection:** tick rows (Shift-click for a range). The buttons count the
-  items that need them: "Get subtitles for N…", "Add N logos…", "Translate N
+  items that need them: "Get subtitles for N…", "Add N logos…", "Fix N
   texts…", "Confirm N matches…"; the rest is under "More" (see "Batch
-  actions" and "Get subtitles").
+  actions" and "Get subtitles"). "What is missing" also lists "Text kept by
+  you" (#285).
 - **Import files…** asks for the show and season, then opens the import (#253).
   **Scan** reads the library shown, or all, from Plex again.
 - The state is in the URL (`?view=&state=&missing=&library=&type=&added=&audio=&link=&logo=&score=&check=&sort=&q=`),
@@ -565,8 +579,18 @@ confirmation; it runs in the background.
   `GET /api/subtitles` lists them in `measuring` until done, and the list
   refreshes every 3 s meanwhile), *No subtitle needed* (#195), *Delete external
   subtitles*. Results are written from Review (#136).
+- **Texts not in the library language** (#285): *Fix N texts* asks where the
+  text may come from: TMDB (free, the library region's text) for those it has,
+  AI (billed, with the estimated cost) for the rest; either can be unticked, and
+  with no AI key only TMDB is offered (`POST /api/bulk/texts` `{"keys"}` counts
+  them). `POST /api/bulk` `{"action": "fix_texts", "keys", "tmdb", "ai"}` makes
+  one row per text (`field`, `source`). The review shows each text editable,
+  with "Keep the old one" (`PUT /api/bulk/items/{key}?field=title` `{"id",
+  "keep": true|false}`, the row is *kept* and can be undone); "Write N texts to
+  Plex" replays `PATCH /api/items/{key}`, the only write. *Keep these texts as
+  they are…* (under More) keeps them all after a dialog.
 - **Many items at once** (`/review/batch`, storyboard 23f; `/bulk` redirects): `POST /api/bulk` `{"action":
-  "match|logo|poster|background|ai_text", "field": "summary|tagline|title"
+  "match|logo|poster|background|ai_text|fix_texts", "field": "summary|tagline|title"
   (ai_text), "keys": [...]}` (1 to 1000) prepares each row in the background,
   one at a time: what will change (before → after, as text or images) or why
   there is nothing to do. `GET /api/bulk` (polled while preparing or applying)

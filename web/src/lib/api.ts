@@ -243,6 +243,7 @@ export type ListItem = {
 	failing: string[];
 	logo?: LogoBucket; // no logo in Plex: what can be found
 	missing_episodes?: number; // seasons in a show's detail: aired TMDB episodes not in Plex
+	kept?: boolean; // a text the user keeps out of the library language (#285)
 };
 
 type TMDBImage = {
@@ -346,6 +347,7 @@ export type ItemDetail = {
 	plex_logos: LogoCandidate[]; // logos Plex's agents offer (items without a logo)
 	score: number | null;
 	checks: CheckResult[];
+	kept?: { field: 'title' | 'summary'; text: string; kept_at: string }[]; // texts the user keeps (#285)
 	seasons?: ListItem[];
 	episodes?: ListItem[]; // a season's
 	missing_episodes?: MissingEpisode[]; // a season's aired TMDB episodes not in Plex
@@ -917,11 +919,13 @@ export type SubtitleBatch = {
 
 // A batch action from a list (#59): prepared in the background, reviewed, then
 // applied (only then written to Plex) on the user's click.
-export type BulkAction = 'match' | 'logo' | 'poster' | 'background' | 'ai_text';
+export type BulkAction = 'match' | 'logo' | 'poster' | 'background' | 'ai_text' | 'fix_texts';
 export type BulkItem = {
 	rating_key: string;
 	title: string;
-	status: 'pending' | 'ready' | 'skipped' | 'applied' | 'failed';
+	status: 'pending' | 'ready' | 'skipped' | 'applied' | 'failed' | 'kept';
+	field?: 'title' | 'summary'; // fix_texts: an item has a row per text
+	source?: 'tmdb' | 'ai'; // fix_texts: where the proposed text comes from
 	reason?: string;
 	before?: string; // text, or an image URL when image
 	after?: string;
@@ -933,7 +937,7 @@ export type BulkItem = {
 export type BulkJob = {
 	id: number;
 	action: BulkAction;
-	field?: 'summary' | 'tagline' | 'title';
+	field?: 'summary' | 'tagline' | 'title'; // ai_text (fix_texts lists its sources here)
 	state: 'preparing' | 'ready' | 'applying' | 'done';
 	cost: number;
 	items: BulkItem[];

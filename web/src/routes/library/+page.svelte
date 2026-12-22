@@ -196,7 +196,7 @@
 	const picked = $derived([...selected].flatMap((k) => byKey.get(k) ?? []));
 	const needy = $derived.by(() => {
 		const n = needsOf(picked);
-		return n.getSubs.length + n.logos.length + n.texts.length + n.matches.length > 0;
+		return n.getSubs.length + n.logos.length + n.texts.count + n.matches.length > 0;
 	});
 	function select(keys: string[], on: boolean) {
 		const next = new Set(selected);
@@ -312,7 +312,7 @@
 		onsave={() => { sheet = null; naming = true; }} ondelete={deleteView} onhelp={() => (help = true)} />
 {/snippet}
 {#snippet theActions()}
-	<LibraryActions entries={picked} view={view.id} {phone} onnotice={notify} onmeasuring={(keys) => { catalog.measuring = keys; stopPicking(); }} onchanged={() => { stopPicking(); load(); }} />
+	<LibraryActions entries={picked} view={view.id} lang={inLang} {phone} onnotice={notify} onmeasuring={(keys) => { catalog.measuring = keys; stopPicking(); }} onchanged={() => { stopPicking(); load(); }} />
 {/snippet}
 
 {#snippet pickHeader()}
