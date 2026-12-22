@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { Cue } from '#lib/api.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import { lateText, plain, stamp, type Editor } from '#lib/editor.svelte.ts';
@@ -6,10 +7,13 @@
 
 	// The film in time (#123, storyboard 22u): the whole of it on a bar, green where
 	// the subtitle is on time, then both subtitles for the stretch in view. A block
-	// is dragged to move its line, by an edge to make it shorter or longer.
-	let { ed, film, refLabel, label }: {
+	// is dragged to move its line, by an edge to make it shorter or longer. A click
+	// moves the video there (#292).
+	let { ed, film, onseek, onselect, refLabel, label }: {
 		ed: Editor;
 		film: number | null; // where the video is, ms
+		onseek: (ms: number) => void;
+		onselect: (i: number) => void;
 		refLabel: string;
 		label: string;
 	} = $props();
@@ -27,13 +31,23 @@
 	const onBar = (t: number) => (t / total) * full;
 	const inView = (c: Cue) => c.end >= start && c.start <= start + shown;
 
-	// The selected line, or what the video plays, stays in view.
+	// A line that gets selected, and what the video plays, come into view. The view
+	// then moves freely.
+	const seen = (t: number) => t >= start && t <= start + shown;
 	$effect(() => {
 		const c = ed.selected === null ? undefined : ed.cues[ed.selected];
-		if (c && !drag && (c.start < start || c.end > start + shown)) view0 = c.start - shown / 3;
+		untrack(() => {
+			if (c && !drag && !(seen(c.start) && seen(c.end))) view0 = c.start - shown / 3;
+		});
 	});
+	let last = 0;
 	$effect(() => {
-		if (film !== null && film > start + shown && film < start + 1.2 * shown) view0 = film - shown / 10;
+		const now = film;
+		if (now === null) return;
+		untrack(() => {
+			if (!seen(now) && (seen(last) || Math.abs(now - last) > 1000)) view0 = now - shown / 10;
+			last = now;
+		});
 	});
 
 	function zoom(factor: number, around = start + shown / 2) {
@@ -48,15 +62,19 @@
 		if (across) view0 = start + ((e.deltaX || e.deltaY) / 500) * shown;
 		else zoom(e.deltaY > 0 ? 1.25 : 0.8, start + ((e.offsetX - MARGIN) / width) * shown);
 	}
-	// On the bar: a click or a drag goes there. Between the blocks: a drag moves along.
+	// On the bar: a click or a drag goes there, and the video follows at the end.
+	// Between the blocks: a click moves the video, a drag moves along.
 	function goTo(e: PointerEvent) {
 		const box = (e.currentTarget as Element).getBoundingClientRect();
-		view0 = ((e.clientX - box.left) / box.width) * total - shown / 2;
+		const t = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * total;
+		view0 = t - shown / 2;
+		return t;
 	}
-	let pan: { x: number; view0: number } | null = null;
+	const STILL = 4; // px: a finger that moves less only taps
+	let pan: { x: number; view0: number; moved?: boolean } | null = null;
 
 	// ---- Dragging a line
-	type Drag = { i: number; part: 'all' | 'start' | 'end'; x: number; by: number };
+	type Drag = { i: number; part: 'all' | 'start' | 'end'; x: number; by: number; moved?: boolean };
 	let drag = $state<Drag | null>(null);
 	function grab(e: PointerEvent, i: number) {
 		if (e.button) return;
@@ -74,21 +92,32 @@
 		return drag.part === 'start' ? { start: Math.min(c.start + by, c.end - 100), end: c.end } : { start: c.start, end: Math.max(c.end + drag.by, c.start + 100) };
 	}
 	function onpointermove(e: PointerEvent) {
+		const from = drag ?? pan;
+		if (!from || (!from.moved && Math.abs(e.clientX - from.x) < STILL)) return;
+		from.moved = true;
 		if (drag) drag.by = Math.round((((e.clientX - drag.x) / width) * shown) / 10) * 10;
 		else if (pan) view0 = Math.max(0, Math.min(total - shown, pan.view0 - ((e.clientX - pan.x) / width) * shown));
 	}
-	function onpointerup() {
-		if (drag) {
+	function onpointerup(e: PointerEvent) {
+		if (drag && !drag.moved) {
+			const { i } = drag;
+			drag = null;
+			onselect(i);
+		} else if (drag) {
 			const { i, by } = drag;
 			const times = moved(ed.cues[i], i);
 			drag = null;
 			ed.selected = i;
 			if (by) ed.change(i, times);
+		} else if (pan && !pan.moved) {
+			const box = (e.currentTarget as Element).getBoundingClientRect();
+			const at = e.clientX - box.left - MARGIN;
+			if (at >= 0) onseek(start + (at / width) * shown);
 		}
 		pan = null;
 	}
 	function onkeydown(e: KeyboardEvent, i: number) {
-		if (e.key === 'Enter' || e.key === ' ') ed.selected = i;
+		if (e.key === 'Enter' || e.key === ' ') onselect(i);
 		else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
 			ed.selected = i;
 			ed.shift(i, i, (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1000 : 100));
@@ -122,7 +151,7 @@
 		<button type="button" class="btn" aria-pressed={shown === total} onclick={() => (span = shown === total ? NEAR : total)}>{shown === total ? 'Close up' : 'Whole film'}</button>
 	</div>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<svg width={full} height="38" class="block cursor-pointer touch-none" role="img" aria-label="The whole film: {ed.say.what} {ed.say.more}" onpointerdown={(e) => { (e.currentTarget as Element).setPointerCapture(e.pointerId); goTo(e); }} onpointermove={(e) => e.buttons && goTo(e)}>
+	<svg width={full} height="38" class="block cursor-pointer touch-none" role="img" aria-label="The whole film: {ed.say.what} {ed.say.more}" onpointerdown={(e) => { (e.currentTarget as Element).setPointerCapture(e.pointerId); goTo(e); }} onpointermove={(e) => e.buttons && goTo(e)} onpointerup={(e) => onseek(goTo(e))}>
 		<rect y="6" width={full} height="10" rx="5" class={ed.reference.length ? 'fill-grass/55' : 'fill-subtle'} />
 		{#each ed.slips as s (s.from)}<rect x={onBar(s.start)} y="6" width={Math.max(3, onBar(s.end) - onBar(s.start))} height="10" class="fill-sun"><title>{lateText(s.ms)}, {clock(s.start)} to {clock(s.end)}</title></rect>{/each}
 		<rect x={Math.max(1, onBar(start))} y="2" width={Math.max(14, onBar(shown) - 2)} height="18" rx="4" class="fill-none stroke-ink" stroke-width="2" />
