@@ -51,14 +51,11 @@
 	--color-wait-soft: #e8defb;
 	--color-neutral: #434a54;
 	--color-neutral-soft: #e4e7ec;
-	/* Fills of bars and graphs, with on-fill as their text. */
-	--color-on-fill: #1a1300;
+	/* Fills of bars and dots: work, good, bad, running. */
 	--color-sun: #f0935f;
 	--color-grass: #4bb877;
 	--color-cherry: #ec7a70;
 	--color-sky: #6aa9ee;
-	--shadow-sticker: none;
-	--shadow-sticker-sm: none;
 }
 
 :root[data-theme='dark'] {
@@ -91,7 +88,7 @@
 	--color-sky: #9ecbff;
 }
 
-/* The parts of the rebuilt screens. A screen has one btn-main. */
+/* The parts of the screens. A screen has one btn-main. */
 @utility btn {
 	display: inline-flex;
 	align-items: center;
@@ -154,98 +151,6 @@
 		min-height: 44px;
 		font-size: 16px; /* a phone zooms in on smaller fields */
 	}
-}
-
-/* The *-sticker utilities keep their names until the screens that use them are
-   rebuilt (#257, step 9 removes them). */
-@utility card-sticker {
-	background: var(--color-card);
-	border: 1px solid var(--color-line);
-	border-radius: 10px;
-}
-
-@utility btn-sticker {
-	font-weight: 600;
-	color: var(--color-on-accent);
-	background: var(--color-accent);
-	border: 1px solid transparent;
-	border-radius: 8px;
-	cursor: pointer;
-	&:hover:not(:disabled) {
-		filter: brightness(1.08);
-	}
-	&:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
-}
-
-@utility badge-sticker {
-	border-radius: 4px;
-	color: var(--color-neutral);
-	background: var(--color-neutral-soft);
-	font-weight: 600;
-}
-
-@utility tab-sticker {
-	border: 1px solid var(--color-line);
-	border-radius: 8px;
-	background: var(--color-card);
-	color: var(--color-ink);
-	&[aria-selected='true'],
-	&[aria-pressed='true'] {
-		background: var(--color-select);
-		font-weight: 600;
-	}
-}
-
-@utility input-sticker {
-	border: 1px solid var(--color-line);
-	border-radius: 8px;
-	background: var(--color-field);
-	color: var(--color-ink);
-	&::placeholder {
-		color: var(--color-muted);
-	}
-}
-
-/* Unlayered, so that these win over the bg-* and text-* utilities beside them:
-   a secondary button has a border, a status is colored text on a soft background. */
-.btn-sticker.bg-card,
-.btn-sticker.bg-paper,
-.btn-sticker.text-xs {
-	color: var(--color-ink);
-	background: var(--color-card);
-	border-color: var(--color-line);
-}
-.btn-sticker.bg-cherry,
-.btn-sticker.bg-danger {
-	color: var(--color-danger);
-	background: var(--color-danger-soft);
-}
-.badge-sticker:is(.bg-paper, .bg-card) {
-	color: var(--color-neutral);
-	background: var(--color-neutral-soft);
-}
-:is(.badge-sticker, .card-sticker).bg-grass {
-	color: var(--color-ok);
-	background: var(--color-ok-soft);
-}
-:is(.badge-sticker, .card-sticker).bg-sun {
-	color: var(--color-warn);
-	background: var(--color-warn-soft);
-}
-:is(.badge-sticker, .card-sticker).bg-cherry {
-	color: var(--color-danger);
-	background: var(--color-danger-soft);
-}
-:is(.badge-sticker, .card-sticker).bg-sky {
-	color: var(--color-run);
-	background: var(--color-run-soft);
-}
-:is(.badge-sticker, .card-sticker).bg-wait {
-	color: var(--color-wait);
-	background: var(--color-wait-soft);
 }
 
 @layer base {

@@ -124,7 +124,7 @@ func TestSubtitleBatch(t *testing.T) {
 		Others  []otherJob `json:"others"`
 		Running int        `json:"running"`
 	}
-	e.do(http.MethodGet, "/api/jobs?state=running", "").decode(t, &jobs)
+	e.do(http.MethodGet, "/api/jobs", "").decode(t, &jobs)
 	if len(jobs.Others) != 1 || jobs.Others[0].Kind != "find_subtitles" || jobs.Others[0].Until != "2099-01-01T06:30:00Z" || jobs.Running != 1 {
 		t.Errorf("jobs = %+v", jobs)
 	}
@@ -211,7 +211,7 @@ func TestSubtitleBatch(t *testing.T) {
 		t.Fatalf("the prepare phase wrote to Plex: %v", w)
 	}
 
-	// Apply: the studio's save route, on the user's click.
+	// Apply: the page's save route, on the user's click.
 	it := batchItem(t, b, "105")
 	if r := e.do(http.MethodPost, "/api/items/105/subtitles/drafts/"+it.DraftID+"/save", `{}`); r.Code != http.StatusOK {
 		t.Fatalf("apply = %d %s", r.Code, r.Body)
@@ -445,7 +445,7 @@ func TestSubtitleBatchReleaseNamesAndPlexFallback(t *testing.T) {
 		t.Errorf("results of an item not in the job = %d", r.Code)
 	}
 
-	// The studio's list keeps them, last, saying what their name says.
+	// The page's list keeps them, last, saying what their name says.
 	var c struct {
 		Candidates []subtitles.Candidate `json:"candidates"`
 		Errors     map[string]string     `json:"errors"`

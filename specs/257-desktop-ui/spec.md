@@ -1,6 +1,6 @@
 # Feature Specification: Desktop-style redesign, one library list and guided screens
 
-**Issue**: #257 | **Created**: 2026-12-21 | **Status**: Approved (storyboard pages 22 and 23, boards 22a–22x and 23a–23j, maintainer's word "Approve, start building", 2026-12-21)
+**Issue**: #257 | **Created**: 2026-12-21 | **Status**: Implemented, steps 1 to 9 (approved: storyboard pages 22 and 23, boards 22a–22x and 23a–23j, maintainer's word "Approve, start building", 2026-12-21)
 
 ## Why
 

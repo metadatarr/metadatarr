@@ -54,7 +54,7 @@ export function textFields(it: ItemDetail): TextField[] {
 // ---- Images
 
 export type ImageKind = ArtKind | 'square';
-export type ItemImage = {
+type ItemImage = {
 	kind: ImageKind;
 	label: string;
 	ratio: string; // the aspect-* class

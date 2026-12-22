@@ -80,7 +80,7 @@ func TestBulkActions(t *testing.T) {
 	var jobs struct {
 		Others []otherJob `json:"others"`
 	}
-	e.do(http.MethodGet, "/api/jobs?state=ready", "").decode(t, &jobs)
+	e.do(http.MethodGet, "/api/jobs", "").decode(t, &jobs)
 	if len(jobs.Others) != 1 || jobs.Others[0].Kind != "bulk" || jobs.Others[0].Step != "1 change to check" || jobs.Others[0].Href != "/review/batch" {
 		t.Errorf("jobs others = %+v", jobs.Others)
 	}

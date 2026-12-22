@@ -44,34 +44,11 @@
 	}
 </script>
 
-<div class="mx-auto mt-16 max-w-md card-sticker p-8 text-center">
+<div class="panel mx-auto mt-16 max-w-md p-8 text-center">
 	<Icon name="brand" size={44} class="mx-auto mb-3 text-link" />
-	<h1 class="text-2xl font-bold">Welcome to Metadatarr</h1>
-	<p class="mt-3 text-sm text-muted">
-		{#if setupRequired}
-			Sign in with the Plex account that owns your server to get started.
-		{:else}
-			Sign in with the Plex account that administers this Metadatarr.
-		{/if}
-	</p>
-
-	<button
-		class="mt-6 w-full btn-sticker px-4 py-2.5"
-		onclick={signIn}
-		disabled={busy}
-	>
-		{busy ? 'Waiting for Plex…' : 'Sign in with Plex'}
-	</button>
-
-	{#if fallbackUrl}
-		<p class="mt-4 text-sm text-ink">
-			Your browser blocked the popup.
-			<a class="text-link underline" href={fallbackUrl} target="_blank" rel="noopener">
-				Open the Plex sign-in page
-			</a>, then come back here.
-		</p>
-	{/if}
-	{#if error}
-		<p class="mt-4 text-sm text-danger">{error}</p>
-	{/if}
+	<h1 class="text-3xl">Welcome to Metadatarr</h1>
+	<p class="mt-3 text-muted">{setupRequired ? 'Sign in with the Plex account that owns your server to get started.' : 'Sign in with the Plex account that manages this Metadatarr.'}</p>
+	<button type="button" class="btn btn-main mt-6 min-h-11 w-full" onclick={signIn} disabled={busy}>{busy ? 'Waiting for Plex…' : 'Sign in with Plex'}</button>
+	{#if fallbackUrl}<p class="mt-4">Your browser blocked the window. <a class="text-link underline underline-offset-2" href={fallbackUrl} target="_blank" rel="noopener">Open the Plex sign-in page</a>, then come back here.</p>{/if}
+	{#if error}<p class="mt-4 text-danger" role="alert">{error}</p>{/if}
 </div>

@@ -137,7 +137,7 @@ func TestSubtitlePlexSyncWithoutReference(t *testing.T) {
 	}
 }
 
-// The studio's chips: each external French track scored against the
+// The page's chips: each external French track scored against the
 // reference; an external track can be deleted from Plex, never an image or
 // embedded one.
 func TestSubtitleScoresAndDeleteStream(t *testing.T) {

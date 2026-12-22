@@ -14,7 +14,7 @@ import (
 // ErrDraftNotFound is returned for an unknown draft (or one of another item).
 var ErrDraftNotFound = errors.New("subtitle draft not found")
 
-// Draft is a subtitle being aligned and edited in the studio.
+// Draft is a subtitle being aligned and edited in the page.
 type Draft struct {
 	ID           string `json:"id"`
 	RatingKey    string `json:"rating_key"`

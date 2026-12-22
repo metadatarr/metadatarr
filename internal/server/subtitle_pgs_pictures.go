@@ -13,7 +13,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
-// A PGS reference's caption pictures (#170): the studio's Reference column
+// A PGS reference's caption pictures (#170): the page's Reference column
 // and the clip player show the caption as the film draws it, cut out of the
 // file on demand (free, no AI, read-only for Plex). Only the stretch asked
 // for is read, through the file's index; the pictures stay in memory.

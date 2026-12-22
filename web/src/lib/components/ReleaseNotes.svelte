@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, type Release, type ReleaseNotes, type VersionInfo } from '#lib/api.ts';
+	import Dialog from '#lib/components/Dialog.svelte';
+	import StatusChip from '#lib/components/StatusChip.svelte';
+	import type { Tone } from '#lib/library.ts';
 	import { frame } from '#lib/frame.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
-	import GitHubMark from '#lib/components/GitHubMark.svelte';
 
-	// The "What's new" modal. It opens by itself the first time a signed-in user
+	// The "What's new" dialog. It opens by itself the first time a signed-in user
 	// opens a version newer than the last one this browser saw; the version in the
 	// side menu and in Settings reopens it (frame.openNotes).
 
@@ -17,7 +19,7 @@
 	let since = $state<string | null>(null);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
-	let dialog = $state<HTMLDialogElement>();
+	let open = $state(false);
 
 	const isRelease = $derived(!!version && /^\d+\.\d+\.\d+/.test(version));
 	const releaseUrl = $derived(isRelease ? `${REPO}/releases/tag/v${version}` : REPO);
@@ -66,7 +68,7 @@
 				releases = rs;
 				since = seen;
 				error = null;
-				dialog?.showModal();
+				open = true;
 			} catch {
 				// Notes are a nicety: try again on the next load.
 			}
@@ -78,7 +80,7 @@
 		since = null;
 		error = null;
 		loading = true;
-		dialog?.showModal();
+		open = true;
 		try {
 			releases = await fetchNotes(null);
 		} catch (e) {
@@ -92,68 +94,38 @@
 		frame.openNotes = isRelease && ready ? openAll : null;
 	});
 
-	const sectionColor = (title: string) => {
+	// The kinds of change, in a release's own words, with a status color where it says something.
+	const toneOf = (title: string): Tone => {
 		const t = title.toLowerCase();
-		if (t.includes('breaking')) return 'bg-sun';
-		if (t.includes('feature')) return 'bg-grass';
-		if (t.includes('fix')) return 'bg-cherry';
-		if (t.includes('perf')) return 'bg-sky';
-		return 'bg-card text-ink';
+		return t.includes('breaking') ? 'warn' : t.includes('feature') ? 'ok' : 'neutral';
 	};
 	const linkLabel = (l: { label: string; kind: string }) => (l.kind === 'commit' ? l.label.slice(0, 7) : l.label);
 	const linkTitle = { pr: 'Pull request', issue: 'Closes issue', commit: 'Commit' } as Record<string, string>;
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<dialog bind:this={dialog} aria-labelledby="release-notes-title" onclose={markSeen}
-	onclick={(e) => e.target === dialog && dialog?.close()}
-	class="m-auto max-h-[min(48rem,calc(100vh-2rem))] w-[min(44rem,calc(100vw-2rem))] card-sticker bg-paper p-0 text-ink whitespace-normal backdrop:bg-night/60">
-	<div class="sticky top-0 flex flex-wrap items-center gap-3 border-b border-line bg-card px-4 py-3 text-ink">
-		<h2 id="release-notes-title" class="text-xl font-semibold">What's new</h2>
-		<a href={releaseUrl} target="_blank" rel="noopener" title="Release v{version} on GitHub"
-			class="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-0.5 text-sm font-semibold text-ink hover:underline">
-			<GitHubMark />
-			v{version}
-		</a>
-		<button class="ml-auto btn-sticker bg-card px-2.5 py-0.5 text-ink" aria-label="Close" onclick={() => dialog?.close()}>✕</button>
-	</div>
-	<div class="p-4">
-		{#if since}
-			<p class="mb-3 text-sm text-muted">Changes since v{since}.</p>
-		{/if}
-		{#if loading}
-			<p class="text-muted">Loading…</p>
-		{:else if error}
-			<p class="text-danger" role="alert">{error}</p>
-		{:else if releases.length === 0}
-			<p class="text-muted">No release notes in this build. <a href="{REPO}/releases" target="_blank" rel="noopener" class="text-link hover:underline">See them on GitHub ↗</a></p>
-		{/if}
+{#if open}
+	<Dialog title="What's new" width="md:w-[44rem]" onclose={() => { open = false; markSeen(); }}>
+		{#snippet extra()}<a href={releaseUrl} target="_blank" rel="noopener" class="text-sm text-link underline underline-offset-2">Version {version} on GitHub ↗</a>{/snippet}
+		{#if since}<p class="mb-3 text-muted">Since version {since}.</p>{/if}
+		{#if loading}<p class="text-muted">Loading…</p>
+		{:else if error}<p class="text-danger" role="alert">{error}</p>
+		{:else if !releases.length}<p class="text-muted">This build has no release notes. <a href="{REPO}/releases" target="_blank" rel="noopener" class="text-link underline underline-offset-2">See them on GitHub ↗</a></p>{/if}
 		<div class="space-y-5">
 			{#each releases as r (r.version)}
 				<section>
-					<h3 class="flex flex-wrap items-baseline gap-x-2 text-lg">
-						<a href={r.url || `${REPO}/releases/tag/v${r.version}`} target="_blank" rel="noopener" class="hover:underline">v{r.version}</a>
-						{#if r.date}<span class="text-sm font-normal text-muted">{r.date}</span>{/if}
-						{#if r.version === version}<span class="badge-sticker bg-sun px-2 text-xs">current</span>{/if}
-					</h3>
+					<h3 class="flex flex-wrap items-baseline gap-x-2 text-lg"><a href={r.url || `${REPO}/releases/tag/v${r.version}`} target="_blank" rel="noopener" class="hover:underline">{r.version}</a>
+						{#if r.date}<span class="text-sm font-normal text-muted">{r.date}</span>{/if}{#if r.version === version}<span class="text-sm font-normal text-muted">the one you run</span>{/if}</h3>
 					{#each r.sections as s (s.title)}
-						<h4 class="mt-2 mb-1"><span class="badge-sticker px-2 py-0.5 text-xs {sectionColor(s.title)}">{s.title}</span></h4>
-						<ul class="ml-1 space-y-1.5 text-sm">
+						<h4 class="mt-2 mb-1"><StatusChip tone={toneOf(s.title)} label={s.title} /></h4>
+						<ul class="ml-4 list-disc space-y-1">
 							{#each s.changes as c, i (i)}
-								<li class="flex flex-wrap items-baseline gap-x-1.5">
-									<span aria-hidden="true">•</span>
-									{#if c.scope}<span class="font-semibold">{c.scope}:</span>{/if}
-									<span>{c.text}</span>
-									{#each c.links ?? [] as l (l.url)}
-										<a href={l.url} target="_blank" rel="noopener" title={linkTitle[l.kind]}
-											class="rounded-md border border-line px-1 font-mono text-xs text-link hover:underline">{linkLabel(l)}</a>
-									{/each}
-								</li>
+								<li>{#if c.scope}<b class="font-semibold">{c.scope}:</b>{/if} {c.text}
+									{#each c.links ?? [] as l (l.url)}<a href={l.url} target="_blank" rel="noopener" title={linkTitle[l.kind]} class="ml-1.5 font-mono text-xs text-link hover:underline">{linkLabel(l)}</a>{/each}</li>
 							{/each}
 						</ul>
 					{/each}
 				</section>
 			{/each}
 		</div>
-	</div>
-</dialog>
+	</Dialog>
+{/if}

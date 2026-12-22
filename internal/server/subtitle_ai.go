@@ -19,7 +19,7 @@ import (
 	"github.com/metadatarr/metadatarr/internal/subtitles"
 )
 
-// AI in the subtitle studio (#20): a reference track translated into the
+// AI for an item's subtitles (#20): a reference track translated into the
 // target language (an estimate first, then the translation on a click), and
 // a match check of a draft. Both only call the AI endpoint, on a click.
 
@@ -27,7 +27,7 @@ import (
 // labelled "(AI)" in the name it is saved to Plex with.
 const aiSourcePrefix = "AI translation"
 
-// aiStudio opens the studio for an AI route: 409 when AI assist is off.
+// aiStudio reads the item for an AI route: 409 when AI assist is off.
 func (s *Server) aiStudio(w http.ResponseWriter, r *http.Request) (*studio, bool) {
 	if s.ai == nil {
 		writeError(w, http.StatusConflict, "AI assist is not available")
@@ -389,7 +389,7 @@ func jobTitle(d checks.ItemDetail) string {
 	return d.Title
 }
 
-// jobDraft makes the studio draft of a finished translation job: its texts
+// jobDraft makes the draft of a finished translation job: its texts
 // on the reference's timing, lyrics kept as they are (ai.Service.OnJobReady).
 func (s *Server) jobDraft(ctx context.Context, j ai.Job) (string, string, error) {
 	var p jobPayload

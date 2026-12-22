@@ -14,7 +14,7 @@ const (
 	SourceOpenSubtitles = "opensubtitles"
 )
 
-// Candidate is a subtitle the studio can try: from Plex's own search or
+// Candidate is a subtitle the page can try: from Plex's own search or
 // OpenSubtitles.com.
 type Candidate struct {
 	Source string `json:"source"`

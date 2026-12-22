@@ -520,13 +520,13 @@ func TestJobOutcome(t *testing.T) {
 		e.do(http.MethodGet, fmt.Sprintf("/api/jobs/%d", id), "").decode(t, &got)
 		return got.Job
 	}
-	list := func(state string) map[int64]string {
+	list := func() map[int64]string {
 		var got struct {
 			Jobs []view `json:"jobs"`
 		}
-		r := e.do(http.MethodGet, "/api/jobs?state="+state, "")
+		r := e.do(http.MethodGet, "/api/jobs", "")
 		if r.Code != http.StatusOK {
-			t.Fatalf("jobs?state=%s = %d %s", state, r.Code, r.Body)
+			t.Fatalf("jobs = %d %s", r.Code, r.Body)
 		}
 		r.decode(t, &got)
 		out := map[int64]string{}
@@ -549,11 +549,8 @@ func TestJobOutcome(t *testing.T) {
 	if last := v.Log[len(v.Log)-1].Msg; !strings.HasPrefix(last, "written to Plex: AI checks ") {
 		t.Errorf("last log line = %q", last)
 	}
-	if got := list("uploaded"); got[auto.ID] != "uploaded" || len(got) != 1 {
-		t.Errorf("uploaded filter = %v", got)
-	}
-	if got := list("in_review"); got[manual.ID] != "in_review" || len(got) != 1 {
-		t.Errorf("in_review filter = %v", got)
+	if got := list(); got[auto.ID] != "uploaded" || got[manual.ID] != "in_review" || len(got) != 2 {
+		t.Errorf("the list = %v", got)
 	}
 
 	// Held back: the AI check finds only a partial match, which caps the
@@ -595,9 +592,6 @@ func TestJobOutcome(t *testing.T) {
 	e.do(http.MethodDelete, "/api/items/101/subtitles/drafts/"+other.DraftID, "")
 	if v := detail(other.ID); v.Outcome != "discarded" {
 		t.Errorf("rejected: %+v", v)
-	}
-	if r := e.do(http.MethodGet, "/api/jobs?state=done", ""); r.Code != http.StatusBadRequest {
-		t.Errorf("unknown state = %d", r.Code)
 	}
 }
 

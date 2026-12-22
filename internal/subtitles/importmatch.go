@@ -210,9 +210,7 @@ func SuggestNumbering(infos []NameInfo, targets []Ep, season bool) string {
 	return NumberEpisode
 }
 
-// NaturalLess compares names with the numbers inside them as numbers.
-func NaturalLess(a, b string) bool { return naturalCompare(a, b) < 0 }
-
+// naturalCompare compares names with the numbers inside them as numbers.
 func naturalCompare(a, b string) int {
 	ra, rb := []rune(strings.ToLower(a)), []rune(strings.ToLower(b))
 	i, j := 0, 0

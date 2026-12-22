@@ -3,8 +3,8 @@ import { usd, type AIJob, type AIJobList, type OtherJob, type TranslatePlan } fr
 import { listLine } from '#lib/calls.ts';
 import type { Tone } from '#lib/library.ts';
 
-export type JobKind = 'translate' | 'audio' | 'find_subtitles' | 'ai_check' | 'bulk' | 'import_subtitles' | 'lab';
-export type JobState = 'running' | 'waiting' | 'done' | 'failed';
+type JobKind = 'translate' | 'audio' | 'find_subtitles' | 'ai_check' | 'bulk' | 'import_subtitles' | 'lab';
+type JobState = 'running' | 'waiting' | 'done' | 'failed';
 export type JobRow = {
 	key: string;
 	kind: JobKind;

@@ -22,7 +22,7 @@ import (
 // requests of every batch job by model into one OpenRouter batch, polls it
 // and stores the answers as they come. Everything lives in SQLite, so a
 // restart picks up where it stopped. Nothing here writes to Plex: a finished
-// job hands its texts to OnJobReady (the studio makes a draft of them).
+// job hands its texts to OnJobReady (the page makes a draft of them).
 
 // Job modes and states.
 const (
@@ -475,7 +475,7 @@ func scanJob(sc interface{ Scan(...any) error }, extra ...any) (Job, error) {
 	return j, err
 }
 
-// Jobs lists the jobs, newest first (state "" = all, "active" = running).
+// Jobs lists the jobs, newest first (state "" = all).
 func (s *Service) Jobs(ctx context.Context, state string, limit int) ([]Job, error) {
 	q := `SELECT ` + jobColumns + ` FROM ai_jobs`
 	var args []any
@@ -864,14 +864,8 @@ func (s *Service) latest(ctx context.Context, j Job) ([]JobRequest, error) {
 	return s.requests(ctx, `r.id IN (SELECT MAX(id) FROM ai_job_requests WHERE job_id = ? AND step = ? GROUP BY chunk)`, j.ID, j.Step)
 }
 
-// StartJobs runs the job worker until ctx ends: it works whenever a job is
-// created and every PollInterval (OpenRouter batches are polled, not called back).
-func (s *Service) StartJobs(ctx context.Context) {
-	go s.RunJobs(ctx)
-}
-
-// RunJobs is StartJobs' worker, run in the caller's goroutine so it can wait
-// for it: it returns once ctx ends and the tick in flight has stopped (the
+// RunJobs is the job worker: it works whenever a job is created and every
+// PollInterval (OpenRouter batches are polled, not called back). It returns once ctx ends and the tick in flight has stopped (the
 // requests it left are pending in the database and resume at the next start).
 // Only the first call runs; later ones return at once.
 func (s *Service) RunJobs(ctx context.Context) {

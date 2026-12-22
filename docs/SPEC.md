@@ -27,7 +27,7 @@ tell me which ones have a logo available on TMDB, ideally in my language."*
 | Write fixes back to Plex, one item at a time (artwork, text) | ✅ (#11) | |
 | AI drafts of missing text through OpenRouter (optional) | ✅ (#67) | |
 | AI logos: upscaled, translated, or from the poster (optional) | ✅ (#67) | posters, backgrounds |
-| Subtitle studio: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes, #20 AI translation and match check, #40 translation in steps as jobs, OpenRouter Batch API, #42 translation lab) | |
+| Subtitles of an item: align, edit and upload a target-language subtitle (movies, episodes) | ✅ (#105 user file, #108 Plex search and OpenSubtitles.com, #110 embedded MKV/MP4 text tracks, #114 Plex voice-activity sync, #21 episodes, #20 AI translation and match check, #40 translation in steps as jobs, OpenRouter Batch API, #42 translation lab) | |
 | Batch actions from the lists (e.g. every fixable missing logo), after a review | ✅ (#59) | |
 | Music / photo libraries | ❌ | not planned (TMDB doesn't cover them) |
 
@@ -36,7 +36,7 @@ the background sync measure never write. The writes (all listed under
 "Editing in Plex" in §8):
 
 - one item at a time: artwork, text, TMDB link, a subtitle saved from the
-  subtitle studio, a Plex search result tried there ("Use this one"), an
+  subtitle editor or Review, a Plex search result tried there ("Use this one"), an
   external subtitle deleted after a confirmation;
 - batch actions from the lists (#59), after the page's "Write N … to Plex" button,
   and the batch delete of external subtitles (#115), after its red button;
@@ -50,7 +50,7 @@ the background sync measure never write. The writes (all listed under
 **Skipping videos by audio** (#145): the setting `subtitle_skip_audio`
 (`METADATARR_SUBTITLE_SKIP_AUDIO`, off by default) skips a video with an audio
 track in its library's language: its row state is `skipped_audio`, outside the
-list's "Needs attention" filter and Find subtitles, and not sync-measured; the
+"Subtitles to fix" view and Find subtitles, and not sync-measured; the
 list shows it under "Ignored" (#195; formerly "Skipped"). Only rows that would need attention
 are skipped: a subtitle in sync or validated, forced-only, work in flight
 and a waiting draft keep their state.
@@ -464,7 +464,7 @@ others, but the UI shows a failure as ⚠ rather than ✗.
   status is unknown or a scan is in progress.
 
 - Every page below the top level has one back button, named (tooltip, screen reader) after the page
-  you came from in this tab (e.g. "← Movies", "← Subtitle studio") and going
+  you came from in this tab (e.g. "← Movies", "← Review") and going
   back with `history.back()`, so that page returns as it was (filters, page,
   scroll). The in-app history of the tab is kept in `sessionStorage`
   (`metadatarr.history`) so it survives a reload. Opened directly (new tab,
@@ -612,7 +612,7 @@ confirmation; it runs in the background.
     size and state (seasons: poster only; episodes: their picture, without
     candidates). On top, the first problem that can be fixed and its fix
     ("Use this logo").
-  - **Subtitles** (films, episodes; see "Subtitle studio"), or **Seasons** /
+  - **Subtitles** (films, episodes; see "Subtitles of an item"), or **Seasons** /
     **Episodes** with their state and the episodes missing from Plex.
     Beside them: whether a subtitle is needed (`ignore`) and the AI preset.
   - **Text:** title, original title, sort title, year, tagline and summary
@@ -664,15 +664,15 @@ confirmation; it runs in the background.
   - `PATCH /api/items/{key}` `{"fields": {"title": "...", "year": "1999"}}`:
     `title`, `original_title`, `sort_title`, `summary`, `tagline`, `year`
     (`PUT /library/metadata/{key}?title.value=...`).
-  - `POST /api/items/{key}/subtitles/drafts/{id}/save` (subtitle studio,
+  - `POST /api/items/{key}/subtitles/drafts/{id}/save` (the editor and Review,
     below): uploads the draft as SRT
     (`POST /library/metadata/{key}/subtitles?title=<title>.<lang>[.forced][.sdh].srt&format=srt`),
     then restores the item's previous subtitle selection
     (`PUT /library/parts/{id}?subtitleStreamID=`) unless the user asked to
-    select the new track. The new stream id is recorded on the draft (the studio
-    then selects its chip).
+    select the new track. The new stream id is recorded on the draft (the page
+    then selects it).
   - `POST /api/items/{key}/subtitles/drafts` with `candidate=plex:<key>`
-    (subtitle studio, "Use this one"): makes Plex download one of its own
+    ("Use this one"): makes Plex download one of its own
     search results (`PUT /library/metadata/{key}/subtitles?key=`), waits up
     to 30 s for the new stream, then restores the previous subtitle
     selection. Plex marks such a download `transient`: with the server pref
@@ -683,8 +683,8 @@ confirmation; it runs in the background.
     Plex drops its copy. The raw track's stream id (that upload, or the
     download on a server that persists it) is recorded on the draft
     (`raw_stream_id`); it stays in Plex until the user deletes it (below).
-  - `DELETE /api/items/{key}/subtitles/streams/{id}` (subtitle studio, 🗑 on
-    an external subtitle chip, after a confirmation, #37): deletes one of the
+  - `DELETE /api/items/{key}/subtitles/streams/{id}` ("Delete…" on
+    an external subtitle, after a confirmation, #37): deletes one of the
     item's **external** subtitle tracks (`DELETE /library/streams/{id}`);
     embedded and image tracks are part of the media file and are refused
     (`400`). The sync check is measured again afterwards. A subtitle Plex
@@ -709,7 +709,7 @@ confirmation; it runs in the background.
   `key`). The item detail lists them as `plex_logos` (candidates with
   `source: "plex"`, `id`, `provider`, `lang_unknown: true`, width and height 0).
 
-### Subtitle studio (#105)
+### Subtitles of an item (#105)
 
 The **Subtitles tab of the item page** (`/items/{key}?tab=subtitles&lang={lang}`)
 is the one gateway of a film's or an episode's subtitles (storyboard 22b, 22l);
@@ -787,7 +787,7 @@ the source of an **AI translation** (#20).
   cost, model; migration 0034); each has Undo, and More has "Undo everything AI fixed"
   (`POST …/drafts/{id}/fix/undo`, `{"id": n}`, 0 = all; 409 once the lines
   were edited). A line AI finds right is under
-  *Right as it is*. Find subtitles runs it on each kept file when its plan's "✦ Check and
+  *Right as it is*. Find subtitles runs it on each kept file when its plan's "Check and
   fix doubtful lines with AI" is on (`ai_fix`, default on with AI set up),
   after the AI check; the AI checks score is counted on the fixed file. Write to Plex (the
   save route, selected) when the sync is at the threshold, else "Fix
@@ -830,7 +830,7 @@ the source of an **AI translation** (#20).
   measured* until "Measure the sync again" (which may read the whole file, §7).
   Each measure reads the subtitle and its reference from Plex and stores the
   score as is, the score after auto-alignment and the fit (`subtitle_sync`, one
-  row per item). Saving a subtitle from the studio measures the item's sync
+  row per item). Saving a subtitle from the editor or Review measures the item's sync
   again (#131: the selected external track, else the newest, i.e. the one just
   saved; the check is dropped if Plex can't serve it yet); a check that found no
   subtitle is ignored once a scan sees one.
@@ -879,7 +879,7 @@ the source of an **AI translation** (#20).
   MPEG-TS in Go, sends 5-minute pieces with a one-segment overlap to a speech-to-text
   model on OpenRouter, `POST /api/v1/audio/transcriptions`, default
   `openai/whisper-large-v3`, word timestamps; nothing is kept at the provider) and
-  **✦ Correct** (names pass from the title, overview, TMDB cast and the season bible;
+  **Correct** (names pass from the title, overview, TMDB cast and the season bible;
   a reasoning pass only on doubtful lines, or on every line with the preset's scope
   "all"; lines the speech made up are dropped). Speech checks flag a line that has a
   high no-speech probability, a low log-probability, a high compression ratio,
@@ -1026,20 +1026,20 @@ the source of an **AI translation** (#20).
     estimate and the translation: when at least half the cues grow into the
     next one (within 1 s, same lines with more words on the last), each run
     becomes one cue with the new line, from its first word to the end of that
-    screen, without the line that scrolled up. The studio says so ("7,754 cues
+    screen, without the line that scrolled up. The page says so ("7,754 cues
     merged into 1,437 whole lines"); the draft keeps the original track as
     its reference.
   - **Song lyrics are not translated**: a line with ♪ or ♫, or one that goes
     on with a lyric wrapped over several cues (the line before has words after
     its last note, within 2 s), is kept as it is in the draft and never sent to
-    the model; the estimate counts only the other lines and the studio says
+    the model; the estimate counts only the other lines and the plan says
     how many lyric lines are kept.
   - Finished translations are cached per item, reference stream, language
     and set of step models and reasoning (`ai_subtitle_translations`): the
     same translation again is ready at once at no cost (unless `regenerate`).
     The draft's source reads "AI translation (models) of track #N, job #J",
     and its file is saved to Plex as "Title (AI).fr.srt".
-- **AI match check** (#20, "✦ Is it the right episode/film?" since #123, on a draft not
+- **AI match check** (#20, "Is it the right episode/film?" since #123, on a draft not
   made by AI, `POST /api/items/{key}/subtitles/drafts/{id}/match`): up to 40
   cues aligned with a reference cue, spread over the subtitle, are sent as
   pairs; the model lists the pairs that don't say the same thing. Those
@@ -1064,11 +1064,11 @@ the source of an **AI translation** (#20).
     makes Plex download the file onto the item (a Plex write, see "Editing in
     Plex"), Metadatarr reads it back, aligns it and creates a draft. The raw
     download stays in Plex as its own track (uploaded by Metadatarr when Plex's
-    copy is transient, see "Editing in Plex"); the studio says so, and it can
-    be deleted from its chip (#37).
+    copy is transient, see "Editing in Plex"); the plan says so, and it can
+    be deleted there (#37).
   - **OpenSubtitles.com** (optional): `opensubtitles_api_key`, and
     `opensubtitles_username` / `opensubtitles_password` for a login (all
-    secrets; with a login, downloads count on the account and the studio
+    secrets; with a login, downloads count on the account and the page
     shows the daily quota left). One search by **movie hash** (file size +
     64-bit sums of the first and last 64 KB, read through Plex with two
     `Range` requests on the Part key), IMDb and TMDB id and language; the
@@ -1078,7 +1078,7 @@ the source of an **AI translation** (#20).
     one of the daily quota, so it happens only on "Use this one".
   - **Ranking:** hash match, then a result whose name doesn't name another
     episode or film (#88: `name_check` `same|other` and `name_says`, e.g.
-    `S03E05`, on each candidate; the studio still lists them), then release-name similarity to the movie's file
+    `S03E05`, on each candidate; a search by hand still lists them), then release-name similarity to the movie's file
     name (word overlap, in tenths), then frame rate (same as the video stream,
     unknown, different), then downloads (Plex: score).
 - **Translate a selection with AI** (#46, #119): the table has a checkbox per row,
@@ -1115,11 +1115,10 @@ the source of an **AI translation** (#20).
   leaves it for review) reaches
   `subtitle_ai_checks_min` is uploaded like a download with AI checks
   ("Written by AI checks", with that score); the others, and every one with
-  "Send every one to Review instead" (no `auto_write`), wait in Review. The
-  studio's own Translate never writes. Jobs started together are
+  "Send every one to Review instead" (no `auto_write`), wait in Review. A translation without `auto_write` never writes. Jobs started together are
   sent together: the worker groups the pending requests of every batch job
-  by model into one OpenRouter batch per step. Each job ends as a studio
-  draft, applied from the studio as usual, unless written as above.
+  by model into one OpenRouter batch per step. Each job ends as a
+  draft, written from Review as usual, unless written as above.
 - **Find subtitles** (#38, #115, #136, `/jobs/find`): the "Find an
   existing one" way of Get subtitles; it starts `POST /api/subtitles/batch` `{"keys":
   [...], "source": "plex", "mode": …}` (the API still takes `"opensubtitles"`). Rows with no subtitle, *Out of sync* or *Measure
@@ -1159,8 +1158,8 @@ the source of an **AI translation** (#20).
     sends `"source": "plex"` (no OpenSubtitles.com key or
     quota needed, never paused). Plex only hands over a result's file by
     attaching it to the item, so this source **writes to Plex in the
-    background**: per item, up to 3 of Plex's search results (ranked as in the
-    studio) are downloaded by Plex (`PUT …/subtitles?key=`, the selection
+    background**: per item, up to 3 of Plex's search results (ranked as in a
+    search by hand) are downloaded by Plex (`PUT …/subtitles?key=`, the selection
     restored, as "Use this one"). A file whose raw sync score reaches the
     threshold **stays in Plex** (a transient download is uploaded as the
     item's own track first, as "Use this one", #71) and the item ends *kept*
@@ -1171,7 +1170,7 @@ the source of an **AI translation** (#20).
     only its aligned version may become the item's draft, as below. A delete
     Plex refuses ("Allow media deletion" off) skips the item with that reason.
     The item is then refreshed and its sync measured again. A download Plex
-    finishes after the 30 s wait is not deleted (it shows as a track in the studio);
+    finishes after the 30 s wait is not deleted (it shows as a track on the page);
   - **what each row got** (#174, storyboard 13a–13b): a row says what the
     job is doing on it now ("Downloading result 2 of 3", "AI check"), where it
     was searched ("Plex: 9 · OpenSubtitles.com: 49, by words: no id matched"), and
@@ -1201,11 +1200,11 @@ the source of an **AI translation** (#20).
     Plex-search batch then goes on with OpenSubtitles.com for that item when
     it is configured (the skip reason starts with Plex's failure otherwise), and
     so it does when Plex's search answers with no result (#115);
-  - per item: the reference track (as in the studio; a whole-file read of an
+  - per item: the reference track (as on the item's page; a whole-file read of an
     embedded one is waited for, up to 30 min), the OpenSubtitles search,
-    ranked as in the studio, then up to **3** downloads, best first, each
+    ranked as in a search by hand, then up to **3** downloads, best first, each
     aligned and scored, until one reaches `subtitle_sync_threshold`. Only the
-    best is kept, as a studio draft;
+    best is kept, as a draft;
   - each item ends *ready* (draft ≥ threshold), *poor* (best draft below it,
     "best of 3 candidates scores 62 %, below 80 %"), or *skipped* with a
     reason: no readable reference ("can't verify the sync"), no candidate,
@@ -1259,14 +1258,14 @@ the source of an **AI translation** (#20).
   mentions) and none of the other's. Not measured on episodes, where the
   cast names are often thinner.
   The analysis runs as Plex's scheduled task ("Generate voice activity data"
-  on). The studio no longer asks Plex to run it (#121: "Ask Plex to analyse
+  on). The page no longer asks Plex to run it (#121: "Ask Plex to analyse
   the voice", #69, and its route are gone; it changed nothing a reviewer could
   see); `voice_activity` in `GET …/subtitles` still says whether it ran. On PMS 1.43.5 it fixed a constant +7.5 s offset (90 %,
   ours 92 %) but left a 4 min 34 s offset unchanged (57 %, ours 97 %): a
   second opinion for small offsets, not a replacement. On a film with no
   subtitle at all (#69), a copy shifted by +5 s came back exactly on time
   (every line −5.000 s), and the unshifted file was left unchanged.
-- **✦ AI check job** (#157, storyboard 10f): "Check the
+- **AI check job** (#157, storyboard 10f): "Check the
   lines with AI…" in the Library or the item's Subtitles tab (a batch of 1)
   starts `POST /api/subtitles/check` `{"keys"}` (409 while one runs
   or without AI; `GET` returns the job and `checks_min`, `DELETE` stops and
@@ -1281,7 +1280,7 @@ the source of an **AI translation** (#20).
   track that can't be read are skipped with the reason. **Nothing is written
   to Plex.** The score counts while the checked track is the same: the list
   row gets `ai_check` (its badge "In sync · ✦ 88"; a row in sync scoring under
-  `subtitle_ai_checks_min` moves to *Needs attention*), and the Subtitles tab
+  `subtitle_ai_checks_min` moves to *Subtitles to fix*), and the Subtitles tab
   shows it (`GET …/subtitles` `ai_check`).
 - **AI checks score** (#84; the iOS app calls the batch "Download with AI checks"): one
   number for a downloaded file or a finished AI translation (#158: the same formula
@@ -1454,7 +1453,7 @@ for you (`waiting`).
   jobs with their `"calls"` (its page polls it every 5 s instead of the Jobs
   list, which also reads the OpenRouter balance).
 
-A translation job is an AI subtitle translation (above). A finished job makes a studio
+A translation job is an AI subtitle translation (above). A finished job makes a
 draft, saved by the user as any other, except a translation started from the
 list's plan with `auto_write` (#119), which is uploaded when it passes the AI
 checks.
@@ -1501,8 +1500,7 @@ checks.
   failed requests included (retries are part of the real cost; at least 3 jobs
   per step and model): their real
   input and output tokens (retries and reasoning included) against what the
-  estimate said for them, as factors kept between 0.5 and 5. The studio marks
-  calibrated steps with ✓.
+  estimate said for them, as factors kept between 0.5 and 5. The factors only change the price shown.
 - **Cost.** A "now" request's cost is what OpenRouter reports. OpenRouter
   reports a batch's cost, not each request's: each request is priced from its
   tokens and the model's listed batch prices (cache reads and writes
@@ -1511,10 +1509,10 @@ checks.
 - **Cancel** stops a running job: answers still due are recorded, not used
   (OpenRouter batches can't be cancelled). **Retry** restarts a failed job at
   the step it failed.
-- **List** (`GET /api/jobs?state=running|ready|in_review|uploaded|failed|cancelled` →
+- **List** (`GET /api/jobs` →
   `{"jobs", "running", "spent_month", "balance"}`, the balance from
   OpenRouter's `GET /credits`, `null` when unknown): the page filters by itself. `"others"` (#59) lists the other
-  background work as rows of the same table, filtered by the same states:
+  background work as rows of the same table, under the same filters:
   the Find subtitles batch (*running* while searching or paused on the
   download quota, with when it resumes; *ready* when done, with its drafts to
   apply and skips) and the batch action (*running* while preparing or
@@ -1545,7 +1543,7 @@ writes to Plex, and changes no preset: a mix becomes one on "Save as a preset".
   the model: 100 from the middle by default, a range, or all of them; the
   bible (reuse a stored one, or make a new one, from the sample only); now or
   batch. Optionally a **human subtitle**: a readable target-language track in
-  Plex, aligned with the reference as the studio does (`subtitles.Align`),
+  Plex, aligned with the reference as on the item's page (`subtitles.Align`),
   then each sample cue gets the text of the human cues that overlap it most
   (`subtitles.Analyze`). The estimate says for how many sample cues it has a
   line.

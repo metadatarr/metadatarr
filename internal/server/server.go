@@ -38,7 +38,7 @@ type Deps struct {
 	Checks   *checks.Engine
 	AI       *ai.Service // nil: AI assist unavailable
 	Webhooks *webhook.Store
-	// Subtitles keeps the subtitle studio's drafts.
+	// Subtitles keeps the subtitle drafts.
 	Subtitles *subtitles.Store
 	// Bulk keeps the batch action from the lists (#233).
 	Bulk *bulk.Store

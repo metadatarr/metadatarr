@@ -12,7 +12,7 @@ import (
 )
 
 // Ignoring a show or a movie for subtitles (#195, storyboard 15): its rows get
-// the state "ignored" and leave Needs attention, the counts, Find subtitles,
+// the state "ignored" and leave Subtitles to fix, the counts, Find subtitles,
 // the AI check job, Re-check and the background sync measure. An episode
 // follows its show. Metadatarr only: nothing is written to Plex.
 

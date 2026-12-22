@@ -48,8 +48,8 @@ type otherJob struct {
 	Waiting   bool   `json:"waiting,omitempty"` // finished, with something to review (#157)
 }
 
-// otherJobs lists them, with state (if set) as a filter.
-func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
+// otherJobs lists them.
+func (s *Server) otherJobs(ctx context.Context) []otherJob {
 	out := []otherJob{}
 	if b, err := s.subtitles.GetBatch(ctx); err == nil && b.State != "" {
 		j := otherJob{Kind: "find_subtitles", Title: fmt.Sprintf("%d item%s", len(b.Items), plural(len(b.Items))),
@@ -182,7 +182,7 @@ func (s *Server) otherJobs(ctx context.Context, state string) []otherJob {
 			out = append(out, j)
 		}
 	}
-	return slices.DeleteFunc(out, func(j otherJob) bool { return state != "" && j.State != state })
+	return out
 }
 
 // Outcomes of a finished AI translation (#138): where its subtitle is now,
@@ -304,32 +304,18 @@ func runningOthers(others []otherJob) int {
 	return n
 }
 
-// handleJobs lists the jobs (?state=running|ready|failed|cancelled, or a
-// finished translation's outcome: in_review|uploaded), with what jobs spent
-// this month and the OpenRouter balance (null if unknown). "others" are the
-// Find subtitles batch and the batch action, which need no AI; a finished one
-// is listed under in_review.
+// handleJobs lists the jobs, with what jobs spent this month and the
+// OpenRouter balance (null if unknown). "others" are the work in the
+// background that needs no AI job, such as a search for subtitles.
 func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	state, outcome := r.URL.Query().Get("state"), ""
-	switch state {
-	case "", ai.JobRunning, ai.JobReady, ai.JobFailed, ai.JobCancelled:
-	case outcomeInReview, outcomeUploaded:
-		state, outcome = ai.JobReady, state
-	default:
-		writeError(w, http.StatusBadRequest, "state must be running, ready, in_review, uploaded, failed or cancelled")
-		return
-	}
-	others := []otherJob{}
-	if outcome != outcomeUploaded {
-		others = s.otherJobs(ctx, state)
-	}
+	others := s.otherJobs(ctx)
 	if s.ai == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"jobs": []jobView{}, "others": others, "plans": []planViewOut{}, "running": runningOthers(s.otherJobs(ctx, "")),
+		writeJSON(w, http.StatusOK, map[string]any{"jobs": []jobView{}, "others": others, "plans": []planViewOut{}, "running": runningOthers(others),
 			"spent_month": 0, "balance": nil})
 		return
 	}
-	list, err := s.ai.Jobs(ctx, state, 500)
+	list, err := s.ai.Jobs(ctx, "", 500)
 	if err != nil {
 		slog.Error("list ai jobs", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not read the jobs")
@@ -340,9 +326,6 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		slog.Error("read job drafts", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not read the jobs")
 		return
-	}
-	if outcome != "" {
-		jobs = slices.DeleteFunc(jobs, func(j jobView) bool { return j.Outcome != outcome })
 	}
 	if err := s.addCalls(ctx, jobs); err != nil {
 		slog.Error("read job calls", "err", err)
@@ -362,7 +345,7 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 			balance = &b
 		}
 	}
-	running += runningOthers(s.otherJobs(ctx, ""))
+	running += runningOthers(others)
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "others": others, "plans": s.planRows(ctx), "running": running, "spent_month": spent, "balance": balance})
 }
 
